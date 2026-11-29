@@ -21,6 +21,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/yottacore/gitsby/internal/kit/gittest"
 )
 
 func TestRemoteOwner(t *testing.T) { // [dbfrn]
@@ -170,7 +172,7 @@ func TestErrSinkFileReadsLikeThePipe(t *testing.T) { // [dfkxw]
 if [ -f /dev/stderr ]; then echo "Hi file!" >&2; else echo "Hi pipe!" >&2; fi
 exit 1`)
 	t.Setenv("GIT_SSH_COMMAND", "ssh")
-	_, clone := gitTestRepo(t)
+	_, clone := gittest.Repo(t)
 	t.Chdir(clone)
 	missing := filepath.Join(t.TempDir(), "no-such-repo")
 	saved := errToFile
@@ -212,8 +214,8 @@ func TestRemoteReachesEndWithWindowsOwnSSH(t *testing.T) { // [dfkxx]
 			t.Fatal(err)
 		}
 	}
-	_, clone := gitTestRepo(t)
-	runGit(t, clone, "config", "core.sshCommand", winSSH)
+	_, clone := gittest.Repo(t)
+	gittest.Git(t, clone, "config", "core.sshCommand", winSSH)
 	saved := stallSeconds
 	stallSeconds = 3
 	t.Cleanup(func() { stallSeconds = saved })
@@ -260,7 +262,7 @@ func TestRemoteReachesEndWithWindowsOwnSSH(t *testing.T) { // [dfkxx]
 			_ = exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", ps).Run()
 		}
 		url := "ssh://git@127.0.0.1:" + port + "/x.git"
-		runGit(t, clone, "remote", "set-url", "origin", url)
+		gittest.Git(t, clone, "remote", "set-url", "origin", url)
 		for _, reach := range []struct {
 			name string
 			run  func()
@@ -481,7 +483,7 @@ func TestRemoteEnvKeepsTheConnectTimeoutOnOurOwnSSHCommand(t *testing.T) { // [d
 // every command behind it, until stopped: remoteEnv gave ssh a connect timeout and
 // http nothing. Each way the run reaches origin unseen has to give up on its own.
 func TestRemoteReachesGiveUpOnAStalledHTTPRemote(t *testing.T) { // [dfhez]
-	_, clone := gitTestRepo(t)
+	_, clone := gittest.Repo(t)
 	for _, name := range []string{"GIT_HTTP_LOW_SPEED_LIMIT", "GIT_HTTP_LOW_SPEED_TIME", "http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"} {
 		t.Setenv(name, "")
 		if err := os.Unsetenv(name); err != nil {
@@ -517,7 +519,7 @@ func TestRemoteReachesGiveUpOnAStalledHTTPRemote(t *testing.T) { // [dfhez]
 	t.Cleanup(release)
 
 	url := "http://" + listener.Addr().String() + "/stalled.git"
-	runGit(t, clone, "remote", "set-url", "origin", url)
+	gittest.Git(t, clone, "remote", "set-url", "origin", url)
 	saved := stallSeconds
 	stallSeconds = 2
 	t.Cleanup(func() { stallSeconds = saved })
@@ -602,7 +604,7 @@ func TestRemoteReachesGiveUpOnAStalledSSHRemote(t *testing.T) { // [dfk1m]
 	if !inPath("ssh") {
 		t.Skip("no ssh on PATH")
 	}
-	_, clone := gitTestRepo(t)
+	_, clone := gittest.Repo(t)
 	for _, name := range []string{"GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT"} {
 		t.Setenv(name, "")
 		if err := os.Unsetenv(name); err != nil {
@@ -641,7 +643,7 @@ func TestRemoteReachesGiveUpOnAStalledSSHRemote(t *testing.T) { // [dfk1m]
 
 	port := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
 	url := "ssh://git@127.0.0.1:" + port + "/stalled.git"
-	runGit(t, clone, "remote", "set-url", "origin", url)
+	gittest.Git(t, clone, "remote", "set-url", "origin", url)
 	saved := stallSeconds
 	stallSeconds = 3
 	t.Cleanup(func() { stallSeconds = saved })

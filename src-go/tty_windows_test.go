@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/yottacore/gitsby/internal/kit/tty"
 )
 
 // Under ssh the test's own stdout is a pipe, so the console is opened by name.
@@ -23,23 +25,23 @@ func TestTerminalWidthAsksTheConsole(t *testing.T) { // [dfng4]
 		t.Skipf("no console here: %v", err)
 	}
 	t.Cleanup(func() { _ = conout.Close() }) // nothing written; nothing to lose on close
-	if !isTTY(conout) {
+	if !tty.IsTerminal(conout) {
 		t.Skip("CONOUT$ isn't a console here")
 	}
-	cols := termCols(conout)
+	cols := tty.Cols(conout)
 	if cols <= 0 {
-		t.Fatalf("termCols(CONOUT$) = %d, want the window width", cols)
+		t.Fatalf("tty.Cols(CONOUT$) = %d, want the window width", cols)
 	}
 	t.Logf("console is %d columns", cols)
 	if pipe, err := os.CreateTemp(t.TempDir(), "out"); err == nil {
-		if n := termCols(pipe); n != 0 {
-			t.Errorf("termCols(a file) = %d, want 0", n)
+		if n := tty.Cols(pipe); n != 0 {
+			t.Errorf("tty.Cols(a file) = %d, want 0", n)
 		}
 		_ = pipe.Close() // only read for its handle
 	}
 	if out, err := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", "$Host.UI.RawUI.WindowSize.Width").Output(); err == nil {
 		if ps, err := strconv.Atoi(strings.TrimSpace(string(out))); err == nil && ps > 0 && ps != cols {
-			t.Errorf("termCols(CONOUT$) = %d, PowerShell says %d", cols, ps)
+			t.Errorf("tty.Cols(CONOUT$) = %d, PowerShell says %d", cols, ps)
 		}
 	}
 	want := cols

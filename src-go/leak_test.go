@@ -11,10 +11,10 @@ package main
 import (
 	"testing"
 
-	"go.uber.org/goleak"
+	"github.com/yottacore/gitsby/internal/kit/leakcheck"
 )
 
 // Suppressions go here by function name only, with the backlog ID beside each.
 func TestMain(m *testing.M) { // [de545]
-	goleak.VerifyTestMain(m)
+	leakcheck.Main(m)
 }

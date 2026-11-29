@@ -12,6 +12,8 @@ package main
 import (
 	"os/exec"
 	"testing"
+
+	"github.com/yottacore/gitsby/internal/kit/gittest"
 )
 
 func TestNextVersion(t *testing.T) { // [dbfrk]
@@ -171,23 +173,23 @@ func TestReleaseGuardBesideSameNamedTags(t *testing.T) { // [ddgc1]
 		{"local dev", "local", []string{"dev"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, clone := gitTestRepo(t)
-			runGit(t, clone, "tag", "-a", "v1.0.0", "-m", "v1.0.0")
+			_, clone := gittest.Repo(t)
+			gittest.Git(t, clone, "tag", "-a", "v1.0.0", "-m", "v1.0.0")
 			for _, tag := range tc.tags {
-				runGit(t, clone, "tag", tag)
+				gittest.Git(t, clone, "tag", tag)
 			}
 			if tc.dev != "" {
-				runGit(t, clone, "checkout", "-q", "-b", "dev")
-				runGit(t, clone, "commit", "-q", "--allow-empty", "-m", "unreleased")
+				gittest.Git(t, clone, "checkout", "-q", "-b", "dev")
+				gittest.Git(t, clone, "commit", "-q", "--allow-empty", "-m", "unreleased")
 				if tc.dev == "push" {
-					runGit(t, clone, "push", "-q", "-u", "origin", "dev")
+					gittest.Git(t, clone, "push", "-q", "-u", "origin", "dev")
 				}
-				runGit(t, clone, "checkout", "-q", "main")
+				gittest.Git(t, clone, "checkout", "-q", "main")
 			} else {
-				runGit(t, clone, "commit", "-q", "--allow-empty", "-m", "unreleased")
-				runGit(t, clone, "push", "-q", "origin", "refs/heads/main")
+				gittest.Git(t, clone, "commit", "-q", "--allow-empty", "-m", "unreleased")
+				gittest.Git(t, clone, "push", "-q", "origin", "refs/heads/main")
 			}
-			runGit(t, clone, "remote", "set-head", "origin", "main")
+			gittest.Git(t, clone, "remote", "set-head", "origin", "main")
 			t.Chdir(clone)
 			a := newApp(newPrinter())
 			a.rel = releasePlan{tag: "v1.0.1", bumped: true}

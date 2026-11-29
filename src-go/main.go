@@ -17,6 +17,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/yottacore/gitsby/internal/kit/tty"
 )
 
 const meName = "gitsby"
@@ -223,7 +225,8 @@ func (a *app) settleCommand(argv []string) error {
 	// No tty = nobody to answer a prompt. Read-only commands just go quiet;
 	// mutating ones fail closed (require an explicit -q) so piped/cron input can't
 	// silently auto-confirm.
-	if !isTTY(os.Stdin) {
+	// A terminal, not just a character device, since /dev/null is one and has to fail closed too.
+	if !tty.IsTerminal(os.Stdin) {
 		if a.cmd.mutating && !a.opt.quiet {
 			return usagef("No terminal to confirm on; re-run with -q to proceed without prompts.")
 		}

@@ -22,6 +22,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/yottacore/gitsby/internal/kit/gittest"
 )
 
 // What the heap may grow by from round N to 2N. The first rounds fill caches, so
@@ -52,7 +54,7 @@ func TestSoak(t *testing.T) { // [de546]
 	runtime.MemProfileRate = 4096
 	t.Cleanup(func() { runtime.MemProfileRate = oldRate })
 
-	_, clone := gitTestRepo(t)
+	_, clone := gittest.Repo(t)
 	t.Chdir(clone)
 	home := t.TempDir()
 	t.Setenv("HOME", home)

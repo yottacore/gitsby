@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/yottacore/gitsby/internal/kit/tty"
 )
 
 // showList indents and prints a command's output, truncated to the terminal so
@@ -37,10 +39,10 @@ func (a *app) showList(name string, args ...string) {
 func (a *app) terminalWidth() int {
 	return a.termWidth.get(func() int {
 		const fallback = 100
-		if !isTTY(os.Stdout) {
+		if !tty.IsTerminal(os.Stdout) {
 			return fallback
 		}
-		w := termCols(os.Stdout)
+		w := tty.Cols(os.Stdout)
 		if w == 0 && inPath("tput") {
 			// An answer that isn't a number leaves 0, which takes the fallback.
 			w, _ = strconv.Atoi(runOut("tput", "cols"))

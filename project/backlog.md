@@ -45,6 +45,37 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 		- 20261124: failed once in the container quick run on round nov24 (passed: 2446, failed: 1, skipped: 1), with the line `FAIL dee5h a run's folder is <start time>_<NNN> under HOST_TEMP, with TMPDIR, TEMP and TMP pointed at it and its pid in it`. The next quick run passed it, and so did the round's gate run on 180fe9f.
 		- The round changed only the text of cicd.bash's fDie messages, not the run folder code `fGateRunFolder` checks. A stamp read across a second or minute boundary is one guess, unverified.
 
+- The Go tests that scan gitsby's own source skip the shared kit
+	- ID: 2026112820235326
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261128-202353
+	- Opened by: JC
+	- Steps to reproduce [Bug]: With the shared kit copied into `src-go/internal/kit/`, run the Go tests.
+	- Incorrect behavior [Bug]: TestOneSpawnSite [de8a0] passes, but `internal/kit/gittest/gittest.go` calls `exec.Command` and `exec.LookPath` outside exec.go. Its `filepath.Glob("*.go")` doesn't read any sub-folder. Only tests import gittest, so the binary is still fine. The tty and buildinfo packages are built into the binary, and none of these checks read them.
+	- Expected behavior [Bug]: The source checks read every package the binary is built from, and gittest stays out of the spawn check. A kit file can only change in the shared kit's own copy, so a finding there is fixed in that copy first.
+	- Reproduced [Bug]: 2026-11-28 on b23. The glob lists no kit file, and the gate run passed with gittest.go in the tree. Confirmed.
+	- Possible cause [Bug]: The checks were written when src-go was one package, and these are its first sub-packages.
+	- Sweep: [de8a0], [ddf4k], [df366], [df4f8], [dfr28], gitSites in mutate_test.go for [dfh4h] and [dfjwg], and test.bash [dbfvy], which reads `src-go/*.go`.
+	- Origin: The shared kit change on branch toolkit, not committed yet. No round saw it. Confirmed (reproduced).
+
+- Nothing in gitsby's own tests checks that a stamp of 0 gives no build number
+	- ID: 2026112820235332
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261128-202353
+	- Opened by: JC
+	- Steps to reproduce [Bug]: Search the Go tests and test.bash for a build stamp of 0, one that isn't a number, or one from before 2000.
+	- Incorrect behavior [Bug]: There isn't one. cicd.bash's fGoBuildEpoch stamps 0 when git log fails, and TestBuildNumber [dbsj1] was the check for it. The toolkit change deleted that test, as planned. The shared kit's own tests check it, but only the kit's non-test files are copied in, so gitsby never runs them. The header of version_test.go still says the build number never reports zero for a stamp it couldn't read.
+	- Expected behavior [Bug]: A gitsby test fails when a stamp of 0, or one that isn't a number, shows a build number in versionText.
+	- Reproduced [Bug]: 2026-11-28 on b23, by grep over src-go and cicd. Confirmed.
+	- Possible cause [Bug]: TestVersionTextOmitsAnUnstampedBuild [dbsj2] tries only an empty stamp and a good one.
+	- Origin: The shared kit change on branch toolkit, not committed yet, which deleted [dbshz], [dbsj0], and [dbsj1]. No round saw it. Confirmed (reproduced).
+
 - `raw gh` loops forever when `gh` on PATH leads back to gitsby
 	- ID: 2026101916533300
 	- Type: Bug
