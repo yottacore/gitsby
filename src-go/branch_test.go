@@ -15,57 +15,21 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/yottacore/gitsby/internal/kit/gittest"
 )
 
-// gitTestRepo makes a bare origin with one commit on main and a clone of it, under
-// a git that reads no config but its own. It returns both paths.
-func gitTestRepo(t *testing.T) (origin, clone string) {
-	t.Helper()
-	if !inPath("git") {
-		t.Skip("no git")
-	}
-	for _, name := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "GIT_SSH_COMMAND"} {
-		t.Setenv(name, "")
-		if err := os.Unsetenv(name); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for name, value := range map[string]string{
-		"GIT_CONFIG_GLOBAL": os.DevNull, "GIT_CONFIG_SYSTEM": os.DevNull, "GIT_CONFIG_NOSYSTEM": "1",
-		"GIT_AUTHOR_NAME": "Ada", "GIT_AUTHOR_EMAIL": "ada@example.test",
-		"GIT_COMMITTER_NAME": "Ada", "GIT_COMMITTER_EMAIL": "ada@example.test",
-	} {
-		t.Setenv(name, value)
-	}
-	root := t.TempDir()
-	origin, clone = filepath.Join(root, "origin.git"), filepath.Join(root, "clone")
-	runGit(t, root, "init", "-q", "--bare", "-b", "main", origin)
-	runGit(t, root, "clone", "-q", origin, clone)
-	runGit(t, clone, "commit", "-q", "--allow-empty", "-m", "first")
-	runGit(t, clone, "push", "-q", "-u", "origin", "main")
-	return origin, clone
-}
-
-func runGit(t *testing.T, dir string, args ...string) {
-	t.Helper()
-	cmd := exec.Command("git", args...)
-	cmd.Dir = dir
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git %v: %v\n%s", args, err, out)
-	}
-}
-
 func TestBranchReadsFollowWrites(t *testing.T) { // [ddgbd]
-	origin, clone := gitTestRepo(t)
+	origin, clone := gittest.Repo(t)
 	other := filepath.Join(filepath.Dir(clone), "other")
-	runGit(t, filepath.Dir(clone), "clone", "-q", origin, other)
+	gittest.Git(t, filepath.Dir(clone), "clone", "-q", origin, other)
 	t.Chdir(clone)
 	p, _, _ := testPrinter()
 	a := newApp(p)
 	if a.branchExistsRemote("feat") || a.branchExistsLocal("side") {
 		t.Fatal("found branches that don't exist yet")
 	}
-	runGit(t, other, "push", "-q", "origin", "HEAD:refs/heads/feat")
+	gittest.Git(t, other, "push", "-q", "origin", "HEAD:refs/heads/feat")
 	// Nothing in this run moved a ref yet, so the first answer stands.
 	if a.branchExistsRemote("feat") {
 		t.Error("the branch list was asked again with nothing moved")
@@ -85,9 +49,9 @@ func TestBranchReadsFollowWrites(t *testing.T) { // [ddgbd]
 // The pull step names the upstream as git shortens it, and the plan reads the same
 // name for a branch it checks out later, from origin's copy when there is no local one.
 func TestUpstreamNames(t *testing.T) { // [ddgbe]
-	_, clone := gitTestRepo(t)
-	runGit(t, clone, "push", "-q", "origin", "HEAD:refs/heads/far")
-	runGit(t, clone, "branch", "-q", "lone")
+	_, clone := gittest.Repo(t)
+	gittest.Git(t, clone, "push", "-q", "origin", "HEAD:refs/heads/far")
+	gittest.Git(t, clone, "branch", "-q", "lone")
 	t.Chdir(clone)
 	a := newApp(newPrinter())
 	tests := []struct {
@@ -113,23 +77,23 @@ func TestUpstreamNames(t *testing.T) { // [ddgbe]
 // name made origin's default read as "remotes/origin/main", and an unborn one as
 // "heads/main". The name comes from the full ref, whatever tags exist.
 func TestDefaultBranchBesideSameNamedTag(t *testing.T) { // [ddgbx]
-	_, clone := gitTestRepo(t)
-	runGit(t, clone, "remote", "set-head", "origin", "main")
-	runGit(t, clone, "tag", "origin/main")
+	_, clone := gittest.Repo(t)
+	gittest.Git(t, clone, "remote", "set-head", "origin", "main")
+	gittest.Git(t, clone, "tag", "origin/main")
 	t.Chdir(clone)
 	if got := newApp(newPrinter()).defaultBranch(); got != "main" {
 		t.Errorf("defaultBranch() beside tag origin/main = %q, want main", got)
 	}
 
 	unborn := filepath.Join(t.TempDir(), "unborn")
-	runGit(t, filepath.Dir(unborn), "init", "-q", "-b", "trunkish", unborn)
+	gittest.Git(t, filepath.Dir(unborn), "init", "-q", "-b", "trunkish", unborn)
 	hash := exec.Command("git", "hash-object", "-w", "--stdin")
 	hash.Dir = unborn
 	blob, err := hash.Output()
 	if err != nil {
 		t.Fatal(err)
 	}
-	runGit(t, unborn, "tag", "trunkish", strings.TrimSpace(string(blob)))
+	gittest.Git(t, unborn, "tag", "trunkish", strings.TrimSpace(string(blob)))
 	t.Chdir(unborn)
 	if got := newApp(newPrinter()).defaultBranch(); got != "trunkish" {
 		t.Errorf("unborn defaultBranch() beside tag trunkish = %q, want trunkish", got)
@@ -140,11 +104,11 @@ func TestDefaultBranchBesideSameNamedTag(t *testing.T) { // [ddgbx]
 // run as the option. One that exists is refused like any other dash-led branch, and
 // one that doesn't isn't offered as a br create line.
 func TestSwitchTargetWithLeadingDash(t *testing.T) { // [df520]
-	_, clone := gitTestRepo(t)
-	runGit(t, clone, "update-ref", "refs/heads/-f", "HEAD")
-	runGit(t, clone, "push", "-q", "origin", "HEAD:refs/heads/-far")
-	runGit(t, clone, "fetch", "-q")
-	runGit(t, clone, "checkout", "-q", "-b", "work")
+	_, clone := gittest.Repo(t)
+	gittest.Git(t, clone, "update-ref", "refs/heads/-f", "HEAD")
+	gittest.Git(t, clone, "push", "-q", "origin", "HEAD:refs/heads/-far")
+	gittest.Git(t, clone, "fetch", "-q")
+	gittest.Git(t, clone, "checkout", "-q", "-b", "work")
 	t.Chdir(clone)
 	for target, want := range map[string]string{
 		"-f":   "reads it as an option",
@@ -177,13 +141,13 @@ func TestSwitchTargetWithLeadingDash(t *testing.T) { // [df520]
 // only rename it, then fail the push. They refuse up front, unless the base is
 // another branch that exists.
 func TestUnbornBase(t *testing.T) { // [dfhjw]
-	seeded, _ := gitTestRepo(t)
+	seeded, _ := gittest.Repo(t)
 	root := t.TempDir()
 	empty := filepath.Join(root, "empty.git")
-	runGit(t, root, "init", "-q", "--bare", "-b", "main", empty)
+	gittest.Git(t, root, "init", "-q", "--bare", "-b", "main", empty)
 	withDev := filepath.Join(root, "dev.git")
-	runGit(t, root, "clone", "-q", "--bare", seeded, withDev)
-	runGit(t, withDev, "branch", "dev", "main")
+	gittest.Git(t, root, "clone", "-q", "--bare", seeded, withDev)
+	gittest.Git(t, withDev, "branch", "dev", "main")
 	tests := []struct {
 		name, origin string
 		args         []string
@@ -197,10 +161,10 @@ func TestUnbornBase(t *testing.T) { // [dfhjw]
 	}
 	for i, tt := range tests {
 		repo := filepath.Join(root, fmt.Sprint("r", i))
-		runGit(t, root, "init", "-q", "-b", "main", repo)
+		gittest.Git(t, root, "init", "-q", "-b", "main", repo)
 		if tt.origin != "" {
-			runGit(t, repo, "remote", "add", "origin", tt.origin)
-			runGit(t, repo, "fetch", "-q", "origin")
+			gittest.Git(t, repo, "remote", "add", "origin", tt.origin)
+			gittest.Git(t, repo, "fetch", "-q", "origin")
 		}
 		t.Chdir(repo)
 		_, cmd, _, err := parseArgs(tt.args)
@@ -225,7 +189,7 @@ func TestUnbornBase(t *testing.T) { // [dfhjw]
 // A single-branch or shallow clone fetches only one branch, so a missing origin/dev
 // says nothing about origin. fetchSees reads the fetch refspecs git itself uses.
 func TestFetchSees(t *testing.T) { // [dfh89]
-	_, clone := gitTestRepo(t)
+	_, clone := gittest.Repo(t)
 	t.Chdir(clone)
 	tests := []struct {
 		name    string
@@ -249,7 +213,7 @@ func TestFetchSees(t *testing.T) { // [dfh89]
 			// --unset-all exits 5 with nothing to unset.
 			_ = exec.Command("git", "-C", clone, "config", "--unset-all", "remote.origin.fetch").Run()
 			for _, spec := range tc.specs {
-				runGit(t, clone, "config", "--add", "remote.origin.fetch", spec)
+				gittest.Git(t, clone, "config", "--add", "remote.origin.fetch", spec)
 			}
 			a := newApp(newPrinter())
 			for branch, want := range tc.sees {
@@ -267,13 +231,13 @@ func TestFetchSees(t *testing.T) { // [dfh89]
 // The branch commands refuse in a narrowed clone where origin's dev, or its
 // default branch, can't be seen, and run where it can.
 func TestRefuseNarrowFetch(t *testing.T) { // [dfh8a]
-	origin, clone := gitTestRepo(t)
-	runGit(t, clone, "push", "-q", "origin", "HEAD:refs/heads/dev")
+	origin, clone := gittest.Repo(t)
+	gittest.Git(t, clone, "push", "-q", "origin", "HEAD:refs/heads/dev")
 	root := filepath.Dir(clone)
 	single := filepath.Join(root, "single")
-	runGit(t, root, "clone", "-q", "--single-branch", "-b", "main", origin, single)
+	gittest.Git(t, root, "clone", "-q", "--single-branch", "-b", "main", origin, single)
 	devOnly := filepath.Join(root, "devonly")
-	runGit(t, root, "clone", "-q", "--single-branch", "-b", "dev", origin, devOnly)
+	gittest.Git(t, root, "clone", "-q", "--single-branch", "-b", "dev", origin, devOnly)
 	tests := []struct{ name, dir, cmd, sub, want string }{
 		{"full clone", clone, "br-merge", "", ""},
 		{"single-branch br merge", single, "br-merge", "", "whether origin has a 'dev'"},
@@ -304,8 +268,8 @@ func TestRefuseNarrowFetch(t *testing.T) { // [dfh8a]
 		})
 	}
 	// Once dev is fetched too, only a new branch outside the fetch is refused.
-	runGit(t, single, "remote", "set-branches", "--add", "origin", "dev")
-	runGit(t, single, "fetch", "-q", "origin")
+	gittest.Git(t, single, "remote", "set-branches", "--add", "origin", "dev")
+	gittest.Git(t, single, "fetch", "-q", "origin")
 	t.Chdir(single)
 	a := newApp(newPrinter())
 	a.cmd.name = "br-create"
@@ -324,16 +288,16 @@ func TestRefuseNarrowFetch(t *testing.T) { // [dfh8a]
 // git won't check out a branch another worktree has. Every command that checks
 // one out asks before the plan, and the branch checked out here doesn't count.
 func TestRefuseHeldBranch(t *testing.T) { // [dfh8b]
-	_, clone := gitTestRepo(t)
-	runGit(t, clone, "branch", "-q", "dev")
-	runGit(t, clone, "push", "-q", "-u", "origin", "dev")
-	runGit(t, clone, "checkout", "-q", "dev")
+	_, clone := gittest.Repo(t)
+	gittest.Git(t, clone, "branch", "-q", "dev")
+	gittest.Git(t, clone, "push", "-q", "-u", "origin", "dev")
+	gittest.Git(t, clone, "checkout", "-q", "dev")
 	linked := filepath.Join(filepath.Dir(clone), "linked")
-	runGit(t, clone, "worktree", "add", "-q", "-b", "w", linked, "dev")
-	runGit(t, linked, "branch", "-q", "hotfix/h", "main")
+	gittest.Git(t, clone, "worktree", "add", "-q", "-b", "w", linked, "dev")
+	gittest.Git(t, linked, "branch", "-q", "hotfix/h", "main")
 	// pr ok moves off a branch that tracks the PR's own, or that tracks nothing.
-	runGit(t, linked, "push", "-q", "-u", "origin", "w")
-	runGit(t, linked, "branch", "-q", "solo", "w")
+	gittest.Git(t, linked, "push", "-q", "-u", "origin", "w")
+	gittest.Git(t, linked, "branch", "-q", "solo", "w")
 	// t.Chdir keeps the folder it left open until its test ends, and Windows
 	// won't rename an open folder, so linked's cases get their own subtest.
 	t.Run("from the linked worktree", func(t *testing.T) {
@@ -355,7 +319,7 @@ func TestRefuseHeldBranch(t *testing.T) { // [dfh8b]
 		}
 		for _, tc := range tests {
 			t.Run(tc.name, func(t *testing.T) {
-				runGit(t, linked, "checkout", "-q", tc.branch)
+				gittest.Git(t, linked, "checkout", "-q", tc.branch)
 				a := newApp(newPrinter())
 				a.cmd.name, a.cmd.arg, a.pr.sub, a.pr.headBranch = tc.cmd, tc.arg, tc.sub, tc.head
 				// "head>base" for a PR opened against another base than its name gives.
@@ -375,7 +339,7 @@ func TestRefuseHeldBranch(t *testing.T) { // [dfh8b]
 		}
 	})
 	// From the main worktree, dev is its own, and w is the one held.
-	runGit(t, linked, "checkout", "-q", "w")
+	gittest.Git(t, linked, "checkout", "-q", "w")
 	t.Chdir(clone)
 	a := newApp(newPrinter())
 	a.cmd.name, a.cmd.arg = "br-switch", "w"
@@ -396,7 +360,7 @@ func TestRefuseHeldBranch(t *testing.T) { // [dfh8b]
 	if err := a.refuseHeldBranch(); err == nil || !strings.Contains(err.Error(), "git worktree prune") {
 		t.Errorf("br switch w with its worktree folder gone = %v, want 'git worktree prune'", err)
 	}
-	runGit(t, clone, "worktree", "prune")
+	gittest.Git(t, clone, "worktree", "prune")
 	a = newApp(newPrinter())
 	a.cmd.name, a.cmd.arg = "br-switch", "w"
 	if err := a.refuseHeldBranch(); err != nil {
@@ -407,13 +371,13 @@ func TestRefuseHeldBranch(t *testing.T) { // [dfh8b]
 // prune passes over a locked worktree, so for one whose folder is gone the refusal
 // names unlocking it first. An unlocked one with its folder gone still gets prune alone.
 func TestRefuseHeldBranchLocked(t *testing.T) { // [dfkyp]
-	_, clone := gitTestRepo(t)
-	runGit(t, clone, "branch", "-q", "dev")
+	_, clone := gittest.Repo(t)
+	gittest.Git(t, clone, "branch", "-q", "dev")
 	locked := filepath.Join(filepath.Dir(clone), "locked")
 	plain := filepath.Join(filepath.Dir(clone), "plain")
-	runGit(t, clone, "worktree", "add", "-q", locked, "dev")
-	runGit(t, clone, "worktree", "add", "-q", "-b", "w", plain, "dev")
-	runGit(t, clone, "worktree", "lock", locked)
+	gittest.Git(t, clone, "worktree", "add", "-q", locked, "dev")
+	gittest.Git(t, clone, "worktree", "add", "-q", "-b", "w", plain, "dev")
+	gittest.Git(t, clone, "worktree", "lock", locked)
 	for _, dir := range []string{locked, plain} {
 		if err := os.Rename(dir, dir+"-moved"); err != nil {
 			t.Fatal(err)
@@ -435,12 +399,12 @@ func TestRefuseHeldBranchLocked(t *testing.T) { // [dfkyp]
 	if err := ask("w"); err == nil || strings.Contains(err.Error(), "unlock") || !strings.Contains(err.Error(), "git worktree prune") {
 		t.Errorf("br switch w with its unlocked worktree's folder gone = %v, want prune alone", err)
 	}
-	runGit(t, clone, "worktree", "prune")
+	gittest.Git(t, clone, "worktree", "prune")
 	if err := ask("dev"); err == nil {
 		t.Error("br switch dev after a prune that skips the locked worktree: not refused")
 	}
-	runGit(t, clone, "worktree", "unlock", locked)
-	runGit(t, clone, "worktree", "prune")
+	gittest.Git(t, clone, "worktree", "unlock", locked)
+	gittest.Git(t, clone, "worktree", "prune")
 	if err := ask("dev"); err != nil {
 		t.Errorf("br switch dev after unlock and prune: refused: %v", err)
 	}
@@ -450,8 +414,8 @@ func TestRefuseHeldBranchLocked(t *testing.T) { // [dfkyp]
 // checks a branch out asks for it, for that branch alone, and only once a linked
 // worktree exists. Read from git's own trace of the run's calls.
 func TestWorktreePathOnlyAhead(t *testing.T) { // [dfr1s]
-	_, clone := gitTestRepo(t)
-	runGit(t, clone, "branch", "-q", "dev")
+	_, clone := gittest.Repo(t)
+	gittest.Git(t, clone, "branch", "-q", "dev")
 	trace := filepath.Join(t.TempDir(), "trace")
 	t.Chdir(clone)
 	ask := func(cmd, arg string) (queries []string, err error) {
@@ -495,7 +459,7 @@ func TestWorktreePathOnlyAhead(t *testing.T) { // [dfr1s]
 	q, err = ask("br-switch", "dev")
 	want("br switch with no linked worktree", q, err, false)
 	linked := filepath.Join(filepath.Dir(clone), "linked")
-	runGit(t, clone, "worktree", "add", "-q", linked, "dev")
+	gittest.Git(t, clone, "worktree", "add", "-q", linked, "dev")
 	q, err = ask("sync", "")
 	want("sync with a linked worktree", q, err, false)
 	q, err = ask("br-switch", "dev")
@@ -512,28 +476,28 @@ func TestWorktreePathOnlyAhead(t *testing.T) { // [dfr1s]
 // though HEAD is detached there and %(worktreepath) doesn't name it. Each state is
 // made by real git, read through enterRepo as a run reads it.
 func TestRefuseBusyBranch(t *testing.T) { // [dfjzf]
-	_, clone := gitTestRepo(t)
+	_, clone := gittest.Repo(t)
 	commit := func(dir, body string) {
 		t.Helper()
 		if err := os.WriteFile(filepath.Join(dir, "f.txt"), []byte(body+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		runGit(t, dir, "add", "f.txt")
-		runGit(t, dir, "commit", "-q", "-m", body)
+		gittest.Git(t, dir, "add", "f.txt")
+		gittest.Git(t, dir, "commit", "-q", "-m", body)
 	}
 	mayFail := func(dir string, args ...string) {
 		cmd := exec.Command("git", args...)
 		cmd.Dir = dir
 		_ = cmd.Run() // the stop is the point
 	}
-	runGit(t, clone, "checkout", "-q", "-b", "side")
+	gittest.Git(t, clone, "checkout", "-q", "-b", "side")
 	commit(clone, "side")
-	runGit(t, clone, "checkout", "-q", "-b", "dev", "main")
+	gittest.Git(t, clone, "checkout", "-q", "-b", "dev", "main")
 	commit(clone, "d1")
 	commit(clone, "d2")
-	runGit(t, clone, "checkout", "-q", "main")
+	gittest.Git(t, clone, "checkout", "-q", "main")
 	linked := filepath.Join(filepath.Dir(clone), "linked")
-	runGit(t, clone, "worktree", "add", "-q", linked, "dev")
+	gittest.Git(t, clone, "worktree", "add", "-q", linked, "dev")
 	realLinked, _ := filepath.EvalSymlinks(linked)
 	realClone, _ := filepath.EvalSymlinks(clone)
 	sub := filepath.Join(clone, "sub")
@@ -568,30 +532,30 @@ func TestRefuseBusyBranch(t *testing.T) { // [dfjzf]
 	want("rebase in a linked worktree", ask(clone, "dev"), "being rebased", realLinked)
 	want("the same, from a subfolder", ask(sub, "dev"), "being rebased", realLinked)
 	want("another branch", ask(clone, "side"), "", "")
-	runGit(t, linked, "rebase", "--abort")
-	runGit(t, linked, "checkout", "-q", "--detach")
+	gittest.Git(t, linked, "rebase", "--abort")
+	gittest.Git(t, linked, "checkout", "-q", "--detach")
 	want("nothing stopped, dev free", ask(clone, "dev"), "", "")
-	runGit(t, linked, "checkout", "-q", "dev")
+	gittest.Git(t, linked, "checkout", "-q", "dev")
 	mayFail(linked, "rebase", "--apply", "side")
 	want("apply rebase", ask(clone, "dev"), "being rebased", realLinked)
-	runGit(t, linked, "rebase", "--abort")
-	runGit(t, linked, "bisect", "start", "dev", "main")
+	gittest.Git(t, linked, "rebase", "--abort")
+	gittest.Git(t, linked, "bisect", "start", "dev", "main")
 	want("bisect", ask(clone, "dev"), "being bisected", realLinked)
-	runGit(t, linked, "bisect", "reset")
+	gittest.Git(t, linked, "bisect", "reset")
 	// An am holds no branch, so git checks dev out and so does gitsby.
-	runGit(t, linked, "checkout", "-q", "--detach")
-	runGit(t, linked, "format-patch", "-q", "-o", "../p", "main..side")
+	gittest.Git(t, linked, "checkout", "-q", "--detach")
+	gittest.Git(t, linked, "format-patch", "-q", "-o", "../p", "main..side")
 	mayFail(linked, "am", "../p/0001-side.patch")
 	want("am in a linked worktree", ask(clone, "dev"), "", "")
-	runGit(t, linked, "am", "--abort")
+	gittest.Git(t, linked, "am", "--abort")
 	// The main worktree rebasing dev, asked from the linked one.
-	runGit(t, clone, "checkout", "-q", "dev")
+	gittest.Git(t, clone, "checkout", "-q", "dev")
 	mayFail(clone, "rebase", "side")
 	want("rebase in the main worktree", ask(linked, "dev"), "being rebased", realClone)
-	runGit(t, clone, "rebase", "--abort")
-	runGit(t, clone, "checkout", "-q", "main")
+	gittest.Git(t, clone, "rebase", "--abort")
+	gittest.Git(t, clone, "checkout", "-q", "main")
 	// A worktree folder deleted by hand mid-rebase still holds dev, and prune frees it.
-	runGit(t, linked, "checkout", "-q", "dev")
+	gittest.Git(t, linked, "checkout", "-q", "dev")
 	mayFail(linked, "rebase", "side")
 	if err := os.Rename(linked, linked+"-moved"); err != nil {
 		t.Fatal(err)
@@ -599,6 +563,6 @@ func TestRefuseBusyBranch(t *testing.T) { // [dfjzf]
 	if err := ask(clone, "dev"); err == nil || !strings.Contains(err.Error(), "git worktree prune") {
 		t.Errorf("rebasing worktree's folder gone = %v, want 'git worktree prune'", err)
 	}
-	runGit(t, clone, "worktree", "prune")
+	gittest.Git(t, clone, "worktree", "prune")
 	want("after the prune", ask(clone, "dev"), "", "")
 }

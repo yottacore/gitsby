@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/yottacore/gitsby/internal/kit/gittest"
 )
 
 // What git prints when ls-remote fails, as git printed it. Only the texts for a
@@ -108,7 +110,7 @@ func TestProbedConnectRefusesUnlessEmpty(t *testing.T) { // [dcmne]
 // the parser's refusal goes away. Without it, ls-remote asks origin and runs the
 // upload-pack the "url" names.
 func TestProbeRemoteDashLedURL(t *testing.T) { // [dfg17]
-	_, clone := gitTestRepo(t)
+	_, clone := gittest.Repo(t)
 	t.Chdir(clone)
 	a := newApp(newPrinter())
 	if state, _ := a.probeRemote("--upload-pack=touch PWNED;git-upload-pack"); state == repoEmpty || state == repoNonEmpty {

@@ -21,6 +21,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/yottacore/gitsby/internal/kit/gittest"
 )
 
 func TestPullArgsFor(t *testing.T) { // [ddf65]
@@ -49,13 +51,13 @@ func TestPullArgsFor(t *testing.T) { // [ddf65]
 // read it, so no push.default or push refspec can add another branch to it. A nil
 // want is a push git would refuse.
 func TestPushArgs(t *testing.T) { // [df52f]
-	origin, clone := gitTestRepo(t)
-	runGit(t, clone, "checkout", "-q", "-b", "feat")
-	runGit(t, clone, "push", "-q", "-u", "origin", "feat")
-	runGit(t, clone, "push", "-q", "origin", "feat:up")
-	runGit(t, clone, "remote", "add", "fork", origin)
-	runGit(t, clone, "remote", "add", "--", "--all", origin)
-	runGit(t, clone, "branch", "-q", "lone")
+	origin, clone := gittest.Repo(t)
+	gittest.Git(t, clone, "checkout", "-q", "-b", "feat")
+	gittest.Git(t, clone, "push", "-q", "-u", "origin", "feat")
+	gittest.Git(t, clone, "push", "-q", "origin", "feat:up")
+	gittest.Git(t, clone, "remote", "add", "fork", origin)
+	gittest.Git(t, clone, "remote", "add", "--", "--all", origin)
+	gittest.Git(t, clone, "branch", "-q", "lone")
 	t.Chdir(clone)
 	tests := []struct {
 		name   string
@@ -86,16 +88,16 @@ func TestPushArgs(t *testing.T) { // [df52f]
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			runGit(t, clone, "checkout", "-q", tc.branch)
+			gittest.Git(t, clone, "checkout", "-q", tc.branch)
 			for _, kv := range tc.config {
-				runGit(t, clone, "config", kv[0], kv[1])
+				gittest.Git(t, clone, "config", kv[0], kv[1])
 			}
 			a := newApp(newPrinter())
 			got, err := a.pushArgs()
 			for _, kv := range tc.config {
-				runGit(t, clone, "config", "--unset", kv[0])
+				gittest.Git(t, clone, "config", "--unset", kv[0])
 			}
-			runGit(t, clone, "config", "branch.feat.merge", "refs/heads/feat")
+			gittest.Git(t, clone, "config", "branch.feat.merge", "refs/heads/feat")
 			if !slices.Equal(got, tc.want) || (err != nil) != (tc.want == nil) {
 				t.Errorf("pushArgs() = %q, %v, want %q", got, err, tc.want)
 			}
@@ -107,14 +109,14 @@ func TestPushArgs(t *testing.T) { // [df52f]
 // fields alone, and gets what branchRefs has for them, so the push is the same
 // either way. The whole query isn't run for it.
 func TestPushStepRefs(t *testing.T) { // [dfr1g]
-	origin, clone := gitTestRepo(t)
-	runGit(t, clone, "checkout", "-q", "-b", "feat")
-	runGit(t, clone, "push", "-q", "-u", "origin", "feat")
-	runGit(t, clone, "push", "-q", "origin", "feat:up")
-	runGit(t, clone, "remote", "add", "fork", origin)
-	runGit(t, clone, "fetch", "-q", "fork")
-	runGit(t, clone, "branch", "-q", "lone")
-	runGit(t, clone, "branch", "-q", "--track", "other", "origin/up")
+	origin, clone := gittest.Repo(t)
+	gittest.Git(t, clone, "checkout", "-q", "-b", "feat")
+	gittest.Git(t, clone, "push", "-q", "-u", "origin", "feat")
+	gittest.Git(t, clone, "push", "-q", "origin", "feat:up")
+	gittest.Git(t, clone, "remote", "add", "fork", origin)
+	gittest.Git(t, clone, "fetch", "-q", "fork")
+	gittest.Git(t, clone, "branch", "-q", "lone")
+	gittest.Git(t, clone, "branch", "-q", "--track", "other", "origin/up")
 	t.Chdir(clone)
 	tests := []struct {
 		name   string
@@ -134,9 +136,9 @@ func TestPushStepRefs(t *testing.T) { // [dfr1g]
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			runGit(t, clone, "checkout", "-q", tc.branch)
+			gittest.Git(t, clone, "checkout", "-q", tc.branch)
 			for _, kv := range tc.config {
-				runGit(t, clone, "config", kv[0], kv[1])
+				gittest.Git(t, clone, "config", kv[0], kv[1])
 			}
 			step := newApp(newPrinter())
 			refs := step.stepPushRefs()
@@ -146,9 +148,9 @@ func TestPushStepRefs(t *testing.T) { // [dfr1g]
 			whole := plan.branchRefs()
 			planArgs, planErr := plan.pushArgs()
 			for _, kv := range tc.config {
-				runGit(t, clone, "config", "--unset", kv[0])
+				gittest.Git(t, clone, "config", "--unset", kv[0])
 			}
-			runGit(t, clone, "config", "branch.feat.remote", "origin")
+			gittest.Git(t, clone, "config", "branch.feat.remote", "origin")
 			if stepRan {
 				t.Errorf("the push step ran the whole branchRefs query")
 			}
@@ -172,13 +174,13 @@ func TestPushStepRefs(t *testing.T) { // [dfr1g]
 // step's own arguments, so the two can't drift. An empty want is a push git would
 // refuse, which names only the branch, since nothing goes.
 func TestPlannedPushDisp(t *testing.T) { // [dfk0y]
-	origin, clone := gitTestRepo(t)
-	runGit(t, clone, "checkout", "-q", "-b", "feat")
-	runGit(t, clone, "push", "-q", "-u", "origin", "feat")
-	runGit(t, clone, "push", "-q", "origin", "feat:up")
-	runGit(t, clone, "remote", "add", "fork", origin)
-	runGit(t, clone, "fetch", "-q", "fork")
-	runGit(t, clone, "branch", "-q", "lone")
+	origin, clone := gittest.Repo(t)
+	gittest.Git(t, clone, "checkout", "-q", "-b", "feat")
+	gittest.Git(t, clone, "push", "-q", "-u", "origin", "feat")
+	gittest.Git(t, clone, "push", "-q", "origin", "feat:up")
+	gittest.Git(t, clone, "remote", "add", "fork", origin)
+	gittest.Git(t, clone, "fetch", "-q", "fork")
+	gittest.Git(t, clone, "branch", "-q", "lone")
 	t.Chdir(clone)
 	tests := []struct {
 		name   string
@@ -199,18 +201,18 @@ func TestPlannedPushDisp(t *testing.T) { // [dfk0y]
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			runGit(t, clone, "checkout", "-q", tc.branch)
+			gittest.Git(t, clone, "checkout", "-q", tc.branch)
 			for _, kv := range tc.config {
-				runGit(t, clone, "config", kv[0], kv[1])
+				gittest.Git(t, clone, "config", kv[0], kv[1])
 			}
 			a := newApp(newPrinter())
 			p := a.currentPush("park")
 			args, err := a.pushArgs()
 			for _, kv := range tc.config {
-				runGit(t, clone, "config", "--unset", kv[0])
+				gittest.Git(t, clone, "config", "--unset", kv[0])
 			}
-			runGit(t, clone, "config", "branch.feat.remote", "origin")
-			runGit(t, clone, "config", "branch.feat.merge", "refs/heads/feat")
+			gittest.Git(t, clone, "config", "branch.feat.remote", "origin")
+			gittest.Git(t, clone, "config", "branch.feat.merge", "refs/heads/feat")
 			if tc.want == "" {
 				// preflight refused what it could, so the step's refusal comes after a
 				// commit, a merge or a tag.
@@ -247,9 +249,9 @@ func TestPlannedPushDisp(t *testing.T) { // [dfk0y]
 // fails here until it's put on one side. pr ok pushes only dev's back-merge, which
 // TestOtherBranchPushes covers.
 func TestPlannedPushesEveryCommand(t *testing.T) { // [dfk0z]
-	_, clone := gitTestRepo(t)
-	runGit(t, clone, "checkout", "-q", "-b", "feat")
-	runGit(t, clone, "push", "-q", "-u", "origin", "feat")
+	_, clone := gittest.Repo(t)
+	gittest.Git(t, clone, "checkout", "-q", "-b", "feat")
+	gittest.Git(t, clone, "push", "-q", "-u", "origin", "feat")
 	t.Chdir(clone)
 	want := map[string][]string{"sync": {"park"}, "br-switch": {"park"}, "br-create": {"park"}, "br-hotfix": {"park"}, "br-merge": {"park", "merge"}, "pr create": {"park"}, "release": {"park", "release"}, "repo-create": {"connect"}, "repo-connect": {"connect"}}
 	noPush := map[string]bool{"pullcom": true, "br-prune": true, "pr ok": true, "repo-clone": true, "repo-url": true, "account-apply": true, "account-set": true, "account-unset": true}
@@ -320,14 +322,14 @@ func TestPlannedPushesEveryCommand(t *testing.T) { // [dfk0z]
 // branch is checked out, and one git would refuse is refused before the plan. A
 // target not here yet goes where git's rule sends it once the checkout makes it.
 func TestOtherBranchPushes(t *testing.T) { // [dfq6b]
-	origin, clone := gitTestRepo(t)
-	runGit(t, clone, "push", "-q", "origin", "main:dev", "main:up")
-	runGit(t, clone, "remote", "add", "fork", origin)
-	runGit(t, clone, "fetch", "-q", "--all")
-	runGit(t, clone, "checkout", "-q", "-b", "feat")
-	runGit(t, clone, "push", "-q", "-u", "origin", "feat")
-	runGit(t, clone, "checkout", "-q", "-b", "hotfix/x", "main")
-	runGit(t, clone, "push", "-q", "-u", "origin", "hotfix/x")
+	origin, clone := gittest.Repo(t)
+	gittest.Git(t, clone, "push", "-q", "origin", "main:dev", "main:up")
+	gittest.Git(t, clone, "remote", "add", "fork", origin)
+	gittest.Git(t, clone, "fetch", "-q", "--all")
+	gittest.Git(t, clone, "checkout", "-q", "-b", "feat")
+	gittest.Git(t, clone, "push", "-q", "-u", "origin", "feat")
+	gittest.Git(t, clone, "checkout", "-q", "-b", "hotfix/x", "main")
+	gittest.Git(t, clone, "push", "-q", "-u", "origin", "hotfix/x")
 	t.Chdir(clone)
 	type push struct{ kind, branch, disp string }
 	tests := []struct {
@@ -365,19 +367,19 @@ func TestOtherBranchPushes(t *testing.T) { // [dfq6b]
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.localDev {
-				runGit(t, clone, "branch", "-q", "--track", "dev", "origin/dev")
+				gittest.Git(t, clone, "branch", "-q", "--track", "dev", "origin/dev")
 			}
-			runGit(t, clone, "checkout", "-q", tc.from)
+			gittest.Git(t, clone, "checkout", "-q", tc.from)
 			for _, kv := range tc.config {
-				runGit(t, clone, "config", kv[0], kv[1])
+				gittest.Git(t, clone, "config", kv[0], kv[1])
 			}
 			t.Cleanup(func() {
-				runGit(t, clone, "checkout", "-q", "feat")
+				gittest.Git(t, clone, "checkout", "-q", "feat")
 				for _, kv := range tc.config {
-					runGit(t, clone, "config", "--unset", kv[0])
+					gittest.Git(t, clone, "config", "--unset", kv[0])
 				}
-				runGit(t, clone, "config", "branch.main.merge", "refs/heads/main")
-				runGit(t, clone, "branch", "-q", "-D", "dev")
+				gittest.Git(t, clone, "config", "branch.main.merge", "refs/heads/main")
+				gittest.Git(t, clone, "branch", "-q", "-D", "dev")
 			})
 			a := newApp(newPrinter())
 			a.cmd.name, a.pr.sub = tc.cmd, tc.sub
@@ -406,12 +408,12 @@ func TestOtherBranchPushes(t *testing.T) { // [dfq6b]
 				if p.kind == "park" {
 					continue
 				}
-				runGit(t, clone, a.checkoutArgs(p.branch)...)
+				gittest.Git(t, clone, a.checkoutArgs(p.branch)...)
 				b := newApp(newPrinter())
 				if step := b.currentPush(p.kind).disp(); step != p.disp {
 					t.Errorf("%s: the step's push is %q, the plan's %q", p.branch, step, p.disp)
 				}
-				runGit(t, clone, "checkout", "-q", tc.from)
+				gittest.Git(t, clone, "checkout", "-q", tc.from)
 				a.git.forget()
 			}
 		})
@@ -421,13 +423,13 @@ func TestOtherBranchPushes(t *testing.T) { // [dfq6b]
 // pr create names the branch on origin its park push sends the work to, and refuses
 // where that isn't one, since the PR opens on origin. An empty want is a refusal.
 func TestPrCreateHead(t *testing.T) { // [dfh76]
-	origin, clone := gitTestRepo(t)
-	runGit(t, clone, "checkout", "-q", "-b", "feat")
-	runGit(t, clone, "push", "-q", "-u", "origin", "feat")
-	runGit(t, clone, "push", "-q", "origin", "feat:up")
-	runGit(t, clone, "remote", "add", "second", origin)
-	runGit(t, clone, "fetch", "-q", "second")
-	runGit(t, clone, "branch", "-q", "lone")
+	origin, clone := gittest.Repo(t)
+	gittest.Git(t, clone, "checkout", "-q", "-b", "feat")
+	gittest.Git(t, clone, "push", "-q", "-u", "origin", "feat")
+	gittest.Git(t, clone, "push", "-q", "origin", "feat:up")
+	gittest.Git(t, clone, "remote", "add", "second", origin)
+	gittest.Git(t, clone, "fetch", "-q", "second")
+	gittest.Git(t, clone, "branch", "-q", "lone")
 	t.Chdir(clone)
 	tests := []struct {
 		name   string
@@ -450,17 +452,17 @@ func TestPrCreateHead(t *testing.T) { // [dfh76]
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			runGit(t, clone, "checkout", "-q", tc.branch)
+			gittest.Git(t, clone, "checkout", "-q", tc.branch)
 			for _, kv := range tc.config {
-				runGit(t, clone, "config", kv[0], kv[1])
+				gittest.Git(t, clone, "config", kv[0], kv[1])
 			}
 			a := newApp(newPrinter())
 			got, err := a.prCreateHead(tc.branch)
 			for _, kv := range tc.config {
-				runGit(t, clone, "config", "--unset", kv[0])
+				gittest.Git(t, clone, "config", "--unset", kv[0])
 			}
-			runGit(t, clone, "config", "branch.feat.remote", "origin")
-			runGit(t, clone, "config", "branch.feat.merge", "refs/heads/feat")
+			gittest.Git(t, clone, "config", "branch.feat.remote", "origin")
+			gittest.Git(t, clone, "config", "branch.feat.merge", "refs/heads/feat")
 			if got != tc.want || (err != nil) != (tc.want == "") {
 				t.Errorf("prCreateHead() = %q, %v, want %q", got, err, tc.want)
 			}
@@ -472,14 +474,14 @@ func TestPrCreateHead(t *testing.T) { // [dfh76]
 // back as the PR's head, rather than off the current branch's name. Otherwise a
 // hotfix's PR opens on dev and pr ok back-merges a main the fix never reached.
 func TestPrTarget(t *testing.T) { // [dfm0t]
-	_, clone := gitTestRepo(t)
-	runGit(t, clone, "push", "-q", "origin", "main:dev", "main:hotfix/x", "main:plain")
-	runGit(t, clone, "fetch", "-q")
-	runGit(t, clone, "config", "push.default", "upstream")
-	runGit(t, clone, "branch", "-q", "--track", "fix", "origin/hotfix/x")
-	runGit(t, clone, "branch", "-q", "--track", "hotfix/y", "origin/plain")
-	runGit(t, clone, "branch", "-q", "--no-track", "feat", "main")
-	runGit(t, clone, "branch", "-q", "--no-track", "hotfix/z", "main")
+	_, clone := gittest.Repo(t)
+	gittest.Git(t, clone, "push", "-q", "origin", "main:dev", "main:hotfix/x", "main:plain")
+	gittest.Git(t, clone, "fetch", "-q")
+	gittest.Git(t, clone, "config", "push.default", "upstream")
+	gittest.Git(t, clone, "branch", "-q", "--track", "fix", "origin/hotfix/x")
+	gittest.Git(t, clone, "branch", "-q", "--track", "hotfix/y", "origin/plain")
+	gittest.Git(t, clone, "branch", "-q", "--no-track", "feat", "main")
+	gittest.Git(t, clone, "branch", "-q", "--no-track", "hotfix/z", "main")
 	t.Chdir(clone)
 	tests := []struct{ branch, head, want string }{
 		{"fix", "hotfix/x", "main"},
@@ -489,7 +491,7 @@ func TestPrTarget(t *testing.T) { // [dfm0t]
 	}
 	for _, tc := range tests {
 		t.Run(tc.branch, func(t *testing.T) {
-			runGit(t, clone, "checkout", "-q", tc.branch)
+			gittest.Git(t, clone, "checkout", "-q", tc.branch)
 			a := newApp(newPrinter())
 			head, err := a.prCreateHead(tc.branch)
 			if err != nil || head != tc.head {
@@ -508,7 +510,7 @@ func TestPrTarget(t *testing.T) { // [dfm0t]
 			}
 			// pr ok, standing anywhere, goes where the git host's base says, whatever
 			// the head is called: a PR opened by hand can name either one.
-			runGit(t, clone, "checkout", "-q", "main")
+			gittest.Git(t, clone, "checkout", "-q", "main")
 			for _, base := range []string{"main", "dev"} {
 				ok := newApp(newPrinter())
 				ok.pr.sub, ok.pr.headBranch, ok.pr.baseBranch = "ok", head, base
@@ -522,8 +524,8 @@ func TestPrTarget(t *testing.T) { // [dfm0t]
 		})
 	}
 	// The unrelated-history refusal names the same base.
-	runGit(t, clone, "checkout", "-q", "--orphan", "loose")
-	runGit(t, clone, "commit", "-q", "--allow-empty", "-m", "own")
+	gittest.Git(t, clone, "checkout", "-q", "--orphan", "loose")
+	gittest.Git(t, clone, "commit", "-q", "--allow-empty", "-m", "own")
 	a := newApp(newPrinter())
 	a.pr.sub, a.pr.headBranch, a.pr.tool = "create", "hotfix/loose", toolGh
 	if err := a.refuseUnrelatedPr("loose"); err == nil || !strings.Contains(err.Error(), "with 'main'") {
@@ -534,12 +536,12 @@ func TestPrTarget(t *testing.T) { // [dfm0t]
 // br merge deletes origin's copy of what it merged, which is where the park push
 // went. A head on dev would have it delete dev.
 func TestMergeHead(t *testing.T) { // [dfhg7]
-	origin, clone := gitTestRepo(t)
-	runGit(t, clone, "checkout", "-q", "-b", "feat")
-	runGit(t, clone, "push", "-q", "-u", "origin", "feat")
-	runGit(t, clone, "push", "-q", "origin", "feat:up", "feat:dev")
-	runGit(t, clone, "remote", "add", "second", origin)
-	runGit(t, clone, "fetch", "-q", "second")
+	origin, clone := gittest.Repo(t)
+	gittest.Git(t, clone, "checkout", "-q", "-b", "feat")
+	gittest.Git(t, clone, "push", "-q", "-u", "origin", "feat")
+	gittest.Git(t, clone, "push", "-q", "origin", "feat:up", "feat:dev")
+	gittest.Git(t, clone, "remote", "add", "second", origin)
+	gittest.Git(t, clone, "fetch", "-q", "second")
 	t.Chdir(clone)
 	tests := []struct {
 		name    string
@@ -559,17 +561,17 @@ func TestMergeHead(t *testing.T) { // [dfhg7]
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, kv := range tc.config {
-				runGit(t, clone, "config", kv[0], kv[1])
+				gittest.Git(t, clone, "config", kv[0], kv[1])
 			}
 			a := newApp(newPrinter())
 			a.cmd.name = "br-merge"
 			got, err := a.parkHead("feat")
 			head := a.mergeHead()
 			for _, kv := range tc.config {
-				runGit(t, clone, "config", "--unset", kv[0])
+				gittest.Git(t, clone, "config", "--unset", kv[0])
 			}
-			runGit(t, clone, "config", "branch.feat.remote", "origin")
-			runGit(t, clone, "config", "branch.feat.merge", "refs/heads/feat")
+			gittest.Git(t, clone, "config", "branch.feat.remote", "origin")
+			gittest.Git(t, clone, "config", "branch.feat.merge", "refs/heads/feat")
 			if got != tc.want || (err != nil) != (tc.refusal != "") || (err != nil && !strings.Contains(err.Error(), tc.refusal)) {
 				t.Errorf("parkHead() = %q, %v, want %q, %q", got, err, tc.want, tc.refusal)
 			}
@@ -584,20 +586,20 @@ func TestMergeHead(t *testing.T) { // [dfhg7]
 // dev, are what sync there asks --direct for. A merge isn't one, and neither is a
 // target with no upstream, which goes up as a first publish.
 func TestMergePushesOwn(t *testing.T) { // [dfhg8]
-	_, clone := gitTestRepo(t)
-	runGit(t, clone, "checkout", "-q", "-b", "dev")
-	runGit(t, clone, "push", "-q", "-u", "origin", "dev")
-	runGit(t, clone, "checkout", "-q", "-b", "feat")
-	runGit(t, clone, "checkout", "-q", "-b", "hotfix/x", "main")
+	_, clone := gittest.Repo(t)
+	gittest.Git(t, clone, "checkout", "-q", "-b", "dev")
+	gittest.Git(t, clone, "push", "-q", "-u", "origin", "dev")
+	gittest.Git(t, clone, "checkout", "-q", "-b", "feat")
+	gittest.Git(t, clone, "checkout", "-q", "-b", "hotfix/x", "main")
 	t.Chdir(clone)
 	onDev := func(args ...string) {
-		runGit(t, clone, "checkout", "-q", "dev")
-		runGit(t, clone, args...)
-		runGit(t, clone, "checkout", "-q", "feat")
+		gittest.Git(t, clone, "checkout", "-q", "dev")
+		gittest.Git(t, clone, args...)
+		gittest.Git(t, clone, "checkout", "-q", "feat")
 	}
 	check := func(name, branch, cmd, sub, head, want string) {
 		t.Run(name, func(t *testing.T) {
-			runGit(t, clone, "checkout", "-q", branch)
+			gittest.Git(t, clone, "checkout", "-q", branch)
 			a := newApp(newPrinter())
 			a.cmd.name = cmd
 			a.pr.sub, a.pr.headBranch = sub, head
@@ -624,8 +626,8 @@ func TestMergePushesOwn(t *testing.T) { // [dfhg8]
 	check("own commit, pr ok of a feature opened against main", "feat", "pr", "ok", "feat>main", "dev")
 	check("own commit, sync", "feat", "sync", "", "", "")
 	onDev("reset", "-q", "--hard", "origin/dev")
-	runGit(t, clone, "checkout", "-q", "-b", "side", "dev")
-	runGit(t, clone, "commit", "-q", "--allow-empty", "-m", "side")
+	gittest.Git(t, clone, "checkout", "-q", "-b", "side", "dev")
+	gittest.Git(t, clone, "commit", "-q", "--allow-empty", "-m", "side")
 	onDev("merge", "-q", "--no-ff", "side", "-m", "merge side")
 	check("merge only", "feat", "br-merge", "", "", "")
 	onDev("branch", "-q", "--unset-upstream")
@@ -637,11 +639,11 @@ func TestMergePushesOwn(t *testing.T) { // [dfhg8]
 // and git reads that as none. A park push would publish it again under the old
 // name, so it has to be seen as gone rather than as never pushed.
 func TestGoneUpstream(t *testing.T) { // [dfgxm]
-	origin, clone := gitTestRepo(t)
-	runGit(t, clone, "checkout", "-q", "-b", "feat")
-	runGit(t, clone, "push", "-q", "-u", "origin", "feat")
-	runGit(t, clone, "branch", "-q", "lone")
-	runGit(t, clone, "branch", "-q", "--track", "local", "lone")
+	origin, clone := gittest.Repo(t)
+	gittest.Git(t, clone, "checkout", "-q", "-b", "feat")
+	gittest.Git(t, clone, "push", "-q", "-u", "origin", "feat")
+	gittest.Git(t, clone, "branch", "-q", "lone")
+	gittest.Git(t, clone, "branch", "-q", "--track", "local", "lone")
 	t.Chdir(clone)
 	tests := []struct {
 		name, branch, cmd, wantGone, wantPush string
@@ -652,7 +654,7 @@ func TestGoneUpstream(t *testing.T) { // [dfgxm]
 	}
 	check := func(tc struct{ name, branch, cmd, wantGone, wantPush string }) {
 		t.Run(tc.name, func(t *testing.T) {
-			runGit(t, clone, "checkout", "-q", tc.branch)
+			gittest.Git(t, clone, "checkout", "-q", tc.branch)
 			a := newApp(newPrinter())
 			a.cmd.name = tc.cmd
 			if got := a.goneUpstream(); got != tc.wantGone {
@@ -666,9 +668,9 @@ func TestGoneUpstream(t *testing.T) { // [dfgxm]
 	for _, tc := range tests {
 		check(tc)
 	}
-	runGit(t, origin, "branch", "-q", "-D", "feat")
-	runGit(t, clone, "fetch", "-q", "--prune", "origin")
-	runGit(t, clone, "branch", "-q", "-D", "lone")
+	gittest.Git(t, origin, "branch", "-q", "-D", "feat")
+	gittest.Git(t, clone, "fetch", "-q", "--prune", "origin")
+	gittest.Git(t, clone, "branch", "-q", "-D", "lone")
 	for _, tc := range []struct{ name, branch, cmd, wantGone, wantPush string }{
 		{"deleted on origin", "feat", "sync", "origin/feat", "origin/feat"},
 		{"deleted on origin, br switch parks it", "feat", "br-switch", "origin/feat", "origin/feat"},
@@ -686,13 +688,13 @@ func TestGoneUpstream(t *testing.T) { // [dfgxm]
 // status.showUntrackedFiles=no hides untracked files from status, but not from
 // 'git add --all', so a check that read status let them be committed and pushed.
 func TestTreeDirtyUntrackedHidden(t *testing.T) { // [dfh4g]
-	_, clone := gitTestRepo(t)
+	_, clone := gittest.Repo(t)
 	t.Chdir(clone)
 	if err := os.WriteFile(filepath.Join(clone, "new.txt"), []byte("n\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for _, value := range []string{"no", "false", "normal", "all"} {
-		runGit(t, clone, "config", "status.showUntrackedFiles", value)
+		gittest.Git(t, clone, "config", "status.showUntrackedFiles", value)
 		a := newApp(newPrinter())
 		if !a.treeDirty() || !a.commitPending() {
 			t.Errorf("status.showUntrackedFiles=%s: treeDirty() = %v, commitPending() = %v, want both true", value, a.treeDirty(), a.commitPending())
@@ -800,7 +802,7 @@ func TestStatusNamesUntracked(t *testing.T) { // [dfh4h]
 // autostash conflict outside it went unseen and its markers were committed, and an
 // edit staged outside it was "Nothing to commit".
 func TestDiffReadsIgnoreDiffConfig(t *testing.T) { // [dfjwf]
-	_, clone := gitTestRepo(t)
+	_, clone := gittest.Repo(t)
 	write := func(name, body string) {
 		t.Helper()
 		if err := os.WriteFile(filepath.Join(clone, name), []byte(body), 0o600); err != nil {
@@ -812,15 +814,15 @@ func TestDiffReadsIgnoreDiffConfig(t *testing.T) { // [dfjwf]
 	}
 	write("f.txt", "base\n")
 	write("sub/s.txt", "s\n")
-	runGit(t, clone, "add", "f.txt", "sub/s.txt")
-	runGit(t, clone, "commit", "-q", "-m", "base")
-	runGit(t, clone, "config", "diff.relative", "true")
-	runGit(t, clone, "config", "diff.same.textconv", "echo same <")
+	gittest.Git(t, clone, "add", "f.txt", "sub/s.txt")
+	gittest.Git(t, clone, "commit", "-q", "-m", "base")
+	gittest.Git(t, clone, "config", "diff.relative", "true")
+	gittest.Git(t, clone, "config", "diff.same.textconv", "echo same <")
 	write(".git/info/attributes", "f.txt diff=same\n")
 	t.Chdir(filepath.Join(clone, "sub"))
 
 	write("f.txt", "staged\n")
-	runGit(t, clone, "add", "f.txt")
+	gittest.Git(t, clone, "add", "f.txt")
 	a := newApp(newPrinter())
 	a.opt.staged = true
 	if !indexDiffers() || !a.commitPending() {
@@ -834,11 +836,11 @@ func TestDiffReadsIgnoreDiffConfig(t *testing.T) { // [dfjwf]
 	}
 
 	// A real conflict on f.txt, outside the folder this runs from.
-	runGit(t, clone, "commit", "-q", "-m", "ours")
-	runGit(t, clone, "checkout", "-q", "-b", "other", "HEAD~1")
+	gittest.Git(t, clone, "commit", "-q", "-m", "ours")
+	gittest.Git(t, clone, "checkout", "-q", "-b", "other", "HEAD~1")
 	write("f.txt", "theirs\n")
-	runGit(t, clone, "commit", "-q", "-am", "theirs")
-	runGit(t, clone, "checkout", "-q", "main")
+	gittest.Git(t, clone, "commit", "-q", "-am", "theirs")
+	gittest.Git(t, clone, "checkout", "-q", "main")
 	merge := exec.Command("git", "merge", "-q", "other")
 	merge.Dir = clone
 	if merge.Run() == nil {
@@ -854,15 +856,15 @@ func TestDiffReadsIgnoreDiffConfig(t *testing.T) { // [dfjwf]
 // though 'git add --all' stages it and git commit takes it, so the commit step said
 // "Nothing to commit." and left it staged.
 func TestDiffReadsSeeSubmoduleMove(t *testing.T) { // [dfjwh]
-	origin, clone := gitTestRepo(t)
+	origin, clone := gittest.Repo(t)
 	child := filepath.Join(filepath.Dir(origin), "child")
-	runGit(t, filepath.Dir(origin), "init", "-q", "-b", "main", child)
-	runGit(t, child, "commit", "-q", "--allow-empty", "-m", "c1")
-	runGit(t, clone, "-c", "protocol.file.allow=always", "submodule", "-q", "add", child, "child")
-	runGit(t, clone, "commit", "-q", "-m", "add child")
-	runGit(t, filepath.Join(clone, "child"), "commit", "-q", "--allow-empty", "-m", "c2")
-	runGit(t, clone, "config", "diff.ignoreSubmodules", "all")
-	runGit(t, clone, "add", "child")
+	gittest.Git(t, filepath.Dir(origin), "init", "-q", "-b", "main", child)
+	gittest.Git(t, child, "commit", "-q", "--allow-empty", "-m", "c1")
+	gittest.Git(t, clone, "-c", "protocol.file.allow=always", "submodule", "-q", "add", child, "child")
+	gittest.Git(t, clone, "commit", "-q", "-m", "add child")
+	gittest.Git(t, filepath.Join(clone, "child"), "commit", "-q", "--allow-empty", "-m", "c2")
+	gittest.Git(t, clone, "config", "diff.ignoreSubmodules", "all")
+	gittest.Git(t, clone, "add", "child")
 	t.Chdir(clone)
 	if !indexDiffers() {
 		t.Error("indexDiffers() = false with the submodule's move staged")
@@ -874,8 +876,8 @@ func TestDiffReadsSeeSubmoduleMove(t *testing.T) { // [dfjwh]
 	if err := os.WriteFile(filepath.Join(clone, "child", "dirt.txt"), []byte("d\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	runGit(t, clone, "reset", "-q")
-	runGit(t, filepath.Join(clone, "child"), "reset", "-q", "--hard", "HEAD~1")
+	gittest.Git(t, clone, "reset", "-q")
+	gittest.Git(t, filepath.Join(clone, "child"), "reset", "-q", "--hard", "HEAD~1")
 	if got := changedPaths("--ignore-submodules=dirty"); len(got) != 0 {
 		t.Errorf("changedPaths(--ignore-submodules=dirty) = %q with only untracked files in the submodule, want none", got)
 	}
@@ -928,19 +930,19 @@ func TestPendingOpNamed(t *testing.T) { // [dfh53]
 	}
 	// src holds 2 commits, the first clashing with work's.
 	stopped := func() string {
-		_, clone := gitTestRepo(t)
+		_, clone := gittest.Repo(t)
 		write(clone, "f.txt", "base\n")
-		runGit(t, clone, "add", "f.txt")
-		runGit(t, clone, "commit", "-q", "-m", "base")
-		runGit(t, clone, "checkout", "-q", "-b", "src")
+		gittest.Git(t, clone, "add", "f.txt")
+		gittest.Git(t, clone, "commit", "-q", "-m", "base")
+		gittest.Git(t, clone, "checkout", "-q", "-b", "src")
 		write(clone, "f.txt", "src\n")
-		runGit(t, clone, "commit", "-q", "-am", "c1")
+		gittest.Git(t, clone, "commit", "-q", "-am", "c1")
 		write(clone, "g.txt", "g\n")
-		runGit(t, clone, "add", "g.txt")
-		runGit(t, clone, "commit", "-q", "-m", "c2")
-		runGit(t, clone, "checkout", "-q", "-b", "work", "src~2")
+		gittest.Git(t, clone, "add", "g.txt")
+		gittest.Git(t, clone, "commit", "-q", "-m", "c2")
+		gittest.Git(t, clone, "checkout", "-q", "-b", "work", "src~2")
 		write(clone, "f.txt", "work\n")
-		runGit(t, clone, "commit", "-q", "-am", "w")
+		gittest.Git(t, clone, "commit", "-q", "-am", "w")
 		return clone
 	}
 	mayFail := func(dir string, args ...string) {
@@ -950,7 +952,7 @@ func TestPendingOpNamed(t *testing.T) { // [dfh53]
 	}
 	resolve := func(dir string) {
 		write(dir, "f.txt", "x\n")
-		runGit(t, dir, "add", "f.txt")
+		gittest.Git(t, dir, "add", "f.txt")
 	}
 	cases := []struct {
 		state, want string
@@ -959,11 +961,11 @@ func TestPendingOpNamed(t *testing.T) { // [dfh53]
 		{"nothing stopped", "", func(string) {}},
 		{"resolved merge", "merge", func(d string) { mayFail(d, "merge", "src"); resolve(d) }},
 		{"stopped am", "am", func(d string) {
-			runGit(t, d, "format-patch", "-q", "-o", "../p", "src~2..src")
+			gittest.Git(t, d, "format-patch", "-q", "-o", "../p", "src~2..src")
 			mayFail(d, "am", "../p/0001-c1.patch", "../p/0002-c2.patch")
 		}},
 		{"resolved am -3", "am", func(d string) {
-			runGit(t, d, "format-patch", "-q", "-o", "../p", "src~2..src")
+			gittest.Git(t, d, "format-patch", "-q", "-o", "../p", "src~2..src")
 			mayFail(d, "am", "-3", "../p/0001-c1.patch", "../p/0002-c2.patch")
 			resolve(d)
 		}},
@@ -971,19 +973,19 @@ func TestPendingOpNamed(t *testing.T) { // [dfh53]
 		{"range pick, pick 1 committed by hand", "cherry-pick", func(d string) {
 			mayFail(d, "cherry-pick", "src~2..src")
 			resolve(d)
-			runGit(t, d, "commit", "-q", "-m", "pick1")
+			gittest.Git(t, d, "commit", "-q", "-m", "pick1")
 		}},
 		{"range revert, revert 1 committed by hand", "revert", func(d string) {
-			runGit(t, d, "checkout", "-q", "-b", "rv", "src")
+			gittest.Git(t, d, "checkout", "-q", "-b", "rv", "src")
 			write(d, "f.txt", "y\n")
-			runGit(t, d, "commit", "-q", "-am", "y")
+			gittest.Git(t, d, "commit", "-q", "-am", "y")
 			mayFail(d, "revert", "--no-edit", "src~1", "src")
 			resolve(d)
-			runGit(t, d, "commit", "-q", "-m", "rv1")
+			gittest.Git(t, d, "commit", "-q", "-m", "rv1")
 		}},
 		{"rebase", "rebase", func(d string) { mayFail(d, "rebase", "src") }},
 		{"apply rebase", "rebase", func(d string) { mayFail(d, "rebase", "--apply", "src") }},
-		{"bisect without checkout", "bisect", func(d string) { runGit(t, d, "bisect", "start", "--no-checkout", "work", "src~2") }},
+		{"bisect without checkout", "bisect", func(d string) { gittest.Git(t, d, "bisect", "start", "--no-checkout", "work", "src~2") }},
 	}
 	for _, tc := range cases {
 		dir := stopped()
@@ -1022,15 +1024,15 @@ func TestPendingOpNamed(t *testing.T) { // [dfh53]
 // as never committing, pulling, switching or merging here. repo create and connect
 // commit the tree first, and finished a resolved merge or am under gitsby's message.
 func TestPendingOpEveryCommitter(t *testing.T) { // [dfjzg]
-	_, clone := gitTestRepo(t)
-	runGit(t, clone, "checkout", "-q", "-b", "side")
+	_, clone := gittest.Repo(t)
+	gittest.Git(t, clone, "checkout", "-q", "-b", "side")
 	if err := os.WriteFile(filepath.Join(clone, "f.txt"), []byte("side\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	runGit(t, clone, "add", "f.txt")
-	runGit(t, clone, "commit", "-q", "-m", "side")
-	runGit(t, clone, "checkout", "-q", "main")
-	runGit(t, clone, "merge", "-q", "--no-ff", "--no-commit", "side")
+	gittest.Git(t, clone, "add", "f.txt")
+	gittest.Git(t, clone, "commit", "-q", "-m", "side")
+	gittest.Git(t, clone, "checkout", "-q", "main")
+	gittest.Git(t, clone, "merge", "-q", "--no-ff", "--no-commit", "side")
 	t.Chdir(clone)
 	seen := map[string]bool{}
 	for _, u := range usages {

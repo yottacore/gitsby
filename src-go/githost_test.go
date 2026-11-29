@@ -19,6 +19,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/yottacore/gitsby/internal/kit/gittest"
 )
 
 // Only spellings that need no ssh_config lookup: an alias would send this to a
@@ -269,10 +271,10 @@ func TestPrCreateDispFlags(t *testing.T) { // [dfnbg]
 // glab's merge deletes only the git host's copy of the branch, so pr ok deletes
 // ours after it. gh's merge and tea's clean already take both.
 func TestPrLocalCleanArgs(t *testing.T) { // [dfnbh]
-	_, clone := gitTestRepo(t)
-	runGit(t, clone, "checkout", "-q", "-b", "feat")
-	runGit(t, clone, "push", "-q", "-u", "origin", "feat")
-	runGit(t, clone, "push", "-q", "origin", "feat:other")
+	_, clone := gittest.Repo(t)
+	gittest.Git(t, clone, "checkout", "-q", "-b", "feat")
+	gittest.Git(t, clone, "push", "-q", "-u", "origin", "feat")
+	gittest.Git(t, clone, "push", "-q", "origin", "feat:other")
 	t.Chdir(clone)
 	try := func(name string, tool hostTool, head string, want []string) {
 		t.Run(name, func(t *testing.T) {
@@ -287,12 +289,12 @@ func TestPrLocalCleanArgs(t *testing.T) { // [dfnbh]
 	try("gh", toolGh, "feat", nil)
 	try("tea", toolTea, "feat", nil)
 	try("glab, no local copy", toolGlab, "gone", nil)
-	runGit(t, clone, "checkout", "-q", "main")
+	gittest.Git(t, clone, "checkout", "-q", "main")
 	try("glab, from elsewhere", toolGlab, "feat", []string{"branch", "-D", "feat"})
 	// Standing on it while it tracks another branch, pr ok stays and pulls, so
 	// git couldn't delete it.
-	runGit(t, clone, "checkout", "-q", "feat")
-	runGit(t, clone, "branch", "-q", "--set-upstream-to", "origin/other")
+	gittest.Git(t, clone, "checkout", "-q", "feat")
+	gittest.Git(t, clone, "branch", "-q", "--set-upstream-to", "origin/other")
 	try("glab, staying on it", toolGlab, "feat", nil)
 }
 
@@ -300,8 +302,8 @@ func TestPrLocalCleanArgs(t *testing.T) { // [dfnbh]
 // so no tool's merge or clean deletes a branch for it. gh's --delete-branch would
 // still take ours. Origin's own branch still goes.
 func TestPrForkDeletesNothing(t *testing.T) { // [dfq0v]
-	_, clone := gitTestRepo(t)
-	runGit(t, clone, "branch", "-q", "feat")
+	_, clone := gittest.Repo(t)
+	gittest.Git(t, clone, "branch", "-q", "feat")
 	t.Chdir(clone)
 	deletes := map[string]bool{"--delete-branch": true, "--remove-source-branch": true}
 	for _, tool := range []hostTool{toolGh, toolTea, toolGlab} {

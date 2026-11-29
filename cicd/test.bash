@@ -8351,7 +8351,7 @@ LGEOF
 		bash -c "grep -q 'govulncheck' '${root}/cicd/cicd.bash'"
 	## Every folder with Go tests in it, so a package added later can't go without.
 	fAssert "[de54n] each Go package's tests fail on a goroutine left running, through a pinned goleak" \
-		bash -c "grep -qE '^[[:space:]]*go\.uber\.org/goleak v[0-9]+\.[0-9]+\.[0-9]+\$' '${root}/src-go/go.mod' && n=0 && while IFS= read -r d; do grep -qF 'goleak.VerifyTestMain(m)' \"\${d}\"/*_test.go || exit 1; n=\$((n + 1)); done < <(find '${root}/src-go' -name '*_test.go' -not -path '*/testdata/*' | sed 's|/[^/]*\$||' | sort -u) && ((n > 0))"
+		bash -c "grep -qE '^[[:space:]]*go\.uber\.org/goleak v[0-9]+\.[0-9]+\.[0-9]+\$' '${root}/src-go/go.mod' && n=0 && while IFS= read -r d; do grep -qE 'goleak\.VerifyTestMain\(m|leakcheck\.Main\(m' \"\${d}\"/*_test.go || exit 1; n=\$((n + 1)); done < <(find '${root}/src-go' -name '*_test.go' -not -path '*/testdata/*' | sed 's|/[^/]*\$||' | sort -u) && ((n > 0))"
 	## The suite and the installer run on macOS too, whose find has no format option, so a check
 	## built on it finds nothing there and fails, or passes having read nothing.
 	fAssert "[dea6f] the suite and the installer ask find for no GNU-only output format" \
@@ -8963,14 +8963,14 @@ sys.exit(0 if 0 < ms < 120000 else 1)' "${root}/assets/demo.gif"
 			bash -c "LC_ALL=C grep -aq \$'\x89PNG' '${work}/winres-${winExe}.exe'"
 	done
 	## The terminal test is per platform; a character-device test passes for /dev/null. Built
-	## rather than pinned, since a wrong build constraint compiles 2 isTTY or none.
+	## rather than pinned, since a wrong build constraint compiles 2 IsTerminal or none.
 	local bsdTarget=""
 	for bsdTarget in darwin/arm64 darwin/amd64 freebsd/amd64; do
 		fAssert "[dbfvw] ${bsdTarget} builds with its own terminal test" \
 			bash -c "cd '${root}/src-go' && CGO_ENABLED=0 GOOS='${bsdTarget%%/*}' GOARCH='${bsdTarget##*/}' go build -trimpath -buildvcs=false -o '${work}/tty-${bsdTarget//\//-}' ."
 	done
 	fAssert "[dbfvx] and the character-device fallback covers neither" \
-		bash -c "grep -q '^//go:build !linux && !windows && !darwin' '${root}/src-go/tty_other.go'"
+		bash -c "grep -q '^//go:build !linux && !windows && !darwin' '${root}/src-go/internal/kit/tty/tty_other.go'"
 
 	## '~' in a config value used to expand through HOME alone, which nothing sets on native
 	## Windows - so every tilde path there resolved to nothing at all, silently. One helper

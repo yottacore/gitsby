@@ -9,9 +9,9 @@
 package main
 
 import (
-	"os"
-	"os/exec"
 	"testing"
+
+	"github.com/yottacore/gitsby/internal/kit/gittest"
 )
 
 func TestDocsOnly(t *testing.T) { // [dcnqz]
@@ -39,27 +39,11 @@ func TestDocsOnly(t *testing.T) { // [dcnqz]
 // exist. A lone branch is the default by elimination, and an unborn one by the
 // name HEAD already has.
 func TestResolveDefaultBranchWithoutOrigin(t *testing.T) { // [dd5g8]
-	if !inPath("git") {
-		t.Skip("no git")
-	}
-	for _, name := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS"} {
-		t.Setenv(name, "")
-		if err := os.Unsetenv(name); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for name, value := range map[string]string{
-		"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
-		"GIT_AUTHOR_NAME": "Ada", "GIT_AUTHOR_EMAIL": "ada@example.test",
-		"GIT_COMMITTER_NAME": "Ada", "GIT_COMMITTER_EMAIL": "ada@example.test",
-	} {
-		t.Setenv(name, value)
-	}
+	// Was inline here. The kit has it.
+	gittest.Isolate(t)
 	git := func(args ...string) {
 		t.Helper()
-		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
+		gittest.Git(t, "", args...)
 	}
 	tests := []struct {
 		branch string

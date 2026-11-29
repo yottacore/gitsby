@@ -15,6 +15,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/yottacore/gitsby/internal/kit/gittest"
 )
 
 // logCalls puts a shell stand-in for tool first on PATH. It logs each call, then
@@ -61,10 +63,10 @@ func callsTo(t *testing.T, logFile, what string) int {
 }
 
 func TestConvertibleAsksGhOnlyForSSH(t *testing.T) { // [ddgbm]
-	_, clone := gitTestRepo(t)
+	_, clone := gittest.Repo(t)
 	t.Chdir(clone)
 	ghLog := logCalls(t, "gh", "exit 1")
-	runGit(t, clone, "remote", "set-url", "origin", "https://github.com/acme/proj.git")
+	gittest.Git(t, clone, "remote", "set-url", "origin", "https://github.com/acme/proj.git")
 	a := newApp(newPrinter())
 	a.acct.name = "acme"
 	if a.convertibleToHTTPS() {
@@ -74,7 +76,7 @@ func TestConvertibleAsksGhOnlyForSSH(t *testing.T) { // [ddgbm]
 		t.Errorf("gh was asked %d times about an https origin", n)
 	}
 	// The stand-in does answer, where the question means something.
-	runGit(t, clone, "remote", "set-url", "origin", "git@github.com:acme/proj.git")
+	gittest.Git(t, clone, "remote", "set-url", "origin", "git@github.com:acme/proj.git")
 	a = newApp(newPrinter())
 	a.acct.name = "acme"
 	a.convertibleToHTTPS()
@@ -84,7 +86,7 @@ func TestConvertibleAsksGhOnlyForSSH(t *testing.T) { // [ddgbm]
 }
 
 func TestEnterRepoSettlesTopLevel(t *testing.T) { // [ddgbn]
-	origin, clone := gitTestRepo(t)
+	origin, clone := gittest.Repo(t)
 	gitLog := logGit(t)
 	top, err := filepath.EvalSymlinks(clone)
 	if err != nil {
@@ -141,7 +143,7 @@ func TestEnterRepoSettlesTopLevel(t *testing.T) { // [ddgbn]
 }
 
 func TestAccountTokenAsksGitConfigOnlyWhenNeeded(t *testing.T) { // [ddgbp]
-	_, clone := gitTestRepo(t)
+	_, clone := gittest.Repo(t)
 	t.Chdir(clone)
 	gitLog := logGit(t)
 	tokenFile := filepath.Join(t.TempDir(), "acme.token")
@@ -175,8 +177,8 @@ func TestAccountTokenAsksGitConfigOnlyWhenNeeded(t *testing.T) { // [ddgbp]
 }
 
 func TestFetchReadsOriginHeadOnce(t *testing.T) { // [ddgbq]
-	_, clone := gitTestRepo(t)
-	runGit(t, clone, "remote", "set-head", "origin", "main")
+	_, clone := gittest.Repo(t)
+	gittest.Git(t, clone, "remote", "set-head", "origin", "main")
 	t.Chdir(clone)
 	gitLog := logGit(t)
 	a := newApp(newPrinter())
