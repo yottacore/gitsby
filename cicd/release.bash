@@ -403,7 +403,7 @@ if ((! publishOnly)); then
 	fi
 fi
 ## Tagged modules only. A pseudo-version is a commit on somebody's branch, picked by hand.
-pinned="$(grep -oE '[^[:space:]]+ v[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z.]*[0-9]{14}-[0-9a-f]{12}' "${root}/${GO_MODULE_DIR}/go.mod" 2>/dev/null | paste -sd ' ' || true)"
+pinned="$(grep -oE '[^[:space:]]+ v[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z.]*[0-9]{14}-[0-9a-f]{12}' "${root}/${GO_MODULE_DIR}/go.mod" 2>/dev/null | paste -sd ' ' - || true)"
 [[ -z "${pinned}" ]] || fDie "go.mod pins a module to a commit rather than a tag: ${pinned}"
 
 ## One pipeline, everywhere. It used to be two engines picked by platform; the Windows one was a
@@ -451,7 +451,7 @@ fi
 ## in with the pull. The commit tested is HEAD now, since the pipeline's sync runs before its checks.
 if ((! publishOnly)); then
 	changed="$(git status --porcelain)"
-	[[ -z "${changed}" ]] || fDie "The pipeline left the working tree changed, and the version PR would take that in: $(cut -c4- <<< "${changed}" | paste -sd ' '). Commit it through a PR, or put it back, then run again. Nothing is pushed."
+	[[ -z "${changed}" ]] || fDie "The pipeline left the working tree changed, and the version PR would take that in: $(cut -c4- <<< "${changed}" | paste -sd ' ' -). Commit it through a PR, or put it back, then run again. Nothing is pushed."
 	case "$(fpOriginState)" in
 		level)     ;;
 		unfetched) fDie "Couldn't fetch origin after the pipeline ran. Nothing is pushed." ;;

@@ -1141,8 +1141,8 @@ fSyncMerge(){
 	git stash pop --quiet --index >/dev/null 2>&1 && return 0
 	## A clash in the tree leaves unmerged files. One in the index puts nothing back, so name the
 	## files both the stash and the merge changed.
-	clash="$(git diff --no-relative --name-only --diff-filter=U | paste -sd ' ')"
-	[[ -n "${clash}" ]] || clash="$(comm -12 <(git diff --no-relative --name-only "${pre}" HEAD | sort) <(git diff --no-relative --name-only 'stash@{0}^1' 'stash@{0}' | sort) | paste -sd ' ')"
+	clash="$(git diff --no-relative --name-only --diff-filter=U | paste -sd ' ' -)"
+	[[ -n "${clash}" ]] || clash="$(comm -12 <(git diff --no-relative --name-only "${pre}" HEAD | sort) <(git diff --no-relative --name-only 'stash@{0}^1' 'stash@{0}' | sort) | paste -sd ' ' -)"
 	if ! { git reset --quiet --hard "${pre}" && git stash pop --quiet --index; }; then
 		fDie "Uncommitted edits clash with origin, and putting them back failed. They're in stash@{0}."
 	fi
