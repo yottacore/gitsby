@@ -33,6 +33,17 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- test.bash [dfr2v] fails on both hosted Macs
+	- ID: 2026113011560365
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Medium
+	- Opened: 20261130-115603
+	- Opened by:
+	- Progress log:
+		- 20261130: the hosted macOS run failed on the nov24 merge (run 45475446724) and the toolkit merge (run 46224765698), on macos-latest and macos-15-intel, with only `FAIL dfr2v every FAILED line and utility error starts with a capital after its label`. It printed no finding. nov23's merge (run 45329765452) was green, and [dfr2v] came in with round nov24 (2026112410304905). It passes in the Linux quick run, so a BSD grep, sed or awk difference in `fFailedCapitalized` is the first guess.
+
 - test.bash [dee5h] failed once in a quick run, then passed
 	- ID: 2026112411401874
 	- Type: Bug
