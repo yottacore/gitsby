@@ -33,49 +33,6 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
-- test.bash [dee5h] failed once in a quick run, then passed
-	- ID: 2026112411401874
-	- Type: Bug
-	- Status: Queued
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261124-114018
-	- Opened by:
-	- Progress log:
-		- 20261124: failed once in the container quick run on round nov24 (passed: 2446, failed: 1, skipped: 1), with the line `FAIL dee5h a run's folder is <start time>_<NNN> under HOST_TEMP, with TMPDIR, TEMP and TMP pointed at it and its pid in it`. The next quick run passed it, and so did the round's gate run on 180fe9f.
-		- The round changed only the text of cicd.bash's fDie messages, not the run folder code `fGateRunFolder` checks. A stamp read across a second or minute boundary is one guess, unverified.
-
-- The Go tests that scan gitsby's own source skip the shared kit
-	- ID: 2026112820235326
-	- Type: Bug
-	- Status: Queued
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261128-202353
-	- Opened by: JC
-	- Steps to reproduce [Bug]: With the shared kit copied into `src-go/internal/kit/`, run the Go tests.
-	- Incorrect behavior [Bug]: TestOneSpawnSite [de8a0] passes, but `internal/kit/gittest/gittest.go` calls `exec.Command` and `exec.LookPath` outside exec.go. Its `filepath.Glob("*.go")` doesn't read any sub-folder. Only tests import gittest, so the binary is still fine. The tty and buildinfo packages are built into the binary, and none of these checks read them.
-	- Expected behavior [Bug]: The source checks read every package the binary is built from, and gittest stays out of the spawn check. A kit file can only change in the shared kit's own copy, so a finding there is fixed in that copy first.
-	- Reproduced [Bug]: 2026-11-28 on b23. The glob lists no kit file, and the gate run passed with gittest.go in the tree. Confirmed.
-	- Possible cause [Bug]: The checks were written when src-go was one package, and these are its first sub-packages.
-	- Sweep: [de8a0], [ddf4k], [df366], [df4f8], [dfr28], gitSites in mutate_test.go for [dfh4h] and [dfjwg], and test.bash [dbfvy], which reads `src-go/*.go`.
-	- Origin: The shared kit change on branch toolkit, not committed yet. No round saw it. Confirmed (reproduced).
-
-- Nothing in gitsby's own tests checks that a stamp of 0 gives no build number
-	- ID: 2026112820235332
-	- Type: Bug
-	- Status: Queued
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261128-202353
-	- Opened by: JC
-	- Steps to reproduce [Bug]: Search the Go tests and test.bash for a build stamp of 0, one that isn't a number, or one from before 2000.
-	- Incorrect behavior [Bug]: There isn't one. cicd.bash's fGoBuildEpoch stamps 0 when git log fails, and TestBuildNumber [dbsj1] was the check for it. The toolkit change deleted that test, as planned. The shared kit's own tests check it, but only the kit's non-test files are copied in, so gitsby never runs them. The header of version_test.go still says the build number never reports zero for a stamp it couldn't read.
-	- Expected behavior [Bug]: A gitsby test fails when a stamp of 0, or one that isn't a number, shows a build number in versionText.
-	- Reproduced [Bug]: 2026-11-28 on b23, by grep over src-go and cicd. Confirmed.
-	- Possible cause [Bug]: TestVersionTextOmitsAnUnstampedBuild [dbsj2] tries only an empty stamp and a good one.
-	- Origin: The shared kit change on branch toolkit, not committed yet, which deleted [dbshz], [dbsj0], and [dbsj1]. No round saw it. Confirmed (reproduced).
-
 - `raw gh` loops forever when `gh` on PATH leads back to gitsby
 	- ID: 2026101916533300
 	- Type: Bug
@@ -4516,6 +4473,80 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: stage 7's harness on gover after round 4, 2026-10-04. b26: Go tests pass, and test.bash against the universal build 1255/0. vmFreeBSD, vmDebARM64 and vm925w: Go tests pass. The Unix boxes ran Go tests only this time, since no Unix builds were passed. Their full test.bash ran earlier the same day and failed only `[db712]`, fixed since.
 	- Acceptance signoff: Self-closed: tested on every box, and its one question is answered.
 	- Closed: 20261004-190953
+
+- test.bash [dee5h] failed once in a quick run, then passed
+	- ID: 2026112411401874
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261124-114018
+	- Opened by:
+	- Progress log:
+		- 20261124: failed once in the container quick run on round nov24 (passed: 2446, failed: 1, skipped: 1), with the line `FAIL dee5h a run's folder is <start time>_<NNN> under HOST_TEMP, with TMPDIR, TEMP and TMP pointed at it and its pid in it`. The next quick run passed it, and so did the round's gate run on 180fe9f.
+		- The round changed only the text of cicd.bash's fDie messages, not the run folder code `fGateRunFolder` checks. A stamp read across a second or minute boundary is one guess, unverified.
+	- Closed reason: Done
+	- Reproduced [Bug]: 2026-11-30 on b23, on demand, with a date shim that lets the clock tick over before the fixture's 4th name and holds the run until the second the old loop skipped. [dee5h] failed, and passed with the same shim after the fix.
+	- Origin: 637c182 (2026-10-25, run folders). dd163da and the 2026-11-10 fix kept the per-name clock read. Confirmed (reproduced).
+	- Actual cause [Bug]: fGateRunFolder read the clock once per name it made. When the clock ticked over during the loop, the names after it moved up a second, so one second in the window had no `_001`. A run that took its stamp in that second found `_001` free and took it, where the check wants `_002`.
+	- Actual fix [Bug]: The fixture reads the clock once, and makes its 120 names from that.
+	- Swept: every date in test.bash, fuzz.bash and parity.bash. fGateStampUtc [df386] and fGateStepsTz [defmx] read the clock before and after the run and compare, and the spawn record fixture reads it once. No other loop builds names from the clock.
+	- Test case: test.bash [dee5h]. The shim is private/claude_simple/tools/dee5h-tick-rig/date.
+	- Verified: [dee5h] fails with the shim on the code before d922b3a (2448/1), and passes after (2449/0), in --backlog-run-quick suite --no-container. The quick gate passed every area: test.bash 2450/0, fuzz 310/0, parity 32/0.
+	- Branch: nov30-2026112411401874
+	- Commit: d922b3a
+	- Acceptance signoff: Self-closed: the cause was reproduced on demand, and its test fails before the fix and passes after.
+	- Closed: 20261130-125129
+
+- The Go tests that scan gitsby's own source skip the shared kit
+	- ID: 2026112820235326
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261128-202353
+	- Opened by: JC
+	- Steps to reproduce [Bug]: With the shared kit copied into `src-go/internal/kit/`, run the Go tests.
+	- Incorrect behavior [Bug]: TestOneSpawnSite [de8a0] passes, but `internal/kit/gittest/gittest.go` calls `exec.Command` and `exec.LookPath` outside exec.go. Its `filepath.Glob("*.go")` doesn't read any sub-folder. Only tests import gittest, so the binary is still fine. The tty and buildinfo packages are built into the binary, and none of these checks read them.
+	- Expected behavior [Bug]: The source checks read every package the binary is built from, and gittest stays out of the spawn check. A kit file can only change in the shared kit's own copy, so a finding there is fixed in that copy first.
+	- Reproduced [Bug]: 2026-11-28 on b23. The glob lists no kit file, and the gate run passed with gittest.go in the tree. Confirmed.
+	- Possible cause [Bug]: The checks were written when src-go was one package, and these are its first sub-packages.
+	- Sweep: [de8a0], [ddf4k], [df366], [df4f8], [dfr28], gitSites in mutate_test.go for [dfh4h] and [dfjwg], and test.bash [dbfvy], which reads `src-go/*.go`.
+	- Origin: The shared kit change on branch toolkit, not committed yet. No round saw it. Confirmed (reproduced).
+	- Actual cause [Bug]: Each check listed its files with `filepath.Glob("*.go")`, which reads only src-go itself.
+	- Actual fix [Bug]: A new test helper, binarySources in sources_test.go, follows the main package's imports within the module and lists every non-test file of each package it reaches, for every GOOS. The Go checks read that list. gittest and leakcheck are imported only by tests, so they're left out. test.bash [dbfvy] reads every .go file under src-go.
+	- Swept: [de8a0], [ddf4k], [df366], [df4f8], [dfr28], gitSites for [dfh4h] and [dfjwg], the diffArgs count in [dfjwg], and [dbfvy]. A grep of the Go tests for `Glob(` and of the cicd scripts for `src-go/*` finds no other.
+	- Decisions: The list follows imports rather than walking the folder, so a test-only kit package such as gittest stays out without a by-name skip. The kit's tty and buildinfo files pass every check as they are, so the shared kit needs no change.
+	- Test case: Go [dg0n5]. [de8a0] and test.bash [dbfvy] now see the kit.
+	- Verified: 2026-11-30, with a probe file in the kit's tty package, [de8a0] fails with the fix and passes on HEAD's code. With an `os.Getenv("HOME")` in that package, [dbfvy] fails in its new form and passes in its old one. [dg0n5] fails when the helper doesn't follow imports.
+	- Branch: nov30-2026112820235326
+	- Acceptance signoff: Self-closed under the standing close rule.
+	- Closed: 20261130-125638
+	- Closed reason: Done
+
+- Nothing in gitsby's own tests checks that a stamp of 0 gives no build number
+	- ID: 2026112820235332
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261128-202353
+	- Opened by: JC
+	- Steps to reproduce [Bug]: Search the Go tests and test.bash for a build stamp of 0, one that isn't a number, or one from before 2000.
+	- Incorrect behavior [Bug]: There isn't one. cicd.bash's fGoBuildEpoch stamps 0 when git log fails, and TestBuildNumber [dbsj1] was the check for it. The toolkit change deleted that test, as planned. The shared kit's own tests check it, but only the kit's non-test files are copied in, so gitsby never runs them. The header of version_test.go still says the build number never reports zero for a stamp it couldn't read.
+	- Expected behavior [Bug]: A gitsby test fails when a stamp of 0, or one that isn't a number, shows a build number in versionText.
+	- Reproduced [Bug]: 2026-11-28 on b23, by grep over src-go and cicd. Confirmed.
+	- Possible cause [Bug]: TestVersionTextOmitsAnUnstampedBuild [dbsj2] tries only an empty stamp and a good one.
+	- Origin: The shared kit change on branch toolkit, not committed yet, which deleted [dbshz], [dbsj0], and [dbsj1]. No round saw it. Confirmed (reproduced).
+	- Actual fix [Bug]: TestVersionTextOmitsAnUnreadableStamp [dg0n6] tries stamps of 0, -1, text, a fraction, a leading space and two from before 2000, at a release and a between-release version, and wants no build number and no date. A stamp at 2000-01-01 itself still gives one.
+	- Decisions: The test is in gitsby rather than the kit copy, since only the kit's non-test files are copied in. The version_test.go header is true again with it, so it stays.
+	- Swept: The other stamp reader, cicd.bash's fGoBuildEpoch, is what writes the 0. No other Go code reads buildEpoch.
+	- Test case: Go [dg0n6].
+	- Verified: 2026-11-30, [dg0n6] fails when versionText takes any parsed stamp as a time, which shows a 1969 date for 0, and passes on the real code. The kit's BuildNumber also drops a pre-2000 time, so at a release version the fault shows nothing, and only the between-release cases catch it.
+	- Branch: nov30-2026112820235326
+	- Acceptance signoff: Self-closed under the standing close rule.
+	- Closed: 20261130-125638
+	- Closed reason: Done
 
 - 43 closed items have no Acceptance signoff row, and backlog-check doesn't look for it
 	- ID: 2026112317125579
@@ -10181,6 +10212,31 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Closed: 20261004-185642
 	- Branch: remote-tests-label
 	- Commit: 9049ec8
+
+- test.bash [dfr2v] fails on both hosted Macs
+	- ID: 2026113011560365
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Medium
+	- Opened: 20261130-115603
+	- Opened by:
+	- Progress log:
+		- 20261130: the hosted macOS run failed on the nov24 merge (run 45475446724) and the toolkit merge (run 46224765698), on macos-latest and macos-15-intel, with only `FAIL dfr2v every FAILED line and utility error starts with a capital after its label`. It printed no finding. nov23's merge (run 45329765452) was green, and [dfr2v] came in with round nov24 (2026112410304905). It passes in the Linux quick run, so a BSD grep, sed or awk difference in `fFailedCapitalized` is the first guess.
+	- Reproduced [Bug]: 2026-11-30 on vmKt6m (macOS 15.8.1, bash 5.3.20, the bare ssh PATH), with fFailedCapitalized from db49995. paste printed its usage, and the check named 3 fDie lines that start with demo-repo: and spawn-count:. b26 passed the same code under bash 5.2, in the function alone and in test.bash up to [dfr2v]. Why its paste read stdin wasn't checked.
+	- Actual cause [Bug]: fFailedCapitalized built its list of utility names with paste -sd '|' and no file. BSD paste reads stdin only when given '-', so the list came out empty. The utility names then weren't allowed lower case, so 3 fDie messages that start with a utility's name were flagged. The empty alternative also left the name pattern uncompilable on macOS, so no message after a utility's name was read. fAssert drops a check's output, so the run printed no finding.
+	- Actual fix [Bug]: Every paste -s that reads stdin names '-': test.bash's name list and 4 fixture checks, cicd.bash's 2 clash lists, and release.bash's pseudo-version list and changed-file list. fFailedCapitalized fails with 'read no utility names' on an empty list.
+	- Test case: test.bash [dg0m1] runs [dfr2v]'s check with a paste on PATH that refuses stdin without '-'. [dg0m0] fails on any paste -s in a tracked .bash or .sh outside legacy/ that names no input.
+	- Swept: every paste in tracked files, by git grep: cicd.bash 1144 and 1145, release.bash 406 and 454, test.bash 371, 8741, 9330, 9600 and 9608. install.bash's fPublished already passes '-'. The farmTool lists in test.bash only name paste as a tool to copy.
+	- Needs external testing: No. The macos-latest job of the merge's push run is the last look.
+	- Branch: nov30-2026113011560365
+	- Commit: 28dee80
+	- Decisions: The siblings in cicd.bash and release.bash are fixed in the same commit, though both run on Linux today. On a Mac, release.bash's pseudo-version refusal would read an empty list and let a pinned pseudo-version through.
+	- Verified: [dg0m1] and [dg0m0] fail on db49995's code, naming 4 lines and the 9 sites, and pass after. On vmKt6m, fFailedCapitalized and fPasteNamesInput from 28dee80 pass, where db49995's fFailedCapitalized failed. The quick gate passed every area: test.bash 2450/0, fuzz 310/0, parity passed, with [dfr2v], [dg0m0] and [dg0m1] passing. The whole test.bash wasn't run on a Mac.
+	- Verified: 20261130, hosted run 46514074424 on nov30: macos-15-intel passed test.bash 2037/0 with [dfr2v], [dg0m0] and [dg0m1]. macos-latest was cancelled twice with no runner free, so it didn't run.
+	- Closed reason: Done
+	- Acceptance signoff: 20261130, closed on the Intel hosted run and vmKt6m, since the cause is macOS paste and not the CPU.
+	- Closed: 20261130
 
 - gitsby should work with glab
 	- ID: 2026102209210000

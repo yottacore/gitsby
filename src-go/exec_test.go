@@ -220,12 +220,8 @@ func TestToolCmdSkipsSelf(t *testing.T) { // [de89z]
 // No spawn outside exec.go, so none can skip toolCmd's lookup. A new call site
 // running a tool by bare name is how 2026102111572785 came back after raw's fix.
 func TestOneSpawnSite(t *testing.T) { // [de8a0]
-	files, err := filepath.Glob("*.go")
-	if err != nil || len(files) < 10 {
-		t.Fatalf("found %d sources: %v", len(files), err)
-	}
-	for _, file := range files {
-		if file == "exec.go" || strings.HasSuffix(file, "_test.go") {
+	for _, file := range binarySources(t) {
+		if file == "exec.go" {
 			continue
 		}
 		src, err := os.ReadFile(file)

@@ -368,7 +368,9 @@ fLabelsCapitalized(){ local f="" line="" word="" n=0 bad=0
 fFailedCapitalized(){ local f="" line="" word="" names="" n=0 bad=0; local -a more=()
 	local -a asIs=(docker markdownlint ruff staticcheck golangci-lint govulncheck pip-audit git gh go gofmt
 		shellcheck goversioninfo icotool origin "origin's" py_compile)
-	names="$(cd "${root}" && git ls-files -- 'cicd/utility/*' | sed 's|.*/||; s|\.[a-z0-9]*$||' | sort -u | paste -sd '|')"
+	names="$(cd "${root}" && git ls-files -- 'cicd/utility/*' | sed 's|.*/||; s|\.[a-z0-9]*$||' | sort -u | paste -sd '|' -)"
+	## An empty list leaves an empty alternative below, which macOS can't compile, so nothing after a name gets read.
+	[[ -n "${names}" ]] || { echo "read no utility names"; return 1; }
 	IFS='|' read -ra more <<< "${names}"; asIs+=("${more[@]}")
 	while IFS= read -r f; do
 		while IFS= read -r line; do
@@ -385,6 +387,14 @@ fFailedCapitalized(){ local f="" line="" word="" names="" n=0 bad=0; local -a mo
 	done < <(cd "${root}" && git ls-files -- 'cicd/*.bash' 'cicd/*.sh' 'cicd/*.ps1' 'cicd/*.py' ':!cicd/test.bash' ':!cicd/utility/n8git_*')
 	((n > 0 && bad == 0))
 }
+## Succeeds when every paste in the scripts names its input. BSD paste has no stdin default, and with no file it prints its usage and nothing else.
+fPasteNamesInput(){ local hits="" re=$'pas[t]e[[:space:]]+-s(d[[:space:]]*(\'[^\']*\'|[^[:space:]\')]+))?[[:space:]]*([)|;"\\\\]|$)'
+	grep -qE -- "${re}" <<< "x=\"\$(sort | pas""te -sd ' ')\"" || { echo "the pattern misses a known bad line"; return 1; }
+	hits="$(cd "${root}" && git grep -nE -- "${re}" -- '*.bash' '*.sh' ':!legacy/')" || true
+	[[ -z "${hits}" ]] || { echo "${hits}"; return 1; }
+}
+## Runs a command with a paste first on PATH that refuses to read stdin unless given '-', as BSD paste does.
+fWithBsdPaste(){ local PATH="${work}/bsd-paste:${PATH}"; "$@" ;}
 ## Succeeds when install.bash's --help names every option its argument loop takes.
 fBashHelpNamesAll(){ local inst="$1" help="" opts="" opt=""
 	help="$(bash "${inst}" --help)"
@@ -948,15 +958,13 @@ fGateKeepTempImage(){
 	fSafeRm_IfThere "${t:?}"
 	((rc == 0))
 }
-## The run's folder is <start time>_<NNN> under ${HOST_TEMP}/gitsby, or under TMPDIR without
-## it, made with the first free counter. TMPDIR, TEMP and TMP point into it, and it has the
-## run's pid. A name another run took is passed over, for the next few seconds' start times.
-## Those are in UTC, as cicd.bash names them, or the names never clash on a box off UTC.
+## The run's folder is <start time>_<NNN> under ${HOST_TEMP}/gitsby, or under TMPDIR without it, made with the first free counter. TMPDIR, TEMP and TMP point into it, and it has the run's pid. A name another run took is passed over, for the next 2 minutes' start times. Those are in UTC, as cicd.bash names them, or the names never clash on a box off UTC.
 fGateRunFolder(){
-	local t="${gateDir}/tmp-folder" rc=0 i line="" dir=""
+	local t="${gateDir}/tmp-folder" rc=0 i now="" line="" dir=""
 	fSafeRm_IfThere "${t:?}"; mkdir -p "${t}/host/gitsby" "${t}/other"
-	## Every second for 2 minutes, since a loaded box can take several to start the run.
-	for ((i = 0; i < 120; i++)); do mkdir -p "${t}/host/gitsby/$(date -u -d "+${i} seconds" +%Y%m%d-%H%M%S)_001"; done
+	## Every second for 2 minutes, since a loaded box can take several to start the run. All from one read of the clock: a read per name skips the second the clock ticks over in, and a run that starts in it takes _001.
+	now="$(date -u +%s)"
+	for ((i = 0; i < 120; i++)); do mkdir -p "${t}/host/gitsby/$(date -u -d "@$((now + i))" +%Y%m%d-%H%M%S)_001"; done
 	fGateStub "${gateDir}/cicd/test.bash" test "printf 'tmp=%s %s %s pid=%s\\n' \"\${TMPDIR:-}\" \"\${TEMP:-}\" \"\${TMP:-}\" \"\$(cat \"\${TMPDIR:-}/run.pid\" 2>/dev/null)\" >> '${gateCalls}'"
 	gateHostTemp="${t}/host" TMPDIR="${t}/other" fGateStatus 0 --no-container --backlog-run-quick suite || rc=1
 	line="$(sed -n 's/^tmp=//p' "${gateCalls}")"
@@ -5007,6 +5015,15 @@ GHEOF
 	fAssert     "[dfjqf] every PowerShell file outside legacy/ is plain ASCII"  fPsAllAscii
 	fAssert     "[dfr2g] pipeline and installer text starts with a capital after its label"  fLabelsCapitalized
 	fAssert     "[dfr2v] every FAILED line and utility error starts with a capital after its label"  fFailedCapitalized
+	mkdir -p "${work}/bsd-paste"
+	fStub "${work}/bsd-paste/paste" <<-EOF
+		#!/usr/bin/env bash
+		while getopts sd: o; do [[ "\${o}" != '?' ]] || exit 1; done
+		((OPTIND <= \$#)) || { echo 'usage: paste [-s] [-d delimiters] file ...' >&2; exit 1; }
+		exec '$(command -v paste)' "\$@"
+	EOF
+	fAssert     "[dg0m1] and works where paste needs a file operand"  fWithBsdPaste fFailedCapitalized
+	fAssert     "[dg0m0] every paste in the scripts names its input"  fPasteNamesInput
 	fAssertOut  "[dbfk9] go installer refuses a bad --target"         "--target takes"            bash -c "bash '${goInst}' --target bogus"
 	fAssertOut  "[dbfka] go installer refuses a valueless --target"   "--target needs a value"    bash -c "bash '${goInst}' --target"
 	## --arch names the asset now rather than being accepted and ignored, so the two spellings
@@ -8738,7 +8755,7 @@ LGEOF
 		fAssert "[defpd] a minute another test has goes to the next free one" \
 			bash -c "[[ \$('${root}/cicd/utility/test-id.bash' --root '${ti}' --at '2026-10-24 22:00:30 UTC') == decp9 ]]"
 		fAssert "[defpe] and -n mints that many, skipping the taken ones" \
-			bash -c "[[ \$('${root}/cicd/utility/test-id.bash' --root '${ti}' --at '2026-10-24 22:00 UTC' -n 3 | paste -sd ' ') == 'decp9 decpb decpc' ]]"
+			bash -c "[[ \$('${root}/cicd/utility/test-id.bash' --root '${ti}' --at '2026-10-24 22:00 UTC' -n 3 | paste -sd ' ' -) == 'decp9 decpb decpc' ]]"
 		## A date before 1970 is a negative count, which bash arithmetic refused by skipping ahead
 		## into --check and passing.
 		fAssert "[dd5kz] and a date before 2000 is refused, not checked" \
@@ -8976,7 +8993,7 @@ sys.exit(0 if 0 < ms < 120000 else 1)' "${root}/assets/demo.gif"
 	## Windows - so every tilde path there resolved to nothing at all, silently. One helper
 	## answers it now; a bare lookup anywhere else is the bug coming back.
 	fAssert "[dbfvy] only one place resolves the home directory" \
-		bash -c "[[ \"\$(cat \"${root}\"/src-go/*.go | grep -c 'os.Getenv(\"HOME\")')\" == 1 ]]"
+		bash -c "[[ \"\$(find \"${root}/src-go\" -name '*.go' -exec cat {} + | grep -c 'os.Getenv(\"HOME\")')\" == 1 ]]"
 
 	## vcsprobe above is this same tree built for the host. A resource named without the
 	## GOOS_GOARCH suffix would link into every platform, which is a bigger mistake than
@@ -9327,7 +9344,7 @@ sys.exit(0 if 0 < ms < 120000 else 1)' "${root}/assets/demo.gif"
 		echo a3 >> "${pubDir}/repo/a.txt"
 		GIT_BACKUP_AND_PUBLISH_PATHS='' fPubRun -q -m pub
 		fAssert "[dfkvy] and told an empty list, commits nothing, with both edits left in the tree" \
-			bash -c "[[ '${pubRc}' == 0 && \"\$(git -C '${pubDir}/repo' rev-parse HEAD)\" == '${pubHead}' && \"\$(git -C '${pubDir}/origin.git' rev-parse main)\" == '${pubHead}' && \"\$(git -C '${pubDir}/repo' diff --name-only | paste -sd ' ')\" == 'a.txt b.txt' && -z \"\$(git -C '${pubDir}/repo' stash list)\" ]]"
+			bash -c "[[ '${pubRc}' == 0 && \"\$(git -C '${pubDir}/repo' rev-parse HEAD)\" == '${pubHead}' && \"\$(git -C '${pubDir}/origin.git' rev-parse main)\" == '${pubHead}' && \"\$(git -C '${pubDir}/repo' diff --name-only | paste -sd ' ' -)\" == 'a.txt b.txt' && -z \"\$(git -C '${pubDir}/repo' stash list)\" ]]"
 		## Its stash has to come back with --index, or another staged edit comes back unstaged.
 		git -C "${pubDir}/repo" add b.txt && echo b3 >> "${pubDir}/repo/b.txt"
 		GIT_BACKUP_AND_PUBLISH_PATHS=a.txt fPubRun -q -m pub
@@ -9597,7 +9614,7 @@ sys.exit(0 if 0 < ms < 120000 else 1)' "${root}/assets/demo.gif"
 		echo new > "${gateDir}/new.txt" && git -C "${gateDir}" add new.txt
 		fGateOnly sync
 		fAssert "[dfkwk] stage 0 keeps staged edits staged over a fast-forward, and the user's stash entry as it was" \
-			bash -c "[[ '${gateRc}' == 0 && \"\$(git -C '${gateDir}' rev-parse HEAD)\" == \"\$(git -C '${gateOther}' rev-parse HEAD)\" && \"\$(git -C '${gateDir}' show :notes.txt | tail -n 1)\" == staged && \"\$(tail -n 1 '${gateDir}/notes.txt')\" == later && \"\$(git -C '${gateDir}' diff --cached --name-only | paste -sd ' ')\" == 'new.txt notes.txt' && \"\$(git -C '${gateDir}' stash list --format=%s)\" == 'On main: older' ]]"
+			bash -c "[[ '${gateRc}' == 0 && \"\$(git -C '${gateDir}' rev-parse HEAD)\" == \"\$(git -C '${gateOther}' rev-parse HEAD)\" && \"\$(git -C '${gateDir}' show :notes.txt | tail -n 1)\" == staged && \"\$(tail -n 1 '${gateDir}/notes.txt')\" == later && \"\$(git -C '${gateDir}' diff --cached --name-only | paste -sd ' ' -)\" == 'new.txt notes.txt' && \"\$(git -C '${gateDir}' stash list --format=%s)\" == 'On main: older' ]]"
 		git -C "${gateDir}" reset --quiet --hard '@{u}'
 		echo mine > "${gateDir}/mine.txt" && git -C "${gateDir}" add mine.txt && git -C "${gateDir}" commit --quiet -m mine -- mine.txt
 		fGateUpstream eight
@@ -9605,7 +9622,7 @@ sys.exit(0 if 0 < ms < 120000 else 1)' "${root}/assets/demo.gif"
 		echo new > "${gateDir}/new.txt" && git -C "${gateDir}" add new.txt
 		fGateOnly sync
 		fAssert "[dfkwm] and over a merge" \
-			bash -c "[[ '${gateRc}' == 0 && \"\$(git -C '${gateDir}' rev-parse HEAD^2)\" == \"\$(git -C '${gateOther}' rev-parse HEAD)\" && \"\$(git -C '${gateDir}' show :notes.txt | tail -n 1)\" == staged && \"\$(tail -n 1 '${gateDir}/notes.txt')\" == later && \"\$(git -C '${gateDir}' diff --cached --name-only | paste -sd ' ')\" == 'new.txt notes.txt' && \"\$(git -C '${gateDir}' stash list --format=%s)\" == 'On main: older' ]]"
+			bash -c "[[ '${gateRc}' == 0 && \"\$(git -C '${gateDir}' rev-parse HEAD^2)\" == \"\$(git -C '${gateOther}' rev-parse HEAD)\" && \"\$(git -C '${gateDir}' show :notes.txt | tail -n 1)\" == staged && \"\$(tail -n 1 '${gateDir}/notes.txt')\" == later && \"\$(git -C '${gateDir}' diff --cached --name-only | paste -sd ' ' -)\" == 'new.txt notes.txt' && \"\$(git -C '${gateDir}' stash list --format=%s)\" == 'On main: older' ]]"
 		fAssert "[dfkwq] and the plan says a diverged branch is merged"  grep -qxF 'Remote sync .........: fast-forward from origin first, or merge it when diverged' "${gateOut}"
 		## Nothing to carry over makes no stash entry, so the one there is the user's and stays.
 		git -C "${gateDir}" reset --quiet --hard '@{u}'

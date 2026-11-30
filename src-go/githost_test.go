@@ -827,16 +827,9 @@ func TestReadGlabMR(t *testing.T) { // [df04m]
 // A Fix that names an account key spells it the way 'account set' and the file
 // take it. tokenFile came back in 3 notes after the key went lower case.
 func TestFixKeysAreSetFields(t *testing.T) { // [df366]
-	files, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
 	keyRE := regexp.MustCompile(`account set "\s*\+[^+]+\+\s*" (\w+)`)
 	seen := 0
-	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") {
-			continue
-		}
+	for _, f := range binarySources(t) {
 		body, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
