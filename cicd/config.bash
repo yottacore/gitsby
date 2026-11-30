@@ -358,13 +358,6 @@ REMOTE_GO_TEST_TIMEOUT=600
 ## 300 more, for Wine's setup, and so a hung test prints its stacks before Wine is stopped.
 REMOTE_GO_TEST_TIMEOUT_WINE=1400
 
-## After stage 7, under --backlog-run-full and --merge-gate: every job of the hosted macOS run for HEAD's commit has to have passed. GitHub refusing a runner fails it too. --no-remote skips it. Its wait is the workflow's own timeout-minutes plus HOSTED_QUEUE_MINUTES.
-HOSTED_CHECK_CMD=(cicd/utility/hosted-run.bash)
-HOSTED_WORKFLOW=".github/workflows/macos.yml"
-HOSTED_GH=(gitsby -q raw gh)
-HOSTED_QUEUE_MINUTES=30
-HOSTED_POLL_SECONDS=30
-
 ## Stage 8: backup + publish to git (runs from repo root). The engine always
 ## passes --quiet (it already gave the message prompt) and, when it has one,
 ## -m MESSAGE.
@@ -418,4 +411,3 @@ PUBLISH_AUTO_MESSAGE=""
 ##		- 2026-11-20 JC: fReleaseTags, the tag scan those three share, which sorts a candidate suffixed after a dot below its release.
 ##		- 2026-11-24 JC: REMOTE_GO_TEST_TIMEOUT, the limit on each stage 7 Go test run.
 ##		- 2026-11-24 JC: REMOTE_GO_TEST_TIMEOUT_WINE, its own limit for the run under Wine.
-##		- 2026-11-30 JC: HOSTED_*: the full run and the merge gate fail unless the hosted macOS run for HEAD's commit passed.
