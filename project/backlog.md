@@ -36,7 +36,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - The full run and merge gate pass while the hosted macOS run failed or never ran
 	- ID: 2026113014130556
 	- Type: Enhancement
-	- Status: Queued
+	- Status: Canceled
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: High
 	- Opened: 20261130-141305
@@ -45,6 +45,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Progress log:
 		- 20261130: macos.yml's macos-latest job was cancelled 3 times on 20261130 with 'not acquired by Runner', and nothing in cicd/ noticed, since cicd.bash never reads the hosted run. Asked 20261130: GitHub refusing to run arm64 should cause cicd to fail. That reverses the 2026-10-23 call that macos.yml is an extra check and not a gate.
 		- Wanted: the full run and the merge gate read the macos.yml run for HEAD's commit and fail unless every job ended success. Cancelled, not acquired, skipped, timed out and no run at all all fail, naming the job and GitHub's reason.
+		- 20261130: canceled. The ask was misread: GitHub refusing to run arm64 should NOT fail cicd. The gate merged in PR #88 (3dbad85) was reverted in 65ff3af, which removed cicd/utility/hosted-run.bash and test.bash [dg0qv], [dg0qw], [dg0qx], [dg0qy], [dg0qz], [dg0r0], [dg0r1], [dg0r2], [dg0r3], [dg0r4], [dg0r5], [dg0r6] and [dg0r7]. macos.yml stays an extra check and not a gate.
 
 - `raw gh` loops forever when `gh` on PATH leads back to gitsby
 	- ID: 2026101916533300
@@ -10229,7 +10230,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - test.bash [dfr2v] fails on both hosted Macs
 	- ID: 2026113011560365
 	- Type: Bug
-	- Status: Waiting on automated testing
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Medium
 	- Opened: 20261130-115603
@@ -10237,18 +10238,21 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Progress log:
 		- 20261130: the hosted macOS run failed on the nov24 merge (run 45475446724) and the toolkit merge (run 46224765698), on macos-latest and macos-15-intel, with only `FAIL dfr2v every FAILED line and utility error starts with a capital after its label`. It printed no finding. nov23's merge (run 45329765452) was green, and [dfr2v] came in with round nov24 (2026112410304905). It passes in the Linux quick run, so a BSD grep, sed or awk difference in `fFailedCapitalized` is the first guess.
 		- 20261130: reopened. A job GitHub refuses to run is a failure, not a pass, so arm64 is still unchecked.
+		- 20261130: closed again on the Intel hosted run and vmKt6m. The reopen came from a misread answer.
 	- Reproduced [Bug]: 2026-11-30 on vmKt6m (macOS 15.8.1, bash 5.3.20, the bare ssh PATH), with fFailedCapitalized from db49995. paste printed its usage, and the check named 3 fDie lines that start with demo-repo: and spawn-count:. b26 passed the same code under bash 5.2, in the function alone and in test.bash up to [dfr2v]. Why its paste read stdin wasn't checked.
 	- Actual cause [Bug]: fFailedCapitalized built its list of utility names with paste -sd '|' and no file. BSD paste reads stdin only when given '-', so the list came out empty. The utility names then weren't allowed lower case, so 3 fDie messages that start with a utility's name were flagged. The empty alternative also left the name pattern uncompilable on macOS, so no message after a utility's name was read. fAssert drops a check's output, so the run printed no finding.
 	- Actual fix [Bug]: Every paste -s that reads stdin names '-': test.bash's name list and 4 fixture checks, cicd.bash's 2 clash lists, and release.bash's pseudo-version list and changed-file list. fFailedCapitalized fails with 'read no utility names' on an empty list.
 	- Test case: test.bash [dg0m1] runs [dfr2v]'s check with a paste on PATH that refuses stdin without '-'. [dg0m0] fails on any paste -s in a tracked .bash or .sh outside legacy/ that names no input.
 	- Swept: every paste in tracked files, by git grep: cicd.bash 1144 and 1145, release.bash 406 and 454, test.bash 371, 8741, 9330, 9600 and 9608. install.bash's fPublished already passes '-'. The farmTool lists in test.bash only name paste as a tool to copy.
-	- Needs external testing: the macos-latest job of macos.yml, which GitHub didn't run on 20261130 (3 tries, not acquired by a runner): [dfr2v], [dg0m0] and [dg0m1].
+	- Needs external testing: No. Said 20261130: GitHub refusing to run arm64 shouldn't count as a failure.
 	- Branch: nov30-2026113011560365
 	- Commit: 28dee80
 	- Decisions: The siblings in cicd.bash and release.bash are fixed in the same commit, though both run on Linux today. On a Mac, release.bash's pseudo-version refusal would read an empty list and let a pinned pseudo-version through.
 	- Verified: [dg0m1] and [dg0m0] fail on db49995's code, naming 4 lines and the 9 sites, and pass after. On vmKt6m, fFailedCapitalized and fPasteNamesInput from 28dee80 pass, where db49995's fFailedCapitalized failed. The quick gate passed every area: test.bash 2450/0, fuzz 310/0, parity passed, with [dfr2v], [dg0m0] and [dg0m1] passing. The whole test.bash wasn't run on a Mac.
 	- Verified: 20261130, hosted run 46514074424 on nov30: macos-15-intel passed test.bash 2037/0 with [dfr2v], [dg0m0] and [dg0m1]. macos-latest was cancelled twice with no runner free, so it didn't run.
 	- Acceptance signoff: 20261130, closed on the Intel hosted run and vmKt6m, since the cause is macOS paste and not the CPU.
+	- Closed reason: Done
+	- Closed: 20261130
 
 - gitsby should work with glab
 	- ID: 2026102209210000
