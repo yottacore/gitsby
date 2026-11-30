@@ -36,7 +36,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - test.bash [dfr2v] fails on both hosted Macs
 	- ID: 2026113011560365
 	- Type: Bug
-	- Status: Waiting on automated testing
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Medium
 	- Opened: 20261130-115603
@@ -48,11 +48,15 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual fix [Bug]: Every paste -s that reads stdin names '-': test.bash's name list and 4 fixture checks, cicd.bash's 2 clash lists, and release.bash's pseudo-version list and changed-file list. fFailedCapitalized fails with 'read no utility names' on an empty list.
 	- Test case: test.bash [dg0m1] runs [dfr2v]'s check with a paste on PATH that refuses stdin without '-'. [dg0m0] fails on any paste -s in a tracked .bash or .sh outside legacy/ that names no input.
 	- Swept: every paste in tracked files, by git grep: cicd.bash 1144 and 1145, release.bash 406 and 454, test.bash 371, 8741, 9330, 9600 and 9608. install.bash's fPublished already passes '-'. The farmTool lists in test.bash only name paste as a tool to copy.
-	- Needs external testing: the hosted macOS workflow (macos.yml) on both runners once the round reaches dev: [dfr2v], [dg0m0] and [dg0m1].
+	- Needs external testing: No. The macos-latest job of the merge's push run is the last look.
 	- Branch: nov30-2026113011560365
 	- Commit: 28dee80
 	- Decisions: The siblings in cicd.bash and release.bash are fixed in the same commit, though both run on Linux today. On a Mac, release.bash's pseudo-version refusal would read an empty list and let a pinned pseudo-version through.
 	- Verified: [dg0m1] and [dg0m0] fail on db49995's code, naming 4 lines and the 9 sites, and pass after. On vmKt6m, fFailedCapitalized and fPasteNamesInput from 28dee80 pass, where db49995's fFailedCapitalized failed. The quick gate passed every area: test.bash 2450/0, fuzz 310/0, parity passed, with [dfr2v], [dg0m0] and [dg0m1] passing. The whole test.bash wasn't run on a Mac.
+	- Verified: 20261130, hosted run 46514074424 on nov30: macos-15-intel passed test.bash 2037/0 with [dfr2v], [dg0m0] and [dg0m1]. macos-latest was cancelled twice with no runner free, so it didn't run.
+	- Closed reason: Done
+	- Acceptance signoff: 20261130, closed on the Intel hosted run and vmKt6m, since the cause is macOS paste and not the CPU.
+	- Closed: 20261130
 
 - test.bash [dee5h] failed once in a quick run, then passed
 	- ID: 2026112411401874
