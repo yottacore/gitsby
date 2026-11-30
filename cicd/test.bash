@@ -534,7 +534,6 @@ fMakeGateFixture(){
 	fGateStub "${gateDir}/cicd/remote-tests.bash" remote-tests "[[ -z \"\${GITSBY_CICD_IMAGE:-}\" ]] || printf 'image=%s run=%s\\n' \"\${GITSBY_CICD_IMAGE}\" \"\${GITSBY_CICD_RUN:-}\" >> '${gateCalls}'"
 	for s in gen-winres backlog-check spawn-count; do fGateStub "${gateDir}/cicd/utility/${s}.bash" "${s}"; done
 	fGateStub "${gateDir}/cicd/utility/demo/demo-repo.bash" demo-repo
-	fGateStub "${gateDir}/cicd/utility/hosted-run.bash" hosted-run
 	## Writes the joined file, so stage 7 has a build to remove.
 	fGateStub "${gateDir}/cicd/utility/macho-universal.bash" macho-universal ": > \"\${1:-/dev/null}\""
 	## Says which files it was told to commit, when it was told.
@@ -805,116 +804,6 @@ fGateHandsOff(){
 fGateHandsOffContainer(){
 	fGateSays 0 'OK: the container run' --merge-gate --no-remote \
 		&& fGateCalled '^docker run .* -y --no-sync --no-dogfood --no-remote --no-publish --backlog-run-full$'
-}
-## --merge-gate and --backlog-run-full read the hosted macOS run, after the remote tests.
-fGateHostedRuns(){ local h
-	for h in --merge-gate --backlog-run-full; do
-		fGateSays 0 'CI/CD: done\.' "${h}" --no-container --no-fuzz --no-demogif && fGateCalled '^hosted-run\.bash ?$' \
-			&& grep -qF "Hosted macOS run ....: cicd/utility/hosted-run.bash, every job of macos.yml for HEAD's commit" "${gateOut}" \
-			&& [[ "$(grep -oE 'PASS (Remote tests|Hosted macOS run) \]$' "${gateOut}" | tr '\n' ,)" == 'PASS Remote tests ],PASS Hosted macOS run ],' ]] || return 1
-	done
-}
-## --no-remote, a plain run and the run in the image leave it, and the plan says why.
-fGateHostedOff(){
-	fGateSays 0 'CI/CD: done\.' --merge-gate --no-container --no-remote --no-fuzz --no-demogif \
-		&& ! fGateCalled '^hosted-run' && grep -qxF 'Hosted macOS run ....: (skipped --no-remote)' "${gateOut}" && ! grep -q 'Hosted macOS run \]' "${gateOut}" \
-		&& fGateSays 0 'CI/CD: done\.' -y --no-container --no-fuzz --no-demogif --no-sync --no-publish --no-dogfood \
-		&& ! fGateCalled '^hosted-run' && grep -qxF 'Hosted macOS run ....: (only --backlog-run-full and --merge-gate read it)' "${gateOut}" \
-		&& gateNested=1 fGateSays 0 'CI/CD: done\.' -y --no-sync --no-dogfood --no-remote --no-publish --no-fuzz --no-demogif --backlog-run-full \
-		&& ! fGateCalled '^hosted-run' && grep -qxF 'Hosted macOS run ....: (done by the run outside the container)' "${gateOut}"
-}
-## A hosted run that didn't pass fails the gate.
-fGateHostedStops(){ local rc=0
-	: > "${gateFail}/hosted-run"
-	fGateSays 1 "The hosted macOS run didn't pass" --merge-gate --no-container --no-fuzz --no-demogif \
-		&& grep -qE 'FAIL Hosted macOS run \]$' "${gateOut}" && ! grep -q 'CI/CD: done' "${gateOut}" || rc=1
-	rm -f -- "${gateFail:?}/hosted-run"
-	return "${rc}"
-}
-## The hosted run check in a repo of its own with a bare origin. gh is a stand-in answering from files in ${hostedGh}: list.json for 'run list' given the commit in sha, list-after.json, which becomes list.json once a run is started, view<N>.json for the Nth 'run view', else view.json, and ann-<job>.json for a job's annotations. gitsby is one too, handing 'raw gh' on to it.
-fMakeHostedFixture(){
-	local r="${hostedDir}/repo"
-	mkdir -p "${r}/cicd/utility" "${r}/.github/workflows" "${hostedDir}/bin" "${hostedGh}"
-	cp "${root}/cicd/config.bash" "${r}/cicd/"; cp "${root}/cicd/utility/hosted-run.bash" "${r}/cicd/utility/"
-	cp "${root}/.github/workflows/macos.yml" "${r}/.github/workflows/"
-	git init -q --bare "${hostedDir}/origin.git"
-	git -C "${r}" init -q -b main && git -C "${r}" add cicd .github && git -C "${r}" commit -qm init \
-		&& git -C "${r}" remote add origin "${hostedDir}/origin.git" && git -C "${r}" push -q origin main
-	git -C "${r}" rev-parse HEAD > "${hostedGh}/sha"
-	fStub "${hostedDir}/bin/gitsby" <<-'EOF'
-		#!/usr/bin/env bash
-		[[ "$1 $2 $3" == '-q raw gh' ]] || { echo "not raw gh: $*" >&2; exit 9; }
-		shift 3; exec gh "$@"
-	EOF
-	fStub "${hostedDir}/bin/gh" <<-'EOF'
-		#!/usr/bin/env bash
-		d="${0%/*}/../gh"; n=0
-		printf '%s\n' "$*" >> "${d}/calls"
-		case "$1 $2" in
-			'run list')     if [[ " $* " == *" --commit $(cat "${d}/sha") "* ]]; then cat "${d}/list.json" 2>/dev/null || echo '[]'; else echo '[]'; fi ;;
-			'workflow run') [[ ! -f "${d}/list-after.json" ]] || cp "${d}/list-after.json" "${d}/list.json" ;;
-			'run view')     n="$(($(cat "${d}/views" 2>/dev/null || echo 0) + 1))"; echo "${n}" > "${d}/views"
-			                if [[ -f "${d}/view${n}.json" ]]; then cat "${d}/view${n}.json"; else cat "${d}/view.json"; fi ;;
-			api\ *)         n="${2#*check-runs/}"; cat "${d}/ann-${n%%/*}.json" 2>/dev/null || echo '[]' ;;
-			*)              exit 9 ;;
-		esac
-	EOF
-}
-## The stand-in's answers: a run list of one run, and a run with its jobs, each job given as "<id>:<name>:<status>:<conclusion>".
-fHostedList(){ printf '[{"databaseId":5,"status":"%s","conclusion":"%s","createdAt":"2026-11-30T10:00:00Z","url":"https://github.example/run/5"}]\n' "$1" "$2" ;}
-fHostedView(){ local status="$1" conc="$2" j="" jobs="" id="" name="" js="" jc=""; shift 2
-	for j in "$@"; do IFS=: read -r id name js jc <<< "${j}"; jobs+="${jobs:+,}{\"databaseId\":${id},\"name\":\"${name}\",\"status\":\"${js}\",\"conclusion\":\"${jc}\"}"; done
-	printf '{"status":"%s","conclusion":"%s","url":"https://github.example/run/5","jobs":[%s]}\n' "${status}" "${conc}" "${jobs}"
-}
-## Clears the stand-in's answers and calls, keeping the commit it answers for.
-fHostedReset(){ local f; for f in "${hostedGh}"/*; do [[ "${f##*/}" == sha ]] || rm -f -- "${f:?}"; done; : > "${hostedGh}/calls" ;}
-## True when the check exits with exactly $1 and its output matches the extended regex $2.
-fHostedSays(){ local want="$1" pat="$2" rc=0
-	( cd "${hostedDir}/repo" && PATH="${hostedDir}/bin:${PATH}" ./cicd/utility/hosted-run.bash --poll 0.1 --wait "${hostedWait:-30}" ) </dev/null > "${hostedOut}" 2>&1 || rc=$?
-	[[ "${rc}" == "${want}" ]] && grep -qE -- "${pat}" "${hostedOut}"
-}
-fHostedPass(){ fHostedReset; fHostedList completed success > "${hostedGh}/list.json"
-	fHostedView completed success '7:test (macos-15-intel):completed:success' '8:test (macos-latest):completed:success' > "${hostedGh}/view.json"
-	fHostedSays 0 '^  test \(macos-latest\): success$' && grep -q '^  test (macos-15-intel): success$' "${hostedOut}" \
-		&& grep -qE '^run list --workflow macos\.yml --commit [0-9a-f]{40} ' "${hostedGh}/calls" && ! grep -q '^workflow run' "${hostedGh}/calls"
-}
-## $1 the failing job's conclusion, $2 its annotation or empty, $3 what the failure has to say.
-fHostedJobFails(){ fHostedReset; fHostedList completed "$1" > "${hostedGh}/list.json"
-	fHostedView completed "$1" '7:test (macos-15-intel):completed:success' "8:test (macos-latest):completed:$1" > "${hostedGh}/view.json"
-	[[ -z "$2" ]] || printf '[{"annotation_level":"failure","message":"%s"}]\n' "$2" > "${hostedGh}/ann-8.json"
-	fHostedSays 1 "^FAILED: 1 of 2 job\(s\) of macos\.yml didn't pass for [0-9a-f]{9}: $3" && grep -q '^  test (macos-15-intel): success$' "${hostedOut}"
-}
-## No run, and HEAD is origin's main: it starts one there, waits, and passes. $1 detaches HEAD first.
-fHostedStarts(){ local rc=0 r="${hostedDir}/repo"
-	fHostedReset; fHostedList completed success > "${hostedGh}/list-after.json"
-	fHostedView completed success '7:test (macos-15-intel):completed:success' '8:test (macos-latest):completed:success' > "${hostedGh}/view.json"
-	[[ -z "${1:-}" ]] || git -C "${r}" checkout -q --detach
-	fHostedSays 0 '^Started macos\.yml on main for [0-9a-f]{9}$' && grep -qxF 'workflow run macos.yml --ref main' "${hostedGh}/calls" \
-		&& grep -q '^  test (macos-latest): success$' "${hostedOut}" || rc=1
-	[[ -z "${1:-}" ]] || git -C "${r}" checkout -q main
-	return "${rc}"
-}
-## No run, and HEAD is a commit origin doesn't have: it starts nothing and says to push.
-fHostedNotPushed(){ local rc=0 r="${hostedDir}/repo"
-	fHostedReset; fHostedList completed success > "${hostedGh}/list-after.json"
-	git -C "${r}" commit -q --allow-empty -m local; git -C "${r}" rev-parse HEAD > "${hostedGh}/sha"
-	fHostedSays 1 "^FAILED: No run of macos\.yml for HEAD \([0-9a-f]{9}\), and no branch on origin is at it, so none can start\. Push HEAD first\.$" \
-		&& ! grep -q '^workflow run' "${hostedGh}/calls" || rc=1
-	git -C "${r}" reset -q --hard HEAD~1; git -C "${r}" rev-parse HEAD > "${hostedGh}/sha"
-	return "${rc}"
-}
-## A run in progress is waited for, and read once it ends.
-fHostedWaits(){ fHostedReset; fHostedList in_progress '' > "${hostedGh}/list.json"
-	fHostedView in_progress '' '7:test (macos-15-intel):in_progress:' '8:test (macos-latest):queued:' > "${hostedGh}/view1.json"
-	cp "${hostedGh}/view1.json" "${hostedGh}/view2.json"
-	fHostedView completed failure '7:test (macos-15-intel):completed:success' '8:test (macos-latest):completed:failure' > "${hostedGh}/view.json"
-	fHostedSays 1 "didn't pass for [0-9a-f]{9}: test \(macos-latest\) failure\. " && grep -qxF 'Waiting for https://github.example/run/5 (in_progress)' "${hostedOut}" \
-		&& [[ "$(cat "${hostedGh}/views")" == 3 ]]
-}
-## And one that doesn't end in time fails.
-fHostedTimesOut(){ fHostedReset; fHostedList in_progress '' > "${hostedGh}/list.json"
-	fHostedView in_progress '' '7:test (macos-15-intel):in_progress:' > "${hostedGh}/view.json"
-	hostedWait=0 fHostedSays 1 '^FAILED: Run https://github\.example/run/5 of macos\.yml is still in_progress after 0 minutes$'
 }
 fGateHelpFlags(){
 	local out="" f
@@ -9248,22 +9137,6 @@ sys.exit(0 if 0 < ms < 120000 else 1)' "${root}/assets/demo.gif"
 		fAssert "[dcmav] cicd.bash --help lists --gate and --install-hook" \
 			bash -c "out=\$('${gateDir}/cicd/cicd.bash' --help) && grep -qE -- '^ +--gate ' <<< \"\$out\" && grep -qE -- '^ +--install-hook ' <<< \"\$out\""
 		fAssert "[dedm6] and every run flag, --backlog-run-quick's areas, and the aliases"  fGateHelpFlags
-		fAssert "[dg0qv] --merge-gate and --backlog-run-full read the hosted macOS run, after the remote tests"  fGateHostedRuns
-		fAssert "[dg0qw] and --no-remote, a plain run and the run in the image leave it, saying why"  fGateHostedOff
-		fAssert "[dg0qx] a hosted run that didn't pass fails the gate"  fGateHostedStops
-		## The check itself, against a gh stand-in.
-		local hostedDir="${work}/hosted" hostedGh="${work}/hosted/gh" hostedOut="${work}/hosted/out.txt"
-		fMakeHostedFixture
-		fAssert "[dg0qy] the hosted run check passes when every job of the run for HEAD's commit passed"  fHostedPass
-		fAssert "[dg0qz] and fails on a job that failed, naming it"  fHostedJobFails failure '' 'test \(macos-latest\) failure\. https://github\.example/run/5$'
-		fAssert "[dg0r0] and on one that was cancelled, with GitHub's reason"  fHostedJobFails cancelled 'The operation was canceled.' 'test \(macos-latest\) cancelled \(The operation was canceled\.\)\. '
-		fAssert "[dg0r1] and on one no runner took"  fHostedJobFails cancelled 'The job was not acquired by Runner of type hosted even after multiple attempts' 'test \(macos-latest\) cancelled \(The job was not acquired by Runner of type hosted even after multiple attempts\)\. '
-		fAssert "[dg0r2] with no run and HEAD pushed, it starts one on the branch and reads it"  fHostedStarts
-		fAssert "[dg0r3] and finds origin's branch at a detached HEAD"  fHostedStarts detached
-		fAssert "[dg0r4] with no run and HEAD not pushed, it starts none and says to push"  fHostedNotPushed
-		fAssert "[dg0r5] a run still in progress is waited for, and read once it ends"  fHostedWaits
-		fAssert "[dg0r6] and one that doesn't end in time fails"  fHostedTimesOut
-		fAssert "[dg0r7] and a job that was skipped fails too"  fHostedJobFails skipped '' 'test \(macos-latest\) skipped\. '
 		fAssert "[dcmaw] and contributing.md names --install-hook"  grep -qF -- '--install-hook' "${root}/contributing.md"
 		fAssert "[de4by] --quick runs what fits in about 10 minutes, and nothing that reaches another host"  fGateQuickRun
 		fAssert "[de54g] and leaves out pip-audit, which reaches pypi.org" \

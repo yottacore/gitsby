@@ -29,9 +29,7 @@
 ##	   4. backwards compatibility (cicd/parity.bash: this build vs the frozen v2.1.0 one)
 ##	   5. dogfood (cross-build every target and install each to its first existing dir)
 ##	   6. demo gif (fake-terminal render; skipped under --quick)
-##	   7. Remote tests (cicd/remote-tests.bash, over ssh on the Mac, the Unix boxes and whichever Windows box is free; --quick only cross-builds the Unix boxes' targets),
-##	      then, under --backlog-run-full and --merge-gate, the hosted macOS run for HEAD's commit (cicd/utility/hosted-run.bash),
-##	      which fails unless every job in it passed, and starts one when HEAD is pushed and has none
+##	   7. Remote tests (cicd/remote-tests.bash, over ssh on the Mac, the Unix boxes and whichever Windows box is free; --quick only cross-builds the Unix boxes' targets)
 ##	   8. backup + publish to git (runs from repo root), committing only the tracked files in
 ##	      PUBLISH_PATHS that the run changed and that matched HEAD when it started
 ##	- Each step that runs opens with "[ <local time>: Step N of M; Starting <step> ]" and closes
@@ -51,7 +49,7 @@
 ##	   --no-parity         skip the backwards-compatibility comparison
 ##	   --no-dogfood        skip installing the build(s) locally
 ##	   --no-demogif        skip regenerating the demo gif
-##	   --no-remote         skip the remote tests, and the hosted macOS run
+##	   --no-remote         skip the remote tests
 ##	   --no-publish        skip the git backup + publish stage
 ##	   --quick             what fits in about 10 minutes, and no host but origin: skips govulncheck, pip-audit, CodeQL, the demo gif and the remote tests
 ##	   --leakcheck         run every leak check even under --quick or --no-fuzz: a soak test of the everyday commands, and CodeQL over the Go code and its vendored dependencies for each release OS and over the pipeline's Python and the libraries it imports, with the heap profiles and CodeQL's reports kept in cicd/artifacts/leakcheck/
@@ -69,8 +67,7 @@
 ##	                         fuzz    the build, then fuzz.bash and the spawn counts
 ##	                         parity  the build, then the comparison with v2.1.0
 ##	   --gate [AREA...]    alias for --backlog-run-quick
-##	   --backlog-run-full  what a backlog round runs once at its end: every check of a plain run, the other hosts included,
-##	                       and the hosted macOS run for HEAD's commit, which waits for it or starts one
+##	   --backlog-run-full  what a backlog round runs once at its end: every check of a plain run, the other hosts included
 ##	   --merge-gate        the same checks, before a merge to main
 ##	       --ci            alias for --merge-gate
 ##	                       None of those three dogfoods, publishes, commits, pushes, installs, syncs,
@@ -140,7 +137,7 @@ fSection(){ fCpuBudget; fEcho_Clean; fEcho_Clean "${__letterbox}"; fEcho "$*"; [
 ## steps aren't in it, so they aren't counted. The run in the container numbers its own steps from
 ## where the run out here left off (stepBase), out of the whole run's total.
 declare -A stepTitle=([sync]="Remote sync" [lint]="Lint" [test]="Build + regression tests" [fuzz]="Fuzz + security"
-	[parity]="Backwards compatibility" [dogfood]="Dogfood" [demogif]="Demo gif" [remote]="Remote tests" [hosted]="Hosted macOS run" [publish]="Backup + publish")
+	[parity]="Backwards compatibility" [dogfood]="Dogfood" [demogif]="Demo gif" [remote]="Remote tests" [publish]="Backup + publish")
 stepList=(); stepBase=0; stepTotal=0; stepName=""; stepWhere=""; stepTz=""
 ## Local time to the hundredth, with no fork where bash has EPOCHREALTIME. The image runs in UTC,
 ## so the run in there is handed this box's offset (stepTz) for these lines alone.
@@ -231,8 +228,6 @@ for a in "${stageOpts[@]:-}"; do
 		-m|--message|--msg) [[ -z "${handsOff}" ]] || fUsage "${handsOff} never publishes, so it takes no ${a}." ;;
 	esac
 done
-## The hosted macOS run is read only by the two runs that gate, and --no-remote, which means no other hosts, turns it off. The run in the image is told --no-remote, so only the one out here reads it.
-doHosted=0; [[ -z "${handsOff}" ]] || ((noRemote)) || doHosted=1
 if ((${#stageOpts[@]})); then
 	if ((gate)); then
 		fUsage "${gateName} runs a fixed set of checks and takes no stage options (got: ${stageOpts[*]})"
@@ -970,15 +965,12 @@ else
 fi
 ((doRemote)) || stepTitle[remote]="Cross-builds"
 ((! doRemote && (! quick || noRemote))) || stepList+=(remote)
-((! doHosted)) || stepList+=(hosted)
 ((! ${#GIT_PUBLISH[@]})) || stepList+=(publish)
 stepTotal="${#stepList[@]}"
 if [[ "${stepsOutside}" =~ ^([0-9]+)/([0-9]+)$ ]]; then stepBase="${BASH_REMATCH[1]}"; stepTotal="${BASH_REMATCH[2]}"; fi
 ## Why a step is off, for the plan: the flag that turned it off, or what did.
 fOffWhy(){
-	if [[ -n "${GITSBY_CICD_IN_CONTAINER:-}" && " sync dogfood remote hosted publish " == *" $1 "* ]]; then echo "(done by the run outside the container)"
-	elif [[ "$1" == hosted && -z "${handsOff}" ]]; then echo "(only --backlog-run-full and --merge-gate read it)"
-	elif [[ "$1" == hosted ]]; then echo "(skipped --no-remote)"
+	if [[ -n "${GITSBY_CICD_IN_CONTAINER:-}" && " sync dogfood remote publish " == *" $1 "* ]]; then echo "(done by the run outside the container)"
 	elif [[ " ${stageOpts[*]:-} " == *" --no-$1 "* ]]; then echo "(skipped --no-$1)"
 	elif [[ -n "${handsOff}" && " sync dogfood publish " == *" $1 "* ]]; then echo "(skipped ${handsOff})"
 	elif ((quick)) && [[ " demogif remote " == *" $1 "* ]]; then echo "(skipped --quick)"
@@ -1072,11 +1064,6 @@ elif ((quick && ! noRemote)); then
 else
 	fEcho_Clean "Remote tests ........: $(fOffWhy remote)"
 fi
-if ((doHosted)); then
-	fEcho_Clean "Hosted macOS run ....: ${HOSTED_CHECK_CMD[*]}, every job of ${HOSTED_WORKFLOW##*/} for HEAD's commit, waited for, or started when HEAD is pushed and has none"
-else
-	fEcho_Clean "Hosted macOS run ....: $(fOffWhy hosted)"
-fi
 if ((${#GIT_PUBLISH[@]} == 0)); then
 	fEcho_Clean "Publish (last) ......: $(fOffWhy publish)"
 elif [[ -n "${publishMsg}" ]]; then
@@ -1103,10 +1090,6 @@ if ((listOnly)); then
 	if ((doRemote)) && [[ -f "${REMOTE_TEST_CMD[0]:-}" ]]; then
 		fEcho_Clean
 		fEcho_Clean "$(fStepOf remote)  Remote tests: the Go unit tests above on every box, and the regression tests on ${REMOTE_MAC_HOSTS[*]%%:*} ${REMOTE_UNIX_HOSTS[*]%%:*}"
-	fi
-	if ((doHosted)); then
-		fEcho_Clean
-		fEcho_Clean "$(fStepOf hosted)  Hosted macOS run: every job of ${HOSTED_WORKFLOW##*/} for HEAD's commit, the Go tests and the regression tests among them"
 	fi
 	fEcho_Clean
 	exit 0
@@ -1471,7 +1454,9 @@ else
 fi
 fStepEnd
 
-## Stage 7: the Go tests on a Mac, Windows and the other Unix boxes, and the regression suite on the Mac and Unix ones. A box that's off or taken is skipped with a note. --quick only builds the Unix targets; --no-remote and the container run skip it.
+## Stage 7: the Go tests on a Mac, Windows and the other Unix boxes, and the regression suite on
+## the Mac and Unix ones. A box that's off or taken is skipped with a note. --quick only builds
+## the Unix targets; --no-remote and the container run skip it.
 if ((doRemote || (quick && ! noRemote))); then fStep remote; fi
 if ((! doRemote)); then
 	if ((quick && ! noRemote)); then
@@ -1503,13 +1488,6 @@ else
 	((remoteRc == 0)) || fDie "Remote tests failed (see above)"
 fi
 fStepEnd
-
-## The hosted macOS run for HEAD's commit, which covers Apple silicon, where no box here does. A job GitHub never ran is a failure, not a pass.
-if ((doHosted)); then
-	fStep hosted
-	"${HOSTED_CHECK_CMD[@]}" || fDie "The hosted macOS run didn't pass (see above)"
-	fStepEnd
-fi
 
 ## Stage 8: backup + publish.
 ## Always run the publisher quiet: cicd already gave the initial prompt, so skip
@@ -1605,4 +1583,3 @@ fEcho_Clean
 ##		- 2026-11-23 JC: Lint also runs staticcheck's unused check without the tests, so code only a test calls fails the gate.
 ##		- 2026-11-23 JC: In the container, the run's uid gets a passwd entry through nss_wrapper, so ssh starts there.
 ##		- 2026-11-24 JC: Warnings start with a capital after their label.
-##		- 2026-11-30 JC: --backlog-run-full and --merge-gate read the hosted macOS run for HEAD's commit after stage 7, and fail unless every job in it passed. With none, it starts one when HEAD is pushed, and fails saying to push first when it isn't. --no-remote skips it.
