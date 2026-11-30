@@ -28,6 +28,28 @@ func TestVersionTextOmitsAnUnstampedBuild(t *testing.T) { // [dbsj2]
 	}
 }
 
+// A stamp that isn't a commit time shows no build number, and no date, rather than
+// "0" or one from a time before 2000. cicd.bash stamps 0 when git log fails, and the
+// kit's own tests of this never run here (2026112820235332).
+func TestVersionTextOmitsAnUnreadableStamp(t *testing.T) { // [dg0n6]
+	savedEpoch, savedVer := buildEpoch, version
+	defer func() { buildEpoch, version = savedEpoch, savedVer }()
+	for _, ver := range []string{"2.1.0", "2.1.0-12-ga12019f"} {
+		version = ver
+		for _, stamp := range []string{"0", "-1", "abc", "17x", "1787000000.5", " 1787000000", "946684799", "315532800"} {
+			buildEpoch = stamp
+			if got := versionText(); got != "v"+ver {
+				t.Errorf("versionText() with stamp %q at %q = %q, want %q", stamp, ver, got, "v"+ver)
+			}
+		}
+	}
+	// 2000-01-01 itself is minute 0, a real build number, so the cutoff is there and no later.
+	version, buildEpoch = "2.1.0", "946684800"
+	if got := versionText(); got != "v2.1.0 build 0" {
+		t.Errorf("versionText() at 2000-01-01 = %q, want %q", got, "v2.1.0 build 0")
+	}
+}
+
 func TestVersionTextDatesABuildBetweenReleases(t *testing.T) { // [debe5]
 	savedEpoch, savedVer, savedLocal := buildEpoch, version, time.Local
 	defer func() { buildEpoch, version, time.Local = savedEpoch, savedVer, savedLocal }()

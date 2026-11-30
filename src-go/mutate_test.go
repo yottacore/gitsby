@@ -715,10 +715,6 @@ type gitSite struct {
 // such as the one diffArgs builds. A list made at runtime isn't seen.
 func gitSites(t *testing.T, sub string) []gitSite {
 	t.Helper()
-	files, err := filepath.Glob("*.go")
-	if err != nil || len(files) < 10 {
-		t.Fatalf("found %d sources: %v", len(files), err)
-	}
 	lit := func(e ast.Expr) (string, bool) {
 		b, ok := e.(*ast.BasicLit)
 		if !ok || b.Kind != token.STRING {
@@ -731,10 +727,7 @@ func gitSites(t *testing.T, sub string) []gitSite {
 	valued := map[string]bool{"-C": true, "-c": true, "--git-dir": true, "--work-tree": true, "--namespace": true, "--config-env": true, "--super-prefix": true}
 	fset := token.NewFileSet()
 	var sites []gitSite
-	for _, file := range files {
-		if strings.HasSuffix(file, "_test.go") {
-			continue
-		}
+	for _, file := range binarySources(t) {
 		f, err := parser.ParseFile(fset, file, nil, 0)
 		if err != nil {
 			t.Fatal(err)
@@ -898,15 +891,8 @@ func TestDiffReadsUseDiffArgs(t *testing.T) { // [dfjwg]
 	if helper != 1 {
 		t.Errorf("found %d diffArgs bodies, want 1", helper)
 	}
-	files, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
 	found := 0
-	for _, file := range files {
-		if strings.HasSuffix(file, "_test.go") {
-			continue
-		}
+	for _, file := range binarySources(t) {
 		src, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)

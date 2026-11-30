@@ -8993,7 +8993,7 @@ sys.exit(0 if 0 < ms < 120000 else 1)' "${root}/assets/demo.gif"
 	## Windows - so every tilde path there resolved to nothing at all, silently. One helper
 	## answers it now; a bare lookup anywhere else is the bug coming back.
 	fAssert "[dbfvy] only one place resolves the home directory" \
-		bash -c "[[ \"\$(cat \"${root}\"/src-go/*.go | grep -c 'os.Getenv(\"HOME\")')\" == 1 ]]"
+		bash -c "[[ \"\$(find \"${root}/src-go\" -name '*.go' -exec cat {} + | grep -c 'os.Getenv(\"HOME\")')\" == 1 ]]"
 
 	## vcsprobe above is this same tree built for the host. A resource named without the
 	## GOOS_GOARCH suffix would link into every platform, which is a bigger mistake than

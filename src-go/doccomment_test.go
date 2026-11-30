@@ -13,7 +13,6 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -24,17 +23,10 @@ import (
 // opens with another function's camelCase name and a colon is a second comment
 // stacked on.
 func TestDocCommentsNameWhatTheySitOn(t *testing.T) { // [ddf4k]
-	files, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
 	fset := token.NewFileSet()
 	var parsed []*ast.File
 	funcs := map[string]bool{}
-	for _, name := range files {
-		if strings.HasSuffix(name, "_test.go") {
-			continue
-		}
+	for _, name := range binarySources(t) {
 		src, err := os.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

@@ -81,7 +81,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - The Go tests that scan gitsby's own source skip the shared kit
 	- ID: 2026112820235326
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261128-202353
@@ -93,11 +93,21 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Possible cause [Bug]: The checks were written when src-go was one package, and these are its first sub-packages.
 	- Sweep: [de8a0], [ddf4k], [df366], [df4f8], [dfr28], gitSites in mutate_test.go for [dfh4h] and [dfjwg], and test.bash [dbfvy], which reads `src-go/*.go`.
 	- Origin: The shared kit change on branch toolkit, not committed yet. No round saw it. Confirmed (reproduced).
+	- Actual cause [Bug]: Each check listed its files with `filepath.Glob("*.go")`, which reads only src-go itself.
+	- Actual fix [Bug]: A new test helper, binarySources in sources_test.go, follows the main package's imports within the module and lists every non-test file of each package it reaches, for every GOOS. The Go checks read that list. gittest and leakcheck are imported only by tests, so they're left out. test.bash [dbfvy] reads every .go file under src-go.
+	- Swept: [de8a0], [ddf4k], [df366], [df4f8], [dfr28], gitSites for [dfh4h] and [dfjwg], the diffArgs count in [dfjwg], and [dbfvy]. A grep of the Go tests for `Glob(` and of the cicd scripts for `src-go/*` finds no other.
+	- Decisions: The list follows imports rather than walking the folder, so a test-only kit package such as gittest stays out without a by-name skip. The kit's tty and buildinfo files pass every check as they are, so the shared kit needs no change.
+	- Test case: Go [dg0n5]. [de8a0] and test.bash [dbfvy] now see the kit.
+	- Verified: 2026-11-30, with a probe file in the kit's tty package, [de8a0] fails with the fix and passes on HEAD's code. With an `os.Getenv("HOME")` in that package, [dbfvy] fails in its new form and passes in its old one. [dg0n5] fails when the helper doesn't follow imports.
+	- Branch: nov30-2026112820235326
+	- Acceptance signoff: Self-closed under the standing close rule.
+	- Closed: 20261130-125638
+	- Closed reason: Done
 
 - Nothing in gitsby's own tests checks that a stamp of 0 gives no build number
 	- ID: 2026112820235332
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261128-202353
@@ -108,6 +118,15 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Reproduced [Bug]: 2026-11-28 on b23, by grep over src-go and cicd. Confirmed.
 	- Possible cause [Bug]: TestVersionTextOmitsAnUnstampedBuild [dbsj2] tries only an empty stamp and a good one.
 	- Origin: The shared kit change on branch toolkit, not committed yet, which deleted [dbshz], [dbsj0], and [dbsj1]. No round saw it. Confirmed (reproduced).
+	- Actual fix [Bug]: TestVersionTextOmitsAnUnreadableStamp [dg0n6] tries stamps of 0, -1, text, a fraction, a leading space and two from before 2000, at a release and a between-release version, and wants no build number and no date. A stamp at 2000-01-01 itself still gives one.
+	- Decisions: The test is in gitsby rather than the kit copy, since only the kit's non-test files are copied in. The version_test.go header is true again with it, so it stays.
+	- Swept: The other stamp reader, cicd.bash's fGoBuildEpoch, is what writes the 0. No other Go code reads buildEpoch.
+	- Test case: Go [dg0n6].
+	- Verified: 2026-11-30, [dg0n6] fails when versionText takes any parsed stamp as a time, which shows a 1969 date for 0, and passes on the real code. The kit's BuildNumber also drops a pre-2000 time, so at a release version the fault shows nothing, and only the between-release cases catch it.
+	- Branch: nov30-2026112820235326
+	- Acceptance signoff: Self-closed under the standing close rule.
+	- Closed: 20261130-125638
+	- Closed reason: Done
 
 - `raw gh` loops forever when `gh` on PATH leads back to gitsby
 	- ID: 2026101916533300
