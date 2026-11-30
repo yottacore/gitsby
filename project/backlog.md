@@ -36,7 +36,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - The full run and merge gate pass while the hosted macOS run failed or never ran
 	- ID: 2026113014130556
 	- Type: Enhancement
-	- Status: Queued
+	- Status: Waiting on automated testing
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: High
 	- Opened: 20261130-141305
@@ -45,6 +45,15 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Progress log:
 		- 20261130: macos.yml's macos-latest job was cancelled 3 times on 20261130 with 'not acquired by Runner', and nothing in cicd/ noticed, since cicd.bash never reads the hosted run. Asked 20261130: GitHub refusing to run arm64 should cause cicd to fail. That reverses the 2026-10-23 call that macos.yml is an extra check and not a gate.
 		- Wanted: the full run and the merge gate read the macos.yml run for HEAD's commit and fail unless every job ended success. Cancelled, not acquired, skipped, timed out and no run at all all fail, naming the job and GitHub's reason.
+	- Decisions: The check is its own script, cicd/utility/hosted-run.bash, so test.bash can run it against a gh stand-in. cicd.bash runs it as its own step after stage 7, which gives the hosted run that long to finish. It reads the newest run for the commit, and follows a newer one when a push and a dispatch for the same commit cancel each other through the workflow's concurrency group. A detached HEAD, as in the pre-push hook's worktree, starts its run on whichever origin branch is at HEAD. The wait is the workflow's longest timeout-minutes, or GitHub's 6 hours with none, plus HOSTED_QUEUE_MINUTES, 30. gh's JSON is read with python3 rather than gh --jq, so the stand-in answers with GitHub's own JSON and the image, which has no jq, runs the checks.
+	- Test case: test.bash [dg0qv], [dg0qw] and [dg0qx] for the step in cicd.bash, and [dg0qy] to [dg0r7] for the check against a gh stand-in: all passed, failed, cancelled, never given a runner, skipped, no run with HEAD pushed, the same from a detached HEAD, no run with HEAD not pushed, a run in progress that then ends, and one that doesn't end in time.
+	- Verified: [dg0qv], [dg0qw] and [dg0qx] fail against f7104df's cicd.bash. Each of [dg0qy] to [dg0r7] failed against a copy of the check with one fault put in: a cancelled, skipped or failed job counted as a pass, no wait, a run started with HEAD not pushed, no detached HEAD lookup, no commit filter, and no dispatch. The quick gate passed every area: test.bash 2469/0, fuzz 310/0, parity 32/0.
+	- Verified: read-only against GitHub, with workflow run refused by a wrapper: at 8150997 the check named run 46514074424's macos-latest job, cancelled, with GitHub's 'not acquired by Runner' annotation, and failed. At f7104df it passed on run 46524848255, both jobs green. No run was started.
+	- Swept: every place that called macos.yml an extra check and not a gate, by git grep: the workflow's header and design.md 'Direction decisions'. contributing.md's --merge-gate bullet, the README's --merge-gate line, cicd.bash's help, plan and --list, and config.bash say what the step does. memory.md's standing decision still calls it an extra check, and changes with the merge.
+	- Needs local test suite run?: --backlog-run-full on the round branch once pushed: its Hosted macOS run step reading the run for HEAD.
+	- Needs external testing: the dispatch path against GitHub: cicd/utility/hosted-run.bash on a pushed commit that macos.yml has no run for, which starts one by workflow_dispatch, finds it and waits for it.
+	- Branch: hosted-2026113014130556
+	- Commit: 9ba1968
 
 - `raw gh` loops forever when `gh` on PATH leads back to gitsby
 	- ID: 2026101916533300

@@ -1,5 +1,7 @@
-# An extra check on GitHub's hosted Macs, Intel and Apple silicon. Not a gate: the pipeline is
-# cicd/cicd.bash. Why it exists is in project/design.md, "Direction decisions".
+# Tests on GitHub's hosted Macs, Intel and Apple silicon. A gate since 2026-11-30: cicd/cicd.bash
+# --backlog-run-full and --merge-gate fail unless every job of this workflow's run for the commit
+# passed, and start one by workflow_dispatch when there is none. Why it exists is in
+# project/design.md, "Direction decisions".
 
 name: macOS
 
@@ -23,6 +25,7 @@ jobs:
       matrix:
         os: [macos-15-intel, macos-latest]
     runs-on: ${{ matrix.os }}
+    # cicd/utility/hosted-run.bash waits this long for a run, plus queue time.
     timeout-minutes: 60
     defaults:
       run:
