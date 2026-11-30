@@ -57,7 +57,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - test.bash [dee5h] failed once in a quick run, then passed
 	- ID: 2026112411401874
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261124-114018
@@ -65,6 +65,18 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Progress log:
 		- 20261124: failed once in the container quick run on round nov24 (passed: 2446, failed: 1, skipped: 1), with the line `FAIL dee5h a run's folder is <start time>_<NNN> under HOST_TEMP, with TMPDIR, TEMP and TMP pointed at it and its pid in it`. The next quick run passed it, and so did the round's gate run on 180fe9f.
 		- The round changed only the text of cicd.bash's fDie messages, not the run folder code `fGateRunFolder` checks. A stamp read across a second or minute boundary is one guess, unverified.
+	- Closed reason: Done
+	- Reproduced [Bug]: 2026-11-30 on b23, on demand, with a date shim that lets the clock tick over before the fixture's 4th name and holds the run until the second the old loop skipped. [dee5h] failed, and passed with the same shim after the fix.
+	- Origin: 637c182 (2026-10-25, run folders). dd163da and the 2026-11-10 fix kept the per-name clock read. Confirmed (reproduced).
+	- Actual cause [Bug]: fGateRunFolder read the clock once per name it made. When the clock ticked over during the loop, the names after it moved up a second, so one second in the window had no `_001`. A run that took its stamp in that second found `_001` free and took it, where the check wants `_002`.
+	- Actual fix [Bug]: The fixture reads the clock once, and makes its 120 names from that.
+	- Swept: every date in test.bash, fuzz.bash and parity.bash. fGateStampUtc [df386] and fGateStepsTz [defmx] read the clock before and after the run and compare, and the spawn record fixture reads it once. No other loop builds names from the clock.
+	- Test case: test.bash [dee5h]. The shim is private/claude_simple/tools/dee5h-tick-rig/date.
+	- Verified: [dee5h] fails with the shim on the code before d922b3a (2448/1), and passes after (2449/0), in --backlog-run-quick suite --no-container. The quick gate passed every area: test.bash 2450/0, fuzz 310/0, parity 32/0.
+	- Branch: nov30-2026112411401874
+	- Commit: d922b3a
+	- Acceptance signoff: Self-closed: the cause was reproduced on demand, and its test fails before the fix and passes after.
+	- Closed: 20261130-125129
 
 - The Go tests that scan gitsby's own source skip the shared kit
 	- ID: 2026112820235326

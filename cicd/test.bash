@@ -958,15 +958,13 @@ fGateKeepTempImage(){
 	fSafeRm_IfThere "${t:?}"
 	((rc == 0))
 }
-## The run's folder is <start time>_<NNN> under ${HOST_TEMP}/gitsby, or under TMPDIR without
-## it, made with the first free counter. TMPDIR, TEMP and TMP point into it, and it has the
-## run's pid. A name another run took is passed over, for the next few seconds' start times.
-## Those are in UTC, as cicd.bash names them, or the names never clash on a box off UTC.
+## The run's folder is <start time>_<NNN> under ${HOST_TEMP}/gitsby, or under TMPDIR without it, made with the first free counter. TMPDIR, TEMP and TMP point into it, and it has the run's pid. A name another run took is passed over, for the next 2 minutes' start times. Those are in UTC, as cicd.bash names them, or the names never clash on a box off UTC.
 fGateRunFolder(){
-	local t="${gateDir}/tmp-folder" rc=0 i line="" dir=""
+	local t="${gateDir}/tmp-folder" rc=0 i now="" line="" dir=""
 	fSafeRm_IfThere "${t:?}"; mkdir -p "${t}/host/gitsby" "${t}/other"
-	## Every second for 2 minutes, since a loaded box can take several to start the run.
-	for ((i = 0; i < 120; i++)); do mkdir -p "${t}/host/gitsby/$(date -u -d "+${i} seconds" +%Y%m%d-%H%M%S)_001"; done
+	## Every second for 2 minutes, since a loaded box can take several to start the run. All from one read of the clock: a read per name skips the second the clock ticks over in, and a run that starts in it takes _001.
+	now="$(date -u +%s)"
+	for ((i = 0; i < 120; i++)); do mkdir -p "${t}/host/gitsby/$(date -u -d "@$((now + i))" +%Y%m%d-%H%M%S)_001"; done
 	fGateStub "${gateDir}/cicd/test.bash" test "printf 'tmp=%s %s %s pid=%s\\n' \"\${TMPDIR:-}\" \"\${TEMP:-}\" \"\${TMP:-}\" \"\$(cat \"\${TMPDIR:-}/run.pid\" 2>/dev/null)\" >> '${gateCalls}'"
 	gateHostTemp="${t}/host" TMPDIR="${t}/other" fGateStatus 0 --no-container --backlog-run-quick suite || rc=1
 	line="$(sed -n 's/^tmp=//p' "${gateCalls}")"
