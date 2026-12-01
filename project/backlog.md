@@ -33,6 +33,22 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- The full run stops at govulncheck: Go 1.26.2's net has GO-2026-4971
+	- ID: 2026120115353316
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Medium
+	- Opened: 20261201-153533
+	- Opened by:
+	- Steps to reproduce: A full run on dev at 523922b, in the image.
+	- Incorrect behavior: Step 4, Fuzz + security, stops with 'govulncheck findings'. govulncheck names GO-2026-4971, a panic in net's Dial and LookupPort on a NUL byte on Windows, found in go1.26.2 and fixed in go1.26.3. Its one trace is a test: remote_test.go:228, where TestRemoteReachesEndWithWindowsOwnSSH calls net.Listen.
+	- Expected behavior: govulncheck clean, on a Go release that has the fix.
+	- Reproduced: 2026-12-01 on b23, log cicd/artifacts/lint/run_20261201-184021.log. The run before it that morning stopped earlier, at a FuzzOld2xHandTyped crasher that PR #90 fixed.
+	- Possible cause: The pinned Go is behind. go.mod's go line and GO_RELEASE_TOOLCHAIN in cicd/config.bash both say 1.26.2, and the image takes its Go from the second. No file outside the tests imports net, so the released program doesn't reach the panic. The quick run leaves govulncheck out, so rounds passed while the full run and the merge gate fail.
+	- Progress log:
+		- 20261201: found in the lint log. Wanted: both pins on a 1.26 release from 1.26.3 up, then a full run. The new pin rebuilds the image, about 8 minutes once, and the next release is built with it.
+
 - The full run and merge gate pass while the hosted macOS run failed or never ran
 	- ID: 2026113014130556
 	- Type: Enhancement
@@ -9039,6 +9055,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Decisions:
 		- libnss-wrapper rather than a writable /etc/passwd, which would let the run's uid add a root entry and su to it, or a mounted passwd file, which every docker run would need. Only cicd.bash's run in the container gets it, since fImageGo's builds run no ssh.
 		- Departs from the wording: the client alone made [dfk1m] and [dfk1n] fail in the container rather than skip, so the passwd entry came with it.
+		- Answered 2026-12-01: libnss-wrapper stays. The entry gives the uid no rights, since su drops the preload and doesn't read the run's passwd file. A mounted file would also reach a process started with a cleared environment, which the preload doesn't, but the box would have to read the image's passwd before every run. No test clears the environment around a real ssh, and one that did would fail in the container with 'No user exists for uid'.
 	- Branch: nov23-2026111910222900
 	- Commit: c072f2a
 	- Test case: test.bash [dfq4m], and Go [dfk1m] [dfk1n], which now run in the container.
