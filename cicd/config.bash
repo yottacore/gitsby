@@ -35,11 +35,9 @@ GO_MODULE_DIR="src-go"
 ## GOAMD64=v1 sit beside them at each site, so an inherited GOAMD64 can't raise the CPU floor.
 GO_BUILD_FLAGS=(-trimpath -buildvcs=false)
 GO_LDFLAGS_COMMON="-s -w -buildid="
-## The toolchain that builds the published assets. Two compiler versions produce different
-## bytes from the same source, so reproducing a release means naming the one that cut it -
-## and go.mod's 'go' line is a minimum, not a pin. Release builds only: a dev build should
-## follow whatever is installed.
-GO_RELEASE_TOOLCHAIN="go1.26.2"
+## The toolchain that builds the published assets. Two compiler versions produce different bytes from the same source, so reproducing a release means naming the one that cut it - and go.mod's 'go' line is a minimum, not a pin. Release builds only: a dev build should follow whatever is installed.
+## The image installs this one, with its checksum in the Dockerfile's GO_SHA256. go.mod's go line moves with it, so the hosted Macs and a box's own Go don't test on an older one.
+GO_RELEASE_TOOLCHAIN="go1.26.11"
 ## Stages 1-4 and the demo run in the image from cicd/container/Dockerfile unless this is 0
 ## or the run says --no-container. A box without a working docker runs them here, with a warning.
 CICD_CONTAINER=1
@@ -411,3 +409,4 @@ PUBLISH_AUTO_MESSAGE=""
 ##		- 2026-11-20 JC: fReleaseTags, the tag scan those three share, which sorts a candidate suffixed after a dot below its release.
 ##		- 2026-11-24 JC: REMOTE_GO_TEST_TIMEOUT, the limit on each stage 7 Go test run.
 ##		- 2026-11-24 JC: REMOTE_GO_TEST_TIMEOUT_WINE, its own limit for the run under Wine.
+##		- 2026-12-01 JC: Go 1.26.11, for GO-2026-4971 in 1.26.2's net.

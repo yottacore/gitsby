@@ -1,6 +1,6 @@
 module github.com/yottacore/gitsby
 
-go 1.26.2
+go 1.26.11
 
 // Since Go 1.23 EvalSymlinks leaves a junction as written, so a folder rule
 // through one never matched (canonPath). The pair puts back the old reading: a
