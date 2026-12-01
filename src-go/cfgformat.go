@@ -143,7 +143,7 @@ func scan2x(s string, stop byte) int {
 	return -1
 }
 
-// line2x is one line as 2.x split it: the value's text, trimmed, and where the
+// line2x is one line as 2.x split it: the value's text, trimmed as 2.x did (any Unicode space), and where the
 // comment starts, or -1. ok is false for a line binding nothing. tok holds the
 // module's own 2.x reading of the line, for its separator.
 func line2x(body string, tok *shcl.Tokens) (value string, region [2]int, hash int, ok bool) {
@@ -159,7 +159,7 @@ func line2x(body string, tok *shcl.Tokens) (value string, region [2]int, hash in
 	if hash >= 0 {
 		region[1] = hash
 	}
-	return strings.Trim(body[region[0]:region[1]], " \t"), region, hash, true
+	return strings.TrimSpace(body[region[0]:region[1]]), region, hash, true
 }
 
 // broken2xBytes spells each byte of a value that isn't UTF-8 as U+FFFD. 2.x did that
