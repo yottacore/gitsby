@@ -36,7 +36,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - The plan says the working tree is clean when git status fails
 	- ID: 2026120215101442
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261202-151014
@@ -45,8 +45,19 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Steps to reproduce [Bug]: On git 2.39, set status.showUntrackedFiles=false, add an untracked file, and run gitsby pullcom.
 	- Incorrect behavior [Bug]: The plan's Local changes block says working tree clean. The commit then stops on git's error about the setting.
 	- Expected behavior [Bug]: The plan says git status failed, rather than that the tree is clean.
-	- Reproduced [Bug]: No. Read only: showList lists nothing for a tool that fails, and showChanges then prints the clean line.
+	- Reproduced [Bug]: 2026-12-02 on b23 with git 2.51, through status.showUntrackedFiles=bogus, which fails every git status there. The plan said working tree clean, and repo connect with no commits said there was nothing to publish. Confirmed.
 	- Possible cause [Bug]: show.go's showChanges reads status through showList, which drops a failure. repo.go's hasWork also reads a failed status as no files.
+	- Closed reason: Done
+	- Actual cause [Bug]: showList dropped a failed command's exit, so the Local changes block saw an empty list and printed the clean line. repo connect's has-work check read a failed status as no files.
+	- Actual fix [Bug]: showList gives back git's first stderr line when the command fails, and the Local changes block prints it as an unknown line. The has-work check counts a failed status as work, as treeDirty does, so the commit after it shows git's error. design.md and the changelog say so.
+	- Test case: Go [dg3kj] TestShowChangesStatusFails. test.bash [dg3kk] to [dg3kn].
+	- Verified: [dg3kj] fails on the build before the fix and passes with it. The checks [dg3kk] to [dg3kn] run by hand on the build before the fix print the clean line and 'Nothing to publish here', and with it the unknown line and the commit step.
+	- Swept: every git status in src-go, by [dfh4h]'s helper: treeDirty already counts a failure as work; showChanges and hasWork are fixed here; readTreeSplit feeds --staged's preflight only, and the commit after it stops on git's own error. showList has no other caller.
+	- Decisions: The unknown line keeps git's own text, as the host login line does. hasWork counts the failure as work rather than refusing, the same call treeDirty made, so the commit names the bad setting.
+	- Branch: dec02-2026120215101442
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sibling sites are swept.
+	- Closed: 20261202-151535
+	- Commit: 30dae8a
 
 - TestErrSinkFileReadsLikeThePipe fails on FreeBSD, where /dev/stderr never reads as a file
 	- ID: 2026120118561868

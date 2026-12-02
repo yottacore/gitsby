@@ -6039,6 +6039,14 @@ GHEOF
 	fAssertOut  "[dfh4m] the plan lists the hidden untracked file"  '^    \?\? untracked\.txt$'  bash -c "cd '${hu}/work' && '${gitsby}' -q status 2>&1"
 	fAssertOut  "[dfh4n] br switch off dev with only a hidden untracked file refuses"  "Working tree has changes on 'dev'"  bash -c "cd '${hu}/work' && '${gitsby}' -q br switch hufeat 2>&1"
 	fAssert     "[dfh4p] repo connect with no commits and only hidden untracked files publishes them"  bash -c "cd '${hu}/fresh' && '${gitsby}' -q repo connect '${hu}/fresh.git' >/dev/null 2>&1 && git -C '${hu}/fresh.git' ls-tree -r --name-only main | grep -qx f\.txt"
+	## A git status that fails, as git 2.39's does over status.showUntrackedFiles=false, listed
+	## nothing: the plan said clean, and connect with no commits said there was nothing to publish.
+	git init --quiet -b main "${hu}/badstatus"
+	git init --quiet --bare -b main "${hu}/badstatus.git"
+	( cd "${hu}/badstatus" || exit 1; git config status.showUntrackedFiles bogus; echo b > b.txt )
+	fAssertOut    "[dg3kk] the plan says when git status fails"  '^    \(unknown - git status failed: '  bash -c "cd '${hu}/badstatus' && '${gitsby}' -q status 2>&1"
+	fAssertNotOut "[dg3km] and doesn't call the tree clean"  'working tree clean'  bash -c "cd '${hu}/badstatus' && '${gitsby}' -q status 2>&1"
+	fAssertOut    "[dg3kn] repo connect with no commits and a failing git status goes on to the commit"  'git commit -m'  bash -c "cd '${hu}/badstatus' && '${gitsby}' -q repo connect '${hu}/badstatus.git' 2>&1"
 
 	## diff.relative cut gitsby's git diff reads to the folder it ran from, so from sub/ a
 	## conflicted autostash reapply outside it went unseen, and the markers were committed and

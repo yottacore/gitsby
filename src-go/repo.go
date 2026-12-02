@@ -276,7 +276,13 @@ func (a *app) settleRepoConnect() error {
 	wantCreate := a.cmd.name == "repo-create"
 	var hasWork bool
 	if a.inRepo {
-		hasWork = runOK("git", "rev-parse", "-q", "--verify", "HEAD") || runOut("git", "status", "--porcelain", "--untracked-files=normal") != ""
+		// A status that fails counts as work, as in treeDirty, so the commit after says what git refused.
+		if runOK("git", "rev-parse", "-q", "--verify", "HEAD") {
+			hasWork = true
+		} else {
+			out, ok := runOutOK("git", "status", "--porcelain", "--untracked-files=normal")
+			hasWork = !ok || out != ""
+		}
 	} else {
 		hasWork = !dirEmpty(".")
 	}
