@@ -33,35 +33,50 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
-- The full run stops at govulncheck: Go 1.26.2's net has GO-2026-4971
-	- ID: 2026120115353316
+- TestErrSinkFileReadsLikeThePipe fails on FreeBSD, where /dev/stderr never reads as a file
+	- ID: 2026120118561868
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261201-185618
+	- Opened by:
+	- Target OS: FreeBSD
+	- Steps to reproduce: Stage 7's Go tests on vmFreeBSD (FreeBSD 15.1).
+	- Incorrect behavior: [dfkxw] fails with sshLogin() = pipe, want file. The test's stand-in ssh asks [ -f /dev/stderr ], and without fdescfs mounted /dev/stderr is a character device whatever stderr is.
+	- Expected behavior: The stand-in tells a file from a pipe on every stage 7 box.
+	- Reproduced: 2026-12-01 on vmFreeBSD, in the full run on b647d24 and with sh by hand: stderr sent to a file still reads as not a file.
+	- Possible cause: The test came in round nov21, and vmFreeBSD ran no stage 7 between then and 2026-12-01. Only the test's stand-in is wrong: the temp file path it checks is taken on Windows alone.
+
+- TestTreeDirtyUntrackedHidden fails on git 2.39, which refuses status.showUntrackedFiles=false
+	- ID: 2026120118561838
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261201-185618
+	- Opened by:
+	- Target OS: macOS with Apple's git
+	- Steps to reproduce: Stage 7's Go tests on vmKt6m, whose git is 2.39.5 (Apple Git-154).
+	- Incorrect behavior: [dfh4g] fails for the value false: treeDirty() and commitPending() are both false with an untracked file in the tree. That git takes only no, normal and all, and stops every git status with 'Invalid untracked files mode'.
+	- Expected behavior: The test passes on every stage 7 box. And a git status that fails shouldn't read as a clean tree.
+	- Reproduced: 2026-12-01 on vmKt6m, in the full run on b647d24 and with git status by hand. b26 passes, with a newer git.
+	- Possible cause: e45bad2 added the value false to the test's list, and vmKt6m ran no stage 7 between then and 2026-12-01. treeDirty reads git status through runOut, which gives an empty answer for a git that failed.
+
+- test.bash [dfjwp] fails on git 2.39: pullcom of a moved submodule with diff.ignoreSubmodules=all
+	- ID: 2026120118561853
 	- Type: Bug
 	- Status: Queued
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Medium
-	- Opened: 20261201-153533
+	- Opened: 20261201-185618
 	- Opened by:
-	- Steps to reproduce: A full run on dev at 523922b, in the image.
-	- Incorrect behavior: Step 4, Fuzz + security, stops with 'govulncheck findings'. govulncheck names GO-2026-4971, a panic in net's Dial and LookupPort on a NUL byte on Windows, found in go1.26.2 and fixed in go1.26.3. Its one trace is a test: remote_test.go:228, where TestRemoteReachesEndWithWindowsOwnSSH calls net.Listen.
-	- Expected behavior: govulncheck clean, on a Go release that has the fix.
-	- Reproduced: 2026-12-01 on b23, log cicd/artifacts/lint/run_20261201-184021.log. The run before it that morning stopped earlier, at a FuzzOld2xHandTyped crasher that PR #90 fixed.
-	- Possible cause: The pinned Go is behind. go.mod's go line and GO_RELEASE_TOOLCHAIN in cicd/config.bash both say 1.26.2, and the image takes its Go from the second. No file outside the tests imports net, so the released program doesn't reach the panic. The quick run leaves govulncheck out, so rounds passed while the full run and the merge gate fail.
-	- Progress log:
-		- 20261201: found in the lint log. Wanted: both pins on a 1.26 release from 1.26.3 up, then a full run. The new pin rebuilds the image, about 8 minutes once, and the next release is built with it.
-
-- The full run and merge gate pass while the hosted macOS run failed or never ran
-	- ID: 2026113014130556
-	- Type: Enhancement
-	- Status: Canceled
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: High
-	- Opened: 20261130-141305
-	- Opened by:
-	- Related IDs: 2026113011560365
-	- Progress log:
-		- 20261130: macos.yml's macos-latest job was cancelled 3 times on 20261130 with 'not acquired by Runner', and nothing in cicd/ noticed, since cicd.bash never reads the hosted run. Asked 20261130: GitHub refusing to run arm64 should cause cicd to fail. That reverses the 2026-10-23 call that macos.yml is an extra check and not a gate.
-		- Wanted: the full run and the merge gate read the macos.yml run for HEAD's commit and fail unless every job ended success. Cancelled, not acquired, skipped, timed out and no run at all all fail, naming the job and GitHub's reason.
-		- 20261130: canceled. The ask was misread: GitHub refusing to run arm64 should NOT fail cicd. The gate merged in PR #88 (3dbad85) was reverted in 65ff3af, which removed cicd/utility/hosted-run.bash and test.bash [dg0qv], [dg0qw], [dg0qx], [dg0qy], [dg0qz], [dg0r0], [dg0r1], [dg0r2], [dg0r3], [dg0r4], [dg0r5], [dg0r6] and [dg0r7]. macos.yml stays an extra check and not a gate.
+	- Target OS: macOS with Apple's git
+	- Steps to reproduce: Stage 7's test.bash on vmKt6m, whose git is 2.39.5 (Apple Git-154).
+	- Incorrect behavior: [dfjwp] fails. It is the only test.bash failure there, 1934 passed.
+	- Expected behavior: A submodule moved to another commit is committed with that setting on, as [dfjwp] has it on newer git.
+	- Reproduced: 2026-12-01 on vmKt6m, in the full run on b647d24. b26 and vmFreeBSD pass it with the same build. Not tried by hand, so which part of the check fails isn't known yet.
+	- Possible cause: git 2.39 reads diff.ignoreSubmodules in a place newer git doesn't. The check came in round nov20c, and vmKt6m ran no stage 7 between then and 2026-12-01.
 
 - `raw gh` loops forever when `gh` on PATH leads back to gitsby
 	- ID: 2026101916533300
@@ -10244,6 +10259,55 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Branch: remote-tests-label
 	- Commit: 9049ec8
 
+- The soak test fails: its round leaves a commit on main, which br merge -q now refuses
+	- ID: 2026120116105650
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Medium
+	- Opened: 20261201-161056
+	- Opened by:
+	- Related IDs: 2026111913330350, 2026120115353316
+	- Steps to reproduce: In src-go, GITSBY_SOAK_ROUNDS=2 go test -count=1 -run '^TestSoak$' . Or a full run, which reaches the soak after govulncheck.
+	- Incorrect behavior: TestSoak [de546] stops in its first round. br merge -q exits 1 with "'main' has commits of its own that origin doesn't".
+	- Expected behavior: The soak's rounds run to the end, and the full run goes on past it.
+	- Reproduced: 2026-12-01 on b23, on dev at 3cacca4 with Go 1.26.2 and on go-pin with Go 1.26.11. It passes at d9f7339, the merge before.
+	- Actual cause: Each round starts with pullcom on main, which commits there and pushes nothing. Since 5b6d5ec (2026111913330350) br merge refuses under -q when the target has commits of its own that its push would send. Only a full run or --leakcheck runs the soak, and no full run reached it between then and 2026-12-01.
+	- Closed reason: Done
+	- Actual fix: pullcom runs on the round's branch, after br create. With no GITSBY_SOAK_ROUNDS, TestSoak runs 1 round each way and measures nothing, where it used to skip, so the unit tests fail on a change that breaks the round's steps.
+	- Branch: go-pin
+	- Commit: b647d24
+	- Test case: Go TestSoak [de546].
+	- Verified: With the old order back, TestSoak fails in the unit tests with no round count set. Fixed, it passes at 1 round under -race and at 30 rounds, and the full run's soak passed in the image. In stage 7 it passed on b26, vmKt6m, vmFreeBSD and vmDebARM64, and skips on Windows, where its stand-in tools can't run.
+	- Acceptance signoff: Self-closed: reproduced, its test failed before the fix and passes after.
+	- Closed: 20261201-185644
+
+- The full run stops at govulncheck: Go 1.26.2's net has GO-2026-4971
+	- ID: 2026120115353316
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Medium
+	- Opened: 20261201-153533
+	- Opened by:
+	- Steps to reproduce: A full run on dev at 523922b, in the image.
+	- Incorrect behavior: Step 4, Fuzz + security, stops with 'govulncheck findings'. govulncheck names GO-2026-4971, a panic in net's Dial and LookupPort on a NUL byte on Windows, found in go1.26.2 and fixed in go1.26.3. Its one trace is a test: remote_test.go:228, where TestRemoteReachesEndWithWindowsOwnSSH calls net.Listen.
+	- Expected behavior: govulncheck clean, on a Go release that has the fix.
+	- Reproduced: 2026-12-01 on b23, log cicd/artifacts/lint/run_20261201-184021.log. The run before it that morning stopped earlier, at a FuzzOld2xHandTyped crasher that PR #90 fixed.
+	- Possible cause: The pinned Go is behind. go.mod's go line and GO_RELEASE_TOOLCHAIN in cicd/config.bash both say 1.26.2, and the image takes its Go from the second. No file outside the tests imports net, so the released program doesn't reach the panic. The quick run leaves govulncheck out, so rounds passed while the full run and the merge gate fail.
+	- Progress log:
+		- 20261201: found in the lint log. Wanted: both pins on a 1.26 release from 1.26.3 up, then a full run. The new pin rebuilds the image, about 8 minutes once, and the next release is built with it.
+	- Closed reason: Done
+	- Actual cause: As the possible cause has it. The pin had not moved since 1.26.2.
+	- Actual fix: Go 1.26.11, the newest 1.26 release, in GO_RELEASE_TOOLCHAIN, the image's GO_SHA256 and go.mod's go line.
+	- Decisions: go.mod's go line moves with the release toolchain, since the hosted Macs take their Go from go.mod and a box's own Go follows it. [dg27m] fails when the two differ. The newest 1.26 patch rather than 1.26.3, which is 8 patch releases back. Where docker works, every Go build and check already ran in the image, so nothing changed there.
+	- Branch: go-pin
+	- Commit: cb6ba10
+	- Test case: test.bash [dg27m].
+	- Verified: [dg27m] fails with go.mod left at 1.26.2. The quick run passed every area in the new image: test.bash 2451/0, fuzz 310/0, parity 32/0. A full run on b647d24 passed steps 1 to 5 with govulncheck clean, and b26, b29w and vmDebARM64 passed stage 7. vmKt6m and vmFreeBSD ran the Go tests on 1.26.11 too and failed 3 checks that b26 passes on the same Go, filed as 2026120118561838, 2026120118561853 and 2026120118561868.
+	- Acceptance signoff: Self-closed: govulncheck is clean in the full run on the new Go.
+	- Closed: 20261201-185644
+
 - test.bash [dfr2v] fails on both hosted Macs
 	- ID: 2026113011560365
 	- Type: Bug
@@ -10350,6 +10414,20 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Test case: TestFragmentNames, plus two apply checks in test.bash.
 	- Acceptance signoff: Closed by hand, 2026-09-30, before the standing close rule was given.
 	- Closed: 2026-09-30
+
+- The full run and merge gate pass while the hosted macOS run failed or never ran
+	- ID: 2026113014130556
+	- Type: Enhancement
+	- Status: Canceled
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: High
+	- Opened: 20261130-141305
+	- Opened by:
+	- Related IDs: 2026113011560365
+	- Progress log:
+		- 20261130: macos.yml's macos-latest job was cancelled 3 times on 20261130 with 'not acquired by Runner', and nothing in cicd/ noticed, since cicd.bash never reads the hosted run. Asked 20261130: GitHub refusing to run arm64 should cause cicd to fail. That reverses the 2026-10-23 call that macos.yml is an extra check and not a gate.
+		- Wanted: the full run and the merge gate read the macos.yml run for HEAD's commit and fail unless every job ended success. Cancelled, not acquired, skipped, timed out and no run at all all fail, naming the job and GitHub's reason.
+		- 20261130: canceled. The ask was misread: GitHub refusing to run arm64 should NOT fail cicd. The gate merged in PR #88 (3dbad85) was reverted in 65ff3af, which removed cicd/utility/hosted-run.bash and test.bash [dg0qv], [dg0qw], [dg0qx], [dg0qy], [dg0qz], [dg0r0], [dg0r1], [dg0r2], [dg0r3], [dg0r4], [dg0r5], [dg0r6] and [dg0r7]. macos.yml stays an extra check and not a gate.
 
 - `raw gh` loops forever behind a wrapper that clears the environment first
 	- ID: 2026102306584127

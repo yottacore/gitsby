@@ -1,7 +1,8 @@
 // The soak test: the everyday commands, round after round in one process, against a
 // throwaway origin and clone. Whatever a run leaves behind piles up here, where a
-// single run that exits would hide it. Off unless GITSBY_SOAK_ROUNDS is set, since
-// it takes a while; 'cicd.bash --leakcheck' sets it.
+// single run that exits would hide it. GITSBY_SOAK_ROUNDS sets how many rounds, and
+// 'cicd.bash --leakcheck' sets it. Without it, 1 round each way runs and nothing is
+// measured, so a change that breaks the round's own steps fails the unit tests.
 
 // Copyright © 2026 Jim Collier [ID: 2უNაɘ«҂թȹɤξπ๙¿ձϖ]
 // Licensed under The MIT License (MIT). Full text at:
@@ -39,8 +40,9 @@ type soakReading struct {
 
 func TestSoak(t *testing.T) { // [de546]
 	rounds, err := strconv.Atoi(os.Getenv("GITSBY_SOAK_ROUNDS"))
-	if err != nil || rounds < 1 {
-		t.Skip("set GITSBY_SOAK_ROUNDS to run it")
+	measured := err == nil && rounds >= 1
+	if !measured {
+		rounds = 1
 	}
 	outDir := os.Getenv("GITSBY_SOAK_OUT")
 	if outDir == "" {
@@ -105,9 +107,10 @@ func TestSoak(t *testing.T) { // [de546]
 		}
 	}
 	round := func(i int) {
+		// pullcom runs on the branch. A commit it left on main would go out with br merge's push, which -q refuses.
+		gitsby("br", "create", fmt.Sprintf("soak-%d", i), "-q")
 		touch("notes.txt", i)
 		gitsby("pullcom", "-q", fmt.Sprintf("notes %d", i))
-		gitsby("br", "create", fmt.Sprintf("soak-%d", i), "-q")
 		touch("work.txt", i)
 		gitsby("sync", "-q", fmt.Sprintf("work %d", i))
 		gitsby("br", "merge", "-q", fmt.Sprintf("merge %d", i))
@@ -136,6 +139,10 @@ func TestSoak(t *testing.T) { // [de546]
 	}
 	if got := strings.TrimSpace(string(merges)); got != strconv.Itoa(2*rounds) {
 		t.Fatalf("origin has %s merges after %d rounds", got, 2*rounds)
+	}
+	// 2 rounds are still filling caches, so their heap says nothing.
+	if !measured {
+		return
 	}
 
 	grew := int64(second.heapInuse) - int64(first.heapInuse)

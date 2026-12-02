@@ -8344,6 +8344,9 @@ LGEOF
 	# shellcheck disable=SC2016  ## the inner shell does the expanding.
 	fAssert "[dd5ey] and the release assets are built by the pinned toolchain" \
 		grep -qF 'GOTOOLCHAIN="${GO_RELEASE_TOOLCHAIN}"' "${root}/cicd/release.bash"
+	## The hosted Macs take their Go from go.mod, and so does a box's own Go. A pin moved alone would leave them testing on the old one.
+	fAssert "[dg27m] and go.mod's go line names the same one" \
+		bash -c "pin=\$(sed -n 's/^GO_RELEASE_TOOLCHAIN=\"go\([0-9.]*\)\"\$/\1/p' '${root}/cicd/config.bash'); [[ -n \${pin} ]] && grep -qxF \"go \${pin}\" '${root}/src-go/go.mod'"
 	## Go builds for plain x86-64 unless a GOAMD64 in the environment says otherwise, and then
 	## a Core 2 Duo or a Phenom II refuses to start it. Every build pins it, the README's too.
 	fAssert "[de56v] every build pins plain x86-64, so a Core 2 Duo still runs it" \
@@ -11592,3 +11595,4 @@ fEcho_Clean "passed: ${pass}, failed: ${fail}, skipped: ${skips}"
 ##		- 20261124 JC: Every stage 7 Go test run passes config.bash's time limit, under Wine too, and a limit that isn't whole seconds is refused, [dfq5x] [dfq5y] [dfq5z].
 ##		- 20261124 JC: The run under Wine has its own, longer limit, [dfq5y] [dfq5z].
 ##		- 20261124 JC: The text after a WARNING, SKIP, FAIL, Error or Note label in the pipeline scripts and installers starts with a capital, [dfr2g].
+##		- 20261201 JC: go.mod's go line names the release toolchain, [dg27m].
