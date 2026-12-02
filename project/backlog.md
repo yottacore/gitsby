@@ -88,7 +88,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - TestTreeDirtyUntrackedHidden fails on git 2.39, which refuses status.showUntrackedFiles=false
 	- ID: 2026120118561838
 	- Type: Bug
-	- Status: Waiting on automated testing
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261201-185618
@@ -99,20 +99,23 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior: The test passes on every stage 7 box. And a git status that fails shouldn't read as a clean tree.
 	- Reproduced: 2026-12-01 on vmKt6m, in the full run on b647d24 and with git status by hand. b26 passes, with a newer git.
 	- Possible cause: e45bad2 added the value false to the test's list, and vmKt6m ran no stage 7 between then and 2026-12-01. treeDirty reads git status through runOut, which gives an empty answer for a git that failed.
-	- Needs external testing: Stage 7 on vmKt6m, Go tests [dfh4g] and [dg3k4] only. Its git is Apple's 2.39.5; the run here was Debian's 2.39.5.
 	- Actual cause [Bug]: git 2.39 doesn't take false for status.showUntrackedFiles and stops every git status and git commit with 'bad config variable', whatever -c or --untracked-files is given. treeDirty read status through runOut, so the failure read as an empty answer, a clean tree.
 	- Actual fix [Bug]: treeDirty counts a git status that fails as work, as stagedRaw and indexDiffers already count a failed index read. design.md and the changelog say so.
 	- Branch: dec02-2026120118561853
 	- Commit: 767b9ea
 	- Test case: Go [dfh4g] TestTreeDirtyUntrackedHidden, and [dg3k4] TestTreeDirtyStatusFails, which makes status fail on any git with the value bogus.
 	- Verified: In a Debian container with git 2.39.5, [dfh4g] and [dg3k4] fail on the build before the fix and pass with it. On git 2.51 [dg3k4] fails with the new check turned off. The quick gate with every area passed: test.bash 2451/0, fuzz 310/0, parity 32/0. gosec flags no changed line.
+	- Verified: On vmKt6m (macOS 15.8.1, Apple git 2.39.5), the Go tests built for darwin/amd64 at 07ca49b pass [dfh4g] and [dg3k4]. The build before the fix, 8c89dd8, fails [dfh4g] there for the value false.
 	- Decisions: Counted as work rather than stopping with an error, since that is how a failed index read is already taken, and on git 2.39 the commit then stops on git's own message naming the bad line. No workaround for that git: a -c on the command line doesn't help, since the file's value is read first and stops it.
 	- Swept: every git status in src-go. treeDirty is the one that decides, for directPush, releasePreflight, commitPending, br switch's dirty refusal and pr ok's refusal. show.go's plan block and repo.go's hasWork still read a failed status as no files, filed as 2026120215101442. readTreeSplit feeds --staged's preflight only, and on git 2.39 the commit after it stops on git's own error.
+	- Closed reason: Done
+	- Acceptance signoff: Self-closed: [dfh4g] failed on vmKt6m before the fix and passes after.
+	- Closed: 20261202-154123
 
 - test.bash [dfjwp] fails on git 2.39: pullcom of a moved submodule with diff.ignoreSubmodules=all
 	- ID: 2026120118561853
 	- Type: Bug
-	- Status: Waiting on automated testing
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Medium
 	- Opened: 20261201-185618
@@ -123,7 +126,6 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior: A submodule moved to another commit is committed with that setting on, as [dfjwp] has it on newer git.
 	- Reproduced: 2026-12-01 on vmKt6m, in the full run on b647d24. b26 and vmFreeBSD pass it with the same build. Not tried by hand, so which part of the check fails isn't known yet.
 	- Possible cause: git 2.39 reads diff.ignoreSubmodules in a place newer git doesn't. The check came in round nov20c, and vmKt6m ran no stage 7 between then and 2026-12-01.
-	- Needs external testing: Stage 7 on vmKt6m, test.bash [dfjwp] only. Its git is Apple's 2.39.5; the run here was Debian's 2.39.5.
 	- Actual cause [Bug]: git 2.39's commit reads diff.ignoreSubmodules=all when it checks for something to commit, so with only a submodule move staged it said nothing to commit and exited 1. gitsby had read the index with --ignore-submodules=none and seen the move. git 2.51's commit takes it.
 	- Actual fix [Bug]: The commit step runs git with -c diff.ignoreSubmodules=none. The plan and the step line still show plain git commit. design.md and the changelog say so.
 	- Branch: dec02-2026120118561853
@@ -132,6 +134,10 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: cmdCommit's 3 commit forms are the only git commit in src-go. br merge's merge commit has no nothing-to-commit check.
 	- Decisions: -c on the command rather than --allow-empty, which would make an empty commit if the index check were ever wrong. Shown as plain git commit through stepAs, so the plan, the step line and parity don't change. Hooks the commit runs see the -c too, through GIT_CONFIG_PARAMETERS.
 	- Verified: In a Debian container with git 2.39.5, a copy of [dfjwp]'s fixture fails on the build before the fix (commit exit 1, the move left staged) and passes with it. There, plain commit fails only for diff.ignoreSubmodules=all, not for submodule.<name>.ignore=all in the config or .gitmodules, and -c diff.ignoreSubmodules=none clears it. git 2.51 commits in every one of those cases. The quick gate with every area passed: test.bash 2451/0, fuzz 310/0, parity 32/0. gosec flags no changed line.
+	- Verified: On vmKt6m (macOS 15.8.1, Apple git 2.39.5), test.bash's submodule block run alone through [dfjwp] passes on the round's build at 07ca49b, [dfg1k] to [dfjwp] all green. The build before the fix, 8c89dd8, fails [dfjwp] there with git commit exit 1 and the move left staged.
+	- Closed reason: Done
+	- Acceptance signoff: Self-closed: [dfjwp] failed on vmKt6m before the fix and passes after.
+	- Closed: 20261202-154123
 
 - `raw gh` loops forever when `gh` on PATH leads back to gitsby
 	- ID: 2026101916533300
