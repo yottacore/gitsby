@@ -10,6 +10,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -23,13 +24,28 @@ import (
 // showList indents and prints a command's output, truncated to the terminal so
 // nothing wraps and capped so a huge working tree can't scroll the prompt
 // off-screen - the 'less -FX' idea without a pager.
-func (a *app) showList(name string, args ...string) {
+// A tool that fails or is missing lists nothing and gives back why, its first line
+// on stderr, so the caller doesn't read an empty list as "none".
+func (a *app) showList(name string, args ...string) (failure string) {
+	cmd := toolCmd(name, args...)
+	var errText bytes.Buffer
+	cmd.Stderr = &errText
+	out, err := cmd.Output()
+	if err != nil {
+		a.lastListCount = 0
+		for _, line := range splitLines(errText.String()) {
+			if line = strings.TrimSpace(line); line != "" {
+				return line
+			}
+		}
+		return err.Error()
+	}
 	var outLines []string
-	// A tool that fails or is missing lists nothing, which is what the display shows.
-	if out, _ := toolCmd(name, args...).Output(); len(out) > 0 {
+	if len(out) > 0 {
 		outLines = strings.Split(strings.TrimRight(string(out), "\n"), "\n")
 	}
 	a.showLines(outLines)
+	return ""
 }
 
 // terminalWidth: asked once. Every capped list was spawning its own tput, and
@@ -85,12 +101,16 @@ func (a *app) showChanges() {
 	// connect with origin set commits everything and pushes it, so each file a
 	// folder holds gets its own line. With no origin the plan lists them after.
 	// Otherwise named too, or status.showUntrackedFiles=no leaves out what add takes.
+	var failure string
 	if a.tgt.connectMode == "push" {
-		a.showList("git", "status", "--short", "--untracked-files=all")
+		failure = a.showList("git", "status", "--short", "--untracked-files=all")
 	} else {
-		a.showList("git", "status", "--short", "--untracked-files=normal")
+		failure = a.showList("git", "status", "--short", "--untracked-files=normal")
 	}
-	if a.lastListCount == 0 {
+	// A status git refused, such as git 2.39's over status.showUntrackedFiles=false, isn't a clean tree (2026120215101442).
+	if failure != "" {
+		a.out.clean("    (unknown - git status failed: " + failure + ")")
+	} else if a.lastListCount == 0 {
 		a.out.clean("    (working tree clean)")
 	}
 }

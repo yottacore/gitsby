@@ -687,6 +687,7 @@ func TestGoneUpstream(t *testing.T) { // [dfgxm]
 
 // status.showUntrackedFiles=no hides untracked files from status, but not from
 // 'git add --all', so a check that read status let them be committed and pushed.
+// git 2.39 refuses the value false outright, so there the failed status is what reads as work.
 func TestTreeDirtyUntrackedHidden(t *testing.T) { // [dfh4g]
 	_, clone := gittest.Repo(t)
 	t.Chdir(clone)
@@ -699,6 +700,24 @@ func TestTreeDirtyUntrackedHidden(t *testing.T) { // [dfh4g]
 		if !a.treeDirty() || !a.commitPending() {
 			t.Errorf("status.showUntrackedFiles=%s: treeDirty() = %v, commitPending() = %v, want both true", value, a.treeDirty(), a.commitPending())
 		}
+	}
+}
+
+// A git status that fails gave no output, which read as a clean tree, so every check before the commit let it through (2026120118561838).
+func TestTreeDirtyStatusFails(t *testing.T) { // [dg3k4]
+	_, clone := gittest.Repo(t)
+	t.Chdir(clone)
+	a := newApp(newPrinter())
+	if a.treeDirty() {
+		t.Fatal("treeDirty() = true on a clean clone, want false")
+	}
+	gittest.Git(t, clone, "config", "status.showUntrackedFiles", "bogus")
+	if out, err := exec.Command("git", "status", "--porcelain", "--untracked-files=normal").CombinedOutput(); err == nil {
+		t.Fatalf("git status took status.showUntrackedFiles=bogus, so nothing here fails: %s", out)
+	}
+	a = newApp(newPrinter())
+	if !a.treeDirty() || !a.commitPending() {
+		t.Errorf("with git status failing: treeDirty() = %v, commitPending() = %v, want both true", a.treeDirty(), a.commitPending())
 	}
 }
 

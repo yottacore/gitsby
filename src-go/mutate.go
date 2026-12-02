@@ -60,12 +60,18 @@ func (a *app) cmdCommit() error {
 	}
 	switch {
 	case a.opt.message != "":
-		return a.step("git", "commit", "-m", a.opt.message)
+		return a.commitStep("-m", a.opt.message)
 	case a.opt.quiet:
-		return a.step("git", "commit", "-m", meName+" "+a.stamp) // quiet mode can't open an editor
+		return a.commitStep("-m", meName+" "+a.stamp) // quiet mode can't open an editor
 	default:
-		return a.step("git", "commit")
+		return a.commitStep()
 	}
+}
+
+// commitStep runs git commit, shown as the plan shows it. With diff.ignoreSubmodules=all and only a submodule move staged, git 2.39's commit said there was nothing to commit and exited 1, though 2.51's takes it and the decision above reads the index with --ignore-submodules=none (2026120118561853).
+func (a *app) commitStep(args ...string) error {
+	disp := stepDisp("git", append([]string{"commit"}, args...)...)
+	return a.stepAs(disp, disp, "git", append([]string{"-c", "diff.ignoreSubmodules=none", "commit"}, args...)...)
 }
 
 func (a *app) cmdPull() error {
@@ -367,7 +373,11 @@ func (a *app) ownCommitsAhead() bool {
 func (a *app) treeDirty() bool {
 	// v2 paths follow status.relativePaths, unlike v1's, and gitlinkBehind wants them
 	// from the top.
-	out := runOut("git", "-c", "status.relativePaths=false", "status", "--porcelain=v2", "-z", "--ignore-submodules=dirty", "--untracked-files=normal")
+	out, ok := runOutOK("git", "-c", "status.relativePaths=false", "status", "--porcelain=v2", "-z", "--ignore-submodules=dirty", "--untracked-files=normal")
+	if !ok {
+		// A status git refused, such as git 2.39's over status.showUntrackedFiles=false, isn't a clean tree, as a failed index read isn't (stagedRaw).
+		return true
+	}
 	for _, entry := range strings.Split(out, "\x00") {
 		if entry == "" {
 			continue
