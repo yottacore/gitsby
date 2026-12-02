@@ -33,6 +33,21 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- The soak test fails: its round leaves a commit on main, which br merge -q now refuses
+	- ID: 2026120116105650
+	- Type: Bug
+	- Status: Started
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Medium
+	- Opened: 20261201-161056
+	- Opened by:
+	- Related IDs: 2026111913330350, 2026120115353316
+	- Steps to reproduce: In src-go, GITSBY_SOAK_ROUNDS=2 go test -count=1 -run '^TestSoak$' . Or a full run, which reaches the soak after govulncheck.
+	- Incorrect behavior: TestSoak [de546] stops in its first round. br merge -q exits 1 with "'main' has commits of its own that origin doesn't".
+	- Expected behavior: The soak's rounds run to the end, and the full run goes on past it.
+	- Reproduced: 2026-12-01 on b23, on dev at 3cacca4 with Go 1.26.2 and on go-pin with Go 1.26.11. It passes at d9f7339, the merge before.
+	- Actual cause: Each round starts with pullcom on main, which commits there and pushes nothing. Since 5b6d5ec (2026111913330350) br merge refuses under -q when the target has commits of its own that its push would send. Only a full run or --leakcheck runs the soak, and no full run reached it between then and 2026-12-01.
+
 - The full run stops at govulncheck: Go 1.26.2's net has GO-2026-4971
 	- ID: 2026120115353316
 	- Type: Bug
