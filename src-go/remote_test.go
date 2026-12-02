@@ -167,9 +167,9 @@ exit 1`)
 // would hang on a pipe. The file path gives the same answers as the pipe, and
 // leaves no file behind.
 func TestErrSinkFileReadsLikeThePipe(t *testing.T) { // [dfkxw]
-	// The login it answers says which its stderr was.
+	// The login it answers says which its stderr was. FreeBSD without fdescfs stats /dev/stderr as a device whatever fd 2 is, so BSD stat reads fd 2 itself there.
 	fakeTool(t, "ssh", `echo "Warning: Permanently added 'host' to the list of known hosts." >&2
-if [ -f /dev/stderr ]; then echo "Hi file!" >&2; else echo "Hi pipe!" >&2; fi
+if [ -f /dev/stderr ] || [ "$(stat -f %HT <&2 2> /dev/null)" = "Regular File" ]; then echo "Hi file!" >&2; else echo "Hi pipe!" >&2; fi
 exit 1`)
 	t.Setenv("GIT_SSH_COMMAND", "ssh")
 	_, clone := gittest.Repo(t)

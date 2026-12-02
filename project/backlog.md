@@ -62,7 +62,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - TestErrSinkFileReadsLikeThePipe fails on FreeBSD, where /dev/stderr never reads as a file
 	- ID: 2026120118561868
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261201-185618
@@ -73,6 +73,17 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior: The stand-in tells a file from a pipe on every stage 7 box.
 	- Reproduced: 2026-12-01 on vmFreeBSD, in the full run on b647d24 and with sh by hand: stderr sent to a file still reads as not a file.
 	- Possible cause: The test came in round nov21, and vmFreeBSD ran no stage 7 between then and 2026-12-01. Only the test's stand-in is wrong: the temp file path it checks is taken on Windows alone.
+	- Closed reason: Done
+	- Actual cause [Bug]: FreeBSD without fdescfs stats /dev/stderr as a character device whatever fd 2 is, so the stand-in's [ -f /dev/stderr ] read a file as a pipe. gitsby's own code was right.
+	- Actual fix [Bug]: The stand-in also asks BSD stat about fd 2 itself, with stat -f %HT <&2, and takes Regular File as a file. Linux and macOS still answer through /dev/stderr.
+	- Test case: Go [dfkxw] TestErrSinkFileReadsLikeThePipe
+	- Verified: On vmFreeBSD (15.1, no fdescfs), [dfkxw] built for FreeBSD fails on the test before the fix (errToFile=true read as pipe) and passes with it. The quick gate passed with every area: test.bash 2454/0, fuzz 310/0, parity 32/0.
+	- Swept: grep for -f, -p, -c and -S tests on /dev/std* and /dev/fd in the Go tests and every bash script: this stand-in is the only one.
+	- Decisions: stat on fd 2 as a fallback rather than mounting fdescfs on the box, so the test passes on a stock FreeBSD.
+	- Branch: dec02-2026120118561868
+	- Commit: a4be572
+	- Acceptance signoff: Self-closed: the test failed on vmFreeBSD before the fix and passes after.
+	- Closed: 20261202-153128
 
 - TestTreeDirtyUntrackedHidden fails on git 2.39, which refuses status.showUntrackedFiles=false
 	- ID: 2026120118561838
