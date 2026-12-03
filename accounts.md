@@ -168,6 +168,8 @@ gitsby -q raw git rev-parse HEAD
 
 `tea` and `glab` get the account's token for the repo's host in their own variables, `GITEA_TOKEN` and `GITLAB_TOKEN`, with the host beside it. A GitHub token is never handed to either one. glab sends its token to whatever host it's pointed at, so Gitsby pins its API to the account's host, and a `raw glab` run that names some other host, with `--hostname`, `-R` or a URL, gets no token at all and runs as plain glab would. tea before 0.11 ignores those variables and uses the first login it has for the host. When that login is somebody else Gitsby warns, and with `-q` it refuses. Debian 13's `tea-cli` is 0.9.2, so it's one of those.
 
+A git that `gh`, `glab` or `tea` starts, such as the one cloning a submodule, keeps the tool's token variable, and the helpers `gh` and `glab` write answer any host with it. So while Gitsby hands one of them a token, that git gets no credential helper but Gitsby's own and any the tool passes itself. Under `raw gh`, `raw glab` and `raw tea`, a submodule on a second host that needs a login asks for one there, or fails. `gitsby repo clone` and `raw git clone` keep your other helpers.
+
 `lazygit` and `tig` run git underneath, so they get the account the same way `git` does. gitui isn't on the list because it doesn't go through git, and wouldn't see the account at all.
 
 `GITSBY_ACCOUNT` overrides the folder for one run, or for a whole script's environment. It takes either an account name from the config file or a bare GitHub login.

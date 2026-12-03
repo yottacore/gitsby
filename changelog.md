@@ -73,6 +73,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `gh` and `glab` no longer get the account's token through git. Gitsby put it in their variables for the whole run, so git had them too, and the helper `gh auth setup-git` writes handed an Enterprise token to any other Enterprise host git asked it about, a submodule's included. Now only `gh`, `glab` and `tea` get their own variable, and git gets Gitsby's own.
 
+- A git that `raw gh`, `raw glab` or `raw tea` starts no longer hands the account's token to another host. It kept the tool's variable, and the helpers `gh` and `glab` write answer any host with it, so a submodule on a second host got the token through them. That git now gets no credential helper but Gitsby's own and one the tool passes itself, so such a submodule asks for a login. `gitsby repo clone` and `raw git clone` keep your other helpers.
+
+- A Gitsby run started inside another one, from a git alias, a hook or `submodule foreach`, no longer gives its token to the outer run's host. The helper the outer run set read the inner run's token. Gitsby's helper now answers only for the host its token is for.
+
 - A github.com account no longer takes the token gh holds for the same login on an Enterprise host. Gitsby and the helper `account apply` writes asked gh for the login's token without naming a host, so gh answered for the host `GH_HOST` names. Run `account apply` again to rewrite the helper.
 
 - An account whose `host` was ignored, such as `https://gitea.example` or `gitea.example:3000`, no longer counts as a github.com one. Its token went to github.com, and `account apply` wrote a github.com helper with its token file. It now gets no token anywhere, and the identity block says why.

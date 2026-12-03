@@ -70,7 +70,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261203 item 3: A git that raw glab or raw gh starts sends the tool's token to any host through glab's or gh's credential helper
 	- ID: 2026120313535843
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: High
 	- Opened: 20261203-135358
@@ -84,11 +84,20 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Origin: 58a3654 (nov20c, 2026112017135196) narrowed the variable to the tool, not the children the tool starts. Missed twin of 2026112017135870. Last round listed this as not reached. The gh half meets that enhancement's Decisions line "Left alone: a child of gh", so the gh half waits on enhancement 1 of this review.
 	- Sweep: raw gh, raw glab, raw tea, and gitsby's own gh and glab calls.
 	- Decisions: Answered 2026-12-03: the gh half no longer waits. Both halves are fixed through enhancement 1 (2026120313540420), with item 4, as one change.
+	- Closed reason: Done
+	- Actual cause [Bug]: gitsby put the token in the tool's own variable, and a git the tool starts inherits it. gh 2.96 answers its helper with GH_ENTERPRISE_TOKEN for every host but github.com, and glab 1.53 with GITLAB_TOKEN for every host. glab passes git no helper of its own, so the one in the global config answered.
+	- Actual fix [Bug]: Through enhancement 2026120313540420. That git gets no helper but gitsby's own and one the tool passes with `-c`. design.md's token table row: 'A git that raw gh, raw glab, raw tea or gitsby's own gh, glab or tea call starts'.
+	- Branch: dec03-2026120313540420
+	- Test case: test.bash [dfh5s] 'a git raw gh repo clone starts...' and 'a git raw glab repo clone starts...', with their own-host twins in [dfh5t]. Go [dg4zs].
+	- Verified: both walk cases fail on the unfixed build and pass after. Real gh 2.96 and glab 1.53 under gitsby, made-up tokens: before the fix a second host got the account's token from their helpers, and after it nothing.
+	- Swept: raw gh, raw glab and raw tea, and gitsby's own gh, glab and tea calls, as the enhancement's Swept row lists. tea starts no git for a clone.
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261203-151048
 
 - Code Review 20261203 item 4: A gitsby run started inside another gitsby run gives the inner account's token to the outer run's host
 	- ID: 2026120313535864
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: High
 	- Opened: 20261203-135358
@@ -101,6 +110,15 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Reproduced [Bug]: 2026-12-03 on b23, fake tokens. Confirmed.
 	- Origin: 9333159 (2026-08-19). New ground. Last round's Decided against covered a nested run on the same host with no token, not this case.
 	- Decisions: Answered 2026-12-03: fixed in one change with item 3 and enhancement 1 (2026120313540420). The token is tied to its host where the helper answers, so a helper line an outer run left in the environment gets nothing from an inner one.
+	- Closed reason: Done
+	- Actual cause [Bug]: gitsby's helper read GITSBY_HOST_TOKEN for whatever host its key named. A gitsby run under another one inherits the outer run's helper line in GIT_CONFIG_*, and its own grant replaced the token, so that line answered the outer host with the inner token.
+	- Actual fix [Bug]: The helper reads the host git asks about and answers only when it matches GITSBY_TOKEN_HOST, which each grant hands out beside the token (`grantHelper` in account.go). design.md's token table row: 'A helper line an outer gitsby run left in GIT_CONFIG_*'.
+	- Branch: dec03-2026120313540420
+	- Test case: Go [dg4zt]. test.bash [dfh5s] 'raw git in the nested Gitea folder, started by a raw git in the outer github.com folder, asked for github.com', and its [dfh5t] twin for the Gitea host.
+	- Verified: [dg4zt] fails with the old helper text and passes after. The walk case fails on the unfixed build and passes after.
+	- Swept: every place gitsby's helper is set, selectAccount and helperOnlyOurs, both from grantHelper. The fragment helper already checks gitsby.host. In src-go, only those 2 helpers print a password.
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261203-151048
 
 - Code Review 20261203 item 5: Converting a v2.1.0 flat file empties any value that isn't UTF-8
 	- ID: 2026120313535885
@@ -122,7 +140,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261203 enhancement 1: Clear every credential helper in the environment of gh, glab and tea, so a git they start gets only what gitsby allows
 	- ID: 2026120313540420
 	- Type: Enhancement
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: High
 	- Opened: 20261203-135404
@@ -137,7 +155,18 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 		- gh 2.63 fixed the same leak inside gh as a security bug, CVE-2024-53858.
 		- design.md's token table gets its row with the fix.
 		- Tried 2026-12-03 on git 2.51: the empty helper in the environment clears every helper the config files give. A helper the tool itself passes to git with -c is read after it and still applies. gh names the host in the one it passes since 2.63. The fix runs the real gh, glab and tea to see what each one passes, and a tool that passes one with no host gets its own item.
+		- The clear goes in only while the run holds a grant. With no token, gitsby hands the tool nothing, and it runs as plain.
+		- Real tools, 2026-12-03, made-up tokens and a local listener: gh 2.96 passes `credential.https://<host>.helper` for the clone's host. glab 1.53 passes no helper. Debian's tea-cli clones in-process and starts no git. None passes a helper with no host, so no Bug item was filed. Rig: `private/claude_simple/tools/realtool-gitchild-rig.bash`.
+		- design.md's token table rows: 'A git that raw gh, raw glab, raw tea or gitsby's own gh, glab or tea call starts', and 'A helper line an outer gitsby run left in GIT_CONFIG_*' for item 4.
 	- Against: 2026112017135196, 'Left alone: a child of gh'.
+	- Closed reason: Done
+	- Actual fix: The environment gitsby gives gh, glab and tea gets an empty `credential.helper` and then gitsby's own helper again, numbered on from the run's `GIT_CONFIG_COUNT` (`helperOnlyOurs` in account.go). A git the tool starts asks no other helper. A helper the tool passes with `-c` is read after both, so gh's own one for its host still answers.
+	- Branch: dec03-2026120313540420
+	- Test case: Go [dg4zs]. test.bash [dfh5s] and [dfh5t], whose walk has cases for a git that raw gh, raw glab and raw tea start, and fakes whose helpers answer any host as gh 2.96 and glab 1.53 do.
+	- Verified: on the unfixed build the walk's new gh and glab cases fail (the walk alone, 43/3, with item 4's case) and pass after (46/0). [dg4zs] fails with the clear taken out. With the clear but not gitsby's helper after it, [dg4zs] and the walk's glab and tea own-host cases fail. Real gh 2.96 and glab 1.53 under raw gh and raw glab repo clone, with made-up tokens, a local listener, and a second host's helper in the global config: the second host got the account's token before the fix and nothing after, and the clone's host still got it. Quick gate passed, all areas: test.bash 2464/0, fuzz 310/0, parity 32/0. gosec on src-go: 34, as before. Not run on Windows, where the helper runs under Git for Windows' sh.
+	- Swept: raw gh, raw glab and raw tea through the handover's toolEnv. gitsby's own gh, glab and tea calls through named(). The gh login and token probes through toolEnv("gh"). git, tig and lazygit keep every helper, as before. Every cmd.Env site starts from toolEnv or cmd.Environ().
+	- Acceptance signoff: Self-closed: its tests failed before the fix and pass after.
+	- Closed: 20261203-151048
 
 - Code Review 20261203 item 6: A single-valued key given A, then B, then A reads B
 	- ID: 2026120313535905

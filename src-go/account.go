@@ -271,11 +271,10 @@ func (a *app) authHost() string {
 // so git gets the token whether or not gh may have it.
 const hostTokenVar = "GITSBY_HOST_TOKEN"
 
-// tokenGrant is this run's one token hand-over: the host it's for, the token, and
-// the variables each host CLI gets on top. None of it goes into this process's own
-// environment, which every child inherits: gh's variable there reached git, and the
-// helper 'gh auth setup-git' writes sent it on to any other Enterprise host.
-// Package state, since every spawn goes through toolCmd. Backlog 2026112017135196.
+// grantHostVar is the host the token in hostTokenVar is for, the grant's. The helper checks it.
+const grantHostVar = "GITSBY_TOKEN_HOST"
+
+// tokenGrant is this run's one token hand-over: the host it's for, the token, and the variables each host CLI gets on top. None of it goes into this process's own environment, which every child inherits: gh's variable there reached git, and the helper 'gh auth setup-git' writes sent it on to any other Enterprise host. Package state, since every spawn goes through toolCmd. Backlog 2026112017135196.
 type tokenGrant struct {
 	host, token string
 	tools       map[string][]string
@@ -293,8 +292,7 @@ func setGrant(host, token string) {
 	runGrant.g = tokenGrant{host: host, token: token}
 }
 
-// grantFor gives tool these KEY=VALUE pairs on top of the helper's variable. A later
-// pair for the same key wins, as exec does with a repeated one.
+// grantFor gives tool these KEY=VALUE pairs on top of the helper's variables. A later pair for the same key wins, as exec does with a repeated one.
 func grantFor(tool string, kv ...string) {
 	runGrant.Lock()
 	defer runGrant.Unlock()
@@ -312,10 +310,11 @@ func granted() (host, token string) {
 	return runGrant.g.host, runGrant.g.token
 }
 
-// gitRunners are the tools that run git underneath, so they get the variable the
-// helper gitsby sets reads. Nothing else reads it, and the helper answers only for
-// the grant's host. gh, glab and tea clone with git too.
+// gitRunners are the tools that run git underneath, so they get the variables the helper gitsby sets reads. Nothing else reads them, and the helper answers only for the grant's host. gh, glab and tea clone with git too.
 var gitRunners = map[string]bool{"git": true, "tig": true, "lazygit": true, "gh": true, "glab": true, "tea": true}
+
+// hostCLIs get their own token variable, and a git they start keeps it. gh's and glab's helpers answer any host with it, so that git gets no helper but gitsby's.
+var hostCLIs = map[string]bool{"gh": true, "glab": true, "tea": true}
 
 // grantEnv is what tool gets of this run's grant, as KEY=VALUE pairs.
 func grantEnv(tool string) []string {
@@ -327,13 +326,36 @@ func grantEnv(tool string) []string {
 	tool = toolKey(tool)
 	var env []string
 	if gitRunners[tool] {
-		env = append(env, hostTokenVar+"="+runGrant.g.token)
+		env = append(env, hostTokenVar+"="+runGrant.g.token, grantHostVar+"="+strings.ToLower(runGrant.g.host))
+	}
+	if hostCLIs[tool] {
+		env = append(env, helperOnlyOurs(runGrant.g.host)...)
 	}
 	return append(env, runGrant.g.tools[tool]...)
 }
 
-// toolEnv is the environment tool runs with: this process's own, plus its part of
-// the grant.
+// helperOnlyOurs numbers 2 more config keys on from this process's GIT_CONFIG_COUNT: an empty credential.helper, which empties git's list of every helper before it, then gitsby's own again. A helper the tool passes with -c is read after both, and gh's names its host. Backlog 2026120313540420.
+func helperOnlyOurs(host string) []string {
+	n, err := strconv.Atoi(os.Getenv("GIT_CONFIG_COUNT"))
+	if err != nil || n < 0 {
+		// selectAccount refuses the run over it.
+		n = 0
+	}
+	i, j := strconv.Itoa(n), strconv.Itoa(n+1)
+	return []string{
+		"GIT_CONFIG_KEY_" + i + "=credential.helper", "GIT_CONFIG_VALUE_" + i + "=",
+		"GIT_CONFIG_KEY_" + j + "=" + helperKey(host), "GIT_CONFIG_VALUE_" + j + "=" + grantHelper,
+		"GIT_CONFIG_COUNT=" + strconv.Itoa(n+2),
+	}
+}
+
+// helperKey is the config key gitsby's helper goes under, so git asks it about host alone.
+func helperKey(host string) string { return "credential.https://" + host + ".helper" }
+
+// grantHelper is the helper gitsby sets. It answers only when git asks about the host in grantHostVar, which comes with the token, so a helper line that a gitsby run above this one left in GIT_CONFIG_* gets nothing from this run's grant. Lower case, as the fragment's helper compares. Backlog 2026120313535864.
+const grantHelper = `!f(){ test "$1" = get || return 0; h=; while IFS= read -r l && test -n "$l"; do case $l in host=*) h=${l#host=} ;; esac; done; case $h in *[[:upper:]]*) h=$(printf %s "$h" | tr '[:upper:]' '[:lower:]') ;; esac; test -n "$h" && test "$h" = "${` + grantHostVar + `}" || return 0; echo "username=${` + userEnvVar + `}"; echo "password=${` + hostTokenVar + `}"; }; f`
+
+// toolEnv is the environment tool runs with: this process's own, plus its part of the grant.
 func toolEnv(tool string) []string {
 	return append(os.Environ(), grantEnv(tool)...)
 }
@@ -608,12 +630,10 @@ func (a *app) selectAccount(skipGhProbe bool) error {
 		if err := setEnv(userEnvVar, a.accountLogin()); err != nil {
 			return err
 		}
-		helperKey := "credential.https://" + credHost + ".helper"
-		if err := gitConfigEnv(helperKey, ""); err != nil {
+		if err := gitConfigEnv(helperKey(credHost), ""); err != nil {
 			return err
 		}
-		if err := gitConfigEnv(helperKey,
-			`!f(){ test "$1" = get && { echo "username=${`+userEnvVar+`}"; echo "password=${`+hostTokenVar+`}"; }; }; f`); err != nil {
+		if err := gitConfigEnv(helperKey(credHost), grantHelper); err != nil {
 			return err
 		}
 		a.acct.usedHTTPSAuth = true

@@ -10791,6 +10791,7 @@ GHEOF
 	## walkstore on the Enterprise host alone, and answers for GH_HOST's host when none is named.
 	local tw="${fg}/tokwalk"
 	mkdir -p "${tw}/home" "${tw}/bin" "${tw}/ghcfg"
+	## The fakes' helpers answer any host as gh 2.96 and glab 1.53 do: gh with GH_TOKEN for github.com and GH_ENTERPRISE_TOKEN for any other host, glab with GITLAB_TOKEN for every host. Each 'repo clone' starts a git that asks for TW_ASK's host, gh's with its own helper for the clone's host passed with -c, as gh does, and glab's and tea's with none (2026120313535843).
 	fStub "${tw}/bin/gh" <<'GHEOF'
 #!/usr/bin/env bash
 if [[ " $* " == *" --user "* ]]; then
@@ -10801,19 +10802,48 @@ if [[ " $* " == *" --user "* ]]; then
 fi
 line="$* gh=${GH_TOKEN:-} ghe=${GH_ENTERPRISE_TOKEN:-}"
 [[ -n "${TW_LOG:-}" ]] && echo "${line}" >> "${TW_LOG}"
+if [[ "$1 $2 $3" == "auth git-credential get" ]]; then
+	h=; while IFS= read -r l && [[ -n "${l}" ]]; do [[ "${l}" == host=* ]] && h="${l#host=}"; done
+	if [[ "${h}" == github.com ]]; then t="${GH_TOKEN:-}"; else t="${GH_ENTERPRISE_TOKEN:-}"; fi
+	[[ -n "${t}" ]] && printf 'username=x-access-token\npassword=%s\n' "${t}"
+	exit 0
+fi
+if [[ "$1 $2" == "repo clone" ]]; then
+	h="${GH_HOST:-github.com}"
+	printf 'protocol=https\nhost=%s\n\n' "${TW_ASK}" | git -c "credential.https://${h}.helper=" -c "credential.https://${h}.helper=!gh auth git-credential" credential fill
+	exit 0
+fi
 echo "${line}"
 GHEOF
 	fStub "${tw}/bin/glab" <<'GLEOF'
 #!/usr/bin/env bash
 line="$* gl=${GITLAB_TOKEN:-}"
 [[ -n "${TW_LOG:-}" ]] && echo "${line}" >> "${TW_LOG}"
+if [[ "$1 $2 $3" == "auth git-credential get" ]]; then
+	[[ -n "${GITLAB_TOKEN:-}" ]] && printf 'username=oauth2\npassword=%s\n' "${GITLAB_TOKEN}"
+	exit 0
+fi
+if [[ "$1 $2" == "repo clone" ]]; then
+	printf 'protocol=https\nhost=%s\n\n' "${TW_ASK}" | git credential fill
+	exit 0
+fi
 echo "${line}"
 GLEOF
 	fStub "${tw}/bin/tea" <<'TEAEOF'
 #!/usr/bin/env bash
 [[ "$1" == --version ]] && { echo 'Version: 0.11.0'; exit 0; }
+if [[ "$1" == clone ]]; then
+	printf 'protocol=https\nhost=%s\n\n' "${TW_ASK}" | git credential fill
+	exit 0
+fi
 echo "$* tea=${GITEA_TOKEN:-} gh=${GH_TOKEN:-} ghe=${GH_ENTERPRISE_TOKEN:-}"
 TEAEOF
+	## A git alias's or hook's command, run by an outer gitsby: a gitsby run in TW_NEST asks git for TW_ASK's host.
+	fStub "${tw}/bin/twnest" <<'NESTEOF'
+#!/usr/bin/env bash
+cd "${TW_NEST}" || exit 1
+printf 'protocol=https\nhost=%s\n\n' "${TW_ASK}" | "${TW_GITSBY}" -q -NoFetch --config "${TW_CFG}" raw git credential fill
+NESTEOF
 	## git runs it for any command that reads the index, and it asks git for another host's
 	## credentials. Only the helper's lines are read, since gitsby's own gh and glab calls get the token.
 	fStub "${tw}/bin/twfsmon" <<'FSEOF'
@@ -10846,6 +10876,7 @@ FSEOF
 	bash -c "cd '${tw}/trees/gh/proj' && ${twG} account apply" >/dev/null 2>&1
 	git config --file "${tw}/home/.gitconfig" credential.https://ghe2.walk.test.helper '!gh auth git-credential'
 	git config --file "${tw}/home/.gitconfig" credential.https://gitlab2.walk.test.helper '!glab auth git-credential'
+	local twNest; twNest="TW_GITSBY='${gitsby}' TW_CFG='$(fWinPath "${tw}/walk.shcl")'"
 	## A gitsby.ghTokenFile set by hand, outside the fragments, is the one the fallback reads, and
 	## only for a run naming a GitHub login. With no gitsby.host beside it it's GitHub's, and with
 	## one it isn't. The repos are in no account's folder, so no fragment helper answers
@@ -10882,9 +10913,14 @@ FSEOF
 		"raw git asked for a Gitea host by a run naming a GitHub login, with gitsby.ghTokenFile set by hand"
 		"raw git asked for github.com by the same, with gitsby.host naming the Gitea host beside it"
 		"raw gh with that gitsby.host"
+		"a git raw gh repo clone starts, asking for a second Enterprise host through gh's helper, on Enterprise"
+		"a git raw glab repo clone starts, asking for another GitLab host through glab's helper"
+		"a git raw tea clone starts, asking for another GitLab host"
+		"raw git in the nested Gitea folder, started by a raw git in the outer github.com folder, asked for github.com"
 	)
 	local -a twWhere=( gh/gt/proj gh/gt/proj gh/gt/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/proj gh/proj gl/proj
-		ghe/proj ghe/proj gl/feat ghe/proj ghe/proj gl/proj bad/proj bad/proj bad/proj gh/proj loose/gt loose/gh loose/gh )
+		ghe/proj ghe/proj gl/feat ghe/proj ghe/proj gl/proj bad/proj bad/proj bad/proj gh/proj loose/gt loose/gh loose/gh
+		ghe/proj gl/proj gh/gt/proj gh/proj )
 	local -a twRun=(
 		"printf 'protocol=https\nhost=github.com\n\n' | env ${twEnv} git credential fill"
 		"printf 'protocol=https\nhost=github.com\n\n' | ${twG} raw git credential fill"
@@ -10909,6 +10945,10 @@ FSEOF
 		"printf 'protocol=https\nhost=gitea.walk.test\n\n' | ${twHand} raw git credential fill"
 		"printf 'protocol=https\nhost=github.com\n\n' | ${twHandGt} raw git credential fill"
 		"${twHandGt} raw gh auth token"
+		"${twGhe} TW_ASK=ghe2.walk.test ${twG} raw gh repo clone acme/proj"
+		"TW_ASK=gitlab2.walk.test ${twG} raw glab repo clone acme/proj"
+		"TW_ASK=gitlab2.walk.test ${twG} raw tea clone acme/proj"
+		"${twNest} TW_NEST='${tw}/trees/gh/gt/proj' TW_ASK=github.com ${twG} raw git -c alias.nest='!twnest' nest"
 	)
 	for twItem in "${!twRun[@]}"; do
 		fAssertNotOut "[dfh5s] no token for a host it isn't for: ${twWhat[twItem]}"  'tok_walk_' \
@@ -10926,9 +10966,13 @@ FSEOF
 		"pr's glab on GitLab"
 		"raw tea in the Gitea folder"
 		"raw git asked for github.com by a run naming a GitHub login, with gitsby.ghTokenFile set by hand"
+		"a git raw gh repo clone starts, asking for the Enterprise host through gh's own helper"
+		"a git raw glab repo clone starts, asking for the account's GitLab host through gitsby's helper"
+		"a git raw tea clone starts, asking for the account's Gitea host through gitsby's helper"
+		"raw git in the nested Gitea folder, started by a raw git in the outer github.com folder, asked for the Gitea host"
 	)
-	twWhere=( gh/gt/proj gh/proj gh/gt/proj ghe/proj ghe/proj ghe/proj gh/proj gl/proj gl/proj gh/gt/proj loose/gh )
-	local -a twWant=( gt gh gt ghe ghe ghe gh gl gl gt hand )
+	twWhere=( gh/gt/proj gh/proj gh/gt/proj ghe/proj ghe/proj ghe/proj gh/proj gl/proj gl/proj gh/gt/proj loose/gh ghe/proj gl/proj gh/gt/proj gh/proj )
+	local -a twWant=( gt gh gt ghe ghe ghe gh gl gl gt hand ghe gl gt gt )
 	twRun=(
 		"printf 'protocol=https\nhost=gitea.walk.test\n\n' | env ${twEnv} git credential fill"
 		"printf 'protocol=https\nhost=github.com\n\n' | env ${twEnv} git credential fill"
@@ -10941,6 +10985,10 @@ FSEOF
 		": > '${tw}/gh.log'; ${twG} pr; cat '${tw}/gh.log'"
 		"${twG} raw tea whoami"
 		"printf 'protocol=https\nhost=github.com\n\n' | ${twHand} raw git credential fill"
+		"${twGhe} TW_ASK=ghe.walk.test ${twG} raw gh repo clone acme/proj"
+		"TW_ASK=gitlab.walk.test ${twG} raw glab repo clone acme/proj"
+		"TW_ASK=gitea.walk.test ${twG} raw tea clone acme/proj"
+		"${twNest} TW_NEST='${tw}/trees/gh/gt/proj' TW_ASK=gitea.walk.test ${twG} raw git -c alias.nest='!twnest' nest"
 	)
 	for twItem in "${!twRun[@]}"; do
 		fAssertOut "[dfh5t] and the token still goes to its own host: ${twWhat[twItem]}"  "tok_walk_${twWant[twItem]}" \
