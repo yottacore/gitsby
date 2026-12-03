@@ -136,6 +136,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 		- Dropped: taking out only gh's and glab's own helpers. That tells them by their command text, and a wrapper gets past it.
 		- gh 2.63 fixed the same leak inside gh as a security bug, CVE-2024-53858.
 		- design.md's token table gets its row with the fix.
+		- Tried 2026-12-03 on git 2.51: the empty helper in the environment clears every helper the config files give. A helper the tool itself passes to git with -c is read after it and still applies. gh names the host in the one it passes since 2.63. The fix runs the real gh, glab and tea to see what each one passes, and a tool that passes one with no host gets its own item.
 	- Against: 2026112017135196, 'Left alone: a child of gh'.
 
 - Code Review 20261203 item 6: A single-valued key given A, then B, then A reads B
