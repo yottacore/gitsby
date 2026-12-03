@@ -259,7 +259,7 @@ func FuzzSetValue(f *testing.F) { // [ddcc1]
 // takes a '#' after it as text, which the module's migration cuts. The converted
 // file reads what 2.x read, or the conversion is refused and the file left as it was.
 func FuzzOld2xHandTyped(f *testing.F) { // [dfg4d]
-	for _, seed := range []string{`O"Brien#2`, `dev/c"#/proj`, `a'b#c`, `x"y" #z`, `"a"#b`, `a"b"c#d`, `it's#1`, `q"#`, `a#b`, `O"Brien #2`, `"x" y#z`, `C:\it's#x`, `a"b, c#d`, `it's "q"#1`, `O"Brien#2  # me`, "\x87", "O\"Br\xe9en#2", "a\xff\xfeb # n\x87te", "\\\x87"} {
+	for _, seed := range []string{`O"Brien#2`, `dev/c"#/proj`, `a'b#c`, `x"y" #z`, `"a"#b`, `a"b"c#d`, `it's#1`, `q"#`, `a#b`, `O"Brien #2`, `"x" y#z`, `C:\it's#x`, `a"b, c#d`, `it's "q"#1`, `O"Brien#2  # me`, `x, O"Brien, c`, `a, b # c`, `a,,b`, `x,"a,b`, "\x87", "O\"Br\xe9en#2", "a\xff\xfeb # n\x87te", "\\\x87"} {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, value string) {
@@ -269,8 +269,8 @@ func FuzzOld2xHandTyped(f *testing.F) { // [dfg4d]
 		text := "account: w\n\tname: " + value + "\n" + shcl2Footer
 		old := shcl2.Parse(text)
 		was, status := old.GetString("account[#0].name")
-		// A list is another question: name takes one value.
-		if list, _ := old.GetStringArray("account[#0].name"); status != shcl2.Good || len(list) != 1 {
+		list, _ := old.GetStringArray("account[#0].name")
+		if status != shcl2.Good || len(list) == 0 {
 			return
 		}
 		cfg := writeConfig(t, text)
@@ -283,7 +283,13 @@ func FuzzOld2xHandTyped(f *testing.F) { // [dfg4d]
 			}
 			return
 		}
-		if got := cfg.value("w", "name"); got != was {
+		if len(list) > 1 {
+			// A list, held to its pieces: name takes one value, but the conversion splits it where 2.x did.
+			got, _ := shcl.Parse(readBack(t, cfg.file)).GetStringArray("account(0).name")
+			if strings.Join(got, "\x00") != strings.Join(list, "\x00") {
+				t.Errorf("2.x read %q from\n%s\nand after the conversion it reads %q:\n%s", list, text, got, readBack(t, cfg.file))
+			}
+		} else if got := cfg.value("w", "name"); got != was {
 			t.Errorf("2.x read %q from\n%s\nand after the conversion it reads %q:\n%s", was, text, got, readBack(t, cfg.file))
 		}
 	})

@@ -859,6 +859,26 @@ func TestOld2xListBackslashRefuses(t *testing.T) { // [dg4h2]
 	}
 }
 
+// In a list, 2.x ran a quote mid-piece to the end of the line, so dev, O'Brien, work was 2 pieces, and the module reads 3. The file is kept as it was; a list with the quote run closed converts.
+func TestOld2xListQuoteRunRefuses(t *testing.T) { // [dg4hq]
+	for _, v := range []string{"dev, O'Brien, work", ", a'b,c", ",x\"00,0000", "dev, O'Brien, work # mine"} {
+		body := "account: w\n\tpathcontains: " + v + "\n" + shcl2Footer
+		cfg := writeConfig(t, body)
+		if cfg.migration == nil || cfg.migration.done || !strings.HasPrefix(cfg.migration.why, "line 2 ") {
+			t.Errorf("%q: %+v", v, cfg.migration)
+		}
+		if readBack(t, cfg.file) != body {
+			t.Errorf("%q: the file changed", v)
+		}
+	}
+	body := "account: w\n\tpathcontains: dev, O'Brien's, work\n" + shcl2Footer
+	cfg := writeConfig(t, body)
+	was, _ := shcl2.Parse(body).GetStringArray("account[#0].pathcontains")
+	if got, _ := shcl.Parse(readBack(t, cfg.file)).GetStringArray("account(0).pathcontains"); cfg.migration == nil || !cfg.migration.done || len(got) != 3 || strings.Join(got, "\x00") != strings.Join(was, "\x00") {
+		t.Errorf("closed run: %+v, 2.x read %q, now %q", cfg.migration, was, got)
+	}
+}
+
 // 2.x read a byte that isn't UTF-8 as U+FFFD, one per byte, and v3 keeps the byte.
 // The converted file holds U+FFFD where 2.x read it, counted as a line re-spelled,
 // and the comments keep their bytes. The kept copy is the file as it was.
