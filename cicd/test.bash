@@ -2776,6 +2776,30 @@ fRunSuite(){
 	git -C "${obA}" config push.default upstream
 	fAssertPlan "[dfq6e] where git takes it, br merge's plan line names where the target's push lands"  "^ +git push \(branch 'dev', to 'up'\) \*$"  bash -c "cd '${obA}' && '${gitsby}' -q br merge"
 	fAssert     "[dfq6f] and the run lands there"  bash -c "[[ \"\$(git -C '${obO}' rev-parse up)\" == \"\$(git -C '${obA}' rev-parse dev)\" && \"\$(git -C '${obO}' rev-parse dev)\" != \"\$(git -C '${obA}' rev-parse dev)\" ]]"
+	## br merge's target and release's pushes go to origin, whatever remote the branch pushes to.
+	## br merge pushed dev to the other remote, then deleted the merged branch on origin, and
+	## release pushed main there and the tag to origin (2026120313535800).
+	local erO="${work}/$1-ero.git" erU="${work}/$1-eru.git" erA="${work}/$1-era"
+	git init --quiet --bare -b main "${erO}"
+	git init --quiet --bare -b main "${erU}"
+	git clone --quiet "${erO}" "${erA}" 2>/dev/null
+	( cd "${erA}" && echo one > f.txt && git add --all && git commit --quiet -m "initial" && git push --quiet -u origin main && git push --quiet origin main:dev && git remote add up "${erU}" && git push --quiet up main:dev && git fetch --quiet --all && git branch --quiet --track dev up/dev && git checkout --quiet -b feat && echo two > g.txt && git add --all && git commit --quiet -m "on feat" && git push --quiet -u origin feat )
+	## $1 is the branch the refusal names, the rest the command.
+	fErRefused(){ local branch="$1" out="" head=""; shift; head="$(git -C "${erA}" rev-parse dev)"
+		out="$(cd "${erA}" && "${gitsby}" -q "$@" 2>&1)" && return 1
+		grep -qF "'${branch}' pushes to the remote 'up'" <<< "${out}" && grep -qF "'git config branch.${branch}.pushRemote origin'" <<< "${out}" && grep -qF 'Nothing was done.' <<< "${out}" &&
+			[[ "$(git -C "${erA}" branch --show-current)" == feat && "$(git -C "${erA}" rev-parse dev)" == "${head}" && -z "$(git -C "${erA}" tag)" ]] &&
+			git -C "${erO}" show-ref --verify --quiet refs/heads/feat && [[ "$(git -C "${erU}" rev-parse dev)" == "$(git -C "${erO}" rev-parse main)" ]] ;}
+	fAssert "[dg50p] br merge -q refuses before the plan when its target pushes to another remote, and origin keeps the branch"  fErRefused dev br merge
+	git -C "${erA}" config branch.dev.remote origin
+	git -C "${erA}" config branch.main.pushRemote up
+	fAssert "[dg50q] release -q refuses before the plan when the default branch pushes to another remote, with nothing tagged"  fErRefused main release v1.0.0
+	git -C "${erA}" config --unset branch.main.pushRemote
+	git -C "${erA}" config branch.dev.remote up
+	git -C "${erA}" config branch.dev.pushRemote origin
+	fErMerged(){ (cd "${erA}" && "${gitsby}" -q br merge > /dev/null 2>&1) || return 1
+		[[ "$(git -C "${erO}" rev-parse dev)" == "$(git -C "${erA}" rev-parse dev)" ]] && ! git -C "${erO}" show-ref --verify --quiet refs/heads/feat ;}
+	fAssert "[dg50r] with the push pointed at origin as the refusal says, br merge puts the merge on origin's dev, then deletes the branch"  fErMerged
 
 	## A shallow clone fetches only main, so origin's dev never shows, and br merge went into
 	## main. The branch commands refuse until the fetch is widened. A single-branch clone of dev

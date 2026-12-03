@@ -36,7 +36,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261203 item 1: br merge and release push to another remote, then br merge deletes origin's branch
 	- ID: 2026120313535800
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: High
 	- Opened: 20261203-135358
@@ -49,6 +49,21 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Reproduced [Bug]: 2026-12-03 on b23 with local bare remotes. Confirmed.
 	- Origin: mergePublished from 2437605 (round-20261107b). The push to another remote came with 1c8c364 (nov19b, 2026111016332392), and the merge push joined the push list in nov23 (2026112020293534) with no remote check. Missed twin of 2026111913330350, which refuses a work branch that pushes elsewhere but not the target. No earlier round saw it.
 	- Sweep: every push kind on the push list whose remote can differ from origin.
+	- Closed reason: Done
+	- Actual cause [Bug]: The refusals before the plan judged where a push of the merge, the back-merge, the release or repo connect's would land, but never its remote. pushRemote, remote.pushDefault or an upstream on another remote sent it there. br merge then counted the merge as on origin and deleted the merged branch there.
+	- Actual fix [Bug]: refusePlannedPushes refuses those pushes before the plan where they would go to a remote other than origin, naming 'git config branch.<branch>.pushRemote origin'. A park push that only saves the work still goes to a fork. br merge's fallback delete first reads origin's fetch URL, and leaves the branch unless the ref the push went to has the merge. design.md has the table of where each push may go, and the changelog says so.
+	- Branch: dec03-2026120313535800
+	- Test case: Go TestPushElsewhere [dg50m], TestMergeDeleteNeedsMerge [dg50n]; test.bash [dg50p] to [dg50r].
+	- Verified: [dg50m] fails 29 cases on the build before the fix and passes with it. [dg50n] fails with the read-back taken out. [dg50p] and [dg50q] fail on the build before the fix, which pushed dev and main to the other remote, deleted origin's branch and cut the tag, and pass with it. [dg50r] runs the way off the refusal names. The quick gate passed with every area: test.bash 2467/0, fuzz 310/0, parity 32/0, spawn counts unchanged.
+	- Swept: every kind on plannedPushes: park (br merge and pr create through parkHead, the rest per the table), merge, back-merge from br merge and pr ok, release's default branch and dev, and connect. Each way: branch.<name>.pushRemote, remote.pushDefault and branch.<name>.remote, all in [dg50m]. A pushurl or pushInsteadOf keeps the remote name, so the read-back covers it, and a push refspec on origin keeps origin. Every delete on origin: br merge's atomic push sends the merge in the same push, its fallback delete reads back now, br prune deletes only what origin's fetched target has, and pr ok's delete is the git host's after its own merge. release deletes nothing.
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed: 20261203-152740
+	- Decisions: The table of where each push may go, in design.md, rows Merge, Back-merge, Release and Connect.
+		- The park push of sync, br switch, br create, br hotfix, and release from a feature branch, still goes to a fork, per 2026111016332392's decision that fork users keep pushing to their fork. plan_rc1.md's rule names every kind, so a Check: entry asks.
+		- The way off is 'git config branch.<branch>.pushRemote origin', since a branch's own push remote wins over remote.pushDefault and the upstream's remote, and it can be set for a target the checkout hasn't made yet. 'git branch --unset-upstream' leaves a pushRemote or remote.pushDefault in place.
+		- A pushurl or pushInsteadOf isn't refused, since fetching over https and pushing over ssh to one repo is common. br merge reads the merge back from origin's fetch URL instead.
+		- repo connect's push to another remote is refused only when something would go, as for the other pushes of the current branch.
+		- 20261203: TestOtherBranchPushes [dfq6b]'s cases 'merge, dev not here, push remote' and 'merge, dev not here, its own push remote' expect a refusal naming 'branch.dev.pushRemote origin', where they expected none. The rest of the test is as it was.
 
 - Code Review 20261203 item 2: pullcom, sync and br switch commit back a submodule origin removed, and push it
 	- ID: 2026120313535821

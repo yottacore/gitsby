@@ -135,6 +135,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `br merge`, `pr ok` and `release` refuse before the plan when git won't push a branch they push after checking it out, such as `dev` tracking a branch of another name under `push.default=simple`. That covers `br merge`'s target, the merge back into `dev` after a hotfix, and `release`'s default branch and `dev`. They merged or tagged first, then stopped at the push. Each push's line in the plan names where it goes when that isn't origin's branch of the same name.
 
+- `br merge`, `pr ok`, `release` and `repo connect` refuse before the plan when a branch they push would go to a remote other than origin, through `pushRemote`, `remote.pushDefault` or an upstream on that remote. `br merge` pushed `dev` there, then deleted the merged branch on origin, which never got the merge. `release` pushed `main` there and the tag to origin, and every run after said it was finishing the release. The refusal names `git config branch.<branch>.pushRemote origin`. `sync` and the other commands that only save your work still push it to a fork.
+
+- `br merge` deletes the merged branch on origin only once origin shows the merge, so a `pushurl` that sends the push to another repo leaves the branch where it is.
+
 - `br merge` warns before its push of `dev` sends commits made on `dev` itself, the way `sync` there does, and with `-q` it refuses. So does a hotfix's merge back into `dev`, from `br merge` and `pr ok`. They used to go to origin's `dev` with the merge, at exit 0.
 
 - `sync`, `br switch`, `br create`, `br hotfix` and `release` warn before they push a branch back up that origin deleted, most often when its pull request merged, and with `-q` they refuse. Their push put it back on origin as a new branch. `git branch --unset-upstream` first says the push is meant.

@@ -633,17 +633,13 @@ func (a *app) refuseGoneBranch() error {
 	return nil
 }
 
-// pushArgs pushes the current branch and nothing else, named in full, since a bare
-// push follows push.default and remote.<name>.push and can send every matching
-// branch, or mirror. A push git would refuse is refused here too. preflight already
-// refused the ones in plannedPushes, so one reaching here comes after a commit, a
-// merge or a tag.
-func (a *app) pushArgs() ([]string, error) {
+// stepPush is the step's push of the current branch and nothing else, named in full, since a bare push follows push.default and remote.<name>.push and can send every matching branch, or mirror. A push git would refuse is refused here too. preflight already refused the ones in plannedPushes, so one reaching here comes after a commit, a merge or a tag.
+func (a *app) stepPush() (plannedPush, error) {
 	p := a.pushIn(a.stepPushRefs(), "", "")
 	if p.refused != "" {
-		return nil, usagef("%s To publish it under its own name, run 'git branch --unset-upstream' and push it again.", p.refused)
+		return p, usagef("%s To publish it under its own name, run 'git branch --unset-upstream' and push it again.", p.refused)
 	}
-	return p.args(), nil
+	return p, nil
 }
 
 // stepPushRefs is what the push step reads to build its push: branchRefs while the
@@ -840,11 +836,17 @@ func (p plannedPush) disp() string {
 
 // pushCurrent is the push of the branch HEAD is on.
 func (a *app) pushCurrent() error {
-	args, err := a.pushArgs()
+	_, err := a.pushCurrentRef()
+	return err
+}
+
+// pushCurrentRef is pushCurrent, and the ref the push went to.
+func (a *app) pushCurrentRef() (string, error) {
+	p, err := a.stepPush()
 	if err != nil {
-		return err
+		return "", err
 	}
-	return a.step("git", args...)
+	return p.ref, a.step("git", p.args()...)
 }
 
 // pushDest is where a bare push would send the current branch: the push remote,
@@ -945,11 +947,7 @@ func (a *app) pushConfig() []string {
 	})
 }
 
-// parkHead is the branch on origin the park push sends the current branch to.
-// pr create opens its pull request from it, and br merge deletes it once merged.
-// A branch can track one of another name, or push to another remote, so the
-// current branch's name could be an older branch on origin, or none. Asked
-// whether or not anything is left to push, since both need it either way.
+// parkHead is the branch on origin the park push sends the current branch to. pr create opens its pull request from it, and br merge deletes it once merged. A branch can track one of another name, or push to another remote, so the current branch's name could be an older branch on origin, or none. Asked whether or not anything is left to push, since both need it either way.
 func (a *app) parkHead(branch string) (string, error) {
 	d := a.pushDest()
 	if d.refused == "" && d.remote == "origin" && d.ref == "refs/heads/"+branch {
@@ -1058,26 +1056,23 @@ func (d pushDest) refusal() error {
 	return nil
 }
 
-// refusePlannedPushes: a push in plannedPushes would be refused by git, or a park
-// push would land on a protected branch from one that isn't, which only br switch
-// and sync may do, with --direct. release from main or dev pushes that branch
-// itself, which is what it's for. A push of the current branch is asked about only
-// when something would go, since a branch made from origin/main and never touched
-// has nothing to push. A push of another branch always has the merge to send.
-// Before the plan, under -q or not, since neither can be answered at the prompt,
-// and git would refuse the push only after the commit, the merge or the tag.
+// refusePlannedPushes: a push in plannedPushes would be refused by git, or a park push would land on a protected branch from one that isn't, which only br switch and sync may do, with --direct. release from main or dev pushes that branch itself, which is what it's for. A push of the current branch is asked about only when something would go, since a branch made from origin/main and never touched has nothing to push. A push of another branch always has the merge to send. Before the plan, under -q or not, since neither can be answered at the prompt, and git would refuse the push only after the commit, the merge or the tag.
 func (a *app) refusePlannedPushes() error {
 	for _, p := range a.plannedPushes() {
 		target, ok := p.target()
 		toProtected := ok && p.kind == "park" && a.cmd.name != "sync" && a.cmd.name != "br-switch" &&
 			a.isProtectedBranch(target) && (a.cmd.name != "release" || !a.isProtectedBranch(""))
-		if ok && !toProtected {
+		elsewhere := p.remote != "origin" && !a.mayPushElsewhere(p.kind)
+		if ok && !toProtected && !elsewhere {
 			continue
 		}
 		// A first publish goes up under its own name.
 		own := p.kind == "park" || p.kind == "connect"
 		if p.first || (own && !isAhead() && !a.commitPending()) {
 			continue
+		}
+		if elsewhere {
+			return usagef("'%s' pushes to the remote '%s', but %s. Nothing was done. To push it to origin, run 'git config %s origin' first.", p.branch, p.remote, a.originWhy(p), typedArg("branch."+p.branch+".pushRemote", runtime.GOOS))
 		}
 		if !ok && p.branch != a.currentBranch() {
 			return usagef("%s Nothing was done. To publish it under its own name, run 'git branch --unset-upstream %s' first.", p.refused, typedArg(p.branch, runtime.GOOS))
@@ -1088,6 +1083,33 @@ func (a *app) refusePlannedPushes() error {
 		return usagef("This pushes '%s' straight to '%s', the branch it tracks. Nothing was done. To publish it under its own name, run 'git branch --unset-upstream' first. To push it to '%s', run '%s sync --direct' first.", p.branch, target, target, meName)
 	}
 	return nil
+}
+
+// mayPushElsewhere: whether a push of this kind may go to a remote other than origin. Only a park push that just saves the work may, so a fork keeps getting it. The rest put a merge, a release or a published branch where the next command reads it, which is origin. br merge and pr create refuse their park push in parkHead, ahead of this. The table of where each push may go in design.md has a row for each.
+func (a *app) mayPushElsewhere(kind string) bool {
+	if kind != "park" {
+		return false
+	}
+	switch a.cmd.name {
+	case "br-merge", "pr":
+		return false
+	}
+	return true
+}
+
+// originWhy is why p has to go to origin.
+func (a *app) originWhy(p plannedPush) string {
+	switch p.kind {
+	case "merge":
+		return "br merge puts the merge on origin, then deletes the merged branch there"
+	case "back-merge":
+		return "the hotfix has to reach origin's '" + p.branch + "' too, or the next release there undoes it"
+	case "release":
+		return "the release goes to origin, beside its tag"
+	case "connect":
+		return "repo connect publishes it to origin"
+	}
+	return "this command works on origin's copy"
 }
 
 // commitPending: whether the command's commit step has anything to take.

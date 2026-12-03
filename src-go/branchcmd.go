@@ -344,19 +344,21 @@ func (a *app) cmdMerge() error {
 	}
 	// Read before the push and the local delete: whether origin has a copy, and the tip that was
 	// merged, which is all origin's copy may hold when it goes.
-	mergedTip, tracked := "", false
-	for _, line := range runLines("git", "for-each-ref", "--format=%(objectname) %(refname)", "refs/heads/"+workBranch, "refs/remotes/origin/"+remoteBranch) {
+	mergedTip, merge, tracked := "", "", false
+	for _, line := range runLines("git", "for-each-ref", "--format=%(objectname) %(refname)", "refs/heads/"+workBranch, "refs/heads/"+targetBranch, "refs/remotes/origin/"+remoteBranch) {
 		object, ref, _ := strings.Cut(line, " ")
 		switch ref {
 		case "refs/heads/" + workBranch:
 			mergedTip = object
+		case "refs/heads/" + targetBranch:
+			merge = object
 		case "refs/remotes/origin/" + remoteBranch:
 			tracked = true
 		}
 	}
 	// The merge must reach origin before the remote work branch goes away, or origin
 	// loses its only ref to those commits. Publish an upstream-less target first.
-	mergePublished, remoteGone := false, false
+	mergePublished, remoteGone, landed := false, false, ""
 	switch {
 	case !a.hasOrigin():
 	case a.isOffline():
@@ -376,7 +378,9 @@ func (a *app) cmdMerge() error {
 			remoteGone = a.atomicMergePush(targetBranch, remoteBranch, mergedTip)
 		}
 		if !remoteGone {
-			if err := a.pushCurrent(); err != nil {
+			// The delete reads back from origin that this ref has the merge.
+			var err error
+			if landed, err = a.pushCurrentRef(); err != nil {
 				return err
 			}
 		}
@@ -393,7 +397,7 @@ func (a *app) cmdMerge() error {
 			return err
 		}
 		if tracked && !remoteGone {
-			a.mergeDeleteRemote(remoteBranch, mergedTip)
+			a.mergeDeleteRemote(remoteBranch, mergedTip, landed, merge)
 		}
 	}
 	if err := a.pullIfOnline(); err != nil {
@@ -427,16 +431,20 @@ func (a *app) atomicMergePush(target, branch, mergedTip string) bool {
 	return false
 }
 
-// mergeDeleteRemote deletes origin's copy of the branch br merge just merged, the
-// way br prune does. With --no-fetch the pull before the merge is skipped, and
-// anyone can push while the prompt waits, so origin may hold commits the merge
-// doesn't have. It is asked first, and the delete is leased on the merged tip.
-func (a *app) mergeDeleteRemote(branch, mergedTip string) {
+// mergeDeleteRemote deletes origin's copy of the branch br merge just merged, the way br prune does. With --no-fetch the pull before the merge is skipped, and anyone can push while the prompt waits, so origin may hold commits the merge doesn't have. It is asked first, and the delete is leased on the merged tip. landed is the ref the merge's push went to, and merge the commit it sent.
+func (a *app) mergeDeleteRemote(branch, mergedTip, landed, merge string) {
 	tested := map[string]string{branch: mergedTip}
 	onOrigin, asked := a.askOriginHeads()
 	if !asked {
 		a.out.status("WARNING: Couldn't ask origin about its '" + branch + "'; left it alone.")
 		a.out.clean("  Once origin can be reached, this deletes it. It stops if that branch has moved:")
+		a.out.clean(planPad + leaseDeleteLine(branch, mergedTip, runtime.GOOS))
+		return
+	}
+	// The push can go somewhere other than origin's fetch URL, as a pushurl or pushInsteadOf sends it, or be undone before the ask. Then origin's copy of the branch may be its only ref to the work.
+	if now := onOrigin[landed]; now == "" || (now != merge && !runOK("git", "merge-base", "--is-ancestor", merge, now)) {
+		a.out.status("WARNING: origin's '" + strings.TrimPrefix(landed, "refs/heads/") + "' doesn't have the merge; left origin's '" + branch + "' alone.")
+		a.out.clean("  Once it has, this deletes it. It stops if that branch has moved:")
 		a.out.clean(planPad + leaseDeleteLine(branch, mergedTip, runtime.GOOS))
 		return
 	}
