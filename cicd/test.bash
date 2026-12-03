@@ -8708,6 +8708,19 @@ LGEOF
 		bash -c "out=\$('${bl}/cicd/utility/backlog-check.bash' -q --backlog '${bl}/project/no-signoff.md' 2>&1); [[ \$? == 1 ]] && [[ \$(grep -c '^  ' <<< \"\$out\") == 2 ]] && grep -qxF '  2026010100000001 Bug one' <<< \"\$out\" && grep -qxF '  Bug three' <<< \"\$out\""
 	fAssertOut "[dfq2m] and passes once each says why, counting the closed items" 'Acceptance signoff: present on every closed item \(3 listed\)' \
 		bash -c "awk '/^\t- Acceptance signoff:/ { next } { print } /^\t- Status: Closed\$/ { print \"\t- Acceptance signoff: Self-closed: x\" }' '${bl}/project/no-signoff.md' > '${bl}/project/no-signoff-ok.md' && '${bl}/cicd/utility/backlog-check.bash' --backlog '${bl}/project/no-signoff-ok.md'"
+	## A Commit: row naming a commit that isn't on the branch. A round's squash left 109 rows naming commits that never reached dev. One commit here is on a side branch, and one hash is in no repo.
+	local bc="${work}/bl-commit" cA cB cC
+	mkdir -p "${bc}/cicd/utility" "${bc}/project"
+	cp "${root}/cicd/utility/backlog-check.bash" "${root}/cicd/utility/test-id.bash" "${bc}/cicd/utility/"
+	git init --quiet -b dev "${bc}"
+	( cd "${bc}" && git commit --quiet --allow-empty -m a && git checkout --quiet -b side && git commit --quiet --allow-empty -m b && git checkout --quiet dev && git commit --quiet --allow-empty -m c )
+	cA="$(git -C "${bc}" rev-parse --short dev~1)"; cB="$(git -C "${bc}" rev-parse --short side)"; cC="$(git -C "${bc}" rev-parse --short dev)"
+	printf '%s\n' '# Backlog' '' '## Issues' '' '- Bug one' $'\t- Commit: '"${cA}, ${cC}" '' '- Bug two' $'\t- Commit: '"${cB}" '' \
+		'- Bug three' $'\t- Commit: '"${cA}"', for the gate that 2026010100000001 added' '' '## Old format' '' $'\t- ✅ Bug four' $'\t\t- Commit: 1234567abc' > "${bc}/project/backlog.md"
+	fAssert "[dg4z8] and fails a Commit row naming a commit off the branch, or none, by line, leaving prose after the hashes be" \
+		bash -c "out=\$('${bc}/cicd/utility/backlog-check.bash' -q 2>&1); [[ \$? == 1 ]] && [[ \$(grep -c '^  ' <<< \"\$out\") == 2 ]] && grep -qxF '  line 9: ${cB}' <<< \"\$out\" && grep -qxF '  line 17: 1234567abc' <<< \"\$out\""
+	fAssertOut "[dg4z9] and passes once each names a commit on the branch, counting the hashes" 'Commit: rows all name commits on this branch \(5 hashes\)' \
+		bash -c "sed -i.bak -e 's/${cB}/${cC}/' -e 's/1234567abc/${cA}/' '${bc}/project/backlog.md' && '${bc}/cicd/utility/backlog-check.bash'"
 	## A test is known by its ID, so a new label on an old ID is an edit. The fixture lines spell
 	## the check names through %s, or the ID gate below would read them as checks of this file.
 	local bi="${work}/bl-ids" chk=fAssert ref=fRefuse mea=fMeasure

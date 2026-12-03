@@ -3,7 +3,7 @@
 #  shellcheck enable=require-variable-braces  ## Every expansion braced: "${var}", not "$var".
 
 ##	Purpose:
-##		Four backlog rules that rounds kept leaking through, checked in cicd
+##		Five backlog rules that rounds kept leaking through, checked in cicd
 ##		stage 1 instead of by hand:
 ##		1. Every open code-review item (not ✅ ✋ 🚫, or in the new format not Done,
 ##		   Canceled, Moot, or Deferred) has an "Origin:" sub-bullet -
@@ -20,6 +20,7 @@
 ##		3. Every closed item in the new format (Status: Closed) has a "Closed:" row.
 ##		4. And an "Acceptance signoff:" row that says why it closed. An empty one
 ##		   says nothing, so it counts as missing.
+##		5. Every hash a "Commit:" row starts with names a commit on HEAD's history. A round's squash left 109 rows naming commits that never reached dev, kept only until gc.
 ##	Syntax:
 ##		backlog-check.bash [-q] [--base REF] [--backlog FILE]
 ##		  -q              print findings only
@@ -197,6 +198,38 @@ else
 	fEcho_Clean "backlog-check: Acceptance signoff: present on every closed item (${closedCount} listed)"
 fi
 
+## 5. Commit: rows naming a commit HEAD can't reach. Only the hashes a row starts with count, up to its first other word, so prose after them (an item ID, a sister project's hash) is left alone.
+commitScan="$(awk '
+	/^\t*- Commit:/ {
+		v = $0; sub(/^\t*- Commit:[ \t]*/, "", v); n = split(v, w, /[ ,]+/)
+		for (i = 1; i <= n; i++) { if (w[i] == "") continue; if (w[i] !~ /^[0-9a-f]+$/ || length(w[i]) < 7 || length(w[i]) > 40) break; print NR "\t" w[i] }
+	}
+' "${backlog}")"
+if [[ -z "${commitScan}" ]]; then
+	fEcho_Clean "backlog-check: No Commit: rows name a commit"
+elif [[ "$(git -C "${root}" rev-parse --is-shallow-repository)" == true ]]; then
+	fEcho_Clean "backlog-check: Shallow clone; Commit: row test skipped"
+else
+	declare -A reach=()
+	if git -C "${root}" rev-parse -q --verify HEAD >/dev/null; then
+		while IFS= read -r c; do reach["${c}"]=1; done < <(git -C "${root}" rev-list HEAD)
+	fi
+	## One cat-file for every hash, which answers each input line with a full hash, or with the input and "missing" or "ambiguous".
+	mapfile -t resolved < <(cut -f2 <<< "${commitScan}" | sed 's/$/^{commit}/' | git -C "${root}" cat-file --batch-check='%(objectname)')
+	offHead=""; i=0; rowCount=0
+	while IFS=$'\t' read -r lineNo hash; do
+		full="${resolved[i]:-}"; i=$((i + 1)); rowCount=$((rowCount + 1))
+		[[ -n "${reach["${full}"]:-}" ]] || offHead+="  line ${lineNo}: ${hash}"$'\n'
+	done <<< "${commitScan}"
+	if [[ -n "${offHead}" ]]; then
+		echo "backlog-check: Commit: rows naming a commit that isn't on this branch:"
+		printf '%s' "${offHead}"
+		findings=1
+	else
+		fEcho_Clean "backlog-check: Commit: rows all name commits on this branch (${rowCount} hashes)"
+	fi
+fi
+
 exit "${findings}"
 
 
@@ -211,3 +244,4 @@ exit "${findings}"
 ##		- 20261111 JC: A removed check has to be named on a line the branch adds, not anywhere in the backlog. Checks are found by test-id.bash's scan, so every helper counts, at any place on its line, and spawn-count.bash's too.
 ##		- 20261123 JC: A closed item with no Closed: row is a finding.
 ##		- 20261123 JC: So is one with no Acceptance signoff: row, or an empty one.
+##		- 20261203 JC: So is a Commit: row naming a commit that isn't on HEAD's history.

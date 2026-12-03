@@ -544,7 +544,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261203 item 29: Commit rows from round-20261111 on name commits that aren't on dev
 	- ID: 2026120313540398
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261203-135403
@@ -556,6 +556,17 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
 	- Origin: The rounds' squash step after the rows were written. No round noticed.
 	- Decisions: Answered 2026-12-03: the rows are pointed at the commits on dev, matched by the files each one changed, and backlog-check then fails a Commit row whose commit isn't on the branch. A round writes the row after its last rewrite of the commit. Done first in the fix pass, since git drops the old commits once their reflog entries age out.
+	- Closed reason: Done
+	- Actual cause [Bug]: Rounds wrote each Commit row before squashing, so the rows kept naming the commits the squash replaced.
+	- Actual fix [Bug]: The 140 rows naming 109 such commits now name the commit on dev with the same change. backlog-check.bash rule 5 fails a Commit row whose leading hashes aren't on the branch's history, or aren't a commit at all. Prose after the hashes isn't read.
+	- Branch: dec03-2026120313540398
+	- Test case: test.bash [dg4z8] and [dg4z9].
+	- Swept: every Commit row in the backlog, 213, at any depth. backlog-check reads 232 hashes on them, all on dev now. The one row with prose after its hash keeps it.
+	- Verified: [dg4z8] fails against backlog-check.bash at HEAD, and with prose read as hashes or with every commit counted as reachable. Both pass as they are. backlog-check.bash fails on the old backlog with 143 hashes off the branch and passes on the new one. --backlog-run-quick unit suite fuzz parity passed, test.bash 2456/0, fuzz 310/0, parity 32/0.
+	- Closed: 20261203-144007
+	- Acceptance signoff: Self-closed: backlog rows and a gate, with its test watched to fail.
+	- Progress log:
+		- 2026-12-03: Each old commit was matched to the commit on dev, since 2026-11-15, that changed all its files and the most of its added lines. 108 of 109 matched every file and at least 84% of the lines. a7a1004's one design.md line was reworded before the squash, so it matched cdea435 by its file and subject. The script is private/claude_simple/tools/commit-rows-remap.py.
 
 - Code Review 20261203 enhancement 3: One helper builds every pasted command line, and a source test fails on shellQuote outside the Unix-only fixes
 	- ID: 2026120313540462
@@ -675,7 +686,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: git add runs only in cmdCommit. Every pre-staging check goes through treeDirty: commitPending (directPush, releasePreflight), br switch's dirty refusal and pr ok's refusal. pr ok's isn't run here, since it needs a git host. The plan's status block still lists the submodule, as it does a dirty one.
 	- Decisions: Left out with a warning rather than updated, since the submodule's checkout is its own, an update detaches a branch checked out there, and it may need a fetch the run already saw fail. git merge ignores submodule.recurse, so that setting isn't honored either. A move forward or sideways is still committed, since it may be the user's. A submodule lacking the recorded commit counts as behind: work built on that commit would contain it. The unstage shows as a step though the plan can't list it. treeDirty passes -c status.relativePaths=false, since v2 paths follow it, and [dfh4h]'s pattern now sees calls with -c options. Check answered 2026-11-21: leaving it out stays the default, as plain git leaves a submodule alone after a pull. With submodule.recurse set, `git pull` and v2.1.0 update it, so the pull follows that setting in 2026112118463121. The warning names how to commit a move back made on purpose in 2026112118464455.
 	- Branch: nov21-2026112112175066
-	- Commit: 2cdbb74, deba756
+	- Commit: 1d44f65
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sibling checks are swept.
 	- Closed: 20261121-130548
 
@@ -702,7 +713,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: every git diff in src-go, by grep for '"git", "diff"' and '[]string{"diff"': cmdCommit (2), refuseConflicts and commitPending in mutate.go, releasePreflight, changedPaths (which refuseSparseAdd and stagedPreflight use), warnHotfixTouchedCode and showIncoming. [dfjwg] fails on any new one. Read only, left alone: the 3 git diff reads in cicd.bash and release.bash run from the repo root and list names, which a textconv driver doesn't change.
 	- Decisions: Flags on one helper rather than plumbing. diff-index needs a HEAD, which a new repo doesn't have, and ls-files lists only the current folder unless given ':/', so each site would need its own guard. --no-relative needs git 2.28 by its release notes (not run on an older git), one release past the 2.27 that pull --autostash on a merge already needs. --ignore-submodules=none goes past the item's list, since diff.ignoreSubmodules=all hid a submodule move that add stages and git commit takes, and design.md counts a moved submodule as work. On git 2.51 either --no-textconv or --no-ext-diff alone clears the textconv case; both stay.
 	- Branch: nov20c-2026112017135886
-	- Commit: 7265edf
+	- Commit: 7b66bd7
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
 	- Closed: 20261120-180535
 
@@ -726,7 +737,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: selectAccount put the token in gh's variable for the whole run, so every git child had it, and the helper 'gh auth setup-git' writes sent it to any Enterprise host git asked about. pr's GITLAB_TOKEN reached git the same way.
 	- Actual fix [Bug]: Through enhancement 2026112017135196's grant. No gh, glab or tea variable goes into gitsby's own environment, so git gets only GITSBY_HOST_TOKEN.
 	- Branch: nov20c-2026112017135196
-	- Commit: 9695856
+	- Commit: 58a3654
 	- Test case: test.bash [dfh5s]: raw git asked for a second Enterprise host gh's helper serves, gitsby's own git asking the same through core.fsmonitor, and pr create's git asking another GitLab host through glab's helper. Go [dfjxb], [dfjxc].
 	- Verified: those 3 cases fail on the unfixed build and pass after. Not run with real gh 2.96.
 	- Swept: pr.go's GITLAB_TOKEN, raw glab's 3 variables, raw tea's 2, and gh's 2 all go through the grant now. Every other setEnv sets no token.
@@ -752,7 +763,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: gh answers 'auth token --user' for the host GH_HOST names when no --hostname is given.
 	- Actual fix [Bug]: probeGhToken takes the account's host and passes --hostname, and the token cache is keyed by host and login. The fragment helper passes --hostname with the host git asked about, which has already matched gitsby.host. account list asks only for an account on a GitHub host.
 	- Branch: nov20c-2026112017135196
-	- Commit: 9695856
+	- Commit: 58a3654
 	- Test case: test.bash [dfjxg] for raw git and plain git, Go [dfjxf] for both calls.
 	- Verified: [dfjxg] fails on the unfixed build for both and passes after. Plain git needs account apply run again, which the changelog says.
 	- Swept: every 'auth token' in src-go: probeGhToken and the fragment helper.
@@ -778,7 +789,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: The ignored value was blanked, and hostOf read a blank host as github.com.
 	- Actual fix [Bug]: The config records an ignored host, and hostOf gives no host for that account, so it serves no host and gets no token. Its fragment sets no token file, ghAccount, username or helper. The identity block says the host was ignored and how to set it.
 	- Branch: nov20c-2026112017135196
-	- Commit: 9695856
+	- Commit: 58a3654
 	- Test case: Go [dfjxe], test.bash [dfh5s] (raw git, plain git and raw gh in its folder).
 	- Verified: [dfjxe] and the 3 walk cases fail on the unfixed build and pass after.
 	- Swept: hostOf's callers: accountHost, fragmentNames (the file is named '_<login>' now), fragmentKeys, fragmentHelperFor, loginOf, account list's gh store check, and the identity block's notes.
@@ -806,7 +817,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: pushDest sent a branch whose upstream has another name to the upstream's ref whatever push.default said, so it did what push.default=upstream does where git's default refuses. directPush judged the current branch's name, so a push from feat to main never asked for --direct.
 	- Actual fix [Bug]: pushDest follows push.default where the upstream on the push's remote has another name: simple refuses, upstream and nothing go to the upstream, current and matching to the branch's own name. sync, br switch, br create, br hotfix, br merge and pr create refuse before the plan where git would refuse the push, naming 'git branch --unset-upstream'. directPush judges where the push lands, so sync and br switch ask for --direct for a push to main from feat. The other 4 refuse it, naming 'sync --direct'. The sync plan line names the target when it differs. Any other push of the current branch refuses at the step. design.md and the changelog say so.
 	- Branch: nov19b-2026111910223293
-	- Commit: ca1f916
+	- Commit: 1c8c364
 	- Test case: test.bash [dfh3s] to [dfh40]; Go TestPushArgs [df52f] with 8 new cases.
 	- Verified: [dfh3s] to [dfh40] fail on the build before the fix, all but [dfh3z], which passes on both since --direct pushed to main before too. All 8 pass with the fix. The quick gate passed with every area: test.bash 2096/0, fuzz 310/0, parity 31/0, spawn counts [df37w] 38 and [df052] 43, as before. gosec reports the same 32 hits, none in the changed files.
 	- Swept: every push of the current branch goes through pushArgs: the park push of sync, br switch, br create, br hotfix, br merge, pr create and release, br merge's push of the target, release's 2 pushes, repo connect's push. The park pushes refuse before the plan, the rest at the step. Every other isProtectedBranch("") caller is about committing on or deleting a protected branch, not where a push lands, and was left alone. publishBranch and every first publish push to the branch's own name. release stays out of --direct, per 2026111016332380.
@@ -839,7 +850,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: git status follows status.showUntrackedFiles, but git add --all doesn't. treeDirty, the plan's status block and repo connect's has-work check read status as configured, so with the setting at no they saw a clean tree and the commit still took the files.
 	- Actual fix [Bug]: treeDirty, the plan's status block and repo connect's has-work check ask status for untracked files by name, with --untracked-files=normal. design.md and the changelog say so.
 	- Branch: nov19b-2026111910223277
-	- Commit: 8d02ef6
+	- Commit: e45bad2
 	- Test case: test.bash [dfh4j] to [dfh4p]. Go tests [dfh4g] TestTreeDirtyUntrackedHidden and [dfh4h] TestStatusNamesUntracked.
 	- Verified: [dfh4j], [dfh4k], [dfh4m], [dfh4n] and [dfh4p] fail on the build before the fix and pass with it. [dfh4g] fails before for no and false, and [dfh4h] names all 3 sites. The quick gate passed with every area: test.bash 2101/0, fuzz 310/0, parity 31/0. gosec reports nothing in the changed files.
 	- Swept: every git status call in src-go. treeDirty covers directPush, releasePreflight, commitPending, br switch's dirty refusal and pr ok's refusal. repo.go's hasWork and show.go's status block got the flag. readTreeSplit and connect's push-mode block already pass --untracked-files=all. [dfh4h] fails on any new git status call without the flag.
@@ -865,7 +876,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: Nothing read the files git keeps while an operation is stopped: MERGE_HEAD, CHERRY_PICK_HEAD, REVERT_HEAD, sequencer, rebase-apply, rebase-merge and BISECT_LOG. Only a stopped rebase, or a bisect with checkout, was refused, and as a detached HEAD.
 	- Actual fix [Bug]: The branch commands, pr create, pr ok and release refuse before the fetch and the plan while git has one stopped. The refusal names it and its --continue and --abort, or git bisect reset. The paths come from git rev-parse --git-path in the rev-parse call every run already makes, so no spawn was added. design.md and the changelog say so.
 	- Branch: nov19b-2026111910223262
-	- Commit: d1f0d4e
+	- Commit: 5177ad4
 	- Test case: test.bash [dfh54] to [dfh5d]. Go test [dfh53] TestPendingOpNamed.
 	- Verified: [dfh54] to [dfh5c] fail on the build before the fix and pass with it, and [dfh5d] passes on both. [dfh53] fails with the guard turned off, and its hand-committed pick and revert cases fail without the sequencer check. The quick gate passed with every area: test.bash 2111/0, fuzz 310/0, parity 31/0, spawn counts unchanged.
 	- Swept: every mutating command. pullcom, sync, br create, br hotfix, br switch, br merge, br prune, pr create, pr ok and release go through the one check in run. status, whoami, br list and pr view only read. git's own refusal on a pull and backOutMerge's MERGE_HEAD check after a merge step are unchanged.
@@ -898,7 +909,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 		- A fragment from an older apply keeps the old helper until account apply runs again. The changelog says so.
 		- The host is compared in lower case, with the port if git gives one. A remote spelled with another port gets nothing, never the wrong token.
 	- Branch: nov19b-2026111910223247
-	- Commit: 22554f6
+	- Commit: 5ad79da
 	- Test case: test.bash [dfh5s] and [dfh5t], which walk every path that hands out a token, pointed at another host and then at its own. Go [dfh5x] for the helper's host check.
 	- Verified: on the unfixed build, [dfh5s] fails for 9 of its 10 paths (test.bash 2120/9) and passes after (2129/0). Its glab path passes both ways, and [dfh5t] passes both ways. With the helper's host line taken out, [dfh5x] fails and plain git in the nested folder gives the inner token again. With the fallback's check taken out, raw git with GITSBY_ACCOUNT naming a login gives the Gitea token again. Quick gate passed, all areas: test.bash 2129/0, fuzz 310/0, parity 31/0. Not run on Windows, where the helper's tr and character class run under Git for Windows' sh.
 	- Swept: every path that hands out a token. Plain git's fragment helper, gitsby's own helper (scoped by its key), raw git, tig and lazygit through it, raw gh and gitsby's own gh calls (item 5), raw glab and pr's glab through tokenElsewhere, raw tea (keeps its token on GITEA_INSTANCE_URL), and the gitsby.ghTokenFile fallback. accountServesHost uses sameService too.
@@ -931,7 +942,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 		- Too many hosts means no token, never a token sent astray: -h counts as a host everywhere, though only gh's auth commands take it as one.
 	- Against: 2026111016332206's fix, where the helper read gh's variable so git and gh agree. They still get the same token whenever gh gets one. design.md says so.
 	- Branch: nov19b-2026111910223247
-	- Commit: 22554f6
+	- Commit: 5ad79da
 	- Test case: test.bash [dfh5s] and [dfh5t] (shared with item 4), Go [dfh5v] for the hosts a gh command line names, [dfh5w] for which runs keep the token from gh.
 	- Verified: real gh 2.96 through the built gitsby, with a fake token. With GH_HOST on the Enterprise host, raw gh auth token --hostname evil.example printed the token before, and after prints 'no oauth token found' under the 'not acting as the account' line, while the same with no --hostname still prints it. From a github.com account, --hostname acme.ghe.com and github.localhost printed the token before and don't after. [dfh5s]'s 6 gh paths fail on the unfixed build and pass after. Quick gate passed, all areas: test.bash 2129/0, fuzz 310/0, parity 31/0.
 		- 2026-11-23: [dfh5v] and [dfh5w] test ghNamedHosts and tokenElsewhere, which came with the fix, so there is no build before it to run them on. [dfh5v] fails with ghNamedHosts finding no host, and [dfh5w] with tokenElsewhere finding none elsewhere. Both pass as they are.
@@ -965,7 +976,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: on vm925w, the Go tests pass on the fixed build. On a build without the go.mod block both new tests fail, and on the fixed build run with GODEBUG=winsymlink=1 the junction test fails. The real gitsby.exe was run the same way: status, account list, and plain git after account apply named the account from both spellings, where the old build named it nowhere. Under Wine the junction test skips, since mklink there makes nothing. Quick gate passed with every area.
 	- Test case: TestAccountForDirThroughJunction [dfh6e] in Go, Windows only, and TestJunctionGodebugBuiltIn [dfh6f] on every platform.
 	- Branch: nov19b-2026111910223218
-	- Commit: 20da070
+	- Commit: 9cacbe1
 	- Acceptance signoff: Self-closed: reproduced, test failed before and passes after on vm925w.
 	- Closed: 20261119-131110
 
@@ -2343,7 +2354,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: refuseSparseAdd is the only place gitsby asks git about a sparse checkout, by grep for sparse in src-go. Both of its spawns before the plan, the config read and the dry run, now wait on the patterns file.
 	- Decisions: The patterns file gates the config read too, so a repo that never had a sparse checkout pays no spawn. The run's first rev-parse locates it with one more --git-path. git reads no patterns without the file, so add refuses and skips nothing then, checked on git 2.51 with core.sparseCheckout on and no file. A disabled checkout keeps the file and pays only the config read. Skip-worktree bits set by hand with the setting off make add refuse nothing, and git diff doesn't list those files either (checked), so they don't need the dry run.
 	- Branch: nov21-2026112017135689
-	- Commit: 77d0101
+	- Commit: fa671bf
 	- Acceptance signoff: Self-closed: reproduced, its test failed before the fix and passes after, and the sweep is answered.
 	- Closed: 20261121-095627
 
@@ -2365,7 +2376,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: [dfh5s]'s GITSBY_ACCOUNT case ran where another check refused first. Since 5102690 the fallback skips the keys the run's own fragments set, so the issue's steps no longer give the Gitea token with the check taken out. Only a gitsby.ghTokenFile set outside them reaches the check.
 	- Actual fix [Bug]: The walk sets gitsby.ghTokenFile by hand, with gitsby.host naming the Gitea host beside it, and asks for github.com from a repo in no account's folder. raw git and raw gh get nothing. With no gitsby.host, github.com still gets the token. A Gitea host asked with no gitsby.host gets nothing too, which accountServesHost also stops.
 	- Branch: nov21-2026112017135672
-	- Commit: 3712bf2
+	- Commit: 5242823
 	- Test case: test.bash [dfh5s] 'raw git asked for github.com by the same, with gitsby.host naming the Gitea host beside it', 'raw gh with that gitsby.host' and 'raw git asked for a Gitea host by a run naming a GitHub login'. [dfh5t] 'raw git asked for github.com by a run naming a GitHub login'.
 	- Verified: With ownTokenFileServes forced true, the 2 gitsby.host cases fail and pass on the real code (test.bash 2325/0). With accountServesHost forced true as well, the Gitea host case fails too.
 	- Swept: ownTokenFileServes has one caller, accountToken's fallback. The issue's own path, a github.com repo in the Gitea account's folder, was tried and passes with the check taken out, since 5102690, so it wasn't added.
@@ -2395,7 +2406,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: the 10 cases are stagesTree's whole switch, and cmdCommit's callers, by grep for cmdCommit in src-go: cmdCommitPull in main.go and repo.go's publish.
 	- Decisions: One loop with one ID, as the test ID rule has it for a loop, with the command in each line's label. pr create gets the fake gh, since with no host CLI it stops before the check. A command added to stagesTree needs its own case in the loop. Nothing checks that the two lists match, since that would only be a grep of the source.
 	- Branch: nov21-2026112017135689
-	- Commit: 77d0101
+	- Commit: fa671bf
 	- Acceptance signoff: Self-closed: reproduced by mutation, its test fails on the mutation and passes on the fix, and the sweep is answered.
 	- Closed: 20261121-095644
 
@@ -2420,7 +2431,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: [dfkvy] fails with the publisher's two -v tests read as -n, the mutation the item names, and passes on the tree. The quick gate with every area passed: test.bash 2333/0, fuzz 310/0.
 	- Swept: by grep, the publisher tells set from unset only in those two -v tests, and the one case covers both. cicd.bash is its only caller, and always sets it.
 	- Branch: nov21-2026112017135640
-	- Commit: 7e79b53
+	- Commit: 604246a
 	- Acceptance signoff: Self-closed: its test fails on the mutation the item names and passes on the tree.
 	- Closed: 20261121-105300
 
@@ -2442,7 +2453,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: The login probe runs PATH's ssh, which on Windows is Windows' own OpenSSH 9.5p2. Against a server quiet after its banner, it reports the timeout and then doesn't exit, and it doesn't end when the server closes either. So [dfk1m]'s 30 s guard fired, and its wait after closing the listener had no limit, which held the binary. The fetch, ls-remote and repo probe passed there, since Git for Windows runs its own ssh (OpenSSH 10.5p1), which exits at the timeout.
 	- Actual fix [Bug]: The login probe runs ssh under its own limit, ssh's connect timeout plus stallSeconds plus 5 s, 38 s in a run, and stops waiting for output a second after the kill, for a child the ssh command left. [dfk1m] and its http twin [dfhez] now wait at most 10 s after closing the listener, so a client that ignores the close fails rather than holding the binary.
 	- Branch: nov20c-2026112017135720-fix
-	- Commit: 87bce73
+	- Commit: 3c40e99
 	- Test case: Go [dfk3h] TestSSHLoginProbeEndsAnSSHThatIgnoresItsLimits, both login probe paths against a fake ssh that never ends and leaves a child holding its output. It skips on Windows, where the fakes are shell scripts. Go [dfk1m] on vm925w covers Windows' own ssh.
 	- Verified: On vm925w, [dfk1m] from the unfixed build hung in the login probe, per its goroutine stacks at -test.timeout, and the fixed build passed it in 32 s, with [dfhez] and [dfk1n] passing too. [dfk3h] fails with the limit taken out and with the output wait taken out, and passes with both. The quick gate's lint and unit areas passed, and unit with --no-container ran [dfk1m], [dfk1n], [dfk3h] and [dfhez], all passing. gosec 37, unchanged.
 	- Swept: every ssh gitsby runs over the network itself is probeSSHLogin, called from sshLogin and askSSHLoginAhead, and both pass the limit. The ssh -G reads in show.go and account.go read config only. The fetch, ls-remote and repo probe run ssh through git. With Windows' own ssh named as the ssh command, those wait too, filed as 2026112021513016. The tests that wait on a reach after closing a listener are [dfhez] and [dfk1m], and both are bounded.
@@ -2472,7 +2483,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: [dfjy3] to [dfjy7], [dfjy9], [dfjya] and [dfjyc] fail on the build before the fix, and all 11 pass with it. With the branch check dropped, [dfjy3] to [dfjy7] fail. With the local dev check dropped, [dfjy7] fails. With the dev resume off, [dfjy9], [dfjya] and [dfjyc] fail. With the resume taking a dev that moved on, [dfjyd] fails. The quick gate passed in 3 calls, since all of it ran past 4 minutes at load 10: lint and unit, suite 2265/0, fuzz 310/0 and parity 31/0. gosec 37, as before, none in release.go.
 	- Swept: every work check in src-go, by grep for isAhead(), treeDirty() and indexDiffers(). Only releasePreflight decides whether there is something to release. pushIfOnline, refuseParkPush, pr ok's refusal and repo connect ask about the current branch's own push, which is right for them.
 	- Branch: nov20c-2026112017135822
-	- Commit: c8ab774
+	- Commit: a1873db
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
 	- Closed: 20261120-185827
 	- Decisions:
@@ -2501,7 +2512,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: splitRemoteURL ended the host only at '/', and took the last '@' before it.
 	- Actual fix [Bug]: A '<scheme>://' URL's host comes from net/url, which ends it at the first '/', '?' or '#'. One net/url won't parse is cut at the same places. Every reader of a URL host goes through it, the gh and glab host lists and sameService included.
 	- Branch: nov20c-2026112017135196
-	- Commit: 9695856
+	- Commit: 58a3654
 	- Test case: Go [dfjxd], test.bash [dfh5s]'s '?@' and '#@' cases for raw gh and raw glab.
 	- Verified: [dfjxd] and the 3 walk cases fail on the unfixed build and pass after. An IPv6 host in brackets also reads right now.
 	- Swept: splitRemoteURL's callers: parseRemoteText, glabURLHost, glabHostName and glabRepoArg. The scp-like form has no query part.
@@ -2533,7 +2544,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
 	- Closed: 20261120-190927
 	- Progress log: 20261120: [dd80c] (status names the global git config for the key apply's fragment sets) is commented out. It pinned gitsby reading that key, which this item ends. Its display rule is kept by [dfjys], for a key from an include written by hand.
-	- Commit: db581a9
+	- Commit: 5102690
 
 - Code Review 20261120 item 8: repo connect and repo create finish a stopped merge or am under gitsby's message
 	- ID: 2026112017135778
@@ -2553,7 +2564,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: The pending-op gate let every repo and account command through, on the premise that none commits onto existing history. repo create and repo connect commit the whole tree before they push it, so a resolved merge or am -3 went out under gitsby's message.
 	- Actual fix [Bug]: The gate names its exceptions now: repo clone, repo url and the account commands. Every other mutating command refuses before the plan, repo create and repo connect included, and so will a new one. design.md and the changelog say so.
 	- Branch: nov20c-2026112017135778
-	- Commit: 486c987
+	- Commit: a988cb1
 	- Test case: Go [dfjzg] TestPendingOpEveryCommitter. test.bash [dfjzh] to [dfjzn].
 	- Swept: every mutating command, by [dfjzg], which settles each entry of the usages table and expects the refusal from all but the 5 exceptions. It checked 17. repo clone works outside this tree, repo url only re-spells origin, and the account commands write config only.
 	- Decisions: Named by exception, as pushesToRemote is, so a new mutating command refuses until it's listed. The refusal text is the shared one, unchanged.
@@ -2583,7 +2594,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: every --autostash in the repo's scripts, by grep: only the two stage 0 merges, both fixed. The publisher pops its own stash and checks the pop's status. Its index loss is item 27. The Go pulls already check after --autostash (2026111910223074).
 	- Decisions: The new stash entry is the signal, since that is where git leaves the edits. The unmerged paths only name the files in the message. The reset goes to the commit stage 0 started from, where the stash applies clean, and --index keeps staged edits staged. A stash entry the user already had is left alone, pinned by [dfk0a].
 	- Branch: nov20c-2026112017135764
-	- Commit: 6d96733
+	- Commit: a6ffc0b
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
 	- Closed: 20261120-200611
 
@@ -2615,7 +2626,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 		- release from a feature branch whose push lands on main or dev is refused rather than given --direct, which stays sync's and br switch's, per 2026111016332380. Before, it pushed the work to main ahead of the release merge.
 		- repo connect's first publish keeps 'git push -u origin HEAD', which is what runs.
 		- The --direct and gone-branch checks stay on park pushes, so repo connect isn't asked about either.
-	- Commit: ccb0c7f
+	- Commit: e4ef44a
 
 - Code Review 20261120 item 11: A branch another worktree is rebasing or bisecting isn't refused, so the run pushes and then fails
 	- ID: 2026112017135735
@@ -2635,7 +2646,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: refuseHeldBranch read only %(worktreepath), which names a worktree whose HEAD is the branch. A worktree stopped in a rebase of the branch, or bisecting from it, has a detached HEAD, and git still won't check the branch out anywhere else.
 	- Actual fix [Bug]: refuseHeldBranch also reads each other worktree's rebase-merge, rebase-apply and BISECT_START, as git does, and refuses before the plan, naming the folder and the rebase's --continue and --abort, or git bisect reset. The worktrees folder comes from one more --git-path in enterRepo's rev-parse, so no spawn was added. design.md and the changelog say so.
 	- Branch: nov20c-2026112017135778
-	- Commit: 486c987
+	- Commit: a988cb1
 	- Test case: Go [dfjzf] TestRefuseBusyBranch. test.bash [dfjzp] to [dfjzt].
 	- Swept: every command that checks a branch out lists it in checkoutsAhead and goes through refuseHeldBranch: br create, br hotfix, br switch, br merge, pr ok and release. br merge deletes only the branch it stands on. br prune's branch -D is left to git, which refuses a busy branch by its source (not run), and its non-fatal handling names that branch and keeps the remote copy. No other call writes an existing branch ref, by grep for update-ref, branch -f, checkout -B and fetch refspecs.
 	- Decisions: The files are read as git's is_worktree_being_rebased and is_worktree_being_bisected read them, rather than through git worktree list, which doesn't name a detached worktree's branch and costs a spawn. An am in another worktree holds no branch, as in git. The reads go through os.DirFS, which keeps them inside each git dir.
@@ -2662,7 +2673,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: ssh's ConnectTimeout bounds only the connect and the server's banner. gitsby set nothing for what comes after, and ssh sets no limit of its own, so the fetch and the login probe waited on a quiet server until killed.
 	- Actual fix [Bug]: The fetch, origin/HEAD healing, br prune's ls-remote, the repo probe and the login probe add ServerAliveInterval=10 and ServerAliveCountMax=3 after ConnectTimeout=3. A server quiet for 30 s, the key exchange included, ends the wait, the same limit an http fetch has. pullcom on such an origin warns that the fetch failed after 30 s and goes on.
 	- Branch: nov20c-2026112017135720
-	- Commit: adcef33
+	- Commit: 4daf213
 	- Test case: Go test [dfk1m] TestRemoteReachesGiveUpOnAStalledSSHRemote, the fetch, ls-remote, repo probe and both login probe paths against a listener that sends a banner and then nothing. Go test [dfk1n] TestSSHStallOptionsAsSSHReadsThem, remoteEnv's command read back through ssh -G, with a command's own values kept.
 		- 2026-11-20: [dbfvz], [dcnp4], [deyth] and [dfg26] asserted the ssh command with ' -o ConnectTimeout=3' added. They now assert ' -o ConnectTimeout=3 -o ServerAliveInterval=10 -o ServerAliveCountMax=3', spelled out once in the test file. Nothing else they check changed.
 	- Verified: [dfk1m] fails with the ServerAlive options taken out, the fetch still waiting at 30 s, and fails with either login probe caller passing ConnectTimeout alone. [dfk1n] fails with the options taken out, and with them put ahead of the command's own. Both pass with the fix. The built binary's pullcom on a banner-only ssh origin ended at 30 s with the offline warning. The quick gate passed with every area. [dfk1m] and [dfk1n] skip in the container, which has no ssh, and passed in the unit area with --no-container. gosec 37, unchanged.
@@ -2695,7 +2706,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Decisions: [dfhjk] keeps its first case on Windows, since only the second needs a locked folder. Subtests rather than os.Chdir, so the tests keep using t.Chdir and its restore. A retry on the rename was ruled out, since the folder stayed held for 15 s.
 	- Note: The whole Windows binary hung at [dfk1m], filed as 2026112021204523.
 	- Branch: nov20c-2026112017135704
-	- Commit: e0ef618
+	- Commit: 2b493f1
 	- Acceptance signoff: Self-closed: all 3 tests failed on vm925w before the fix and pass after.
 	- Closed: 20261120-212100
 
@@ -2735,7 +2746,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: git sets no time limit on http, and remoteEnv gave it none. Only ssh had a connect timeout.
 	- Actual fix [Bug]: The fetch, origin/HEAD healing, br prune's ls-remote and the repo probe run with GIT_HTTP_LOW_SPEED_LIMIT=1 and GIT_HTTP_LOW_SPEED_TIME=30, unless the caller set either one. gitsby status on a stalled http origin now warns that the fetch failed after 30 s and goes on.
 	- Branch: nov19c-2026111910223148
-	- Commit: 9561f20
+	- Commit: c8122dc
 	- Test case: Go test [dfhez] TestRemoteReachesGiveUpOnAStalledHTTPRemote, the fetch, ls-remote and probe against a listener that never answers. Go test [dfhf0] TestRemoteEnvHTTPStallLimit, every return path of remoteEnv, and a caller's own limit kept.
 	- Verified: [dfhez] and [dfhf0] fail with the limit taken out, the fetch still waiting at 30 s, and pass with it. The built binary's status on a stalled http origin ended at 30 s with the offline warning. The quick gate passed with every area.
 	- Verified: git 2.51 and curl 8.14 on b23. The env variables outrank http.lowSpeedLimit and -c. A stalled TLS handshake isn't covered by the low-speed check, and ended at curl's 300 s connect limit.
@@ -2769,7 +2780,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 		- Off Windows a word that starts with = is quoted too, since zsh, the default shell on macOS, expands it to a command's path. shellWord, which spells the plan's commands, does the same. Same class, found by the new test's zsh leg.
 		- A branch named exactly --% is left alone. pwsh drops an argument whose value is --%, whatever the quoting, so no spelling passes it.
 	- Branch: nov19c-2026111910223104
-	- Commit: 7ca1e1a
+	- Commit: 525b583
 	- Test case: Go [dfhfc] TestPasteLinesReadBack runs each paste line through the real pwsh, sh and zsh, with git rev-parse --sq-quote in the git command's place, and checks that git got each word as named. [dcnmn] and [ddj3f] have new cases.
 	- Verified: [dfhfc], [dcnmn] and [ddj3f] fail on the code before the fix and pass after. Before it, a curly quote closed the quote and hostname ran, @foo reached git as no word, and zsh refused =x. Quick run of every area passed: test.bash 2159/0, fuzz 310/0, parity 31/0. Only pwsh 7.6 on Linux ran here, not Windows PowerShell 5.1 or pwsh's Windows argument passing.
 		- 2026-11-19 on vm925w (Windows 11 build 26200), from a Windows test build of nov19c at fca0441: [dfhfc] and [dcnmn] passed, with pwsh 7 and Windows PowerShell 5.1 both on PATH, so the test read every line back through both. [ddj3f] skipped there, since the box has no sh on PATH.
@@ -2797,7 +2808,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: prCreateArgs handed gh, tea and glab the current branch's name, while the park push went where pushDest sends it: to an upstream of another name under push.default=upstream or a renaming push refspec, or to another remote.
 	- Actual fix [Bug]: pr create names the branch on origin its push lands on, in the create call and the open-PR check. It refuses before the plan where git would refuse the push, where the push goes to another remote or to a ref that isn't a branch, and where it lands on main, dev or the default branch, whether or not anything is left to push. The way off is 'git branch --unset-upstream'. design.md and the changelog say so.
 	- Branch: nov19b-2026111910223203
-	- Commit: 9b6b16a
+	- Commit: 5b4e930
 	- Test case: test.bash [dfh71] to [dfh75]; Go TestPrCreateHead [dfh76].
 	- Verified: [dfh71], [dfh72], [dfh74] and [dfh75] fail on the build before the fix and pass with it. [dfh73] passes on both, since the push already went to the right branch. [dfh76] fails 8 of its 12 cases with the head read as the current branch. The quick gate passed with every area: test.bash 2138/0, fuzz 310/0, parity 31/0, spawn counts [df37w] 38 and [df052] 43, unchanged. gosec has no finding in the changed lines.
 	- Swept: every place pr create names its branch: the gh, tea and glab create calls and openPrForBranch. The plan's push line already names the target. pr ok reads its head from the git host. br merge's delete names the current branch too, filed as 2026111913330350. release names no branch after its park push.
@@ -2830,7 +2841,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: [dfh7n] and [dfh7q] fail on the unfixed build and pass after. [dfh7p] passes both ways, and pins that the outer email still stays out. [dfh7r] fails with the warning taken for any put-back email. Quick gate passed, all areas: test.bash 2145/0, fuzz 310/0, parity 31/0.
 	- Swept: every key put back empty. user.name makes git refuse. gitsby.ghAccount and gitsby.ghTokenFile read as none, and core.sshCommand gets ssh. An empty credential username stops git asking for one, and the fill then fails with no token, so no other account is used (by reading). The Author line is printed only in showIdentity.
 	- Branch: nov19b-2026111910223190
-	- Commit: 410fc24
+	- Commit: 88a9013
 	- Acceptance signoff: Self-closed: its tests passed.
 	- Closed: 20261119-135255
 
@@ -2852,7 +2863,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: pushesGoneBranch answered only for sync and br switch, and only those 2 called refuseGoneBranch, so br create, br hotfix and release parked a gone branch as a first publish.
 	- Actual fix [Bug]: The gone-branch warning and -q refusal cover every park push but br merge's and pr create's: sync, br switch, br create and br hotfix off a branch that isn't protected, and release. The refusal runs in one place for every command, after the park-push refusal. Its way off names the branch the command was headed for. design.md and the changelog say so.
 	- Branch: nov19b-2026111910223203
-	- Commit: 9b6b16a
+	- Commit: 5b4e930
 	- Test case: test.bash [dfh6x] to [dfh70]; Go TestGoneUpstream [dfgxm] with 4 new cases.
 	- Verified: [dfh6x] to [dfh70] fail on the build before the fix and pass with it. [dfgxq] to [dfgxs] fail there too, since the old br create put the branch back. [dfgxm]'s 3 new parking cases fail with pushesGoneBranch answering nothing for them. The quick gate passed with every area: test.bash 2138/0, fuzz 310/0, parity 31/0, spawn counts unchanged.
 	- Swept: every cmdPush caller: sync, br switch, br create, br hotfix, br merge, pr create and release. br merge and pr create stay out, per 2026111016331930. The hotfix back-merge's push of dev and release's pushes of main and dev don't push the branch the run started on.
@@ -2885,7 +2896,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: [dfh7j], [dfh7k] and [dfh7m] fail on the unfixed build and pass after. Quick gate passed, all areas: test.bash 2145/0, fuzz 310/0, parity 31/0.
 	- Swept: enterRepo is the only other setter of the contextDir cache. settleAccount, resolveAccount and account list's marker all read contextDir. The other os.Getwd calls show the Current dir line, resolve a relative path, or probe untracked files, and none picks an account.
 	- Branch: nov19b-2026111910223190
-	- Commit: 410fc24
+	- Commit: 88a9013
 	- Acceptance signoff: Self-closed: its tests passed.
 	- Closed: 20261119-135255
 
@@ -2915,7 +2926,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 		- The default-branch check runs only without origin/HEAD and with a default not named main, master or trunk, so a clone of an empty repo pays no extra spawn. Spawn counts are unchanged.
 		- br create and br hotfix read the fetch refspecs on every run, 1 local git config call, since a new name is never on origin yet. No spawn-count measure runs br create.
 	- Closed reason: Done
-	- Commit: d757dc3
+	- Commit: 6f277d3
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
 	- Closed: 20261119-143654
 	- Verified: [dfh8c] to [dfh8h] fail on the build before the fix and pass with it, run as a block against each build. [dfh89] and [dfh8a] fail with fetchSees always true. The quick gate passed with every area: test.bash 2155/0, fuzz 310/0, parity 31/0, spawn counts unchanged. gosec reports nothing in the changed files.
@@ -2944,7 +2955,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 		- pr ok asks for the target only when run from the PR's own branch, which the merge leaves with no upstream. Under --no-fetch it doesn't move, but is refused all the same, since its plan shows the checkout.
 		- Read from for-each-ref's worktreepath, git 2.23 and later, in the call branchRefs already makes, rather than a git worktree list.
 	- Closed reason: Done
-	- Commit: d757dc3
+	- Commit: 6f277d3
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
 	- Closed: 20261119-143654
 	- Verified: [dfh8j] and [dfh8m] fail on the build before the fix and pass with it, run as a block against each build. [dfh8k] and [dfh8n] pass on both: the old build failed those commands too, only later, and [dfh8m] catches what it left. [dfh8b] fails with the held list emptied. The quick gate passed with every area: test.bash 2155/0, fuzz 310/0, parity 31/0, spawn counts unchanged.
@@ -2968,7 +2979,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: directPush returned false for every command but sync, so br switch's park push from a protected branch never warned or refused.
 	- Actual fix [Bug]: directPush also covers br switch when it moves and is online. Under -q its refusal now runs after the dirty-tree refusal, and --direct is taken by br switch. Help, README, changelog and design.md say so.
 	- Branch: nov18-2026111016332380
-	- Commit: 878b05b
+	- Commit: bb905b6
 	- Test case: test.bash [dffyd] to [dffyh]; [ddj6t] for the help line; TestOptionsOnlyWhereRead [df4e9] and TestHelpForEveryCommand [df4f1] for --direct on br switch.
 	- Verified: [dffyd] to [dffyg] fail on the dev build, where br switch -q pushed main and exited 0, and pass with the fix. [dffyh] passes on both. The quick gate passed with every area: test.bash 1985/0, fuzz 310/0, parity 31/0. gosec reports the same 27 hits as before, none in the changed lines.
 		- Swept: br create and br hotfix take a dirty tree from a protected branch to the new one, and push only the new branch (cmdNewBranch). br merge refuses a protected current branch up front (preflightBranch), and its push of the target is the merge. release is left out, per Decisions. pr create refuses main, dev and the default branch in prPreflight. A leftover master that isn't the default is the one protected branch it would park-push, which was left alone.
@@ -3001,7 +3012,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: test.bash [dffyz] to [dffz4], [dffz6] and [dffz7] fail on the unfixed build (1986/8) and pass after. The commands of [dffz5] fail with the move back before the handover taken out, and those of [dffz2] and [dffz3] with the contextDir change taken out. [dffz8] fails with each -C taking the place of the last. Quick gate passed, all areas: test.bash 1994/0, fuzz 310/0, parity 31/0.
 	- Swept: every tool raw runs. git, tig and lazygit take a folder or git dir. gh, tea and glab don't. GIT_DIR from the caller, for every command, through contextDir, and from a hook in a linked worktree or submodule, which keeps the top, by reading only. resolveAccount and selectAccount make all their git calls inside the moved run.
 	- Branch: nov18-2026111016332367
-	- Commit: 18e26dd
+	- Commit: 12f1bc2
 	- Acceptance signoff: Self-closed: its tests passed.
 	- Closed: 20261118-161013
 
@@ -3028,7 +3039,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: [dffzj], [dffzm], [dffzp], [dffzq] and [dffzr] fail on the unfixed build and pass after. [dffzx] fails with the mode restore taken out, and with the rename over the link rather than its target. [dffzz] fails with the same-file test taken out. Quick gate, all areas: test.bash 2008/0, fuzz 310/0, parity 31/0.
 	- Swept: accountManagedIncludes and cmdAccountApply held the only git config --global calls in src-go. Fragments already go through a new file and a rename (b59aab1). The accounts file save takes the same lock code.
 	- Branch: nov18-2026111016332355
-	- Commit: 9f1bf48
+	- Commit: a4fa440
 	- Acceptance signoff: Self-closed: its tests passed.
 	- Closed: 20261118-164347
 
@@ -3055,7 +3066,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: [dffzs], [dffzt], [dffzv] and [dffzw] fail on the unfixed build and pass after. [dffzz] fails with the same-file test taken out. Quick gate, all areas: test.bash 2008/0, fuzz 310/0, parity 31/0.
 	- Swept: every read of our rules goes through accountManagedIncludes: apply, its plan, and account list's warning.
 	- Branch: nov18-2026111016332355
-	- Commit: 9f1bf48
+	- Commit: a4fa440
 	- Acceptance signoff: Self-closed: its tests passed.
 	- Closed: 20261118-164347
 
@@ -3081,7 +3092,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: all 3 fail on the unfixed build and pass after. Quick gate, all areas: test.bash 2010/0, fuzz 310/0, parity 31/0.
 	- Swept: src-go has one remove of a config key, in accountUnsetPlan. account set keeps the lines under a key. Setting a key that holds a dash list moves the list's comment above the new line, and the plan shows the old and new value, so it was left alone.
 	- Branch: nov18-2026111016332330
-	- Commit: dfe5742
+	- Commit: 75ec0ec
 	- Acceptance signoff: Self-closed: its tests passed.
 	- Closed: 20261118-165532
 
@@ -3103,7 +3114,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: The file list ran only from a plain folder. In a repo the plan had only the status block, and git status shows an untracked folder as one line.
 	- Actual fix [Bug]: From a repo with no origin, create and connect now list every file the first push sends, from the repo's own index: what was committed before, less what 'git add --all' deletes, plus what it adds, from a subfolder too. With origin set, connect's status block names each file in an untracked folder. design.md says so.
 	- Branch: nov18-2026111016332317
-	- Commit: cd5dd5c
+	- Commit: aa044ac
 	- Test case: test.bash [dfg0x] to [dfg11].
 	- Verified: [dfg0x], [dfg0y] and [dfg11] fail on the nov18 build and pass with the fix. [dfg0z] and [dfg10] pass on both. The quick gate passed with every area: test.bash 2019/0, fuzz 310/0, parity 31/0. gosec reports nothing in the changed files.
 	- Swept: showFilesToPublish and showTreeToPublish are the only file lists. Both create and connect reach them through showBeforeState, in every mode. The README's claim now holds, so it's unchanged.
@@ -3132,7 +3143,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: The pull's autostash restore can conflict and git still exits 0. pullcom and sync catch that in the commit, but br create and br hotfix off a protected branch commit nothing after the pull, so nothing checked.
 	- Actual fix [Bug]: Every pull with --autostash inside a multi-step command checks for conflicted files after it. If there are any, the command lists them and stops, with the same advice and stash pointer as pullcom, naming the command to run again. pullcom's own check is the same shared code.
 	- Branch: nov18-2026111016332305
-	- Commit: 451bac1
+	- Commit: 8dfe5ff
 	- Test case: test.bash [dfg1e] to [dfg1j]; [daf7w] to [daf7z] still cover pullcom.
 	- Verified: [dfg1e] to [dfg1j] fail on the build before the fix, where br create and br hotfix exited 0 and pushed the new branch, and pass with it. The quick gate passed with every area: test.bash 2033/0, fuzz 310/0, parity 31/0. gosec reports nothing in the changed files.
 	- Swept: every --autostash pull, by grep for autostash(). cmdPull (pullcom, sync, and every park through cmdCommitPull) is followed by cmdCommit's check. cmdNewBranch's protected path now checks. The other pullIfOnline callers (br switch, br merge and its back-merge, release, pr ok) pull without --autostash after the park commit, so git refuses rather than leaving a conflict. --staged pulls never use --autostash.
@@ -3159,7 +3170,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: Status lists a submodule with its own edits or untracked files as modified, but git add --all stages nothing for it. The commit decided from status, so it ran with nothing staged and failed. The protected-branch and release checks read status the same way.
 	- Actual fix [Bug]: The commit decides from the index after the add. The checks that run before anything is staged read status with --ignore-submodules=dirty, through one helper, treeDirty. A submodule moved to another commit still counts.
 	- Branch: nov18-2026111016332305
-	- Commit: e3a2644
+	- Commit: 8dfe5ff
 	- Test case: test.bash [dfg1k] to [dfg1t], and [dfg1v] for pr ok.
 	- Verified: [dfg1k], [dfg1n], [dfg1p], [dfg1q], [dfg1r] and [dfg1v] fail on the build before the fix. With the commit fixed and the other sites put back, [dfg1p], [dfg1q], [dfg1r], [dfg1s] and [dfg1v] fail, one per site. [dfg1m] and [dfg1t] pass on both, as guards. The quick gate passed with every area: test.bash 2033/0, fuzz 310/0, parity 31/0. gosec reports nothing in the changed files.
 	- Swept: every git status --porcelain check in src-go. directPush, releasePreflight, br switch's dirty-branch refusal (preflightBranch) and pr ok's refusal (prAcceptPreflight) now use treeDirty. settleRepoConnect's hasWork is left as is, since a repo with a submodule also has commits.
@@ -3191,7 +3202,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Decisions: An ssh:// origin is left alone by repo url ssh too, and an https one with a user part or no .git by repo url https, since each already uses that transport. That answer now comes before the check for a host and 'owner/name'. The bare listing masks both lines, since one can be origin as it stands.
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
 	- Closed: 20261118-175647
-	- Commit: 46b3360
+	- Commit: 823a55c
 
 - Code Review 20261110b item 15: With GIT_SSH set, the fetch says offline and the pull is skipped
 	- ID: 2026111016332268
@@ -3217,7 +3228,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Decisions: GIT_SSH gets no connect timeout, since adding one takes a GIT_SSH_COMMAND, which outranks it. git config's ssh.variant isn't read, since that costs a process on every run. The test.bash block is skipped on Windows, where a bash script can't be GIT_SSH for the native build. The Go tests cover the logic there, a backslash path included. test.bash now unsets GIT_SSH, GIT_SSH_COMMAND and GIT_SSH_VARIANT, so an inherited one can't steer its checks.
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
 	- Closed: 20261118-175751
-	- Commit: fe582c7
+	- Commit: 823a55c
 
 - Code Review 20261110b item 3: A second release after a failed push of main cuts a new tag on the same commit
 	- ID: 2026111016332417
@@ -5185,7 +5196,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Test case: test.bash [dee5h]. The shim is private/claude_simple/tools/dee5h-tick-rig/date.
 	- Verified: [dee5h] fails with the shim on the code before d922b3a (2448/1), and passes after (2449/0), in --backlog-run-quick suite --no-container. The quick gate passed every area: test.bash 2450/0, fuzz 310/0, parity 32/0.
 	- Branch: nov30-2026112411401874
-	- Commit: d922b3a
+	- Commit: 5f70b37
 	- Acceptance signoff: Self-closed: the cause was reproduced on demand, and its test fails before the fix and passes after.
 	- Closed: 20261130-125129
 
@@ -5264,7 +5275,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: [dfq2k] and [dfq2m] fail with the backlog-check.bash from before this fix and pass with it. [dfq2k] also fails with the rule made to take an empty row. The new rule named 41 items on the real backlog and passes with their rows in. shellcheck and test-id.bash --check clean.
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
 	- Closed: 20261123-172525
-	- Commit: 544668d
+	- Commit: c37d38c
 
 - pr ok reads a fork's pull request as a branch of origin
 	- ID: 2026112309121204
@@ -5339,7 +5350,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Branch: nov23-2026112017135312
 	- Swept: all 7 items named in Steps to reproduce.
 	- Closed reason: Done
-	- Commit: cd655bc, for the gate on the Closed row that 2026111910222773 added
+	- Commit: fff3b50, for the gate on the Closed row that 2026111910222773 added
 	- Verified: Each run named in the 6 new sub-bullets, on b23. test.bash at 5c6bdc8 with the mutate.go before it: [dfhh3] and [dfhh5] pass, [dfhh4] fails. test.bash at 2856951 with the install.bash before it: [dfjaj] passes, [dfjah] fails. go test at 7ab6156 with the prune.go before it: [dcnmn] fails on 2 cases. On the current tree, [dfh5v], [dfh5w], [dfhkc] and [dfg0h] each fail with their helper broken, and all pass as they are.
 	- Acceptance signoff: Self-closed: backlog rows only, each backed by a run.
 	- Closed: 20261123-172103
@@ -5366,7 +5377,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: [dfq33] fails on the unfixed fGateCtrlC (2 of 2, the run ended 'done') and passes after. The whole suite started with '&' passed 2430/0, [df33r] and [dfq33] included. Quick gate passed, all areas: test.bash 2430/0, fuzz 310/0, parity 32/0.
 	- Swept: every INT sent in cicd/*.bash, cicd/utility/*.bash and the Go tests. fGateCtrlC's kill is the only one. fGateRunTmp and the docker-hang stop send TERM, which a background job doesn't start out ignoring.
 	- Branch: nov23-2026112017135283
-	- Commit: cd219ac
+	- Commit: 7d2f9ef
 	- Acceptance signoff: Self-closed: reproduced, its test failed before the fix and passes after.
 	- Progress log: 2026-11-23: Rig: private/claude_simple/tools/ctrlc-rig.bash runs fGateCtrlC alone, N times.
 	- Closed: 20261123-175734
@@ -5392,7 +5403,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: [dfq34] fails with the suite's gh taken off PATH and passes after, and so does [dfq35] (parity 31/1, then 32/0). With a logging gh first on PATH, the fixed test.bash sent it no calls, against 47 before. Quick gate passed, all areas: test.bash 2430/0, fuzz 310/0, parity 32/0. test.bash on the box with --no-container: 2430/0.
 	- Swept: the sshid, repourl, sparse, GIT_DIR ([dfh7j], [dfh7k]) and v2.1.0 flat-file blocks, and the 2 calls from the work folder, all now reach the suite's gh. fuzz.bash has its own gh and sent the logging one nothing. glab got no calls from any suite. tea isn't on this box, so not measured. Windows boxes don't run test.bash, where the build would skip the stub's .cmd.
 	- Branch: nov23-2026112017135283
-	- Commit: f13b8c9
+	- Commit: 7d2f9ef
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
 	- Closed: 20261123-175734
 
@@ -5418,7 +5429,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: The only other source scan keyed on a git subcommand is [dfjwg], now on the same helper. [de8a0] TestOneSpawnSite looks for exec.Command, not a subcommand. The helper finds 5 status sites and the one diffArgs body.
 	- Decisions: A list built at runtime, such as a slice variable spread into the call, still isn't seen, since only literals can be read. No site does that today.
 	- Branch: nov23-2026112017135255
-	- Commit: 2d37c4a
+	- Commit: c3c2427
 	- Acceptance signoff: Self-closed: reproduced, its test failed before the fix and passes after, and the twin is swept.
 	- Closed: 20261123-181224
 
@@ -5442,7 +5453,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Test case: test.bash [dcnqy], [dfq48].
 	- Verified: [dfq48] fails with the note's case taken out of warnHotfixTouchedCode and passes on the build. A missing target, with origin/HEAD left dangling or gone, is refused in preflight, so it can't stand in. Quick gate passed, all areas: test.bash 2434/0, fuzz 310/0, parity 32/0.
 	- Branch: nov23-2026112017135240
-	- Commit: 3036bb6
+	- Commit: dee3d5d
 	- Acceptance signoff: Self-closed: label and check match what they test, and the new check was watched to fail.
 	- Closed: 20261123-182213
 
@@ -5467,7 +5478,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: with the showLines call in refuseConflicts taken out, the old [daf7x] passed and the new one failed. Both pass on the real build. Quick gate passed, all areas: test.bash 2434/0, fuzz 310/0, parity 32/0.
 	- Swept: [daf7y] and [daf7z] check repo state rather than output, so the list doesn't reach them. [dfg1f] already reads the list line.
 	- Branch: nov23-2026112017135240
-	- Commit: 3036bb6
+	- Commit: dee3d5d
 	- Acceptance signoff: Self-closed: reproduced, the new check fails on the mutation and passes on the build.
 	- Closed: 20261123-182213
 
@@ -5488,7 +5499,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: Every tool version check in the recipe judged the line in awk's main rule, so no line meant no check. ruff, pip-audit, gifsicle and codeql had the same shape as markdownlint.
 	- Actual fix [Bug]: Each check keeps the first line and judges it at awk's END, so a tool that prints nothing fails the step.
 	- Branch: nov23-2026111910222900
-	- Commit: c072f2a
+	- Commit: 7fac776
 	- Test case: test.bash [dfq4k]
 	- Verified: [dfq4k] runs each check line from the recipe under dash with a stub tool. On the old recipe all 5 passed with the tool missing; on the new one each passes on its version and fails on another and on a missing tool. The quick gate passed with every area, test.bash 2436/0, fuzz 310/0.
 	- Swept: every '| awk -v want=' line in the recipe, 5, which [dfq4k] reads by that pattern and requires at least 5 of. The Pillow check is a python assert, which fails on a missing module.
@@ -5514,7 +5525,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Closed: 20261124-024900
 	- Test case: none, docs only. The line is a plain statement of what remote-tests.bash runs.
 	- Branch: nov23-2026111910222845
-	- Commit: a7a1004
+	- Commit: cdea435
 	- Acceptance signoff: Self-closed: mechanical doc fix against remote-tests.bash fRunWindows.
 	- Fixed: design.md's Testing section now says stage 7 runs only the Go tests on the Windows box, and test.bash runs there only by hand under Git Bash.
 
@@ -5540,7 +5551,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: The new step runs over all of src-go and finds nothing else.
 	- Decisions: The check runs on every gate rather than once, so the next helper left for the tests fails then. It adds about 2 seconds.
 	- Branch: nov23-2026112017135255
-	- Commit: dbaeda4
+	- Commit: c3c2427
 	- Acceptance signoff: Self-closed: reproduced, the new lint step fails on the old code and passes on the fix.
 	- Closed: 20261123-181224
 
@@ -5565,7 +5576,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: [dfq49]'s function named both helpers before they were removed and nothing after. Quick gate passed, all areas: test.bash 2434/0, fuzz 310/0, parity 32/0.
 	- Swept: every tracked bash file outside `legacy/`. Only `cicd/utility/n8git_backup-and-publish` has others, 3 `fDefineTrap_*` variants from its shared boilerplate, left alone and outside the `cicd/*.bash` that [dfq49] reads.
 	- Branch: nov23-2026112017135240
-	- Commit: 3036bb6
+	- Commit: dee3d5d
 	- Acceptance signoff: Self-closed: mechanical, with a check watched to fail.
 	- Closed: 20261123-182213
 
@@ -5591,7 +5602,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Branch: nov23-2026112017135312
 	- Swept: every closed item in the new format, by the new rule over the real backlog: the 4 named here were the only ones.
 	- Closed reason: Done
-	- Commit: cd655bc
+	- Commit: fff3b50
 	- Verified: [dfq27] and [dfq28] fail with the backlog-check.bash from before cd655bc and pass with it. [dfq27] also fails with the rule made to take a Closed reason row as the date. On the real backlog the new rule named the 4 items, and passes with their rows in. Quick run, suite area: test.bash 2426/0. lint and unit passed in the run before. shellcheck and test-id.bash --check clean.
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
 	- Closed: 20261123-172103
@@ -5618,7 +5629,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: [dfnff] compares absDir with a chdir to each folder. The Windows test build under wine failed 5 cases before the fix and passes after. On Linux it passes before and after, since no path there has a drive or a bare root. The other Windows Go test failures under wine are the same 5 before and after. Quick run of every area passed: test.bash 2408/0, fuzz 310/0, parity 31/0. gosec 37, as before.
 	- Swept: absDir's one caller, repo clone's account in settleAccount. The other filepath.IsAbs and os.Getwd sites in src-go, per 2026112017135400's Swept, and the rest only read the current folder.
 	- Branch: nov22-2026112214033583
-	- Commit: 1678410
+	- Commit: cbb7e56
 	- Closed reason: Done
 	- Closed: 20261122-152300
 	- Acceptance signoff: Self-closed: passed on vm925w on 24cb249, and the build before the fix took the wrong account.
@@ -5642,7 +5653,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: prAcceptPreflight checked the PR's head for unpushed work only, never whether it was a protected branch, and every tool's merge deletes the head.
 	- Actual fix [Bug]: pr ok refuses before the plan when the PR's head is main, master, dev or the default branch, and says to merge it on the git host's page, keeping the branch. For dev into the default branch it also names release. design.md and the changelog say so.
 	- Branch: nov22-2026112212332136
-	- Commit: 3ffb35d
+	- Commit: bf8bf4c
 	- Test case: test.bash [dfncq] to [dfnct].
 	- Verified: [dfncq], [dfncr] and [dfncs] fail on the build before the fix and pass with it. [dfnct] passes on both, as a guard. test.bash 2387/0 on the fixed build, and the quick gate's lint and unit areas passed. The whole quick gate didn't fit in 4 minutes at load 26, so fuzz and parity are left to the gate step. gosec isn't on this box.
 	- Swept: every branch delete: gh's --delete-branch, glab's --remove-source-branch and its local git branch -D, and tea's clean all sit behind the new refusal in prAcceptPreflight. br merge refuses a protected branch, br prune skips one, and pr create refuses a push landing on one.
@@ -5675,7 +5686,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: [dfnay] and [dfnb0] fail on the build before the fix and pass with it. [dfnav] fails with --staged dropped from the rerun line, and with repo create and connect given it. The quick gate with every area passed: test.bash 2366/0, fuzz 310/0, parity 31/0. gosec 37, as before.
 	- Swept: behindGitlinks has one caller, cmdCommit, so the warning is the one site. [dfnav] covers every command stagesTree names, and checks that its rerun line parses with --staged.
 	- Branch: nov22-2026112118464455
-	- Commit: 61e6604
+	- Commit: 177f700
 	- Acceptance signoff: Self-closed: its tests failed before the fix and pass after, and the advice is the one the answer named.
 	- Closed: 20261122-115204
 
@@ -5703,7 +5714,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: all 4 fail on the build before the fix and pass with it. git pull --ff-only with the setting updates a submodule even when already up to date, so the update runs after every merge. The quick gate with every area passed: test.bash 2366/0, fuzz 310/0, parity 31/0. gosec 37, as before.
 	- Swept: pullArgs is called only from pullStep, which covers cmdPull and every pullIfOnline caller (br switch, br create, br hotfix, br merge, release, pr ok). Every pull line in the plan goes through planPull, 10 sites. The other merges, br merge's --no-ff, the hotfix back-merge and release's, aren't pulls, and plain git merge leaves submodules alone there too.
 	- Branch: nov22-2026112118464455
-	- Commit: 61e6604
+	- Commit: 177f700
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
 	- Closed: 20261122-115204
 
@@ -5726,7 +5737,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: readPr asked gh, tea and glab for the head and state only, so pr ok's checkout, plan, held-branch check and back-merge read the target off the head's name, while the git host merged into the base the PR has.
 	- Actual fix [Bug]: readPr reads the base too: gh's baseRefName, tea's base field and glab's target_branch. prTarget gives that base for pr ok, and a new prOkBackMerges says a back-merge is owed only when the base is the default branch and dev is a branch of its own. The checkout, the plan, refuseHeldBranch and mergePushesOwn read them. A base shaped like an option, or one this clone has no copy of, is refused before the plan. design.md and the changelog say so.
 	- Branch: nov22-2026112113223086
-	- Commit: 1acf747
+	- Commit: 69ba372
 	- Test case: test.bash [dfnbj] to [dfnbw], [dfnbx] and [dfnbz] through glab; Go TestPrTarget [dfm0t], TestMergePushesOwn [dfhg8] and TestRefuseHeldBranch [dfh8b] with base cases, TestReadGlabMR [df04m], FuzzReadGlabMR [df04n].
 	- Verified: [dfnbk], [dfnbm], [dfnbp] to [dfnbt], [dfnbv] and [dfnbw] fail on the build before the fix and pass with it. [dfm0t], [dfhg8] and [dfh8b] fail with prOkBackMerges reading the head's name, and [dfm0t] with prTarget doing so. The quick gate passed with every area: test.bash 2383/0, fuzz 310/0, parity 31/0, spawn counts unchanged. gosec 37, as before, none in the changed files.
 	- Swept: every reader of pr ok's target or back-merge: cmdPrAccept, previewPr, checkoutsAhead and mergePushesOwn, by grep for prTarget and isHotfixBranch(a.pr.headBranch), which has no caller left. readPr for gh, tea and glab. pr create still takes its base off the pushed head's name, which is its own call (2026112017135624). br merge merges locally, so its target and the branch's name agree.
@@ -5760,7 +5771,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Decisions: Refuse, rather than finish the pushes and leave the edit in the tree. The run checks out dev next with the edit still in the tree, and git can refuse that checkout after the default branch and the tag are pushed. Only the default branch is refused, since a park elsewhere doesn't reach the release. Check: entry filed.
 		- Answered 2026-11-23: the refusal stays. A new release from main takes the tree along, so a resume that left an edit out without a word could push the release without the edit made to fix it, and a pushed tag stays. The cost is a stash and a pop in a rare case.
 	- Branch: nov22-2026112017135608
-	- Commit: 39338ec
+	- Commit: 89162f0
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
 	- Closed: 20261122-131946
 
@@ -5782,7 +5793,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: glab's --remove-source-branch deletes only the git host's copy, and nothing in pr ok deleted ours, where gh's --delete-branch and tea's clean delete both.
 	- Actual fix [Bug]: After a glab merge and the checkout, pr ok runs git branch -D on the PR's branch, in the plan and the run, as gh does. It asks again just before whether the branch has commits origin's copy lacked, as one made while the prompt sat, and then keeps it with a warning. A failed delete warns and the run goes on. Not planned while pr ok stays on that branch. design.md and the changelog say so.
 	- Branch: nov22-2026112113223086
-	- Commit: 1acf747
+	- Commit: 69ba372
 	- Test case: test.bash [dfnbx] to [dfnc0]; Go TestPrLocalCleanArgs [dfnbh].
 	- Verified: [dfnby], [dfnbz] and [dfnc0] fail on the build before the fix and pass with it. [dfnbh] fails with prLocalCleanArgs giving nothing. The quick gate passed with every area, as for 2026112113223086.
 	- Swept: the merge of every tool: gh's --delete-branch and tea's pulls clean take both copies, glab's now has the local delete. br merge deletes its own local branch. br prune is a separate path.
@@ -5808,7 +5819,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: prCreateDisp wrote --base for every tool, while prCreateArgs gave glab --target-branch.
 	- Actual fix [Bug]: One helper, prBaseFlag, names the base flag for each tool, and both the create call and its plan line read it. The changelog says so.
 	- Branch: nov22-2026112113223086
-	- Commit: 1acf747
+	- Commit: 69ba372
 	- Test case: test.bash [dfnc1], [dfnc2]; Go TestPrCreateDispFlags [dfnbg].
 	- Verified: [dfnc1] fails on the build before the fix and passes with it. [dfnc2] passes on both, since the call always had the flag. [dfnbg] fails for glab with the plan line's --base put back. It checks every tool: each option the plan line names is in the call, with the same value after it. The quick gate passed with every area, as for 2026112113223086.
 	- Swept: every plan line for a pr call. Approve, merge and tea's clean are written from the call's own words through prDisp, so only create had a form of its own.
@@ -5834,7 +5845,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual fix [Bug]: install.ps1 ranks a tag by its first 3 numbers, split at a dot, underscore or dash, as install.bash does. A dot suffix is then a candidate of its own version in all 3 picks, and a fourth number doesn't outrank the release. changelog.md has a line under vNEXT Fixed.
 	- Decisions: Match install.bash's vkey rather than port [version] rules to bash, since install.bash, release.bash and Go already treat any suffix after X.Y.Z as a candidate (2026111910222928). Two candidates of one version, such as v3.0.0.1 and v3.0.0.2, now go by publish order, as design.md says.
 	- Branch: nov22-2026112017135503
-	- Commit: c403d19
+	- Commit: 88ebc47
 	- Test case: test.bash [dfne7] -Release dev takes v3.1.0.rc1 over v3.0.0 and v3.0.0-rc.1, [dfne8] takes v3.0.0 over v3.0.0.1, [dfne9] the stable fallback takes v3.1.0.rc1 over v3.0.0-beta.1. [dfne4] to [dfne6] put the same 3 lists to install.bash.
 	- Verified: [dfne7] to [dfne9] fail on the previous install.ps1 and pass after. [dfne4] to [dfne6] pass on both, since install.bash was already right. Quick run of every area passed on c403d19's tree: test.bash 2402/0, fuzz 310/0, parity 31/0, PSScriptAnalyzer clean. Ran in pwsh 7 on Linux with stubbed downloads. Windows PowerShell 5.1 didn't run here; the change uses only -split, -match and string padding.
 	- Swept: every place a release tag is ranked. install.bash's fPickTag was right. config.bash's fReleaseTags and Go's newestReleaseTag were fixed in 2026111920273377. legacy/ is frozen. No other .ps1 parses a version.
@@ -5858,7 +5869,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: As read. Both sentences predate --release dev and weren't updated when it came back.
 	- Actual fix [Bug]: design.md's Release policy says a later candidate is installed with --release dev or --tag, that a full release wins by default, that a tag's version is its first 3 numbers, and that only --release dev compares a release with a pre-release, putting the release above its own candidates. README's one-liners section already said so.
 	- Branch: nov22-2026112017135503
-	- Commit: c403d19
+	- Commit: 88ebc47
 	- Test case: Docs only. The claims are pinned by test.bash [dfjr3] to [dfjr9] and [dfne4] to [dfne9] in both installers.
 	- Verified: markdown check and markdownlint clean on design.md.
 	- Acceptance signoff: Self-closed: docs now match the tested behavior.
@@ -5883,7 +5894,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual fix [Bug]: Test-OnPath expands %VAR% only when told to. The 2 session PATH checks don't. The stored PATH check does only when the registry value is REG_EXPAND_SZ. A REG_SZ value holding the folder only as %LOCALAPPDATA%\... now gets the literal folder appended, keeping its kind. changelog.md's line for item 34 says so.
 	- Decisions: Keeps item 34's intent, no second copy of an entry that already works, and narrows what counts as working to what Windows expands. The broken %VAR% entry is left in place rather than rewritten, since the installer only appends to PATH.
 	- Branch: nov22-2026112017135503
-	- Commit: c403d19
+	- Commit: 88ebc47
 	- Test case: test.bash [dfnea] asks Test-OnPath about a %VAR% entry not expanded (n), the session's literal folder (y) and an expanded REG_EXPAND_SZ entry (y). [dfneb] the 2 session checks pass -expand $false and the stored one passes the value's kind. [dfjab] keeps its 8 spellings, now asked with expanding on. On Windows, the path rig's pctsz case.
 	- Verified: [dfnea] and [dfneb] fail on the previous install.ps1 (yyy where nyy is wanted) and pass after. [dfjab] and [dfjac] pass on both. Quick run of every area passed on c403d19's tree. The Windows branch didn't run here; the rig's pctsz case was added for it and parses.
 	- Swept: every %VAR% expansion in the tree. install.ps1's Test-OnPath is the only one, with 3 callers. legacy/install.ps1 is frozen. Go and cicd don't read the Windows PATH this way.
@@ -5913,7 +5924,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: [dfnev] changes folder once per -C, as git does, and checks that toolRepoOf ends in the same folder, for git and tig. The Windows test build under wine failed 7 sequences for each before the fix and passed after. On Linux it passes before and after, since no path there has a drive or a bare root. Quick run of every area passed: test.bash 2408/0, fuzz 310/0, parity 31/0. gosec 37, as before.
 	- Swept: every joinDir caller: git's -C and --bare, and tig's -C, in toolRepoOf. lazygit's options go through filepath.Abs, and git's --git-dir and --work-tree are read after the move, so Windows resolves those itself. The other filepath.IsAbs sites in src-go: a .git file's gitdir line, which git writes, PATH entries, and show.go's display. absDir in config.go has the same fault for repo clone's destination, filed as 2026112214033583.
 	- Branch: nov22-2026112017135400
-	- Commit: c44a7d3
+	- Commit: ec33cde
 	- Closed reason: Done
 	- Closed: 20261122-152300
 	- Acceptance signoff: Self-closed: passed on vm925w on 24cb249, and the build before the fix took the starting folder's account.
@@ -5941,7 +5952,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: [dfnew] to [dfnf1] cut each line from gitsby's output and run it through sh with a gitsby function that prints its words. All 6 fail on the build before the fix and pass after. Quick run of every area passed: test.bash 2408/0, fuzz 310/0, parity 31/0. gosec 37, as before. The Windows spelling is typedArg's, which [dfhfc] reads back through pwsh and Windows PowerShell on vm925w.
 	- Swept: every usagef, status and Fix line in src-go that prints a gitsby or git command with a word in it, by grep for '" + meName + " ', '%s <verb> %s' and '"git <verb> " +'. The rest already use typedArg or shellQuote, or name a PR number or a checked owner/name (repo.go's 2 github.com lines).
 	- Branch: nov22-2026112017135400
-	- Commit: 8ebc6a8
+	- Commit: ec33cde
 	- Closed reason: Done
 	- Acceptance signoff: Self-closed: its tests failed before the fix and pass after, and the sweep is answered.
 	- Closed: 20261122-140407
@@ -5967,7 +5978,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: under wine, [dfnft] fails on the build before, with no Fix in the notice and 'Run this again' in the refusal, and passes after, with [dfhmz] and [dfhmx]. Quick gate, every area: test.bash 2408/0, fuzz 310/0, parity 31/0. gosec gives nothing on a changed line.
 	- Swept: every step of replaceOldFormat. Only the final WriteFileAtomic renames over a file. The lock, the old copy and its time are new files of ours, and the read again refuses only a file held without read sharing, which is the unreadable class. replaceOldFormat is the one writer for the flat, 2.x and earlier SHCL 3 conversions (config.go 550, 575, 588).
 	- Branch: nov22-2026112017135370
-	- Commit: c5a01d5
+	- Commit: 2b25171
 	- Closed reason: Done
 	- Closed: 20261122-152300
 	- Acceptance signoff: Self-closed: [dfnft] passed on vm925w against a real held file.
@@ -5994,7 +6005,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: grep for termCols and tput in src-go. show.go terminalWidth is the only width read, and tty_unix.go already asks the kernel. tty_other.go, for platforms nothing is built for, still returns 0 and takes tput.
 	- Decisions: The window width, since text past the window wraps in a console whose buffer is wider. The test opens CONOUT$, since a test's own stdout under ssh is a pipe, and checks the width against PowerShell's RawUI where that answers.
 	- Branch: nov22-2026112017135355
-	- Commit: fcbfa1f
+	- Commit: b1c7aae
 	- Closed reason: Done
 	- Closed: 20261122-152300
 	- Acceptance signoff: Self-closed: passed on vm925w in a 72-column console, and the build before the fix cut at 100.
@@ -6020,7 +6031,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Origin: Code Review 20261119 items 1, 5, 7 and 34, and 2026111910223089, closed in nov19b, nov19c and nov20.
 	- Actual fix [Bug]: Parts 1 to 4 have checks now. Part 1: test.bash [dfngf] reads gh's log, so the open-PR question has to name the branch the push lands on. Part 3: [dfngg] and [dfngh] are raw gh's twins of [df4w7], pointed at another host and at its own. Part 4: [dfngj] and [dfngk] run pr ok --no-fetch on the PR's own branch, which ends on the merge target. Part 2 was already pinned since Enhancement 1's push list moved the line into plannedPush.disp: Go [dfk0y] and test.bash [dfk1a] check the renamed target, and [dfk18] checks sync's own plan line. Part 5 is child 2026112214483821.
 	- Branch: nov22-2026112017135341
-	- Commit: dd03f69
+	- Commit: 24cb249
 	- Test case: its children's: 2026112214483821: test.bash [dfngz]. [dfgxd] now follows a write made inside a function to that function's one call.
 	- Verified: One build with each of parts 1 to 4 undone (openPrForBranch asked about the local branch, gh's warning off, pr ok moving only when the upstream is gone, disp's renamed-target case off, sync's plan line naming only the branch) failed [dfngf], [dfngg], [dfngk], [dfk0y], [dfk1a] and [dfk18], and the tree passes them. [dfngh] and [dfngj] pass both ways: the warning stays off on its own host, and the plan reads the rule the mutation left alone. Quick run of every area passed: test.bash 2413/0, fuzz 310/0, parity 31/0.
 	- Swept: openPrForBranch has one caller. tea's identity warning is pinned by [ddk6a] to [df047], and glab's by [df4w7]. The pr ok move is read by previewPr, cmdPrAccept and checkoutsAhead through prOkMoves, and only the run's side had no check under --no-fetch.
@@ -6047,7 +6058,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Origin: Code Review 20261119 item 34, closed in nov20.
 	- Actual fix [Bug]: install.ps1's stored PATH read, append and result sentence moved into Add-StoredPath, which returns the sentence. No change in what it writes or says. test.bash's fPsStoredPath defines it from the file and runs it over a stand-in registry key.
 	- Branch: nov22-2026112017135341
-	- Commit: 26ea275
+	- Commit: 24cb249
 	- Test case: test.bash [dfngz]. [dfgxd] now follows a write made inside a function to that function's one call.
 	- Verified: [dfngz] fails with the already-on line made to say Added (xxaa), and with the append's trailing ';' trim taken out (kkxa), and passes on the tree. On the install.ps1 before the move it fails, with no Add-StoredPath. [dfgxd] passes on the old and new install.ps1, and fails with Send-EnvironmentChange moved into the call's try or ahead of the write. Quick run of every area passed: test.bash 2414/0, fuzz 310/0, parity 31/0, PSScriptAnalyzer clean. The Windows branch itself didn't run here.
 	- Swept: install.ps1 has one registry PATH write and one result line. install.bash prints only a note for PATH, pinned by [dfjah].
@@ -6108,7 +6119,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: [dfkwk] and [dfkwm] fail on the unfixed cicd.bash (suite 2335/4) and pass with the fix. [dfkwn] fails when the pop runs with nothing stashed, and [dfkwp] fails with the file-naming fallback taken out, and both pass with the fix. The quick gate with every area passed: test.bash 2339/0, fuzz 310/0, parity 31/0.
 	- Swept: every --autostash and stash pop in cicd/, by grep. Only fSyncMerge's two callers had --autostash, and both go through the hand stash now. The publisher already pops with --index (2026112017135488). parity.bash's --autostash is a plan-text pattern for gitsby's own pulls. Left alone: the frozen v2.1.0 scripts under legacy/, and the Go pulls, which 2026112017135488 swept.
 	- Branch: nov21-2026112110520434
-	- Commit: d37b6ce
+	- Commit: c84692f
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
 	- Closed: 20261121-111634
 
@@ -6136,7 +6147,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: Windows' own OpenSSH 9.5p2 never exits once it has written a line to a stderr that is a pipe, whatever the server does next: a stall, a close, or a refused login. To NUL or a file it exits on its limits. gitsby's fetch gives git NUL, so it ended at 30 s all along. The repo probe gave git a pipe, so it waited until killed. The login probe gave ssh a pipe, so it waited for its own 38 s limit on any server that made ssh write a line.
 	- Actual fix [Bug]: On Windows, the repo probe and the login probe read what git and ssh said back from a temp file rather than a pipe (errSink in remote.go). design.md says so under the ssh identity notes.
 	- Branch: nov21-2026112021513016
-	- Commit: b205e4a
+	- Commit: ff33843
 	- Test case: Go [dfkxx] TestRemoteReachesEndWithWindowsOwnSSH, on Windows with Windows' own ssh as core.sshCommand: the fetch, the repo probe and both login probe paths, against a server that closes at once and one quiet after its banner, each ending inside the login probe's own limit. It skips elsewhere. Go [dfkxw] TestErrSinkFileReadsLikeThePipe, the file path forced on: the same answers as the pipe, and no file left.
 	- Verified: On vm925w (OpenSSH_for_Windows 9.5p2, git 2.55.0.windows.5), [dfkxx] fails on a build with the file path turned off, with the repo probe and both login probes still waiting at 9 s against both servers. It passes with the file path, in 13 s. [dfk1m] passes there in 16 s, down from 32 s.
 	- Verified: In a rig run on vm925w, ssh.exe alone and under git ls-remote, with stderr to NUL or a file, ended at 30 s on a stalled server, and at once on a closed one or a refused login. With stderr to a pipe, every case was still running at 10 to 12 s.
@@ -6166,7 +6177,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: sshConnectTarget gives only '[user@]host', and neither the login probe nor the ssh -G read added the URL's port.
 	- Actual fix [Bug]: sshDest in remote.go gives the URL's port as -p, then '--' and the target. The login probe, the SSH line's ssh -G read and the alias lookup all end their ssh call with it, so the last two still share one read. The port goes after the ssh command's own words, where git puts it.
 	- Branch: nov21-2026112021513016
-	- Commit: b205e4a
+	- Commit: ff33843
 	- Test case: Go [dfkxt] TestSSHDestCarriesThePort. Go [dfkxv] TestSSHCallsGoToTheURLsPort, the login probe and the ssh -G read through a logging stand-in for ssh, with one -G read for the alias lookup and the SSH line.
 	- Verified: [dfkxt] and [dfkxv] fail with the port left out of sshDest and pass with it. [df053] still counts one -G read. [dfkxx] on vm925w reaches its listener through the URL's port. The quick gate passed with every area.
 	- Swept: every ssh gitsby runs about a remote. probeSSHLogin, from sshLogin and askSSHLoginAhead, and sshConfigText, from readSSHConfig (the SSH line) and resolveSSHHost (parseRemote), all take sshDest. sshConnectTarget is now called only by sshDest and its own test.
@@ -6197,7 +6208,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: fetchRemote is the one git fetch in src-go, by grep, and the only place that sets offline. A pull of an upstream on another remote fetches through git pull as a step, so its failure is git's own output.
 	- Decisions: The warning names no submodule, since git lists submodule names rather than paths and a path goes on a File: line. Read from git's text rather than retrying the fetch with --recurse-submodules=no, which would double the wait when truly offline. A git that words the heading another way falls back to offline, as before. Once the pull runs, it meets 2026112112175066, as the case with the submodule's remote in place does today.
 	- Branch: nov21-2026112017151559
-	- Commit: 867360f
+	- Commit: e8f30aa
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
 	- Closed: 20261121-123934
 
@@ -6219,7 +6230,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: pr create's run, its plan line and its unrelated-history refusal read the base off the current branch's name, while the head was the branch on origin the push lands on. pr ok reads that head back and takes its target and back-merge from it, so the two disagreed whenever the names differed.
 	- Actual fix [Bug]: One helper, prTarget in pr.go, reads the target off the PR's head branch on origin. pr create's gh, tea and glab calls, its plan line and its unrelated-history refusal use it, and so do pr ok's checkout, plan and held-branch check. prCreateArgs and prCreateDisp take no base, so a caller can't pass another. design.md and the changelog say so.
 	- Branch: nov21-2026112017135624
-	- Commit: 953ac24
+	- Commit: 72323da
 	- Test case: test.bash [dfm0q] to [dfm0s]; Go TestPrTarget [dfm0t].
 	- Verified: [dfm0q] to [dfm0s] fail on the build before the fix and pass with it. [dfm0t] fails with prTarget reading the current branch's name, for gh, tea and glab, the plan line, pr ok and the refusal. The quick gate passed with every area: test.bash 2361/0, fuzz 310/0, parity 31/0, spawn counts unchanged. gosec 37, as before, none in the changed lines.
 	- Swept: every branchTarget and isHotfixBranch caller. pr create's run, plan and refuseUnrelatedPr, and pr ok's cmdPrAccept, previewPr and checkoutsAhead now read prTarget. pr ok's isHotfixBranch calls and mergePushesOwn already read the PR's head. br merge, its staged check and refuseUnrelatedMerge read the current branch's name for both the merge and its target, since the merge is local, so they agree and were left alone. goneBranchLeave leaves pr create out, which has no gone-branch warning.
@@ -6245,7 +6256,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: [dbhg7] checked only that an error came back, and shcl refuses a repeated key on its own.
 	- Actual fix [Bug]: [dbhg7] wants the refusal that names the key's count, and the file as it was. Its twin [dbhg8] passed the same way on shcl's refusal of the empty key it becomes, and now wants its own text.
 	- Branch: nov21-2026112017135672
-	- Commit: 3712bf2
+	- Commit: 5242823
 	- Test case: Go [dbhg7], [dbhg8].
 	- Verified: With the '%d times' refusal taken out, [dbhg7] fails on both layouts, on shcl's 'isn't a setting the file can hold (Multiple)'. With the unread key refusal taken out, [dbhg8] fails. Both pass on the real code.
 	- Swept: the account set tests that check only that an error came back: [dbhg7], [dbhg8] and [dbhg9]. [dbhg9] already fails with its refusal taken out. The rest match a text.
@@ -6275,7 +6286,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: the one site that names prune, by grep for 'worktree prune' in src-go. The checked-out, rebasing and bisecting refusals all reach it, since the lock is looked up by folder.
 	- Decisions: The unlock line quotes the folder with shellQuote, as other Fix lines quote a path. An unlocked worktree's refusal is unchanged.
 	- Branch: nov21-2026112017151559
-	- Commit: b3c57c3
+	- Commit: e8f30aa
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
 	- Closed: 20261121-123934
 
@@ -6301,7 +6312,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: all 3 connect modes: add and create refuse a shallow clone before the probe or gh, and push mode does when origin has no branches. A local target is checked in add mode and in push mode with an origin with no branches, such as one a refused push left set.
 	- Decisions: A shallow clone is refused even where a local target sets receive.shallowUpdate, which git hosts don't offer. A target given as a file:// URL isn't checked for a working tree. The refusals sit in the sentence with the target, as the other repo connect refusals do.
 	- Branch: nov21-2026112017151559
-	- Commit: 4342a52
+	- Commit: e8f30aa
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
 	- Closed: 20261121-123934
 
@@ -6328,7 +6339,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: [dfkvz], [dfkw0] and [dfkw1] fail on the old publisher and pass on the fix. [dfkw5] fails with the staged-part check taken out. The quick gate with every area passed: test.bash 2333/0, fuzz 310/0.
 	- Swept: every stash pop and --autostash in the repo's scripts and Go source, by grep. fSyncMerge in cicd.bash already pops with --index when it backs a merge out. The Go pulls take no --autostash under --staged (staged.go), and commit the whole tree otherwise. Stage 0's --autostash on a merge that goes in clean brings staged edits back unstaged too, filed as 2026112110520434.
 	- Branch: nov21-2026112017135640
-	- Commit: 2493028
+	- Commit: 604246a
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
 	- Closed: 20261121-105300
 
@@ -6354,7 +6365,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: [dfkwr] fails on the unfixed cicd.bash (suite 2335/4) and passes with the fix. The quick gate with every area passed: test.bash 2339/0, fuzz 310/0, parity 31/0.
 	- Swept: every write to the demo gif in cicd.bash, by grep for DEMOGIF_OUT and demogifOut: the one mv -f in stage 6. The run in the image records its own state from the same mounted tree. release.bash refuses a tree the run changed, per design.md, and writes no gif.
 	- Branch: nov21-2026112110520434
-	- Commit: 4d2d59e
+	- Commit: c84692f
 	- Acceptance signoff: Self-closed: reproduced, its test failed before the fix and passes after.
 	- Closed: 20261121-111634
 
@@ -6380,7 +6391,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: on the old cicd.bash, --list printed 'blank = editor' and the [dfkw4] help check failed. Both pass now. [dfkw3] runs the publisher with --quiet, no message and GIT_EDITOR=false, and passes on both, since that part didn't change. The quick gate with every area passed: test.bash 2333/0, fuzz 310/0.
 	- Swept: every 'editor' in cicd/, README.md and project/, by grep. The 7 in cicd.bash and 1 in config.bash are fixed. README's How to develop says only that the run prompts once.
 	- Branch: nov21-2026112017135640
-	- Commit: 555160d
+	- Commit: 604246a
 	- Acceptance signoff: Self-closed: the plan and help checks failed on the old text and pass now, and nothing else changed.
 	- Closed: 20261121-105300
 
@@ -6405,7 +6416,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: README.md, contributing.md, design.md, workflows.md and the style guides, by grep for 'stage 0', 'remote sync' and 'fast-forwards from'. Only contributing.md:231 was stale. README's stage 0 sentence and cicd.bash's header were already right.
 	- Decisions: Only the stale clause in contributing.md was rewritten. The fast-forward sentence before it still holds for a branch that is only behind.
 	- Branch: nov21-2026112110520434
-	- Commit: a850e71
+	- Commit: c84692f
 	- Closed reason: Done
 	- Closed: 20261121
 	- Acceptance signoff: 20261121. A factual fix to a plan line and one doc clause, so no choice was left open; closed per the project's close rule.
@@ -6429,7 +6440,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: The tree was clean when [dfh3s] and [dfh3t] ran, so a build that refused only at the push step committed nothing, and its refusal names --unset-upstream too.
 	- Actual fix [Bug]: [dfh3s] and [dfh3t] run on a dirty tree. [dfh3s] also wants 'Nothing was done.', which the step's refusal doesn't print, and [dfktt] [dfktv] check that HEAD and the edit are as they were. The tree is put back before [dfh3w].
 	- Branch: nov21-2026112017135672
-	- Commit: 3712bf2
+	- Commit: 5242823
 	- Test case: test.bash [dfh3s], [dfktt], [dfh3t], [dfktv].
 	- Verified: refuseParkPush is refusePlannedPushes now. With its 'return p.refusal()' made 'continue', [dfh3s], [dfktt] and [dfktv] fail, with [dfk10] to [dfk17], and all pass on the real code (test.bash 2325/0). [dfh3t] alone still passes, since it checks the refusal and the branch, and [dfktv] covers its commit.
 	- Swept: [dfk10] to [dfk17], the same refusal for the other park pushes, already fail with it taken out. [dfh3v] passes with it out, rightly, since the step still refuses the push.
@@ -6456,7 +6467,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: selectAccount's GH_TOKEN was in the process's environment, which tea inherited.
 	- Actual fix [Bug]: Through the grant: tea gets GITEA_TOKEN and GITEA_INSTANCE_URL only, and only for a non-GitHub account.
 	- Branch: nov20c-2026112017135196
-	- Commit: 9695856
+	- Commit: 58a3654
 	- Test case: test.bash [dfh5s] (raw tea in a github.com account's folder), [dfh5t] (raw tea in the Gitea folder still gets its token).
 	- Verified: pinned by the [dfh5s] case, whose fake tea gets the account's GH_TOKEN on the unfixed build, and not after. tea 0.11 still not run. A caller's own GH_TOKEN still reaches tea, as under plain tea.
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
@@ -6487,7 +6498,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Closed: 20261120-203013
 	- Decisions:
 		- Another remote is named as "to '<branch>' on '<remote>'", always with the branch, so the line reads the same whether or not the name changes. A push to origin under its own name keeps the line parity pins against v2.1.0.
-	- Commit: ccb0c7f
+	- Commit: e4ef44a
 
 - pr create from a branch that shares no history with dev pushes it, then the git host refuses the pull request
 	- ID: 2026112007483630
@@ -6510,7 +6521,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: [dfjg8], [dfjg9] and [dfjgc] fail with the refusal call removed and pass with it. [dfjga] and [dfjgb] fail with the shallow and glab skips removed and pass with them. The quick gate passed with every area: test.bash 2218/0, fuzz 310/0, parity 31/0. gosec reports the same 37 hits, none in pr.go.
 	- Swept: every place a merge happens on the git host: pr create's create call, through gh, tea and glab. pr ok merges a PR the git host already opened, so it can't meet this. br merge's local merge has its own refusal (2026111919473452).
 	- Branch: nov20b-2026112007483630
-	- Commit: ca1848e
+	- Commit: 94aa618
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
 	- Closed: 20261120-113528
 	- Decisions: Refused on GitHub and Gitea only. GitLab opens and merges a request between unrelated histories: Gitaly added an option to allow them after refusing them broke merge requests in production (gitlab-org/gitaly MR 5385). Refusing there would block a request the git host takes.
@@ -6566,7 +6577,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: [dfj98] to [dfj9c] fail with the refusal stubbed out and pass with it. The repro from the item and an orphan branch both refuse with nothing pushed, still on the branch; the unborn way off was run and merged. The quick gate passed with every area: test.bash 2209/0, fuzz 310/0, parity 31/0. gosec reports the same 37 hits.
 	- Swept: every local merge: br merge's, which this covers for hotfix branches too through branchTarget; the hotfix back-merge of main into dev and release's merges of dev and main, which join 2 branches gitsby made from each other, left alone. pr create's merge happens on the git host, filed as 2026112007483630.
 	- Branch: nov20-2026111919473452
-	- Commit: fb7a6d6
+	- Commit: 46156d6
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
 	- Closed: 20261120-074856
 	- Decisions:
@@ -6593,7 +6604,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: As read. Windows PowerShell 5.1, and pwsh in Legacy argument passing, put the double quote on git's command line bare, and git's command-line parsing reads it as a quote. pwsh 7.3 and later escape it.
 	- Actual fix [Bug]: On Windows typedArg gives a word with a double quote both spellings, and the line picks one when it runs: as is under pwsh's Standard or Windows passing, and with each double quote backslashed under anything else, 5.1 included.
 	- Branch: nov20-2026111917564808
-	- Commit: 7ab6156
+	- Commit: 449adde
 	- Test case: Go [dfhfc] TestPasteLinesReadBack, with 10 words that hold a double quote and a new pwsh Legacy leg, and [dcnmn] TestTypedArg.
 	- Verified: [dfhfc] fails on the code before the fix and passes after, on b23 (pwsh 7.6 Legacy leg) and on vm925w (Windows PowerShell 5.1 and the pwsh Legacy leg, 20 lines each before the fix). Quick run of every area passed: test.bash 2209/0, fuzz 310/0, parity 31/0. gosec 37, as before.
 		- 2026-11-23: [dcnmn] fails on prune.go from before 7ab6156, on its 2 new Windows cases, and passes after. Its new Linux case passes on both, as a guard.
@@ -6651,7 +6662,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual fix [Bug]: install.ps1 has one Test-OnPath, used by all 3 checks. It expands %VAR% entries, trims spaces, quotes and trailing slashes, and on Windows turns / into \ and ignores case. When the stored PATH already has the folder, nothing is written and the result says it's already on your account PATH. The result uses the plan's words, account and system. install.bash's PATH note takes an entry with a trailing slash too. changelog.md has 2 lines under vNEXT Fixed.
 	- Decisions: The plan's words, account and system, for both lines, since [db5xm] pins the plan's and Windows' own settings page says 'for your account'. The plan still says Add when only the stored PATH has the folder, since reading the registry before the plan would add a second copy of that code for a line the result corrects. The broadcast is still sent in that case, per 2026111016332008.
 	- Branch: nov20-2026111910222815
-	- Commit: 808235d, 2856951, fb6ae4c
+	- Commit: e8870e8
 	- Test case: test.bash [dfjab] pulls Test-OnPath out of install.ps1 and asks it about 8 PATHs: %LOCALAPPDATA%, trailing backslash, other case, quoted, a near miss, empty, and 2 POSIX ones. [dfjac] no -contains against $destDir is left, and Test-OnPath is called at least 3 times. [dfjah] install.bash with its folder on PATH with a trailing slash gives no not-on-PATH note, and [dfjaj] gives it when PATH lacks the folder. On Windows, whole installs with stubbed downloads, under PowerShell 5.1 and 7, with the account PATH holding the folder as %LOCALAPPDATA%\Programs\gitsby, with a trailing backslash, as both, and not at all.
 	- Verified: [dfjab] and [dfjac] fail on the previous install.ps1 (no Test-OnPath, 3 raw checks) and pass after. [dfjab] goes red with the expansion, the / swap, the backslash trim or the quote trim taken out. The previous install.bash printed the note with a trailing-slash entry, which [dfjah] refuses. Quick run of every area passed on 2856951's tree: test.bash 2213/0, fuzz 310/0, parity 31/0. PSScriptAnalyzer clean on install.ps1. The Windows branch didn't run here. It ran on vm925w on 2026-11-20, in PowerShell 5.1.26100 and 7.6.10, at nov20 e8870e8: each of the 3 spellings left one entry, wrote nothing and said it was already on your account PATH. The install from a PATH without it said Added and appended one entry. 62 of 62 checks passed. The install.ps1 before 808235d failed the same cases: a second entry and Added for each spelling, and User in place of account.
 		- 2026-11-23: [dfjaj] passes on install.bash from before 2856951 too, since the note for a missing folder was already there. It is a guard. [dfjah] fails there.
@@ -6678,7 +6689,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: git add --all skips a tracked path outside the sparse patterns without an error, even with its skip-worktree bit cleared, and the commit decides from the index after the add. So the edit was left out and the run said Done.
 	- Actual fix [Bug]: refuseSparseAdd also compares git diff with the paths its dry run of git add --all would take. In a sparse checkout, an edited tracked file the dry run leaves out is refused before the plan, in the same list as new files outside it, with the same two fixes. --staged is left alone.
 	- Branch: nov19c-2026111910222973
-	- Commit: 397c85f
+	- Commit: 7bf2c8e
 	- Test case: test.bash [dfhkj] to [dfhkm]; Go [dfhkn] TestSkippedEdits.
 	- Verified: [dfhkj] and [dfhkk] fail on be87857 and pass with the fix. [dfhkm], an edit and a delete inside the checkout, passes on both, and fails with the dry run's remove lines not read. A conflicted file in a sparse checkout still gets the conflict advice. The quick gate's lint, unit and suite areas passed: test.bash 2194/0. gosec reports nothing new in the changed files.
 	- Swept: the dry run is the only place gitsby asks what git add --all takes. Submodules are compared with --ignore-submodules=dirty, as treeDirty reads them, since add stages nothing for a dirty one.
@@ -6704,7 +6715,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: showIncoming diffed HEAD..@{u}, which compares the 2 trees, so a commit of our own the upstream lacks showed reversed, a new file as deleted.
 	- Actual fix [Bug]: The list diffs HEAD...@{u}, from the merge base, so it shows only the upstream's own changes. A comment at the site says why. The changelog says so.
 	- Branch: nov19c-2026111910223045
-	- Commit: c57abf9
+	- Commit: 29ad2f5
 	- Test case: test.bash [dfhj9].
 	- Verified: [dfhj9] fails with the build at 90f3e83 and passes with the fix, on a branch 1 ahead and 1 behind. The quick gate's lint, unit and suite areas passed: test.bash 2184/0.
 	- Swept: grep for ..@{u} and @{upstream} in src-go and test.bash. showIncoming was the only diff against the upstream. The ahead and behind counts come from rev-list, which counts each side apart.
@@ -6730,7 +6741,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: br merge's plan, its atomic push and its leased delete named origin's branch of the current branch's name, while the park push went where pushDest sends it: to an upstream of another name under push.default=upstream, or through a push refspec that renames it.
 	- Actual fix [Bug]: br merge's plan, atomic push, delete and offline note name the branch on origin the park push lands on, read by parkHead, which pr create now shares. br merge refuses before the plan where git would refuse the push, where the push goes to another remote or to a ref that isn't a branch, and where it lands on main, dev or the default branch, whether or not anything is left to push. design.md and the changelog say so.
 	- Branch: nov19c-2026111913330350
-	- Commit: 8f9e019
+	- Commit: 5b6d5ec
 	- Test case: test.bash [dfhfw] to [dfhg1]; Go TestMergeHead [dfhg7].
 	- Verified: [dfhfw] to [dfhg1] fail on the build before the fix and pass with it. [dfhg7] fails 4 of its 8 cases with mergeHead reading the current branch. The quick gate passed with every area: test.bash 2170/0, fuzz 310/0, parity 31/0, spawn counts unchanged. gosec has no finding in the changed lines.
 	- Swept: every place br merge names origin's copy: the plan's 2 delete lines, the for-each-ref that asks whether origin has it, the atomic push, mergeDeleteRemote and the offline note. pr create's head goes through the same parkHead. br prune deletes origin's branches by local name, and only ones already merged into the target, so it was left alone. pr ok reads its head from the git host.
@@ -6759,7 +6770,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: The plan always named a checkout and pull of the merge target. The run checked it out only when the current branch had no upstream once the merge's branch delete was pruned, and otherwise pulled the current branch. The worktree check read a third rule, the current branch being the PR's.
 	- Actual fix [Bug]: prOkMoves in pr.go is the one rule: pr ok moves to the merge target when the current branch has no upstream or tracks origin's copy of the PR's branch. It's read before the merge by the plan, the run and the worktree check. Otherwise the plan shows the pull of the current branch, and no checkout. The checkout line lost its asterisk, since it always runs when shown. The changelog says so.
 	- Branch: nov19c-2026111910223089
-	- Commit: 764fc97
+	- Commit: 4cf14ab
 	- Test case: test.bash [dfhgf] to [dfhgk]. Go [dfh8b] TestRefuseHeldBranch, new case 'pr ok from a branch with no upstream'.
 	- Verified: [dfhgg], [dfhgh] and [dfhgj] fail on the build before the fix and pass with it. [dfhgf] and [dfhgk] pass on both, since the run itself didn't change there. The new [dfh8b] case fails before the fix. The quick gate passed with every area: test.bash 2175/0, fuzz 310/0, parity 31/0, spawn counts OK. gosec reports nothing in the changed files.
 	- Swept: every reader of where pr ok ends: previewPr, cmdPrAccept and checkoutsAhead now share prOkMoves. mergePushesOwn and previewBackMerge read only the hotfix back-merge, which is unchanged. No other site compares the PR's branch with the current one, other than preflight's refusal wording.
@@ -6797,7 +6808,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Branch: nov19c-2026111910223074
 	- Acceptance signoff: Self-closed: reproduced, its test failed before the fix and passes after, and the sweep is answered.
 	- Closed: 20261119-185455
-	- Commit: 5c6bdc8
+	- Commit: 5bdefa1
 
 - Code Review 20261119 item 17: br merge pushes your own commits on dev with no --direct warning
 	- ID: 2026111910223060
@@ -6817,7 +6828,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: directPush covers only sync and br switch, and br merge's push of its target, or of dev after a hotfix's back-merge, took whatever commits that branch had of its own.
 	- Actual fix [Bug]: br merge warns above the prompt, and -q refuses, when the branch it merges into, or dev for a hotfix's back-merge, has commits of its own that its upstream doesn't. pr ok's back-merge asks too. A merge left on dev doesn't count, as for sync. The ways off are 'git branch <branch-name> dev', then 'git branch -f dev origin/dev', or 'gitsby br switch dev', then 'gitsby sync --direct'. design.md and the changelog say so.
 	- Branch: nov19c-2026111913330350
-	- Commit: 8f9e019
+	- Commit: 5b6d5ec
 	- Test case: test.bash [dfhg2] to [dfhg6]; Go TestMergePushesOwn [dfhg8].
 	- Verified: [dfhg2], [dfhg3], [dfhg4] and [dfhg6] fail on the build before the fix and pass with it. [dfhg5] passes on both, since a merge went out before too. [dfhg8] fails 3 of its 9 cases with mergePushesOwn answering nothing. The quick gate passed with every area: test.bash 2170/0, fuzz 310/0, parity 31/0, spawn counts [df37t] and [df37v] unchanged, since a target level with its upstream is read from branchRefs's one for-each-ref.
 	- Swept: every push of a branch other than the one the run started on: br merge's target push, atomic or not, the hotfix back-merge's push of dev from br merge and pr ok, and release's pushes of main and dev. release stays out, per 2026111016332380. pr ok pushes nothing else of its own.
@@ -6847,7 +6858,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: git diff --name-status splits its fields with tabs, and the list printed each line through printable, which shows a tab as an escape.
 	- Actual fix [Bug]: The Incoming list splits each line on its tabs and prints the status padded to the widest one, then the name. A rename or copy reads old -> new, as git status --short has it. git quotes a name with a tab in it, so the split can't cut one. The changelog says so.
 	- Branch: nov19c-2026111910223045
-	- Commit: 62f3b17
+	- Commit: 29ad2f5
 	- Test case: test.bash [dfhj0], [dfhj1] and [dfhj2]. Go [dfhhz] TestNameStatusColumns.
 	- Verified: [dfhj0] to [dfhj2] fail with the build before the fix and pass with it. [dfhhz] fails with the split taken out. The quick gate passed with every area: test.bash 2183/0, fuzz 310/0, parity 31/0.
 	- Swept: every list printed through showList and showLines. git status --short, ls-files and diff --name-only have no tabs in their output. pr list goes straight to the terminal. The diff in showIncoming was the only tab-split output.
@@ -6874,7 +6885,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: The -m setter in optSpecs overwrote the value, so only the last -m was kept.
 	- Actual fix [Bug]: Every -m is kept as typed, and checkOptionsUsed refuses more than one with all of them quoted, on every command that takes -m. A command that takes no -m still gets that refusal first. The changelog says so.
 	- Branch: nov19c-2026111910223045
-	- Commit: 36604e8
+	- Commit: 29ad2f5
 	- Test case: test.bash [dfhj3]. Go [dfhhy] TestRepeatedMessageRefused.
 	- Verified: [dfhj3] fails with the build before the fix, which committed with subject second at exit 0, and passes with it. [dfhhy] fails with the check turned off. The quick gate passed with every area.
 	- Swept: every command that takes -m: pullcom, sync, br create, br hotfix, br switch, br merge, pr create, release, repo create and repo connect all go through checkOptionsUsed. A -m after raw's tool name is the tool's and is passed on, pinned in [dfhhy]. --config is the only other option with a value, and it was left as last one wins, as a setting usually is.
@@ -6906,7 +6917,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: every other place that sets the migration's why is replaceOldFormat's write path, and none of them says how the file was read. The flat and old-pin notices read the file in that format when not converted, so the head holds for them.
 	- Acceptance signoff: Self-closed: reproduced, and its tests fail before the fix and pass after.
 	- Closed: 20261119-193639
-	- Commit: 33d0ae7
+	- Commit: bcc3cb2
 
 - Code Review 20261119 item 22: On an unborn branch with an origin, br create renames the branch, then fails
 	- ID: 2026111910222988
@@ -6930,7 +6941,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: br create and br hotfix are the only commands that 'checkout -b' from where they stand, by grep. The other 2 start from an origin ref. On an unborn main, br switch, br merge, sync and pr create already refuse before the plan, pullcom makes the first commit, and br prune finds nothing. On an unborn feature branch beside origin's main and dev, br create, br hotfix and br switch work, since the park push makes the first commit. br merge there is 2026111919473452.
 	- Decisions: Refused with no origin too, since there 'checkout -b' renames the unborn branch and exits 0, leaving no branch of the base's name. The advice names repo connect with an origin, since it publishes a repo with no commits, and pullcom without one.
 	- Branch: nov19c-2026111910222988
-	- Commit: 860c967
+	- Commit: 33025ea
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
 	- Closed: 20261119-194717
 
@@ -6952,7 +6963,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: In a sparse checkout, git add --all stages what is inside it, then exits 1 over a new file outside it. Nothing before the plan asked, so the run stopped after the pull with the index half staged.
 	- Actual fix [Bug]: Every command whose commit stages the whole tree runs the same add as a dry run before the plan. When git names files outside the sparse checkout, the run refuses, lists them, and says how to take them in or use --staged.
 	- Branch: nov19c-2026111910222973
-	- Commit: be87857
+	- Commit: 7bf2c8e
 	- Test case: test.bash [dfhk8] to [dfhkb]; Go [dfhkc] TestSparseAddPaths.
 	- Verified: [dfhk8] and [dfhk9] fail on the build before the fix and pass with it. [dfhka] (--staged) and [dfhkb] (br create off dev) pass on both, as guards. The fixture turns advice.updateSparsePath off, since git still lists the files then. The quick gate passed with every area: test.bash 2191/0, fuzz 310/0, parity 31/0. gosec reports nothing new in the changed files.
 		- 2026-11-23: [dfhkc] tests sparseAddPaths, which came with the fix, so there is no build before it to run it on. It fails with sparseAddPaths finding no paths, and passes as it is.
@@ -6980,7 +6991,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual fix [Bug]: safe-rm.ps1 refuses a full path with any character outside letters, digits, space and _.:~\/-, before rmdir runs. The refusal text stays the same.
 	- Decisions: An allowed set rather than a longer refused list, as the expected behavior offers, so a character nobody listed is refused too. Letters and digits are Unicode ones, so a user folder with an accented name still passes. ~ stays for 8.3 short names, space because 5.1 quotes it, and / because pwsh off Windows spells paths with it. A folder with any other character, such as an apostrophe or a plus, is now left behind with a note.
 	- Branch: nov19c-2026111910222942
-	- Commit: f829287
+	- Commit: c7fe3bf
 	- Test case: test.bash [dfhks] runs the guard under pwsh with TEMP holding each of 20 other characters, then one with only safe ones, a space, a ~ and an accented letter among them, which is removed as usual. [df50j] and [dez5g] still pass.
 	- Verified: [dfhks] fails on the previous safe-rm.ps1 (the comma folder went) and passes after. It also goes red with ~, space or Unicode letters taken out of the set. Quick run of every area passed: test.bash 2195/0, fuzz 310/0, parity 31/0. Not run on Windows.
 		- 2026-11-19 on vm925w, with nov19c's safe-rm.ps1 at fca0441: a win-bash-run.bash run, and the Go test run's cleanup, each removed its test_gitsby folder under C:\Users\collierjr\AppData\Local\Temp, so the box's real %TEMP% passes the safe set.
@@ -7035,7 +7046,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual fix [Bug]: On Windows typedArg quotes a word that starts with @.
 	- Decisions: Fixed with item 14 (2026111910223104) as one class. Its Decisions and Swept rows cover both.
 	- Branch: nov19c-2026111910223104
-	- Commit: 7ca1e1a
+	- Commit: 525b583
 	- Test case: Go [dfhfc] TestPasteLinesReadBack, with git switch @foo and git switch @ among its lines, and [dcnmn].
 	- Verified: [dfhfc] and [dcnmn] fail on the code before the fix (git got no word for @foo) and pass after. Only pwsh 7.6 on Linux ran here.
 		- 2026-11-19 on vm925w (Windows 11 build 26200), from a Windows test build of nov19c at fca0441: [dfhfc] and [dcnmn] passed, with pwsh 7 and Windows PowerShell 5.1 both on PATH.
@@ -7066,7 +7077,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 		- 2026-11-19 on vm925w (Windows 11 build 26200), from a Windows test build of nov19c at fca0441: [dfhmj], [dfhmk] and [dfhmh] passed.
 	- Swept: every spawn goes through toolPath (`TestOneSpawnSite`): the findTool callers, `raw`'s own walkTool and its handover, and the ssh probe, whose program can be a path. install.ps1 runs no tool by bare name. The test-only `cmd /c mklink` runs cmd.exe itself.
 	- Branch: nov19c-2026111910222873
-	- Commit: 3058008
+	- Commit: 0ae0570
 	- Closed reason: Done
 	- Acceptance signoff: Self-closed: [dfhmj] and [dfhmk] passed on vm925w.
 	- Closed: 20261119-210053
@@ -7095,7 +7106,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 		- 2026-11-19 on vm925w (Windows 11 build 26200), from a Windows test build of nov19c at fca0441: [dfhmz], [dfhmx], [dfhmy], [df05s] and [dbjjn] passed. Only those tests ran there, not the whole Windows test binary.
 	- Swept: every candidate in `configCandidatesFor`, and every `writeRefusal` whose step renames over a file: the accounts file save, the fragment replace and the global git config replace. The lock and the new-file creates replace nothing and keep their Fix. `includeDir` still writes `/` into git config, by design.
 	- Branch: nov19c-2026111910222859
-	- Commit: e96699f
+	- Commit: fca0441
 	- Closed reason: Done
 	- Acceptance signoff: Self-closed: [dfhmz] passed on vm925w.
 	- Closed: 20261119-210053
@@ -7123,7 +7134,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 		- 2026-11-23: [dfg0h]'s new check that an unset adds no line reads plan.added, which came with the fix, so there is no build before it to run it on. It fails with every compare made to add a line, and passes as it is.
 	- Swept: src-go has one remove of a config key, in accountUnsetPlan. account set on a dotted line is a rewrite and its plan says so. A set that adds a new account block shows it as add: account[name].key, which names the block.
 	- Branch: nov19b-2026111910223016
-	- Commit: 8df1160
+	- Commit: daa5add
 	- Acceptance signoff: Self-closed: its tests passed.
 	- Closed: 20261119-145523
 
@@ -7146,7 +7157,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Decisions: The replace step is its own function, Install-Binary, so the Windows branch can be run off Windows. The staged file's cleanup no longer throws, so a cleanup failure can't hide the real error or stop the old copy going back.
 	- Actual fix [Bug]: install.ps1's Install-Binary deletes the old copy only after the new one is in place. When the last move fails, it moves the old copy back before cleaning up, and if that fails too the error names the old copy's path and says to rename it. changelog.md has a line under vNEXT Fixed.
 	- Branch: nov19b-2026111910222830
-	- Commit: aa54839
+	- Commit: 8f259fd
 	- Test case: test.bash [dfha2] (a replace over an old gitsby.exe leaves only the new one), [dfha3] (a refused last move puts the old one back) and [dfha4] (a refused move back names where the old one is).
 	- Swept: every move-aside or rename over an installed binary. install.bash and the Go code rename over the target in one step and never move it aside first. legacy/install.ps1 is frozen.
 	- Verified: [dfha3] and [dfha4] fail with the old order put back in Install-Binary, and all 3 fail on daa5add's install.ps1, which has no such function. Quick gate, every area, passed: test.bash 2159/0, fuzz 310/0, parity 31/0. PSScriptAnalyzer clean on install.ps1. On vm925w at 8f259fd, in Windows PowerShell 5.1.26100 and pwsh 7.6.10: the [dfha2] to [dfha4] bodies passed, with Windows paths. A whole upgrade with -Yes over an install whose gitsby.exe was running put the new build in place and left exactly one gitsby.exe.replaced-*, holding the old copy. The next install named the cleanup in its plan and left only gitsby.exe. The release downloads were served locally.
@@ -7172,7 +7183,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: gh reads only GH_ENTERPRISE_TOKEN for a host other than github.com, github.localhost or a *.ghe.com tenant, and tokenEnvVar put every GitHub token in GH_TOKEN. Checked with gh 2.96: GH_HOST=ghe.example.com reads GH_ENTERPRISE_TOKEN only, acme.ghe.com reads GH_TOKEN only.
 	- Actual fix [Bug]: tokenEnvVar in account.go picks GH_ENTERPRISE_TOKEN for an Enterprise Server host GH_HOST names, through ghEnterpriseHost, which follows gh's own rule. The credential helper reads the same variable, so git and gh agree. No GH_TOKEN is exported there, so the token never reaches a gh call to github.com. accounts.md, design.md and the changelog say so.
 	- Branch: nov19-2026111016332206
-	- Commit: 0e44fc7
+	- Commit: d5d8cfa
 	- Test case: Go [dfgvm], test.bash [dfgvn] [dfgvp].
 	- Verified: [dfgvm] and [dfgvn] fail with the Enterprise branch taken out of tokenEnvVar (test.bash 2066/1) and pass after. [dfgvp] fails with the helper reading GH_TOKEN, and passes on the fix. Real gh 2.96 through the built gitsby, GH_HOST=git.example.test: raw gh auth token prints the account's token, where the build before the fix gets 'no oauth token found'. Quick gate passed, all areas: test.bash 2067/0, fuzz 310/0, parity 31/0.
 	- Swept: every read of GH_TOKEN in src-go. ghActiveLogin already checks all 4 gh variables. hostTokenEnv and glabTokenEnv skip any host gh serves, Enterprise included. fragmentHelper asks gh auth token --user, gh's store rather than the environment, so GH_HOST already picks the host. The frozen bash and pwsh builds were not touched.
@@ -7228,7 +7239,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: [dfgwd] and [dfgwf] fail on the unfixed build and pass after. Quick gate, all areas: test.bash 2071/0, fuzz 310/0, parity 31/0.
 	- Swept: fragmentNames is the only place a fragment name is built. apply, its plan and the unused-fragment check all read it. accounts.md's naming sentence still holds for the usual case.
 	- Branch: nov19-2026111016332169
-	- Commit: dca424d
+	- Commit: e5af5f8
 	- Acceptance signoff: Self-closed: its tests fail before the fix and pass after.
 	- Closed: 20261119-075422
 
@@ -7254,7 +7265,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 		- If dev gains commits mid-release, the run warns and stays on main, while the plan's last checkout is dev's. That path can't be read ahead, and the warning names it.
 	- Swept: release is the only command whose run goes back to where it started, and previewRelease is its only plan. stagedReleaseCheck reads no final checkout. design.md's 'the last checkout' line still holds.
 	- Branch: nov19-2026111016332082
-	- Commit: 26e2604
+	- Commit: f69c14b
 	- Test case: test.bash [dfgwy] [dfgwz] [dfgx0] [dfgx1] [dfgx2] [dfgx3] [dfgx4], through the fPlanEnds helper.
 	- Verified: [dfgwy] and [dfgx1], from main for a new and a finished release, fail on the old preview.go and pass after. The other 5 pass on both. Quick gate passed, every area: test.bash 2078/0, fuzz 310/0, parity 31/0. gosec reports 32, as before, none in the changed lines.
 	- Acceptance signoff: Self-closed: reproduced, its test failed before the fix and passes after.
@@ -7311,7 +7322,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: [dfgwe] and [dfgwg] fail on the unfixed build and pass after. The dash list and fenced cases fail with the one-line check taken out. Quick gate, all areas: test.bash 2071/0, fuzz 310/0, parity 31/0.
 	- Swept: the account set and unset plans. unset already reads its remove: lines off the save's text (2026111016332330). add: is the only line left built from parts, as above. shclValue's comment now says it is for a new line.
 	- Branch: nov19-2026111016332169
-	- Commit: dca424d
+	- Commit: e5af5f8
 	- Acceptance signoff: Self-closed: its tests fail before the fix and pass after.
 	- Closed: 20261119-075422
 
@@ -7333,7 +7344,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual fix [Bug]: after the PATH write, install.ps1 calls Send-EnvironmentChange, which sends WM_SETTINGCHANGE with 'Environment' through SendMessageTimeout (Add-Type, SMTO_ABORTIFHUNG, 5 s). It's sent even when the registry already had the folder, for installs by the older script. If it can't be sent, the closing line says to sign out instead of opening a new shell. changelog.md has a line under vNEXT Fixed.
 	- Decisions: Add-Type P/Invoke rather than setting and clearing a throwaway variable with SetEnvironmentVariable to get its broadcast, since that writes the registry twice for a side effect. A failed broadcast doesn't fail the install, since PATH is already written.
 	- Branch: nov19-2026111016332008
-	- Commit: c5ebe1b
+	- Commit: 8067548
 	- Test case: test.bash [dfgxc] defines Send-EnvironmentChange from install.ps1 and calls it: off Windows it gets into the compiled P/Invoke stub, which proves the Add-Type text compiles and binds. [dfgxd] checks in the parsed script that the call comes after the PATH write and outside that write's try.
 	- Verified: [dfgxc] and [dfgxd] fail on the old install.ps1 (no function, no call). [dfgxc] fails with a broken C# signature, and [dfgxd] fails with the call moved inside the write's try. Quick gate, every area, passed on c5ebe1b's tree: test.bash 2080/0, fuzz 310/0, parity 31/0. PSScriptAnalyzer clean on install.ps1. The Windows branch itself didn't run here.
 	- Swept: every PATH or environment write in the tree. install.ps1 has the one registry write. legacy/install.ps1 still uses SetEnvironmentVariable, which broadcasts, and is frozen. No cicd or Go code writes the Windows environment.
@@ -7363,7 +7374,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual fix [Bug]: `broken2xBytes` in cfgformat.go, called first in `convert2x`. Each such byte in a 2.x value is written as U+FFFD before the module converts the file. The notice counts the line as re-spelled.
 	- Decisions: Converted rather than refused, since U+FFFD is the value 2.x read and the file as it was is kept. One U+FFFD per byte, as 2.x did, not one per run as strings.ToValidUTF8 gives. Only the value is changed. A comment keeps its bytes, since nothing reads it and the after-check compares comments with the file as it was. A quoted key with such a byte isn't changed, since gitsby reads no such key.
 	- Branch: nov18-2026111819043675
-	- Commit: 93bab4e
+	- Commit: a5059f8
 	- Test case: Go `[dfg4d]` FuzzOld2xHandTyped no longer skips such values, with 4 new seeds; `[dfg5b]` TestOld2xBrokenByte: 3 values read what the real 2.x module read, a comment keeps its bytes, the kept copy is the file as it was. test.bash `[dfg5c]` the steps' file through the binary.
 	- Verified: `[dfg4d]` (its 4 new seeds) and `[dfg5b]` fail without the `broken2xBytes` call, and `[dfg5c]` fails on a binary built without it. All pass with it. 90 seconds of fuzzing found nothing more. Quick gate, every area: test.bash 2064/0, fuzz 310/0, parity 31/0.
 	- Swept: `convert2x` is the only 2.x conversion. The flat conversion keeps the byte, as v2.1.0's bash build read it, from reading only. Whether its pwsh build read U+FFFD wasn't checked. The earlier SHCL 3 module's reader has no such replacement, also from reading, and its re-spelling touches double-quoted escapes only.
@@ -7408,7 +7419,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: The refusal and the warning named br create whatever was going out. br create takes a dirty tree along, and leaves commits on the branch they were made on.
 	- Actual fix [Bug]: With commits going out, both name 'git checkout -b <branch-name>', then 'git branch -f <branch> <upstream>', which takes the commits and the tree to a new branch and puts the protected branch back at origin's tip. A dirty tree alone still gets br create. pr create's refusal on main or dev does the same. design.md and the changelog say so.
 	- Branch: nov18-2026111815522440
-	- Commit: c203ecd
+	- Commit: e419011
 	- Test case: test.bash [dfg2y] to [dfg32], and [dfg38] for pr create.
 	- Verified: [dfg2y] to [dfg32] and [dfg38] fail on the build before the fix and pass with it. [dfg30] runs the commands as the refusal prints them. [dfg31] guards the dirty-tree advice, and fails before only since main still held [dfg30]'s commit. The quick gate passed with every area: test.bash 2055/0, fuzz 310/0, parity 31/0. gosec reports nothing in the changed files.
 	- Swept: every message that names br create. The --direct refusal and warning, and pr create's refusal on main or dev, now fit committed work. br switch's dirty-branch refusal and its no-such-branch hint are about a dirty tree or a new name, so br create fits there.
@@ -7435,7 +7446,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: The probe's ls-remote and the remote add put the URL in git's argv with no '--'. Both relied on the parser refusing a dash-led word, which stopped once '--' ended gitsby's options.
 	- Actual fix [Bug]: repo connect and repo create refuse a dash-led target in sortCommand, ahead of the account lookup, the probe and gh. The probe's ls-remote and the remote add also pass '--' before the URL, and the plan's remote add line shows it.
 	- Branch: nov18-2026111016332317
-	- Commit: cd5dd5c
+	- Commit: aa044ac
 	- Test case: test.bash [dfg12] to [dfg15]; TestSortCommandRefusesDashLedRepoTarget [dfg16]; TestProbeRemoteDashLedURL [dfg17].
 	- Verified: [dfg13] to [dfg15] fail on the nov18 build, where the probe ran the touch and 'repo create' asked gh, and pass with the fix. [dfg12] passes on both, since the old build failed later. [dfg16] fails with the refusal taken out, and [dfg17] with the probe's '--' taken out. The quick gate passed with every area.
 	- Swept: every git and gh argv in repo.go that takes the target. clone already passes '--'. 'gh repo view' and 'gh repo create' take only an 'owner/name' the parser has checked. The br switch refusal already says a branch can't start with a dash, so its br create advice is never offered for one.
@@ -7463,7 +7474,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Decisions: The 2.x module stays out of the binary, per design.md, so the check uses a copy of 2.x's quote rule. 2.x is frozen, so it can't drift, and the fuzz target holds it to the real module. A value a quote can keep is converted rather than refused. The fuzz target skips lists, since `name` takes one value, and bytes that aren't UTF-8, filed as 2026111819043675.
 		- 20261118: FuzzOld2xHandTyped [dfg4d] no longer skips bytes that aren't UTF-8, since 2026111819043675 added them.
 	- Branch: nov18-2026111016332218
-	- Commit: 5d58999
+	- Commit: ca74ed4
 	- Test case: Go `[dfg4d]` FuzzOld2xHandTyped: a hand-typed 2.x value reads what the real 2.x module read, or the file is left as it was; `[dfg4e]` 8 such values, the steps' folder rule and their comments; `[dfg4f]` a value no quote fits refuses, naming the line. test.bash `[dfg4g]` the steps' file through the binary.
 	- Verified: `[dfg4d]` (8 of 15 seeds), `[dfg4e]` and `[dfg4f]` fail on the previous config.go, cfgformat.go and accountcmd.go, and `[dfg4g]` fails on the binary built from 5f96830. With the quoting taken out, the after-check refuses every seed instead, and with both out `[dfg4d]` fails. 2 minutes of fuzzing found nothing more. Quick gate, every area: test.bash 2059/0, fuzz 310/0, parity 31/0.
 	- Swept: the flat conversion and the earlier module's re-spelling write values through the setter, not the module's 2.x reading, so neither has this shape. `convert2x` is the only caller of `migrateText` in the load.
@@ -7492,7 +7503,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual fix [Bug]: `fromOldPin` in cfgformat.go also wants a time no earlier than 2026-09-24 19:49:10 UTC, the commit time of the first module ca0e55c pinned. Every kept copy gets the file's own time, and a copy that can't keep it is removed and the file left as it was. A lock refused for permissions says the folder can't be written, another cause is named, and a held lock says another run held it.
 	- Decisions: The lower bound is the first pinned module's commit time rather than ca0e55c's, since a build from the working tree could run before that commit but not before the module existed. A file touched to a time inside the window, as in the first steps, is still converted: the time is the rule, per the Against line. Every kind of kept copy keeps the time, so a restored 2.x or flat copy also reads as it did.
 	- Branch: nov18-2026111016332218
-	- Commit: be9eb57
+	- Commit: ca74ed4
 	- Test case: Go `[dfg49]` time 1, a second before the start, and the cutover itself read as v3 text; `[dfg4a]` the kept copy has the file's time, and moved back it is converted again; `[dfg4b]` an unwritable folder is named. test.bash `[dfg4c]` a read-only folder with time 1, through the binary, has no notice and reads as v3 text.
 	- Verified: `[dfg49]` to `[dfg4b]` fail on the previous config.go and cfgformat.go, and `[dfg4c]` fails on the binary built from 5f96830. `[df08m]` to `[df08y]` still pass. Quick gate, every area: test.bash 2059/0, fuzz 310/0, parity 31/0.
 	- Swept: the time is read in one place, config.go's load, and the window is `fromOldPin` only. `replaceOldFormat` is the one place a kept copy is made, for all 3 kinds. The lock reason is set only there; `account set` reports the lock's own refusal.
@@ -7518,7 +7529,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual fix [Bug]: The load notes a format newer than the module's, and the run says so once on stderr, with the file. `account set` and `account unset` refuse before the plan, with Fix "Update gitsby", and a `SaveTooNew` from the save gets the same refusal. The earlier module's re-spelling skips such a file.
 	- Decisions: The file is still read, by this build's rules, since reads work and the notice says values may differ. The notice ignores `-q`, as the conversion notice does.
 	- Branch: nov18-2026111016332218
-	- Commit: 6d7a1f1
+	- Commit: ca74ed4
 	- Test case: Go `[dfg44]` the notice, the read, and the file left alone with a time in the earlier module's window; `[dfg45]` set and unset refuse before the plan; `[dfg46]` the save's `SaveTooNew` refusal. test.bash `[dfg47]` and `[dfg48]` the same through the binary.
 	- Verified: `[dfg44]` to `[dfg46]` fail on the previous config.go, cfgformat.go and accountcmd.go, and `[dfg47]` and `[dfg48]` fail on the binary built from 5f96830. Quick gate, every area: test.bash 2059/0, fuzz 310/0, parity 31/0.
 	- Swept: `SaveFileKeepLines` is the only save of a file that exists, and `createNew` only makes a new one. `replaceOldFormat` writes with `WriteFileAtomic`, and all 3 of its calls in the load now skip a newer file.
@@ -7543,7 +7554,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: atomicMergeFits read the target's upstream from the local branches only. The plan runs before the checkout makes the target, so it found none and planned 2 pushes. The run asks after the checkout, and made 1.
 	- Actual fix [Bug]: atomicMergeFits asks upstreamOf, which gives a target with no local copy origin's branch, the one the checkout tracks. The changelog says so.
 	- Branch: nov18-2026111815522440
-	- Commit: c203ecd
+	- Commit: e419011
 	- Test case: test.bash [dfg33] and [dfg34].
 	- Verified: [dfg33] and [dfg34] fail on the build before the fix, where the plan listed the push and the leased delete, and pass with it. The run made 1 push both times. The quick gate passed with every area.
 	- Swept: every read of a local branch's upstream in src-go. The pull steps in the plan already go through upstreamOf. branchExistsLocal asks about existence only.
@@ -7568,7 +7579,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: check-ref-format --branch reads @{-N} as the branch checked out N switches ago and answers with its name, so the check passed. The name was only found taken at 'git checkout -b', after the park.
 	- Actual fix [Bug]: The name passes only when check-ref-format prints it back unchanged. @{-1}, @{-1}/x and the like are refused before anything runs. The changelog says so.
 	- Branch: nov18-2026111815522440
-	- Commit: c203ecd
+	- Commit: e419011
 	- Test case: test.bash [dfg35] to [dfg37].
 	- Verified: [dfg35] to [dfg37] fail on the build before the fix, which committed and pushed first, and pass with it. The quick gate passed with every area.
 	- Swept: check-ref-format is called once in src-go, in checkNewBranchName, which br create and br hotfix share. br hotfix's 'hotfix/@{-1}' was already refused, since @{ can't be inside a name. br switch takes only a branch that exists. A branch named '@' passes, as git allows it, and was left alone.
@@ -7600,7 +7611,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: every Sprintf-style writer (usagef, usageSubf, usageWrapf, printer.errorf) goes through escArgs, and every refuse() lead is a literal. Line writers (status, clean, warn, statusNotes) grepped for a typed argument or URL: the URL ones call maskURL, preview.go's set-url line shows a URL rebuilt from host and owner/name with no userinfo, and a branch name that isn't one is refused through usagef before any plan. No Sprintf, Errorf or errors.New builds a message from a URL or typed argument.
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
 	- Closed: 20261118-191949
-	- Commit: f7f0630
+	- Commit: e5da396
 
 - Code Review 20261110b item 33: The ssh probe passes $HOME in GIT_SSH_COMMAND to ssh unexpanded
 	- ID: 2026111016332045
@@ -7626,7 +7637,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Decisions: A command only a shell can read now goes without the connect timeout on the fetch, as a quoted one already did. Before, a `$HOME` command in core.sshCommand got it. Recorded in design.md.
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
 	- Closed: 20261118-175751
-	- Commit: fe582c7
+	- Commit: 823a55c
 
 - Code Review 20261110b item 34: maskURL leaves a token showing in a URL with a newline, and FuzzMaskURL can't see an unmasked URL
 	- ID: 2026111016332033
@@ -7652,7 +7663,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: maskURL is the one masker, so its callers in exec.go, main.go, preview.go, pr.go, repo.go and show.go all take the fix.
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
 	- Closed: 20261118-191939
-	- Commit: f749457
+	- Commit: e5da396
 
 - cicd.bash's go test -list compiles with every core
 	- ID: 2026111020264871
@@ -9482,7 +9493,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Closed reason: Done
 	- Progress log: 2026-11-24: 28 lines start their text with a capital after the label: 13 WARNING lines in cicd.bash, 8 in release.bash, 5 SKIP and FAIL lines in remote-tests.bash, install.bash's Error line and install.ps1's Note line. Both installers' installerVersion is 2026-11-24, with a History entry.
 	- Branch: nov24-2026112410210775
-	- Commit: b3d6aa0
+	- Commit: ababeab
 	- Test case: test.bash [dfr2g] reads every WARNING, NOTE, Note, Error, SKIP and FAIL line in the pipeline scripts and installers. test.bash asserts given new values, below.
 	- Verified: [dfr2g] fails on the scripts before the change, naming all 28 lines, and passes after. The quick run passed with every area: test.bash 2446/0, fuzz 310/0, parity 32/0.
 	- Swept: every tracked .bash and .ps1 under cicd/ and both installers, for WARNING, NOTE, Note, Error, SKIP, FAIL and OK labels. The fDie lines, which get 'FAILED: ' inside fDie, and the utility scripts' errors are filed as 2026112410304905.
@@ -9508,7 +9519,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual effort: Low
 	- Progress log: A serial run of the Go tests here, GOMAXPROCS=1, took 93 s at load 2, with the longest test at 53 s. On nov23 at 0068ff4, at load 2, the tests' own times summed to 215 s on vm925w, 158 s on vmDebARM64, and 471 s under Wine on vmDebARM64, whose whole run took about 8 minutes with Wine's setup.
 	- Branch: nov23-2026112021514129, nov23-2026112021514129-fix
-	- Commit: 738dc47, 1d36026
+	- Commit: 738dc47, 8e8f2a6
 	- Verified: the stage 7 harness block passed 51/0, and against remote-tests.bash before the change [dfq5x], [dfq5y], [dfq5z], [dedq5] and [dee74] fail. With the flag dropped from only the Windows line, [dfq5x], [dfq5y] and [dee74] fail. With it dropped from only the Wine line, [dfq5y] fails. The quick gate of every area passed, test.bash 2441/0, fuzz 310/0, parity 32/0. On nov23 at 0068ff4, stage 7 through stage7-one-box.bash passed the Go tests on vm925w, on vmDebARM64, and under Wine on vmDebARM64. On vm925w with the limit set to 5 s in the clone only, the run failed with "test timed out after 5s" and every goroutine's stack, so the flag gets through start.
 	- Verified: with the Wine limit split out, the stage 7 harness block passed 51/0, and against 738dc47's remote-tests.bash [dfq5y] and [dfq5z] fail. The lint area passed.
 	- Verified: on nov24 at 93b8ad6, at the 1400 s limit, stage 7 through stage7-one-box.bash passed the windows/arm64 Go tests under Wine on vmDebARM64, 272 passed and 78 skipped, with exit 0 and no time-out. The native linux/arm64 Go tests passed there too. test.bash was left out of that run.
@@ -9532,7 +9543,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Closed reason: Done
 	- Actual fix: The push step builds its push from the cached branch query while the run still has it. Once a commit or checkout dropped it, the step reads only the local branches' push and upstream fields and which one is checked out, in one for-each-ref without the short names or origin's branches, as pushDest did before ca1f916. The plan and the refusals before it still read the whole query, which the other checks share. Spawn counts are unchanged.
 	- Branch: nov24-2026112017135167
-	- Commit: 33bcc0c
+	- Commit: 2ab32cb
 	- Test case: Go TestPushStepRefs [dfr1g].
 	- Verified: [dfr1g] fails all 10 of its cases with pushArgs put back to the whole query, and fails with the push ref left out of the step's read. At 5,000 local and 5,000 remote branches, by user plus system time over 6 runs each at load 3 on 32 cores: sync 828 to 652 ms, br create off a feature branch 1197 to 1037, br merge 1452 to 1295. A trace shows one whole query fewer in sync, br create, br merge and pr create, and the same spawn count. There the step's query takes 13 ms and the whole one 168. The quick gate passed with every area: test.bash 2445/0, fuzz 310/0, parity 32/0, spawn counts unchanged. gosec 37, as before, none in the changed lines.
 	- Swept: every push step goes through pushArgs, through pushCurrent: the park pushes of sync, br switch, br create, br hotfix, br merge, pr create and release, br merge's push of the target, release's pushes and repo connect's. plannedPushes, the plan's push lines and parkHead read while the query is cached. br create and br merge still run the whole query once more after the park push, for reads ahead of the checkout, and br merge once at its end. Those aren't push reads and were left alone.
@@ -9553,7 +9564,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Closed reason: Done
 	- Actual fix: The run's branch query no longer reads %(worktreepath). refuseHeldBranch asks for it in a for-each-ref of its own, only when checkoutsAhead isn't empty, for those branches alone, and only once a linked worktree exists, which it tells from the worktrees folder enterRepo already names. design.md says so.
 	- Branch: nov24-2026112017135153
-	- Commit: 4023b46
+	- Commit: d202d7c
 	- Test case: Go TestWorktreePathOnlyAhead [dfr1s].
 	- Verified: [dfr1s] fails with %(worktreepath) put back in the run's query, and with the linked-worktree check taken out. [dfh8b], [dfkyp] and [dfjzf] pass. At 200 worktrees, by user plus system time over 2 sets of 20 runs each at load 4 on 32 cores: status 28 to 22 ms, whoami 23 to 17, sync 38 to 30, br create off dev 33 to 30. With no linked worktree the 2 builds are level. A br switch refused for a held branch went from 10 to 12 ms, for the spawn it adds. The quick gate passed with every area: test.bash 2445/0, fuzz 310/0, parity 32/0, spawn counts unchanged. gosec 37, as before, none in the changed lines.
 	- Swept: branchRefs was the only reader of %(worktreepath), and refuseHeldBranch the only reader of its held map. No other call runs git worktree list. busyElsewhere and worktreeLocked read files, not git.
@@ -9626,7 +9637,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 		- No apply measure in spawn-count.bash, since its fixture points the global config at /dev/null, which apply can't replace. The Go test [dfr3p] counts git var across the plan, the apply and the listing instead.
 	- Actual fix [Feature]: The global config list is asked once per run and kept, keyed on the environment that decides it. account list's relative-rule warning and account set's rerun note skip it when the fragment folder isn't there, since git skips an include whose file is missing.
 	- Branch: nov24-2026111910222745
-	- Commit: a4304ec
+	- Commit: 5441181
 	- Test case: Go [dfr3p], [dfr3q]; spawn counts [dbfth], [ddf52].
 	- Verified:
 		- [dfr3p] fails on the build before this, with git var run 2 times with no fragment folder and 6 times over plan, apply and listing, and passes after. [dfr3q] fails with GIT_CONFIG_GLOBAL dropped from the key, and with the cached list handed out without a copy.
@@ -9650,7 +9661,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Decisions: The early return is only for a br switch off a branch that is protected itself, since that is the one preflight's dirty refusal asks about. A branch that isn't protected but whose push lands on one still asks commitPending.
 		- 20261124: spawn-count.bash [dbftm]'s expected count is 27, where it was 28.
 	- Branch: nov24-2026111910222732
-	- Commit: 7c7beed
+	- Commit: 1643e2a
 	- Test case: test.bash [dfr3z]. spawn-count.bash [dbftm], now 27.
 	- Verified: [dfr3z] fails on the build before the change, with 2 status reads, and passes after. The quick run passed every area: test.bash 2448/0, fuzz 310/0, parity 32/0, spawn counts with [dbftm] 28 -> 27.
 	- Swept: every treeDirty and commitPending caller. sync's directPush has no earlier read. refusePlannedPushes reads commitPending for br switch only where git would refuse the push, and release's 2 reads weren't measured, so both were left alone.
@@ -9694,7 +9705,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Closed reason: Done
 	- Actual fix [Feature]: The state block above the plan has a line for pr ok, such as 'Pull request .: #8 from hotfix/x into dev', and 'from a fork's main' for a fork's branch. It reads the head, base and fork that prAcceptPreflight already has, so it costs no process. design.md, the UI style guide and the changelog say so.
 	- Branch: nov23-2026112309120161
-	- Commit: 4d2319c
+	- Commit: d18cfce
 	- Test case: test.bash [dfq5b] [dfq5c]; Go TestPrOkLine [dfq5d].
 	- Verified: [dfq5b], [dfq5c] and [dfq5d] fail with the line left out and pass with it. The whole quick gate passed with every area (parity 32/0), and lint and unit again after the doc edits.
 	- Swept: every place that shows a PR's branch or base: pr create's plan line already names its base through prCreateDisp, the line is left out for it, and the read-only pr view prints the git host's own view.
@@ -9718,7 +9729,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 		- Departs from the wording: the client alone made [dfk1m] and [dfk1n] fail in the container rather than skip, so the passwd entry came with it.
 		- Answered 2026-12-01: libnss-wrapper stays. The entry gives the uid no rights, since su drops the preload and doesn't read the run's passwd file. A mounted file would also reach a process started with a cleared environment, which the preload doesn't, but the box would have to read the image's passwd before every run. No test clears the environment around a real ssh, and one that did would fail in the container with 'No user exists for uid'.
 	- Branch: nov23-2026111910222900
-	- Commit: c072f2a
+	- Commit: 7fac776
 	- Test case: test.bash [dfq4m], and Go [dfk1m] [dfk1n], which now run in the container.
 	- Verified: the quick gate passed with every area in the new image, with [dfk1m], [dfk1n] and [dfq4m] passing there, test.bash 2436/0, fuzz 310/0. Without the entry, ssh in the image exits 255 with 'No user exists for uid', which [dfq4m] would fail on.
 	- Acceptance signoff: Self-closed: its tests passed.
@@ -9740,7 +9751,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Progress log:
 		- 20261120: The core is in, with items 10 (2026112017135749) and 45 (2026112017135225). Each command's pushes of the branch it stands on are one list, plannedPushes in mutate.go, with each push's branch, remote, ref and kind. The refusal before the plan, the --direct and gone-branch checks, and the plan's push line read it, and the step builds its push the same way. [dfk0z] walks the usages table, so a new mutating command fails until it's put on the list or named as one that doesn't push.
 		- The pushes of other branches, and the one target helper for pr create and pr ok, are child 2026112020293534. The helper comes with item 18's fix (2026112017135624). That child closed 2026-11-23, so no child is open.
-	- Commit: ccb0c7f
+	- Commit: e4ef44a
 	- Closed: 20261123-194426
 	- Closed reason: Done
 	- Acceptance signoff: Self-closed under the standing close rule on 2026-11-23, once its last child closed.
@@ -9773,7 +9784,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 		- 20261123: TestPlannedPushesEveryCommand [dfk0z] wants park and merge for br merge, and park and release for release, where it wanted park alone. The rest of the test is as it was.
 	- Acceptance signoff: Self-closed: its tests failed before the fix and pass after, and the sweep is answered.
 	- Closed: 20261123-193951
-	- Commit: 0b18d49
+	- Commit: 4f0cc05
 
 - Code Review 20261120 enhancement 2: One token grant per run, given only to the child that needs it
 	- ID: 2026112017135196
@@ -9793,7 +9804,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Closed reason: Done
 	- Actual fix: One grant per run, a host and a token, held in gitsby and never put in its own environment. toolCmd and the handover give each child its part: git, tig, lazygit and the host CLIs get GITSBY_HOST_TOKEN for the helper gitsby sets, and gh, glab and tea each get their own variable in their own environment. Items 2, 3, 4, 6 and 22 went in with it.
 	- Branch: nov20c-2026112017135196
-	- Commit: 9695856
+	- Commit: 58a3654
 	- Test case: Go [dfjxb] (which tool gets which variable) and [dfjxc] (the spawn sites, run). test.bash [dfh5s] and [dfh5t], whose walk now has a case for gh's and glab's helpers asked by raw git and by gitsby's own git, and [dfjxg].
 	- Verified: on the unfixed build the 12 new walk cases fail (the rig over test.bash's walk, 20/12) and pass after (32/0). [dfjxb] and [dfjxc] fail with grantEnv handing every tool's variables to every child. Quick gate passed, all areas: test.bash 2254/0, fuzz 310/0, parity 31/0. gosec on src-go: 37, the same files and rules as before. Not run with real gh or glab, or on Windows.
 	- Swept: every setEnv and os.Setenv in src-go: none sets a token variable now (GIT_CONFIG_*, GITSBY_HOST_USER, GIT_SSH_COMMAND and GITSBY_RAW_ACTIVE are left). Every cmd.Env site: remoteEnv, refuseSparseAdd, the untracked probe in repo.go and probeGhLogin take the grant, and the ssh probe doesn't. Every gh auth token call: probeGhToken and the fragment helper.
@@ -9818,7 +9829,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Test case: Go [dfjwg] TestDiffReadsUseDiffArgs, with [dfjwf] and [dfjwh] for what the flags do.
 	- Verified: [dfjwg] fails on the tree before the change, naming all 8 old calls, and passes after.
 	- Branch: nov20c-2026112017135886
-	- Commit: 7265edf
+	- Commit: 7b66bd7
 	- Acceptance signoff: Self-closed: its test failed before the change and passes after.
 	- Closed: 20261120-180535
 
@@ -9875,7 +9886,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Branch: nov19c-2026111910223074
 	- Acceptance signoff: Self-closed: its test failed before the fix and passes after.
 	- Closed: 20261119-190622
-	- Commit: cf81f3c
+	- Commit: 5bdefa1
 	- 20261119: [dfhh2]'s case for 'sync --staged' expects 'sync --staged', not 'sync', as this item asks.
 
 - Code Review 20261110b enhancement 1: sync re-creates a branch on origin that was deleted after its PR merged
@@ -9895,7 +9906,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: every hasUpstream and upstream reader in src-go. pushIfOnline runs through cmdPush for sync, br switch, br merge and pr create, and in the hotfix back-merge on dev. pr ok's post-merge check wants a gone upstream read as none. repo connect's push mode and release's default-branch push are left alone, since publishing is their job. cicd.bash's own stage 0 sync only pulls.
 	- Verified: the quick gate with every area at d1b24a4's tree (test.bash 2086/0, fuzz and spawn counts 310/0, parity 31/0).
 	- Branch: nov19-2026111016331930
-	- Commit: d1b24a4
+	- Commit: eaaa64c
 	- Actual effort: Low
 	- Acceptance signoff: Self-closed: its tests fail before the fix and pass after, and the quick gate passed with every area.
 	- Closed: 20261119-082618
@@ -11000,7 +11011,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: every paste in tracked files, by git grep: cicd.bash 1144 and 1145, release.bash 406 and 454, test.bash 371, 8741, 9330, 9600 and 9608. install.bash's fPublished already passes '-'. The farmTool lists in test.bash only name paste as a tool to copy.
 	- Needs external testing: No. Said 20261130: GitHub refusing to run arm64 shouldn't count as a failure.
 	- Branch: nov30-2026113011560365
-	- Commit: 28dee80
+	- Commit: 9288bad
 	- Decisions: The siblings in cicd.bash and release.bash are fixed in the same commit, though both run on Linux today. On a Mac, release.bash's pseudo-version refusal would read an empty list and let a pinned pseudo-version through.
 	- Verified: [dg0m1] and [dg0m0] fail on db49995's code, naming 4 lines and the 9 sites, and pass after. On vmKt6m, fFailedCapitalized and fPasteNamesInput from 28dee80 pass, where db49995's fFailedCapitalized failed. The quick gate passed every area: test.bash 2450/0, fuzz 310/0, parity passed, with [dfr2v], [dg0m0] and [dg0m1] passing. The whole test.bash wasn't run on a Mac.
 	- Verified: 20261130, hosted run 46514074424 on nov30: macos-15-intel passed test.bash 2037/0 with [dfr2v], [dg0m0] and [dg0m1]. macos-latest was cancelled twice with no runner free, so it didn't run.
