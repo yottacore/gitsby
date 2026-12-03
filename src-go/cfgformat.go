@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	shcl "github.com/yottacore/shcl/source/go/v3"
@@ -111,7 +112,11 @@ func migrateText(text string) (string, shcl.Migration) {
 // or split is put in quotes first. bad is the first line that still reads
 // differently, which keeps the file as it is; 0 when none does.
 func convert2x(text string) (converted string, m shcl.Migration, bad int) {
-	quoted, bad := quote2xRuns(broken2xBytes(text))
+	trimmed, bad := trim2xEdges(broken2xBytes(text))
+	quoted, unquotable := quote2xRuns(trimmed)
+	if bad == 0 || (unquotable != 0 && unquotable < bad) {
+		bad = unquotable
+	}
 	converted, m = migrateText(quoted)
 	if bad == 0 {
 		bad = readings2xDiffer(text, m.Text)
@@ -186,6 +191,63 @@ func broken2xBytes(text string) string {
 		lines[i] = line[:at+region[0]] + b.String() + line[at+region[1]:]
 	}
 	return strings.Join(lines, "\n")
+}
+
+// trim2xEdges spells each Unicode space at the edges of a value piece as a plain space, since 2.x trimmed them all and the module trims only space and tab once a backslash takes the byte after it, so `\` and a form feed read as both. bad is the first line with a list piece ending in a lone backslash before a gap, which the module reads with the gap and no spelling keeps apart from the comma; 0 when none does.
+func trim2xEdges(text string) (string, int) {
+	bad := 0
+	lines := strings.Split(text, "\n")
+	var tok shcl.Tokens
+	for i, line := range lines {
+		cr := strings.HasSuffix(line, "\r")
+		line = strings.TrimSuffix(line, "\r")
+		body := strings.TrimLeft(line, " \t")
+		_, region, _, ok := line2x(body, &tok)
+		if !ok {
+			continue
+		}
+		was := body[region[0]:region[1]]
+		var b strings.Builder
+		// 2.x trimmed each piece of a list on its own, split where scan2x splits.
+		for rest := was; ; {
+			end := scan2x(rest, ',')
+			if end < 0 {
+				b.WriteString(edges2x(rest))
+				break
+			}
+			piece := strings.TrimRightFunc(rest[:end], unicode.IsSpace)
+			if bad == 0 && len(piece) < end && (len(piece)-len(strings.TrimRight(piece, "\\")))%2 == 1 {
+				bad = i + 1
+			}
+			b.WriteString(edges2x(rest[:end]) + ",")
+			rest = rest[end+1:]
+		}
+		if b.String() == was {
+			continue
+		}
+		line = line[:len(line)-len(body)] + body[:region[0]] + b.String() + body[region[1]:]
+		if cr {
+			line += "\r"
+		}
+		lines[i] = line
+	}
+	return strings.Join(lines, "\n"), bad
+}
+
+// edges2x is piece with each space 2.x trimmed from its edges made a plain one; a space keeps the gap before a '#' or the value.
+func edges2x(piece string) string {
+	plain := func(s string) string {
+		return strings.Map(func(r rune) rune {
+			if r == '\t' {
+				return r
+			}
+			return ' '
+		}, s)
+	}
+	core := strings.TrimLeftFunc(piece, unicode.IsSpace)
+	lead := piece[:len(piece)-len(core)]
+	trimmed := strings.TrimRightFunc(core, unicode.IsSpace)
+	return plain(lead) + trimmed + plain(core[len(trimmed):])
 }
 
 // quote2xRuns puts in quotes each value the module would end at a '#', or split at

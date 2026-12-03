@@ -811,6 +811,54 @@ func TestOld2xNoticeOneReading(t *testing.T) { // [dfhjk]
 	}
 }
 
+// 2.x trimmed every Unicode space at a piece's edges, and the module keeps one a backslash takes, such as `\` then a form feed. The converted file reads what 2.x read, lists and comments included.
+func TestOld2xEdgeSpaces(t *testing.T) { // [dg4h1]
+	values := []string{"\\\f", "a\\\v", "x\\\u3000", "\\\u00a0", "\\\f # c", "\\\f#c", "\f\\", "\\\f\\\f", "a, \\\f", "plain\t"}
+	body := "account: w\n"
+	for i, v := range values {
+		body += "\tk" + strconv.Itoa(i) + ": " + v + "\n"
+	}
+	body += shcl2Footer
+	cfg := writeConfig(t, body)
+	if cfg.migration == nil || !cfg.migration.done {
+		t.Fatalf("not converted: %+v", cfg.migration)
+	}
+	got := readBack(t, cfg.file)
+	old, now := shcl2.Parse(body), shcl.Parse(got)
+	for i, v := range values {
+		k := "k" + strconv.Itoa(i)
+		was, _ := old.GetStringArray("account[#0]." + k)
+		is, _ := now.GetStringArray("account(0)." + k)
+		if strings.Join(was, "\x00") != strings.Join(is, "\x00") {
+			t.Errorf("%q: 2.x read %q, now %q", v, was, is)
+		}
+	}
+	for _, want := range []string{"\tk4: \\  # c\n", "\tk5: \\ #c\n", "\tk9: plain\t\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("want %q in\n%s", want, got)
+		}
+	}
+}
+
+// A list piece ending in a lone backslash before a gap has no spelling that keeps the gap apart from the comma, so the file is kept as it was and the notice names the line.
+func TestOld2xListBackslashRefuses(t *testing.T) { // [dg4h2]
+	for _, v := range []string{"a\\ , b", "a\\\t, b", "\\\f, b", "x, a\\\\\\ ,b"} {
+		body := "account: w\n\tpathcontains: " + v + "\n" + shcl2Footer
+		cfg := writeConfig(t, body)
+		if cfg.migration == nil || cfg.migration.done || !strings.HasPrefix(cfg.migration.why, "line 2 ") {
+			t.Errorf("%q: %+v", v, cfg.migration)
+		}
+		if readBack(t, cfg.file) != body {
+			t.Errorf("%q: the file changed", v)
+		}
+	}
+	// An even run is a backslash the escape kept, so the list converts.
+	cfg := writeConfig(t, "account: w\n\tpathcontains: a\\\\ , b\n"+shcl2Footer)
+	if cfg.migration == nil || !cfg.migration.done {
+		t.Errorf("even run: %+v", cfg.migration)
+	}
+}
+
 // 2.x read a byte that isn't UTF-8 as U+FFFD, one per byte, and v3 keeps the byte.
 // The converted file holds U+FFFD where 2.x read it, counted as a line re-spelled,
 // and the comments keep their bytes. The kept copy is the file as it was.

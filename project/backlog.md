@@ -1709,6 +1709,30 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Acceptance signoff: 2026-10-05, all 3 choices answered.
 	- Closed: 2026-10-05
 
+- A 2.x value ending in a backslash and a form feed or no-break space keeps that space after the conversion
+	- ID: 2026120306543200
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261203-065432
+	- Opened by:
+	- Target OS: All
+	- Steps to reproduce: A 2.x config with `name: \` followed by a form feed, then any gitsby command, so the file is converted.
+	- Incorrect behavior: 2.x read `\`, and the converted file reads `\` and a form feed. The same for a vertical tab, a no-break space or U+3000 after a backslash, before a `#` too, and in a list. A list piece such as `pathcontains: a\ , b` read `a\ ` after the conversion, with a plain space or a tab.
+	- Expected behavior: The converted file reads what 2.x read, or the conversion is refused and the file kept as it was.
+	- Reproduced: 2026-12-03, FuzzOld2xHandTyped in the full run on 526e78c.
+	- Closed reason: Done
+	- Actual cause [Bug]: shcl v3.0.0-beta1's 2.x reading lets a backslash take the byte after it before the piece's edges are trimmed, and trims only space and tab once it has. 2.x trimmed every Unicode space first. The conversion's check compares comments and lists, not values, so it didn't refuse.
+	- Actual fix [Bug]: Before the module runs, each Unicode space at a value piece's edge other than a tab is written as a plain space. A list piece ending in a lone backslash before a gap has no spelling that keeps the gap apart from the comma, so the file is kept as it was and the notice names the line.
+	- Test case: Go [dg4h1] TestOld2xEdgeSpaces, [dg4h2] TestOld2xListBackslashRefuses, and the fuzz input kept under `testdata/fuzz/FuzzOld2xHandTyped/`.
+	- Verified: All three fail on the code before the fix and pass after. 3 minutes more of FuzzOld2xHandTyped found nothing. The quick gate passed for lint, unit and fuzz.
+	- Swept: Every edge 2.x trimmed: a value's ends, before a `#`, and each list piece. FuzzOld2xHandTyped skips lists, so the list pieces are pinned by the unit tests only.
+	- Decisions: Other spaces become a plain space, not dropped, so a gap stays before the value and before a `#`. Space and tab stay as they were, so lines that already read right aren't counted as re-spelled.
+	- Branch: fuzz-ff
+	- Acceptance signoff: Self-closed: found by the fuzzer, its tests failed before the fix and pass after.
+	- Closed: 20261203-070323
+
 - Code Review 20261120 item 14: Every command that stages the tree runs a dry-run add before the plan, in every repo
 	- ID: 2026112017135689
 	- Type: Bug
