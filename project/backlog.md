@@ -33,6 +33,527 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- Code Review 20261203 item 1: br merge and release push to another remote, then br merge deletes origin's branch
+	- ID: 2026120313535800
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: High
+	- Opened: 20261203-135358
+	- Opened by:
+	- Related IDs: 2026111913330350, 2026112020293534
+	- Target OS: All
+	- Steps to reproduce [Bug]: Give dev an upstream on a second remote (or pushRemote, or remote.pushDefault with origin refusing the atomic push). From a feature branch on origin, run `gitsby -q br merge`. For release, set `branch.main.pushRemote` to the second remote and run `gitsby -q release`.
+	- Incorrect behavior [Bug]: br merge pushes dev to the other remote, then deletes the feature branch on origin, exit 0. Origin's dev never gets the merge. release pushes main elsewhere and the tag and dev to origin, and every rerun says it is finishing the release and does the same.
+	- Expected behavior [Bug]: The comments at branchcmd.go:357 and release.go:278 say the merged branch is deleted from origin only once origin has the merge. Refuse before the plan when the merge or release push goes to a remote other than origin, as parkHead does.
+	- Reproduced [Bug]: 2026-12-03 on b23 with local bare remotes. Confirmed.
+	- Origin: mergePublished from 2437605 (round-20261107b). The push to another remote came with 1c8c364 (nov19b, 2026111016332392), and the merge push joined the push list in nov23 (2026112020293534) with no remote check. Missed twin of 2026111913330350, which refuses a work branch that pushes elsewhere but not the target. No earlier round saw it.
+	- Sweep: every push kind on the push list whose remote can differ from origin.
+
+- Code Review 20261203 item 2: pullcom, sync and br switch commit back a submodule origin removed, and push it
+	- ID: 2026120313535821
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: High
+	- Opened: 20261203-135358
+	- Opened by:
+	- Related IDs: 2026112112175066
+	- Target OS: All
+	- Steps to reproduce [Bug]: A clone with an initialised submodule `sub`. Origin runs `git rm sub` and pushes. Run `gitsby -q sync`. Or switch to a branch without the submodule and back with `gitsby br switch`.
+	- Incorrect behavior [Bug]: git leaves the folder, the add step stages it as an embedded repo, and the commit puts `sub` back with no .gitmodules entry and pushes it, exit 0. The plan said the tree was clean. A move plus bump in one commit leaves origin with both folders.
+	- Expected behavior [Bug]: A tree with no edits commits nothing. A plain git pull leaves the folder untracked and commits nothing.
+	- Reproduced [Bug]: 2026-12-03 on b23, with and without submodule.recurse. Confirmed.
+	- Origin: The add step is 9f53a91 (staged). The submodule handling around it is nov21 (2026112112175066), which looks only at gitlinks that moved. Missed twin of 2026112112175066. No earlier round saw it.
+	- Sweep: every command stagesTree names.
+
+- Code Review 20261203 item 3: A git that raw glab or raw gh starts sends the tool's token to any host through glab's or gh's credential helper
+	- ID: 2026120313535843
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: High
+	- Opened: 20261203-135358
+	- Opened by:
+	- Related IDs: 2026112017135870, 2026112017135196, 2026120313540420
+	- Target OS: All
+	- Steps to reproduce [Bug]: A GitLab account with a token, and a global helper `!glab auth git-credential` for a second GitLab host. Run `gitsby raw glab repo clone <account host repo> c -- --recurse-submodules`, where the repo has a submodule on the second host.
+	- Incorrect behavior [Bug]: The second host gets the account's token. Real glab 1.53 answers the helper for any host while GITLAB_TOKEN is set. Plain glab sends nothing. Real gh 2.96 does the same with GH_ENTERPRISE_TOKEN for other hosts.
+	- Expected behavior [Bug]: design.md's token table: a gh or glab helper that git starts gets nothing from gitsby, and item 2 of Code Review 20261120 expects no gh or glab token variable to reach a git child.
+	- Reproduced [Bug]: 2026-12-03 on b23 with real glab and gh, fake tokens, local listeners. Confirmed for glab; gh's helper answer confirmed directly.
+	- Origin: 58a3654 (nov20c, 2026112017135196) narrowed the variable to the tool, not the children the tool starts. Missed twin of 2026112017135870. Last round listed this as not reached. The gh half meets that enhancement's Decisions line "Left alone: a child of gh", so the gh half waits on enhancement 1 of this review.
+	- Sweep: raw gh, raw glab, raw tea, and gitsby's own gh and glab calls.
+
+- Code Review 20261203 item 4: A gitsby run started inside another gitsby run gives the inner account's token to the outer run's host
+	- ID: 2026120313535864
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: High
+	- Opened: 20261203-135358
+	- Opened by:
+	- Related IDs: 2026112017135196
+	- Target OS: All
+	- Steps to reproduce [Bug]: Two accounts on different hosts, each with a token. In the first account's folder, run a git alias, hook or `submodule foreach` that runs `gitsby raw git credential fill` in the second account's folder for the first host.
+	- Incorrect behavior [Bug]: It prints the second account's user and token for the first host, exit 0.
+	- Expected behavior [Bug]: A token goes only to its own account's host, per design.md's token table.
+	- Reproduced [Bug]: 2026-12-03 on b23, fake tokens. Confirmed.
+	- Origin: 9333159 (2026-08-19). New ground. Last round's Decided against covered a nested run on the same host with no token, not this case.
+
+- Code Review 20261203 item 5: Converting a v2.1.0 flat file empties any value that isn't UTF-8
+	- ID: 2026120313535885
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: High
+	- Opened: 20261203-135358
+	- Opened by:
+	- Related IDs: 2026111819043675
+	- Target OS: All
+	- Steps to reproduce [Bug]: A flat accounts file with `account.w.name = Jos` plus a cp1252 e-acute byte, and the email and path lines. Run `gitsby whoami`.
+	- Incorrect behavior [Bug]: The notice says the file was converted and the old one kept. The new file has an empty name, and the Author falls back to git's default, exit 0.
+	- Expected behavior [Bug]: The converted file reads what the old one did, or the file is kept flat and the line named.
+	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
+	- Origin: flatToSHCL 8d3f857 (2026-08-26), converted on load since round-20261107b. New ground. Missed twin of 2026111819043675, fixed on the 2.x side only.
+
+- Code Review 20261203 enhancement 1: Clear every credential helper in the environment of gh, glab and tea, so a git they start gets only what gitsby allows
+	- ID: 2026120313540420
+	- Type: Enhancement
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: High
+	- Opened: 20261203-135404
+	- Opened by:
+	- Related IDs: 2026112017135196
+	- Requirements [Feature]: Reverses the Decisions line of 2026112017135196, "Left alone: a child of gh ... has gh's own variable, as under plain gh". Real gh 2.96 answers its helper with GH_ENTERPRISE_TOKEN for hosts plain gh would never send it to, so the line doesn't hold. Item 3 of this review is the glab half, which design.md already rules out.
+	- Origin: Repeat class: token to the wrong host, after enhancement 2 of Code Review 20261120 was meant to end it.
+
+- Code Review 20261203 item 6: A single-valued key given A, then B, then A reads B
+	- ID: 2026120313535905
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261203-135359
+	- Opened by:
+	- Target OS: All
+	- Steps to reproduce [Bug]: An account with `email: work@x`, then `home@x`, then `work@x`, in a flat or a v3 file. Run `gitsby whoami`.
+	- Incorrect behavior [Bug]: Author is home@x, and the Ignored keys line names the wrong line as the one read.
+	- Expected behavior [Bug]: accounts.md says the last line is read, for flat files too.
+	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
+	- Origin: 86758ed (2026-09-30). shcl merges a repeat with the same value into the first one. New ground.
+
+- Code Review 20261203 item 7: A 2.x name, email or file key with a comma converts to a list
+	- ID: 2026120313535925
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261203-135359
+	- Opened by:
+	- Related IDs: 2026120307124700, 2026111016332218
+	- Target OS: All
+	- Steps to reproduce [Bug]: A 2.x file with `name: Doe, Jane`. Run `gitsby whoami`.
+	- Incorrect behavior [Bug]: Author is `[Doe, Jane]`, and the notice says lines were re-spelled to keep their values. A tokenfile or sshkey with a comma is then dropped as not absolute.
+	- Expected behavior [Bug]: 2.x read `Doe, Jane`. The converted file reads the same, or the conversion is refused.
+	- Reproduced [Bug]: 2026-12-03 on b23 against the 2.x reader. Confirmed.
+	- Origin: ca74ed4 (nov18, 2026111016332218). FuzzOld2xHandTyped compares single-valued keys as lists since fuzz-list (2026120307124700), so it can't see this. Missed twin of fuzz-list.
+
+- Code Review 20261203 item 8: Star list items in a 2.x file skip every conversion check, so a quote before # or a comma is cut or dropped
+	- ID: 2026120313535946
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261203-135359
+	- Opened by:
+	- Related IDs: 2026120306543200, 2026120307124700
+	- Target OS: All
+	- Steps to reproduce [Bug]: A 2.x file with `pathcontains:` and the items `* dev/O'Brien#2` and `* other`. Run `gitsby whoami` in `dev/O'Brien#2`.
+	- Incorrect behavior [Bug]: The rule now reads `dev/O'Brien`, so the account applies to the wrong folder, exit 0. `* O'Brien, x` drops the item.
+	- Expected behavior [Bug]: The converted file reads what 2.x read, or the conversion is refused.
+	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
+	- Origin: ca74ed4 (nov18). The checks look only at lines with a key and a colon, and the fuzzer only types values after `name: `. Missed twin of 2026120306543200 and 2026120307124700, fourth in the class.
+
+- Code Review 20261203 item 9: A hotfix stopped after its merge into main leaves dev without it, and no rerun can finish it
+	- ID: 2026120313535969
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261203-135359
+	- Opened by:
+	- Target OS: All
+	- Steps to reproduce [Bug]: br merge of a hotfix branch, interrupted after the branch is deleted, or with the pull before the back-merge failing. Or pr ok of a hotfix PR whose gh merge succeeds and then exits 1, as when the PR head is checked out in another worktree.
+	- Incorrect behavior [Bug]: main has the hotfix and origin's hotfix branch is gone, dev doesn't have it. A rerun refuses on main as protected, and pr ok says the PR is merged, with no word about dev.
+	- Expected behavior [Bug]: The comment at branchcmd.go:518 says a missing back-merge makes the next release conflict or undo the hotfix. The back-merge happens, or a rerun finishes it, or the refusal names it.
+	- Reproduced [Bug]: 2026-12-03 on b23 with an interrupt wrapper and a stand-in gh. Confirmed for gitsby. That real gh exits 1 when its local delete fails is from reading.
+	- Origin: The order is from the port (86ca0b1, 4918b5b). New ground.
+
+- Code Review 20261203 item 10: Stage 0 and the publisher stop with a false clash when a staged edit sits near an incoming change
+	- ID: 2026120313535991
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261203-135359
+	- Opened by:
+	- Related IDs: 2026112110520434, 2026112017135488
+	- Target OS: Linux
+	- Steps to reproduce [Bug]: Origin changes line 10 of README.md. Stage a change to line 12 locally. Run cicd.bash with stage 0 on, or the publisher.
+	- Incorrect behavior [Bug]: `stash pop --index` applies the staged part as a plain patch, so it refuses on 3 lines of context. Stage 0 stops with "Uncommitted edits clash with origin". The publisher stops at the end of a long run and leaves every uncommitted and untracked file in the stash, none in the tree.
+	- Expected behavior [Bug]: Only a real clash stops the run. The publisher's own comment says --index refuses only on the same place.
+	- Reproduced [Bug]: 2026-12-03 on b23 with the real scripts and a local origin. Confirmed.
+	- Origin: Stage 0 c84692f and the publisher 604246a, both nov21, from 2026112110520434 and Code Review 20261120 item 27. Regression from both.
+	- Sweep: stage 0 and the publisher.
+
+- Code Review 20261203 item 11: install.ps1 can install a different release than install.bash once there are more than 16 releases
+	- ID: 2026120313540013
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261203-135400
+	- Opened by:
+	- Related IDs: 2026112017135503
+	- Target OS: Windows
+	- Steps to reproduce [Bug]: A release list of 21 entries with v3.0.0-rc.2 listed above v3.0.0-rc.1. Run install.ps1 -Release dev and install.bash --release dev on the same list.
+	- Incorrect behavior [Bug]: install.ps1 takes rc.1, install.bash rc.2. Sort-Object without -Stable doesn't keep tied items in order past 16.
+	- Expected behavior [Bug]: Both installers pick the same release, and the comment at install.ps1:244 says ties keep the newer listed.
+	- Reproduced [Bug]: 2026-12-03 on b23 in pwsh 7.6.10 with stubbed release lists. Confirmed.
+	- Origin: The comment from 7c6a66a (release-dev), the sorts from 4ccd133. Missed twin of Code Review 20261120 item 26, whose Decisions row depends on the order being kept.
+
+- Code Review 20261203 item 12: With log.showSignature set, pr create sends the signature check as the PR title
+	- ID: 2026120313540034
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261203-135400
+	- Opened by:
+	- Related IDs: 2026112017135182
+	- Target OS: All
+	- Steps to reproduce [Bug]: Signed commits and `log.showSignature=true`. Run `gitsby -q pr create`.
+	- Incorrect behavior [Bug]: The title starts with the "Good signature" line, then the subject, exit 0.
+	- Expected behavior [Bug]: The title is the commit subject.
+	- Reproduced [Bug]: 2026-12-03 on b23 with a stand-in gh, on both 576d891 and dev. Confirmed by 2 readers.
+	- Origin: 089776d (2026-08-18). New ground, in the class of user config changing what gitsby reads (Code Review 20261120 enhancement 3).
+
+- Code Review 20261203 item 13: test.bash [dae5g] and [db607] never look at origin, so they pass whatever is pushed
+	- ID: 2026120313540055
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261203-135400
+	- Opened by:
+	- Target OS: All
+	- Steps to reproduce [Bug]: Read the ls-remote after the semicolon at test.bash:4627 and :4699. It runs without the stub ssh, so it can't reach the fake origin.
+	- Incorrect behavior [Bug]: The probe always fails, so both checks pass. They are the only checks that the identity refusal comes before the push.
+	- Expected behavior [Bug]: The checks fail when the branch reaches origin.
+	- Reproduced [Bug]: 2026-12-03 on b23 with a rig. Confirmed.
+	- Origin: 3e0351a (2026-07-26) and 8d108fd (2026-08-12). New ground.
+
+- Code Review 20261203 enhancement 2: Pin the git config gitsby's own porcelain reads depend on, in one place
+	- ID: 2026120313540441
+	- Type: Enhancement
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261203-135404
+	- Opened by:
+	- Related IDs: 2026112017135182
+	- Requirements [Feature]: log.showSignature (item 12) and column.ui (item 23) are the fifth and sixth user settings that changed what gitsby reads, after the 4 that enhancement 3 of Code Review 20261120 counted. One list of settings passed to every read through one helper ends the class, with a test that walks the list.
+	- Origin: Repeat class.
+
+- Code Review 20261203 enhancement 4: A whole-file differential fuzz of the 2.x conversion against the 2.x reader
+	- ID: 2026120313540483
+	- Type: Enhancement
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261203-135404
+	- Opened by:
+	- Related IDs: 2026120306543200, 2026120307124700
+	- Requirements [Feature]: Items 5, 7, 8, 20 and 21 and the 3 fuzz finds before them (fix-2x-trim, 2026120306543200, 2026120307124700) are line shapes FuzzOld2xHandTyped never makes: star items, a BOM, blank lines of Unicode space, keys other than name, flat files. Fuzz whole files, read each through the 2.x reader and through the converted file, and compare every value.
+	- Origin: Repeat class.
+
+- Code Review 20261203 item 14: A release whose tag push was interrupted isn't resumed, and dev stays behind main
+	- ID: 2026120313540077
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-135400
+	- Opened by:
+	- Related IDs: 2026112017135822
+	- Target OS: All
+	- Steps to reproduce [Bug]: Interrupt `gitsby release` before its tag push. Run it again.
+	- Incorrect behavior [Bug]: The rerun says there is nothing new to release and names pushing the tag. dev is never fast-forwarded or pushed.
+	- Expected behavior [Bug]: A rerun finishes the release, as it does after a failed main or dev push.
+	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
+	- Origin: Missed twin of Code Review 20261120 item 5 (a1873db, nov20c), whose resume needs dev on main's tip.
+
+- Code Review 20261203 item 15: pr create refuses when a fork's pull request from a branch of the same name is open
+	- ID: 2026120313540098
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-135400
+	- Opened by:
+	- Related IDs: 2026112309121204
+	- Target OS: All
+	- Steps to reproduce [Bug]: An open pull request from a fork's `feat`. Run `gitsby pr create` from your own `feat`.
+	- Incorrect behavior [Bug]: It refuses as if your branch had an open pull request. Nothing moves.
+	- Expected behavior [Bug]: A fork's pull request doesn't count as yours.
+	- Reproduced [Bug]: No. Read only, from gh's, glab's and tea's list filters. Plausible.
+	- Origin: Missed twin of 2026112309121204 (nov23), which taught readPr about forks but not openPrForBranch.
+
+- Code Review 20261203 item 16: raw says "acting as" an account whose host isn't origin's, or that has no token
+	- ID: 2026120313540119
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-135401
+	- Opened by:
+	- Target OS: All
+	- Steps to reproduce [Bug]: In a Gitea account's folder, a repo with a github.com origin. Run `gitsby raw git status`.
+	- Incorrect behavior [Bug]: It prints "acting as" the Gitea user, while nothing is applied and whoami says no token is used.
+	- Expected behavior [Bug]: The line says only what applies, as the identity block does.
+	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
+	- Origin: f8bf68a (raw-tools, 2026100611524343). New ground. Twin of Code Review 20260819a item 6.
+
+- Code Review 20261203 item 17: With GIT_DIR exported, a forward submodule bump reads as behind and is left out
+	- ID: 2026120313540140
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-135401
+	- Opened by:
+	- Related IDs: 2026112112175066
+	- Target OS: All
+	- Steps to reproduce [Bug]: Pull a submodule forward, then run `GIT_DIR=<repo>/.git GIT_WORK_TREE=<repo> gitsby -q pullcom`.
+	- Incorrect behavior [Bug]: It unstages the bump, warns that it is behind, and says nothing to commit. Without GIT_DIR the bump is committed.
+	- Expected behavior [Bug]: The same result with and without GIT_DIR.
+	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
+	- Origin: nov21 (2026112112175066). The probes run git -C on the submodule with the inherited GIT_DIR. Regression.
+	- Sweep: every git -C on another repo, refuseCheckedOutTarget included.
+
+- Code Review 20261203 item 18: Under merge.ff=only, the hotfix back-merge reports a conflict and a merge in progress that don't exist
+	- ID: 2026120313540162
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-135401
+	- Opened by:
+	- Target OS: All
+	- Steps to reproduce [Bug]: dev a commit ahead of main, `merge.ff only` set, then `gitsby br merge -q` from a hotfix branch.
+	- Incorrect behavior [Bug]: It says main would not merge cleanly and dev is still mid-merge, exit 1. There is no merge in progress, and the Fix fails the same way.
+	- Expected behavior [Bug]: The back-merge makes a merge commit whatever merge.ff says.
+	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
+	- Origin: 4918b5b, df38db0, ef2b917. New ground. pr ok's back-merge shares the code.
+
+- Code Review 20261203 item 19: Bracketed scp-like remotes are misread, and the ssh -G read ignores the ssh command's -F and -o
+	- ID: 2026120313540184
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-135401
+	- Opened by:
+	- Related IDs: 2026112111542213, 2026112020462137
+	- Target OS: All
+	- Steps to reproduce [Bug]: A remote `[git@host:2222]:o/r.git`, or `git@[::1]:o/r.git`, or core.sshCommand with `-F` naming a config that maps an alias to github.com. Run `gitsby whoami`.
+	- Incorrect behavior [Bug]: The probe asks the wrong target with no port, the host reads with its brackets, and the alias case names the alias as a Gitea host. git itself connects with -p 2222 to the bare host.
+	- Expected behavior [Bug]: gitsby reads the host and port git connects to.
+	- Reproduced [Bug]: 2026-12-03 on b23 with a logging ssh stand-in. Confirmed by 2 readers.
+	- Origin: 3d22222 (gocmds), and the -G read from nov21 on top of the port. Missed twin of 2026112111542213 and 2026112020462137. That item's Decisions line says an scp-like URL has no port as in git, but git 2.51 passes -p for the bracketed form.
+	- Sweep: sshTarget, sshConnectTarget, sshPort, splitRemoteURL, sshConfigText.
+
+- Code Review 20261203 item 20: A 2.x line holding only a form feed or a Unicode space breaks its account block after conversion
+	- ID: 2026120313540205
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-135402
+	- Opened by:
+	- Related IDs: 2026120306543200
+	- Target OS: All
+	- Steps to reproduce [Bug]: A 2.x file with a line holding only a no-break space between `email:` and `path:`. Run `gitsby whoami`.
+	- Incorrect behavior [Bug]: 2.x read the line as blank. After conversion no account applies, and the path is listed as ignored.
+	- Expected behavior [Bug]: The converted file reads what 2.x read.
+	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
+	- Origin: ca74ed4 (nov18). Missed twin of 2026120306543200, which fixed Unicode spaces at value edges only.
+
+- Code Review 20261203 item 21: A BOM turns off the 2.x conversion checks on line 1
+	- ID: 2026120313540228
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-135402
+	- Opened by:
+	- Target OS: All
+	- Steps to reproduce [Bug]: A 2.x file starting with a BOM and `account.w.name: O"Brien#2`. Run `gitsby whoami`.
+	- Incorrect behavior [Bug]: The name reads `O"Brien`, and the notice says the line was re-spelled to keep its value.
+	- Expected behavior [Bug]: The converted file reads what 2.x read, as for every other line.
+	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
+	- Origin: ca74ed4 (nov18). New ground. load() strips the BOM for every other read.
+
+- Code Review 20261203 item 22: account set says "Run this again" when the 2.x conversion fails on a folder that can't be written
+	- ID: 2026120313540250
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-135402
+	- Opened by:
+	- Related IDs: 2026112017135370
+	- Target OS: All
+	- Steps to reproduce [Bug]: A 2.x file in a folder with mode 0555. Run `gitsby account set ...`.
+	- Incorrect behavior [Bug]: The Fix says to run it again, which fails the same way every time.
+	- Expected behavior [Bug]: The Fix names making the folder writable.
+	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
+	- Origin: Twin of Code Review 20261120 item 35 (2026112017135370), whose fix covered the rename only.
+
+- Code Review 20261203 item 23: With column.ui=always, a bare release refuses with "Tag already exists"
+	- ID: 2026120313540271
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-135402
+	- Opened by:
+	- Target OS: All
+	- Steps to reproduce [Bug]: Tags v1.0.0 and v1.4.0, `column.ui always` in the global config. Run `gitsby release`.
+	- Incorrect behavior [Bug]: git tag --list prints both tags on one line, and gitsby takes it as one tag, so it refuses, exit 1.
+	- Expected behavior [Bug]: It plans v1.4.1, as without the setting.
+	- Reproduced [Bug]: 2026-12-03 on b23, on 576d891 and dev. Confirmed.
+	- Origin: 089776d. New ground, same class as item 12.
+	- Sweep: release.go:80 and :233, branchcmd.go:575.
+
+- Code Review 20261203 item 24: On Windows, repo clone into a rooted folder whose first name is one letter takes the account of that drive letter
+	- ID: 2026120313540293
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-135402
+	- Opened by:
+	- Related IDs: 2026112214033583, 2026112017135400
+	- Target OS: Windows
+	- Steps to reproduce [Bug]: An account with `path: j:/x`. From R:\a, run `gitsby repo clone <url> \j\x`.
+	- Incorrect behavior [Bug]: The plan names the J: account, while git clones into R:\j\x. The plan's own Clone into line disagrees with its Account line.
+	- Expected behavior [Bug]: 2026112214033583 says the account comes from the folder the clone goes into, as git resolves it.
+	- Reproduced [Bug]: 2026-12-03 on vm925w and b29w. Confirmed.
+	- Origin: absDir folds `/j/...` as an MSYS drive before filepath.Abs (8da8951, f4d53c3). cbb7e56 (nov22, 2026112214033583) added Abs after the fold. Its test folder starts with `\Users`, so it never met a one-letter name.
+
+- Code Review 20261203 item 25: 2 paste lines quote a path for sh, so PowerShell can't parse them when the path has an apostrophe
+	- ID: 2026120313540314
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-135403
+	- Opened by:
+	- Related IDs: 2026112017135384, 2026112017135532, 2026112118464455
+	- Target OS: Windows
+	- Steps to reproduce [Bug]: A locked worktree at `..\wt'x` whose folder is gone. Run `gitsby -q br switch held`.
+	- Incorrect behavior [Bug]: The Fix line `git worktree unlock` has sh quoting, and pasting it fails to parse in 5.1 and 7. The submodule `git add` line in behindFix is the same, by reading.
+	- Expected behavior [Bug]: Code Review 20261120 item 34 decided paths in paste lines go through typedArg.
+	- Reproduced [Bug]: 2026-12-03 on vm925w and b29w for the worktree line. Confirmed.
+	- Origin: branchcmd.go:111 from e8f30aa (nov21, item 24) and mutate.go:205 from 177f700 (nov22, 2026112118464455). Missed twins of item 34, whose sweep grep missed the indented form. Fourth time for this class.
+
+- Code Review 20261203 item 26: test.bash [df025] and [df04r] pass when go list fails
+	- ID: 2026120313540336
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-135403
+	- Opened by:
+	- Target OS: All
+	- Steps to reproduce [Bug]: Run the two checks where `go list -deps .` exits 1, such as with the toolchain missing.
+	- Incorrect behavior [Bug]: An empty list reads as no crypto and no encoding/json, so both pass.
+	- Expected behavior [Bug]: Both fail when the list can't be read, as [df024] beside them does.
+	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
+	- Origin: 90da6bb and 8db4c5c (round-20261107b). New ground.
+
+- Code Review 20261203 item 27: test.bash [dd83s] never reads the exit status it names
+	- ID: 2026120313540356
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-135403
+	- Opened by:
+	- Target OS: All
+	- Steps to reproduce [Bug]: Make account unset with nothing to do exit 3. Run [dd83s].
+	- Incorrect behavior [Bug]: The check pipes into grep with no pipefail, so it still passes. No Go test checks that status.
+	- Expected behavior [Bug]: The check fails when the exit is not 0.
+	- Reproduced [Bug]: 2026-12-03 on b23 with that mutation. Confirmed.
+	- Origin: 1ed0f3a (2026-09-28). New ground.
+
+- Code Review 20261203 item 28: test.bash stops the whole suite when the submodule.recurse pull regresses, so its checks never report
+	- ID: 2026120313540377
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-135403
+	- Opened by:
+	- Related IDs: 2026112118463121
+	- Target OS: All
+	- Steps to reproduce [Bug]: Take out the submodule update after the pull (the fix for 2026112118463121). Run test.bash.
+	- Incorrect behavior [Bug]: The fixture's `checkout HEAD~1` fails, test.bash exits 128 with no FAIL line, and about 1,390 later checks never run.
+	- Expected behavior [Bug]: The checks the fix names go red, and the rest of the suite runs.
+	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
+	- Origin: 177f700 (nov22). The gate still fails, so the regression is caught, but unnamed.
+
+- Code Review 20261203 item 29: Commit rows from round-20261111 on name commits that aren't on dev
+	- ID: 2026120313540398
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-135403
+	- Opened by:
+	- Target OS: All
+	- Steps to reproduce [Bug]: For each Commit row, run `git merge-base --is-ancestor <hash> dev`.
+	- Incorrect behavior [Bug]: 85 of the 94 items closed since 576d891 name only commits that aren't on dev, 133 hashes in all since 2026-11-10. They are a round's commits before its squash, kept only in this checkout's objects until gc drops them.
+	- Expected behavior [Bug]: A Commit row names a commit on the integration branch.
+	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
+	- Origin: The rounds' squash step after the rows were written. No round noticed.
+
+- Code Review 20261203 enhancement 3: One helper builds every pasted command line, and a source test fails on shellQuote outside the Unix-only fixes
+	- ID: 2026120313540462
+	- Type: Enhancement
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-135404
+	- Opened by:
+	- Related IDs: 2026112017135384
+	- Requirements [Feature]: Item 25 is the fourth time a paste line skipped typedArg, after Code Review 20261119 items 14 and 29 and 20261120 item 34. A sweep by grep missed the indented form each time.
+	- Origin: Repeat class.
+
+- Code Review 20261203 enhancement 5: Drop net/url from the URL host read, which adds 98 KB to the release binary
+	- ID: 2026120313540504
+	- Type: Enhancement
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-135405
+	- Opened by:
+	- Related IDs: 2026112017135807
+	- Requirements [Feature]: splitURLForm's fallback already reads the host. Without net/url the release binary is 98 KB smaller and the URL tests still pass. The binary grew 238 KB since 576d891.
+	- Origin: 58a3654 (nov20c, Code Review 20261120 item 6).
+
 - Auto-update feature
 	- ID: 2026120313150233
 	- Type: Enhancement
