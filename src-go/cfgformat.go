@@ -266,7 +266,8 @@ func quote2xRuns(text string) (string, int) {
 		body := strings.TrimLeft(line, " \t")
 		value, region, hash, ok := line2x(body, &tok)
 		single := scan2x(value, ',') < 0
-		if !ok || (hash == tok.Comment && (!single || len(tok.Elements) <= 1)) {
+		// A list the module splits at a comma 2.x read inside a quoted run, as in x, O"Brien, c, falls through to be refused.
+		if !ok || (hash == tok.Comment && ((!single && pieces2x(value) == len(tok.Elements)) || len(tok.Elements) <= 1)) {
 			continue
 		}
 		var q string
@@ -293,6 +294,16 @@ func quote2xRuns(text string) (string, int) {
 		lines[i] = line
 	}
 	return strings.Join(lines, "\n"), bad
+}
+
+// pieces2x is how many pieces 2.x split value into, empty ones included. The module splits wherever 2.x did and sometimes more, so a count that differs is a list it reads apart.
+func pieces2x(value string) int {
+	n := 1
+	for at := scan2x(value, ','); at >= 0; at = scan2x(value, ',') {
+		value = value[at+1:]
+		n++
+	}
+	return n
 }
 
 // readings2xDiffer is the first line v3 reads apart from how 2.x read the line

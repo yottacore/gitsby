@@ -1709,6 +1709,29 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Acceptance signoff: 2026-10-05, all 3 choices answered.
 	- Closed: 2026-10-05
 
+- A 2.x list with a quote mid-piece converts to more pieces than 2.x read
+	- ID: 2026120307124700
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261203-071247
+	- Opened by:
+	- Target OS: All
+	- Steps to reproduce: A 2.x config with `pathcontains: dev, O'Brien, work`, then any gitsby command, so the file is converted.
+	- Incorrect behavior: 2.x ran the quote in O'Brien to the end of the line and read 2 pieces, dev and the rest. The converted file reads 3. A leading comma did the same to a single value, as in `name: ,x"00,0000`.
+	- Expected behavior: The converted file reads what 2.x read, or the conversion is refused and the file kept as it was.
+	- Reproduced: 2026-12-03, FuzzOld2xHandTyped in the full run on cd688b2. It fails on 526e78c too, so it's older than Bug 2026120306543200.
+	- Closed reason: Done
+	- Actual cause [Bug]: The conversion skipped a list whose comment the module found in the same place, without asking whether it split the list in the same places. The module doesn't run a quote mid-piece to the end of the line.
+	- Actual fix [Bug]: A list the module splits into more pieces than 2.x did is refused, the same as any list no quote fits. The module splits wherever 2.x did, so the count is enough to tell.
+	- Test case: Go [dg4hq] TestOld2xListQuoteRunRefuses, FuzzOld2xHandTyped [dfg4d] now holds lists to their pieces too, and the fuzz input kept under `testdata/fuzz/FuzzOld2xHandTyped/`.
+	- Verified: The test, the new seeds and the fuzz input fail on the code before the fix and pass after. 4 minutes of FuzzOld2xHandTyped with lists found nothing more.
+	- Decisions: Refused rather than quoted piece by piece, since the conversion already refuses a list no quote fits.
+	- Branch: fuzz-list
+	- Acceptance signoff: Self-closed: found by the fuzzer, its tests failed before the fix and pass after.
+	- Closed: 20261203-071949
+
 - A 2.x value ending in a backslash and a form feed or no-break space keeps that space after the conversion
 	- ID: 2026120306543200
 	- Type: Bug
@@ -1727,7 +1750,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual fix [Bug]: Before the module runs, each Unicode space at a value piece's edge other than a tab is written as a plain space. A list piece ending in a lone backslash before a gap has no spelling that keeps the gap apart from the comma, so the file is kept as it was and the notice names the line.
 	- Test case: Go [dg4h1] TestOld2xEdgeSpaces, [dg4h2] TestOld2xListBackslashRefuses, and the fuzz input kept under `testdata/fuzz/FuzzOld2xHandTyped/`.
 	- Verified: All three fail on the code before the fix and pass after. 3 minutes more of FuzzOld2xHandTyped found nothing. The quick gate passed for lint, unit and fuzz.
-	- Swept: Every edge 2.x trimmed: a value's ends, before a `#`, and each list piece. FuzzOld2xHandTyped skips lists, so the list pieces are pinned by the unit tests only.
+	- Swept: Every edge 2.x trimmed: a value's ends, before a `#`, and each list piece. FuzzOld2xHandTyped holds lists to their pieces since Bug 2026120307124700.
 	- Decisions: Other spaces become a plain space, not dropped, so a gap stays before the value and before a `#`. Space and tab stay as they were, so lines that already read right aren't counted as re-spelled.
 	- Branch: fuzz-ff
 	- Acceptance signoff: Self-closed: found by the fuzzer, its tests failed before the fix and pass after.
