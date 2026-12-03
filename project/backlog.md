@@ -185,7 +185,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Incorrect behavior [Bug]: The rule now reads `dev/O'Brien`, so the account applies to the wrong folder, exit 0. `* O'Brien, x` drops the item.
 	- Expected behavior [Bug]: The converted file reads what 2.x read, or the conversion is refused.
 	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
-	- Origin: ca74ed4 (nov18). The checks look only at lines with a key and a colon, and the fuzzer only types values after `name: `. Missed twin of 2026120306543200 and 2026120307124700, fourth in the class.
+	- Origin: ca74ed4 (nov18). The checks look only at lines with a key and a colon, and the fuzzer only types values after `name:` and a space. Missed twin of 2026120306543200 and 2026120307124700, fourth in the class.
 	- Decisions: Answered 2026-12-03: fixed with enhancement 4 (2026120313540483), under its rule. A star item gets the checks a key line gets.
 
 - Code Review 20261203 item 9: A hotfix stopped after its merge into main leaves dev without it, and no rerun can finish it
@@ -567,6 +567,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Acceptance signoff: Self-closed: backlog rows and a gate, with its test watched to fail.
 	- Progress log:
 		- 2026-12-03: Each old commit was matched to the commit on dev, since 2026-11-15, that changed all its files and the most of its added lines. 108 of 109 matched every file and at least 84% of the lines. a7a1004's one design.md line was reworded before the squash, so it matched cdea435 by its file and subject. The script is private/claude_simple/tools/commit-rows-remap.py.
+	- Commit: bde1c07
 
 - Code Review 20261203 enhancement 3: One helper builds every pasted command line, and a source test fails on shellQuote outside the Unix-only fixes
 	- ID: 2026120313540462
