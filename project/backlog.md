@@ -33,6 +33,21 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- Auto-update feature
+	- ID: 2026120313150233
+	- Type: Enhancement
+	- Status: Queued
+	- Target version: Post-v3.0.0
+	- Opened: 20261203-131502
+	- Opened by: jim-collier
+	- Requirements [Feature]:
+		- Borrow code from other projects if possible.
+		- Settings:
+			- Check for updates on launch? Off by default. Works for all OS versions.
+				- Next major versions: Off by default.
+				- Pre-release versions: Off by default.
+				- Auto-install? Not a setting. Code tunable. Necessarily on without a service. Works for all OS versions.
+
 - `raw gh` loops forever when `gh` on PATH leads back to gitsby
 	- ID: 2026101916533300
 	- Type: Bug
