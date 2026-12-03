@@ -1719,7 +1719,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Opened by:
 	- Target OS: All
 	- Steps to reproduce: A 2.x config with `name: \` followed by a form feed, then any gitsby command, so the file is converted.
-	- Incorrect behavior: 2.x read `\`, and the converted file reads `\` and a form feed. The same for a vertical tab, a no-break space or U+3000 after a backslash, before a `#` too, and in a list. A list piece such as `pathcontains: a\ , b` read `a\ ` after the conversion, with a plain space or a tab.
+	- Incorrect behavior: 2.x read `\`, and the converted file reads `\` and a form feed. The same for a vertical tab, a no-break space or U+3000 after a backslash, before a `#` too, and in a list. A list piece such as `pathcontains: a\ , b` read as `a\` and the space after the conversion, with a plain space or a tab too.
 	- Expected behavior: The converted file reads what 2.x read, or the conversion is refused and the file kept as it was.
 	- Reproduced: 2026-12-03, FuzzOld2xHandTyped in the full run on 526e78c.
 	- Closed reason: Done
