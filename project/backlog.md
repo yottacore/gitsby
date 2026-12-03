@@ -93,6 +93,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: raw gh, raw glab and raw tea, and gitsby's own gh, glab and tea calls, as the enhancement's Swept row lists. tea starts no git for a clone.
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
 	- Closed: 20261203-151048
+	- Commit: e147359
 
 - Code Review 20261203 item 4: A gitsby run started inside another gitsby run gives the inner account's token to the outer run's host
 	- ID: 2026120313535864
@@ -119,6 +120,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: every place gitsby's helper is set, selectAccount and helperOnlyOurs, both from grantHelper. The fragment helper already checks gitsby.host. In src-go, only those 2 helpers print a password.
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
 	- Closed: 20261203-151048
+	- Commit: e147359
 
 - Code Review 20261203 item 5: Converting a v2.1.0 flat file empties any value that isn't UTF-8
 	- ID: 2026120313535885
@@ -167,6 +169,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: raw gh, raw glab and raw tea through the handover's toolEnv. gitsby's own gh, glab and tea calls through named(). The gh login and token probes through toolEnv("gh"). git, tig and lazygit keep every helper, as before. Every cmd.Env site starts from toolEnv or cmd.Environ().
 	- Acceptance signoff: Self-closed: its tests failed before the fix and pass after.
 	- Closed: 20261203-151048
+	- Commit: e147359
 
 - Code Review 20261203 item 6: A single-valued key given A, then B, then A reads B
 	- ID: 2026120313535905
