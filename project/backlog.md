@@ -83,6 +83,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Reproduced [Bug]: 2026-12-03 on b23 with real glab and gh, fake tokens, local listeners. Confirmed for glab; gh's helper answer confirmed directly.
 	- Origin: 58a3654 (nov20c, 2026112017135196) narrowed the variable to the tool, not the children the tool starts. Missed twin of 2026112017135870. Last round listed this as not reached. The gh half meets that enhancement's Decisions line "Left alone: a child of gh", so the gh half waits on enhancement 1 of this review.
 	- Sweep: raw gh, raw glab, raw tea, and gitsby's own gh and glab calls.
+	- Decisions: Answered 2026-12-03: the gh half no longer waits. Both halves are fixed through enhancement 1 (2026120313540420), with item 4, as one change.
 
 - Code Review 20261203 item 4: A gitsby run started inside another gitsby run gives the inner account's token to the outer run's host
 	- ID: 2026120313535864
@@ -92,13 +93,14 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Priority [Feature|Enhancement] | Severity [Bug]: High
 	- Opened: 20261203-135358
 	- Opened by:
-	- Related IDs: 2026112017135196
+	- Related IDs: 2026112017135196, 2026120313540420
 	- Target OS: All
 	- Steps to reproduce [Bug]: Two accounts on different hosts, each with a token. In the first account's folder, run a git alias, hook or `submodule foreach` that runs `gitsby raw git credential fill` in the second account's folder for the first host.
 	- Incorrect behavior [Bug]: It prints the second account's user and token for the first host, exit 0.
 	- Expected behavior [Bug]: A token goes only to its own account's host, per design.md's token table.
 	- Reproduced [Bug]: 2026-12-03 on b23, fake tokens. Confirmed.
 	- Origin: 9333159 (2026-08-19). New ground. Last round's Decided against covered a nested run on the same host with no token, not this case.
+	- Decisions: Answered 2026-12-03: fixed in one change with item 3 and enhancement 1 (2026120313540420). The token is tied to its host where the helper answers, so a helper line an outer run left in the environment gets nothing from an inner one.
 
 - Code Review 20261203 item 5: Converting a v2.1.0 flat file empties any value that isn't UTF-8
 	- ID: 2026120313535885
@@ -108,13 +110,14 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Priority [Feature|Enhancement] | Severity [Bug]: High
 	- Opened: 20261203-135358
 	- Opened by:
-	- Related IDs: 2026111819043675
+	- Related IDs: 2026111819043675, 2026120313540483
 	- Target OS: All
 	- Steps to reproduce [Bug]: A flat accounts file with `account.w.name = Jos` plus a cp1252 e-acute byte, and the email and path lines. Run `gitsby whoami`.
 	- Incorrect behavior [Bug]: The notice says the file was converted and the old one kept. The new file has an empty name, and the Author falls back to git's default, exit 0.
 	- Expected behavior [Bug]: The converted file reads what the old one did, or the file is kept flat and the line named.
 	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
 	- Origin: flatToSHCL 8d3f857 (2026-08-26), converted on load since round-20261107b. New ground. Missed twin of 2026111819043675, fixed on the 2.x side only.
+	- Decisions: Answered 2026-12-03: such a file is kept flat and its line named, not converted. design.md converts only a file whose every line v2.1.0 could read whole, the writer has no spelling for the value, and a flat file is still read as it is, so nothing changes for it but the notice. Fixed with enhancement 4 (2026120313540483).
 
 - Code Review 20261203 enhancement 1: Clear every credential helper in the environment of gh, glab and tea, so a git they start gets only what gitsby allows
 	- ID: 2026120313540420
@@ -127,6 +130,13 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Related IDs: 2026112017135196
 	- Requirements [Feature]: Reverses the Decisions line of 2026112017135196, "Left alone: a child of gh ... has gh's own variable, as under plain gh". Real gh 2.96 answers its helper with GH_ENTERPRISE_TOKEN for hosts plain gh would never send it to, so the line doesn't hold. Item 3 of this review is the glab half, which design.md already rules out.
 	- Origin: Repeat class: token to the wrong host, after enhancement 2 of Code Review 20261120 was meant to end it.
+	- Decisions: Answered 2026-12-03: taken, and fixed with items 3 and 4 as one change though defects are still open, the same call as 2026-11-20. The 'Left alone' line of 2026112017135196 took a child of gh to be as under plain gh. It isn't: gitsby puts the account's token in gh's variable, and gh's helper answers other hosts with it. design.md's rule that a token goes only to its account's host wins.
+		- How: an empty credential.helper with no host in its key, ahead of gitsby's own, in the environment of gh, glab and tea only.
+		- Cost taken: under 'raw gh', 'raw glab' and 'raw tea', a git the tool starts no longer uses other helpers for other hosts, so a submodule on a second host that needs a login asks for one or fails. 'gitsby repo clone' and 'raw git clone' keep them. accounts.md says so with the fix.
+		- Dropped: taking out only gh's and glab's own helpers. That tells them by their command text, and a wrapper gets past it.
+		- gh 2.63 fixed the same leak inside gh as a security bug, CVE-2024-53858.
+		- design.md's token table gets its row with the fix.
+	- Against: 2026112017135196, 'Left alone: a child of gh'.
 
 - Code Review 20261203 item 6: A single-valued key given A, then B, then A reads B
 	- ID: 2026120313535905
@@ -158,6 +168,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: 2.x read `Doe, Jane`. The converted file reads the same, or the conversion is refused.
 	- Reproduced [Bug]: 2026-12-03 on b23 against the 2.x reader. Confirmed.
 	- Origin: ca74ed4 (nov18, 2026111016332218). FuzzOld2xHandTyped compares single-valued keys as lists since fuzz-list (2026120307124700), so it can't see this. Missed twin of fuzz-list.
+	- Decisions: Answered 2026-12-03: fixed with enhancement 4 (2026120313540483), under its rule. A name, email or file value with a comma is quoted whole.
 
 - Code Review 20261203 item 8: Star list items in a 2.x file skip every conversion check, so a quote before # or a comma is cut or dropped
 	- ID: 2026120313535946
@@ -174,6 +185,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: The converted file reads what 2.x read, or the conversion is refused.
 	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
 	- Origin: ca74ed4 (nov18). The checks look only at lines with a key and a colon, and the fuzzer only types values after `name: `. Missed twin of 2026120306543200 and 2026120307124700, fourth in the class.
+	- Decisions: Answered 2026-12-03: fixed with enhancement 4 (2026120313540483), under its rule. A star item gets the checks a key line gets.
 
 - Code Review 20261203 item 9: A hotfix stopped after its merge into main leaves dev without it, and no rerun can finish it
 	- ID: 2026120313535969
@@ -189,6 +201,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: The comment at branchcmd.go:518 says a missing back-merge makes the next release conflict or undo the hotfix. The back-merge happens, or a rerun finishes it, or the refusal names it.
 	- Reproduced [Bug]: 2026-12-03 on b23 with an interrupt wrapper and a stand-in gh. Confirmed for gitsby. That real gh exits 1 when its local delete fails is from reading.
 	- Origin: The order is from the port (86ca0b1, 4918b5b). New ground.
+	- Decisions: Answered 2026-12-03: all 3 of the ways the item names, in this order. The merge back into dev comes before the branch is deleted, so a stopped run can be run again from the branch. pr ok goes on to the merge back when the pull request is already merged. Where neither can finish it, the refusal names 'git merge origin/main' on dev. A rerun that finishes the work is what release already does after a refused push.
 
 - Code Review 20261203 item 10: Stage 0 and the publisher stop with a false clash when a staged edit sits near an incoming change
 	- ID: 2026120313535991
@@ -231,13 +244,14 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
 	- Opened: 20261203-135400
 	- Opened by:
-	- Related IDs: 2026112017135182
+	- Related IDs: 2026112017135182, 2026120313540441
 	- Target OS: All
 	- Steps to reproduce [Bug]: Signed commits and `log.showSignature=true`. Run `gitsby -q pr create`.
 	- Incorrect behavior [Bug]: The title starts with the "Good signature" line, then the subject, exit 0.
 	- Expected behavior [Bug]: The title is the commit subject.
 	- Reproduced [Bug]: 2026-12-03 on b23 with a stand-in gh, on both 576d891 and dev. Confirmed by 2 readers.
 	- Origin: 089776d (2026-08-18). New ground, in the class of user config changing what gitsby reads (Code Review 20261120 enhancement 3).
+	- Decisions: Answered 2026-12-03: fixed through enhancement 2 (2026120313540441) as one change.
 
 - Code Review 20261203 item 13: test.bash [dae5g] and [db607] never look at origin, so they pass whatever is pushed
 	- ID: 2026120313540055
@@ -265,6 +279,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Related IDs: 2026112017135182
 	- Requirements [Feature]: log.showSignature (item 12) and column.ui (item 23) are the fifth and sixth user settings that changed what gitsby reads, after the 4 that enhancement 3 of Code Review 20261120 counted. One list of settings passed to every read through one helper ends the class, with a test that walks the list.
 	- Origin: Repeat class.
+	- Decisions: Answered 2026-12-03: taken with items 12 and 23 as one change though defects are still open. A read that has a plumbing form uses it, as enhancement 3 of Code Review 20261120 did. The rest go through one helper that pins the list. design.md gets the list as a table, and a test fails on a git read of log, tag or branch output made outside the helper.
 
 - Code Review 20261203 enhancement 4: A whole-file differential fuzz of the 2.x conversion against the 2.x reader
 	- ID: 2026120313540483
@@ -277,6 +292,9 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Related IDs: 2026120306543200, 2026120307124700
 	- Requirements [Feature]: Items 5, 7, 8, 20 and 21 and the 3 fuzz finds before them (fix-2x-trim, 2026120306543200, 2026120307124700) are line shapes FuzzOld2xHandTyped never makes: star items, a BOM, blank lines of Unicode space, keys other than name, flat files. Fuzz whole files, read each through the 2.x reader and through the converted file, and compare every value.
 	- Origin: Repeat class.
+	- Decisions: Answered 2026-12-03: taken, and done first among the conversion items, with items 5, 7, 8, 20 and 21 as one change though defects are still open. One rule for every line: a file is converted only when every value of every account reads back from the new file as the old reader read it. Otherwise the old file is kept and its first such line is named. A value with a spelling that reads back the same is re-spelled, not refused.
+		- The check after a conversion compares whole readings, with list items and the first line included, not only lines with a key and a colon.
+		- design.md gets a table of the 2.x and flat line kinds, with one answer per row. This class has had 8 finds since 2026-12-01.
 
 - Code Review 20261203 item 14: A release whose tag push was interrupted isn't resumed, and dev stays behind main
 	- ID: 2026120313540077
@@ -373,6 +391,8 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Reproduced [Bug]: 2026-12-03 on b23 with a logging ssh stand-in. Confirmed by 2 readers.
 	- Origin: 3d22222 (gocmds), and the -G read from nov21 on top of the port. Missed twin of 2026112111542213 and 2026112020462137. That item's Decisions line says an scp-like URL has no port as in git, but git 2.51 passes -p for the bracketed form.
 	- Sweep: sshTarget, sshConnectTarget, sshPort, splitRemoteURL, sshConfigText.
+	- Against: 2026112020462137, 'An scp-like URL has no port to give, as in git'.
+	- Decisions: Answered 2026-12-03: follow git. That line meant to match git, and git 2.51 passes -p for the bracketed form, so only its fact changes.
 
 - Code Review 20261203 item 20: A 2.x line holding only a form feed or a Unicode space breaks its account block after conversion
 	- ID: 2026120313540205
@@ -389,6 +409,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: The converted file reads what 2.x read.
 	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
 	- Origin: ca74ed4 (nov18). Missed twin of 2026120306543200, which fixed Unicode spaces at value edges only.
+	- Decisions: Answered 2026-12-03: fixed with enhancement 4 (2026120313540483), under its rule. The line is written blank, as 2.x read it.
 
 - Code Review 20261203 item 21: A BOM turns off the 2.x conversion checks on line 1
 	- ID: 2026120313540228
@@ -404,6 +425,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: The converted file reads what 2.x read, as for every other line.
 	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
 	- Origin: ca74ed4 (nov18). New ground. load() strips the BOM for every other read.
+	- Decisions: Answered 2026-12-03: fixed with enhancement 4 (2026120313540483), under its rule.
 
 - Code Review 20261203 item 22: account set says "Run this again" when the 2.x conversion fails on a folder that can't be written
 	- ID: 2026120313540250
@@ -436,6 +458,8 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Reproduced [Bug]: 2026-12-03 on b23, on 576d891 and dev. Confirmed.
 	- Origin: 089776d. New ground, same class as item 12.
 	- Sweep: release.go:80 and :233, branchcmd.go:575.
+	- Related IDs: 2026120313540441
+	- Decisions: Answered 2026-12-03: fixed through enhancement 2 (2026120313540441) as one change.
 
 - Code Review 20261203 item 24: On Windows, repo clone into a rooted folder whose first name is one letter takes the account of that drive letter
 	- ID: 2026120313540293
@@ -461,13 +485,14 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261203-135403
 	- Opened by:
-	- Related IDs: 2026112017135384, 2026112017135532, 2026112118464455
+	- Related IDs: 2026112017135384, 2026112017135532, 2026112118464455, 2026120313540462
 	- Target OS: Windows
 	- Steps to reproduce [Bug]: A locked worktree at `..\wt'x` whose folder is gone. Run `gitsby -q br switch held`.
 	- Incorrect behavior [Bug]: The Fix line `git worktree unlock` has sh quoting, and pasting it fails to parse in 5.1 and 7. The submodule `git add` line in behindFix is the same, by reading.
 	- Expected behavior [Bug]: Code Review 20261120 item 34 decided paths in paste lines go through typedArg.
 	- Reproduced [Bug]: 2026-12-03 on vm925w and b29w for the worktree line. Confirmed.
 	- Origin: branchcmd.go:111 from e8f30aa (nov21, item 24) and mutate.go:205 from 177f700 (nov22, 2026112118464455). Missed twins of item 34, whose sweep grep missed the indented form. Fourth time for this class.
+	- Decisions: Answered 2026-12-03: fixed through enhancement 3 (2026120313540462) as one change.
 
 - Code Review 20261203 item 26: test.bash [df025] and [df04r] pass when go list fails
 	- ID: 2026120313540336
@@ -529,6 +554,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: A Commit row names a commit on the integration branch.
 	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
 	- Origin: The rounds' squash step after the rows were written. No round noticed.
+	- Decisions: Answered 2026-12-03: the rows are pointed at the commits on dev, matched by the files each one changed, and backlog-check then fails a Commit row whose commit isn't on the branch. A round writes the row after its last rewrite of the commit. Done first in the fix pass, since git drops the old commits once their reflog entries age out.
 
 - Code Review 20261203 enhancement 3: One helper builds every pasted command line, and a source test fails on shellQuote outside the Unix-only fixes
 	- ID: 2026120313540462
@@ -541,18 +567,20 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Related IDs: 2026112017135384
 	- Requirements [Feature]: Item 25 is the fourth time a paste line skipped typedArg, after Code Review 20261119 items 14 and 29 and 20261120 item 34. A sweep by grep missed the indented form each time.
 	- Origin: Repeat class.
+	- Decisions: Answered 2026-12-03: taken with item 25 as one change. The test reads the Go source by its syntax tree, since a grep missed a form each of the 3 times before.
 
 - Code Review 20261203 enhancement 5: Drop net/url from the URL host read, which adds 98 KB to the release binary
 	- ID: 2026120313540504
 	- Type: Enhancement
 	- Status: Queued
-	- Target version: v3.0.0-rc.1
+	- Target version: Post-v3.0.0
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261203-135405
 	- Opened by:
 	- Related IDs: 2026112017135807
 	- Requirements [Feature]: splitURLForm's fallback already reads the host. Without net/url the release binary is 98 KB smaller and the URL tests still pass. The binary grew 238 KB since 576d891.
 	- Origin: 58a3654 (nov20c, Code Review 20261120 item 6).
+	- Decisions: Answered 2026-12-03: not before the release. design.md reads every host through net/url since 2026-11-20, as part of the fix for a token reaching the wrong host, and this review checked 16 URL spellings clean on it. 98 KB is about 2 percent of the binary. When it is done, net/url stays in the tests as the answer the hand reader is compared with.
 
 - Auto-update feature
 	- ID: 2026120313150233
