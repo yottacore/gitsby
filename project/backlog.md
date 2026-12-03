@@ -64,6 +64,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 		- A pushurl or pushInsteadOf isn't refused, since fetching over https and pushing over ssh to one repo is common. br merge reads the merge back from origin's fetch URL instead.
 		- repo connect's push to another remote is refused only when something would go, as for the other pushes of the current branch.
 		- 20261203: TestOtherBranchPushes [dfq6b]'s cases 'merge, dev not here, push remote' and 'merge, dev not here, its own push remote' expect a refusal naming 'branch.dev.pushRemote origin', where they expected none. The rest of the test is as it was.
+	- Commit: 5e9fbb1
 
 - Code Review 20261203 item 2: pullcom, sync and br switch commit back a submodule origin removed, and push it
 	- ID: 2026120313535821
