@@ -46,7 +46,11 @@ fi
 ## Checked again at exit, so only the folder made above is ever removed. An if, not &&: a false
 ## test as the trap's last command would become the suite's exit status.
 fRemoveWork(){ if [[ "${work##*/}" == gitsby-test.* && -f "${workMark}" ]]; then fSafeRm "${work:?}" >/dev/null || true; fi ;}
-trap fRemoveWork EXIT
+## errexit in a fixture ends the run between checks with no FAIL line, so the last ID printed
+## says where it stopped.
+lastTest=""; declare -i suiteDone=0
+fStoppedEarly(){ local rc=$?; ((suiteDone || pass + fail + skips == 0)) || fTestLine FAIL "[dg5jf] the suite runs to its end (stopped after ${lastTest:-its first check}, exit ${rc})"; }
+trap 'fStoppedEarly; fRemoveWork' EXIT
 
 ## Keep test commits hermetic (no reliance on the user's git config).
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
@@ -112,8 +116,8 @@ done
 declare -i pass=0 fail=0 skips=0
 ## One line per test, "PASS <id> <label>", from a label written "[<id>] <label>". fuzz.bash and
 ## parity.bash have the same three lines.
-fTestLine(){ local re='^\[([0-9A-Za-z]+)\] (.*)$' d="$2"; [[ ! "${d}" =~ ${re} ]] || d="${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"; fEcho_Clean "  $1 ${d}" ;}
-fOk(){   pass=$((pass+1)); ((quiet)) || fTestLine PASS "$*"; }
+fTestLine(){ local re='^\[([0-9A-Za-z]+)\] (.*)$' d="$2"; [[ ! "${d}" =~ ${re} ]] || d="${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"; lastTest="${d%% *}"; fEcho_Clean "  $1 ${d}" ;}
+fOk(){   pass=$((pass+1)); if ((quiet)); then lastTest="${1%%]*}"; lastTest="${lastTest#[}"; else fTestLine PASS "$*"; fi; }
 fFail(){ fail=$((fail+1)); fTestLine FAIL "$*"; }
 fSkip(){ skips=$((skips+1)); fTestLine SKIP "$*"; }
 ## The ID of each test in the if block around line $2 of file $1, once each, in order. The block
@@ -139,6 +143,10 @@ fSkipBlock(){ local id=""; while read -r id; do fSkip "[${id}] $1"; done < <(fBl
 ## Assert the command succeeds / fails (output discarded; -q keeps gitsby promptless).
 fAssert(){     local desc="$1"; shift; if   "$@" >/dev/null 2>&1; then fOk "${desc}"; else fFail "${desc}"; fi; }
 fAssertFail(){ local desc="$1"; shift; if ! "$@" >/dev/null 2>&1; then fOk "${desc}"; else fFail "${desc}"; fi; }
+## A fixture's steps, in a subshell under errexit. One that fails ends the fixture with a FAIL
+## line, where errexit alone ended the whole suite with none. Called plainly, since under an if
+## or || bash ignores the set -e inside.
+fFixture(){ local desc="$1" rc=0; shift; set +e; ( set -e; "$@" ); rc=$?; set -e; if ((rc == 0)); then fOk "${desc}"; else fFail "${desc} (stopped, exit ${rc})"; fi; }
 ## Assert the command's output matches an extended regex (for the pre-flight display).
 ## Capture rather than pipe: 'grep -q' would close the pipe early and pipefail would call that a failure.
 fAssertOut(){  local desc="$1"; local pat="$2"; shift 2; local out=""; out="$("$@" 2>&1 || true)"
@@ -470,7 +478,7 @@ fAllMet(){ local word="" ended="" total=0 before=0
 fAssertPlan(){    local desc="$1"; local pat="$2"; shift 2; local out=""; out="$("$@" 2>&1 || true)"
 	if     grep -qE -- "${pat}" <<< "$(fPlanOf <<< "${out}")"; then fOk "${desc}"; else fFail "${desc}"; fi; }
 fAssertNotPlan(){ local desc="$1"; local pat="$2"; shift 2; local out=""; out="$("$@" 2>&1 || true)"
-	if ! grep -qE -- "${pat}" <<< "$(fPlanOf <<< "${out}")"; then fOk "${desc}"; else fFail "${desc}"; fi; }
+	local plan=""; if plan="$(fPlanOf <<< "${out}")" && ! grep -qE -- "${pat}" <<< "${plan}"; then fOk "${desc}"; else fFail "${desc}"; fi; }
 ## Succeeds when the plan line matching <pattern> is the step that ran: the same text, announced.
 fPlanRan(){ local pat="$1"; shift; local out="" line=""; out="$("$@" 2>&1 || true)"
 	line="$(grep -m1 -E -- "${pat}" <<< "$(fPlanOf <<< "${out}")" || true)"; line="${line#"${line%%[! ]*}"}"; line="${line% \*}"
@@ -1664,6 +1672,28 @@ fBsdText(){
 	done < <(fTrackedBash)
 	((n)) || echo "(no files)"
 }
+## Checks in the suites that read a probe that failed as a pass, as file:line: kind. An absent
+## ref is ls-remote --exit-code giving 2, since an origin it can't reach gives 128 (2026120313540055).
+## A negated grep reads the producer's output only once its status is known, a grep over a file
+## aside (2026120313540336). A gitsby run piped in fAssert needs pipefail, or a run that fails
+## but prints the text passes (2026120313540356). fAssertFail on a probe after the run passes when
+## the probe can't run. The brackets keep this file from matching itself.
+fBlindChecks(){
+	local f=""
+	for f in cicd/test.bash cicd/fuzz.bash cicd/parity.bash; do
+		[[ -f "${root}/${f}" ]] || { echo "${f}: missing"; continue; }
+		awk -v f="${f}" '
+			/^[ \t]*#/ { next }
+			{ if (!len) start = FNR; line = line $0; len++ }
+			/\\$/ { next }
+			{ l = line; gsub(/[0-9]?>&[0-9]/, "", l)
+			  if (l ~ /![ \t]+git[^|;&]*[ \t]l[s]-remote/ || l ~ /-z[ \t]+\\?"\\?\$\(git[^)]*l[s]-remote/ || l ~ /l[s]-remote[^]]*\)\\?"[ \t]*!=/) print f ":" start ": ls-remote read as absent"
+			  if (l ~ /![ \t]+([^g|;&!=]|g[^r])[^|;&]*\|[^|;&]*g[r]ep/ || l ~ /![ \t]+g[r]ep[^|;&]*<<<[ \t]*\\?"\\?\$\(([^g]|g[^r])/) print f ":" start ": negated grep over a command"
+			  if (l ~ /fAssert(Fail)?[ \t]/ && l ~ /gitsby\}'\''?[^|;&]*\|[^|]/ && l !~ /pipefail/) print f ":" start ": gitsby piped without pipefail"
+			  if (l ~ /fAssertFail[ \t]/ && l ~ /gitsby\}'\''[^;]*; /) { t = l; while (match(t, /; /)) t = substr(t, RSTART + 2); if (t !~ /gitsby|exit/) print f ":" start ": fAssertFail ends on a probe" }
+			  line = ""; len = 0 }' "${root}/${f}"
+	done
+}
 ## Functions defined in the pipeline's bash whose name shows up nowhere else in it, as file: name.
 ## Any other mention counts as a call, so a name only a comment keeps is missed, not flagged.
 fUnusedFunctions(){
@@ -1992,14 +2022,14 @@ fRunSuite(){
 	## Said once on the paths that were already saying it, rather than a banner above a copyright
 	## line that repeats it.
 	fAssert "[dbshq] --version names the build once"  \
-		bash -c "[[ \"\$(cd '${cloneA}' && '${gitsby}' --version | grep -cE '^gitsby v[0-9]')\" == 1 ]]"
+		bash -c "set -o pipefail; n=\"\$(cd '${cloneA}' && '${gitsby}' --version | grep -cE '^gitsby v[0-9]')\" && [[ \${n} == 1 ]]"
 	## Scripts and installers read it back, so it is the version line and nothing else.
 	fAssert "[df05h] --version is exactly 1 line"  \
-		bash -c "[[ \"\$(cd '${cloneA}' && '${gitsby}' --version | wc -l | tr -d ' ')\" == 1 ]]"
+		bash -c "set -o pipefail; n=\"\$(cd '${cloneA}' && '${gitsby}' --version | wc -l)\" && [[ \${n// /} == 1 ]]"
 	fAssert "[df05j] and -v, --ver and version give the same line"  \
 		bash -c "cd '${cloneA}' && want=\"\$('${gitsby}' --version; echo .)\" && for w in -v --ver version; do [[ \"\$('${gitsby}' \"\${w}\"; echo .)\" == \"\${want}\" ]] || exit 1; done"
 	fAssert "[dbshr] --help names the build once"     \
-		bash -c "[[ \"\$(cd '${cloneA}' && '${gitsby}' --help | grep -cE '^gitsby v[0-9]')\" == 1 ]]"
+		bash -c "set -o pipefail; n=\"\$(cd '${cloneA}' && '${gitsby}' --help | grep -cE '^gitsby v[0-9]')\" && [[ \${n} == 1 ]]"
 	## --about and --donate are the two informational flags. Both answer outside a repo, and each
 	## exists to hand over links, so the links are what get asserted.
 	fAssertOut  "[dbsjp] --about names the project page"   'github\.com/yottacore/gitsby' \
@@ -2017,7 +2047,7 @@ fRunSuite(){
 	fAssertOut  "[dd80x] --version works after a command, as --help does"  '^gitsby v[0-9]' \
 		bash -c "cd '${cloneA}' && '${gitsby}' br create infoflag --version"
 	fAssert     "[df05k] and is the same 1 line there"  \
-		bash -c "cd '${cloneA}' && [[ \"\$('${gitsby}' status --version; echo .)\" == \"\$('${gitsby}' --version; echo .)\" ]] && [[ \"\$('${gitsby}' status --version | wc -l | tr -d ' ')\" == 1 ]]"
+		bash -c "set -o pipefail; cd '${cloneA}' && [[ \"\$('${gitsby}' status --version; echo .)\" == \"\$('${gitsby}' --version; echo .)\" ]] && n=\"\$('${gitsby}' status --version | wc -l)\" && [[ \${n// /} == 1 ]]"
 	fAssert     "[dd80y] and the command does nothing"  bash -c "cd '${cloneA}' && ! git rev-parse --verify -q refs/heads/infoflag"
 	fAssertOut  "[dd80z] and --about"   'github\.com/yottacore/gitsby'      bash -c "cd '${cloneA}' && '${gitsby}' status --about"
 	fAssertOut  "[dd810] and --donate"  'github\.com/sponsors/jim-collier'  bash -c "cd '${cloneA}' && '${gitsby}' sync --donate"
@@ -2067,7 +2097,7 @@ fRunSuite(){
 	for ((manyN = 1; manyN <= 30; manyN++)); do echo "${manyN}" > "${many}/f${manyN}.txt"; done
 	fAssertOut "[dd5bw] a long change list ends in a count of the rest"  '^    \.\.\. and 5 more$'  bash -c "cd '${many}' && '${gitsby}' -q status"
 	fAssert    "[dd5bx] and shows no more than 25 of them" \
-		bash -c "cd '${many}' && [[ \"\$('${gitsby}' -q status 2>&1 | grep -cE '^    \?\? f[0-9]+\.txt$')\" == 25 ]]"
+		bash -c "set -o pipefail; cd '${many}' && n=\"\$('${gitsby}' -q status 2>&1 | grep -cE '^    \?\? f[0-9]+\.txt$')\" && [[ \${n} == 25 ]]"
 	fAssertOut "[da9v2] mutating command previews first" 'Going to do'            bash -c "cd '${cloneA}' && '${gitsby}' -q update 'probe'"
 	( cd "${cloneA}" && git reset --quiet --hard HEAD~1 )
 
@@ -2100,7 +2130,7 @@ fRunSuite(){
 	## --direct says it's meant.
 	fAssert     "[ddj6q] sync -q on main refuses, naming --direct" \
 		bash -c "cd '${cloneA}' && out=\"\$('${gitsby}' -q sync 'push file2' 2>&1)\"; [[ \$? != 0 ]] && grep -qF 'Re-run with --direct' <<< \"\${out}\""
-	fAssert     "[ddj6r] and pushed nothing"  bash -c "cd '${cloneA}' && [[ \"\$(git ls-remote origin refs/heads/main | cut -f1)\" != \"\$(git rev-parse main)\" ]]"
+	fAssert     "[ddj6r] and pushed nothing"  bash -c "cd '${cloneA}' && r=\"\$(git ls-remote --exit-code origin refs/heads/main)\" && [[ \"\${r%%[[:space:]]*}\" != \"\$(git rev-parse main)\" ]]"
 	if ((hasPty)); then
 		fAssertOut  "[ddj6s] asked in person, it warns above the prompt" "WARNING: This pushes your work straight to 'main'\\. But the recommended workflow" \
 			fAnswerPrompt n "cd '${cloneA}' && '${gitsby}' sync 'push file2'"
@@ -2148,9 +2178,9 @@ fRunSuite(){
 	fAssert "[dfgxn] sync -q on a branch deleted on origin refuses, naming the way to publish it again" \
 		bash -c "cd '${goneA}' && out=\"\$('${gitsby}' -q sync 'more' 2>&1)\"; [[ \$? != 0 ]] && grep -qF \"'origin/feat' is gone\" <<< \"\${out}\" && grep -qF \"'git switch main'\" <<< \"\${out}\" && grep -qF 'git branch --unset-upstream' <<< \"\${out}\""
 	fAssert "[dfgxp] and br switch -q too, staying put, with nothing pushed or committed" \
-		bash -c "cd '${goneA}' && ! '${gitsby}' -q br switch main >/dev/null 2>&1 && [[ \"\$(git branch --show-current)\" == feat ]] && [[ -z \"\$(git ls-remote '${goneO}' refs/heads/feat)\" ]] && [[ -n \"\$(git status --porcelain)\" ]]"
+		bash -c "cd '${goneA}' && ! '${gitsby}' -q br switch main >/dev/null 2>&1 && [[ \"\$(git branch --show-current)\" == feat ]] && { git ls-remote --exit-code '${goneO}' refs/heads/feat >/dev/null; [[ \$? == 2 ]]; } && [[ -n \"\$(git status --porcelain)\" ]]"
 	## Every other park push but br merge's and pr create's puts it back the same way.
-	fGoneKept(){ ( cd "${goneA}" || exit 1; [[ "$(git branch --show-current)" == feat && -z "$(git ls-remote "${goneO}" refs/heads/feat)" && -n "$(git status --porcelain)" && -z "$(git tag --list)" ]] ) ;}
+	fGoneKept(){ ( cd "${goneA}" || exit 1; git ls-remote --exit-code "${goneO}" refs/heads/feat >/dev/null; [[ $? == 2 && "$(git branch --show-current)" == feat && -n "$(git status --porcelain)" && -z "$(git tag --list)" ]] ) ;}
 	fGoneRefused(){ local out=""; out="$(cd "${goneA}" && "${gitsby}" -q "$@" 2>&1)" && return 1; grep -qF "'origin/feat' is gone" <<< "${out}" && grep -qF "'git switch main'" <<< "${out}" && grep -qF 'git branch --unset-upstream' <<< "${out}" && fGoneKept ;}
 	fAssert "[dfh6x] br create -q refuses it too, naming the switch to main, with nothing pushed"  fGoneRefused br create next
 	fAssert "[dfh6y] and so does br hotfix -q"  fGoneRefused br hotfix fix1
@@ -2249,7 +2279,7 @@ fRunSuite(){
 	fAssert "[da8mf] now on feat"            bash -c "cd '${cloneA}' && [[ \"\$(git branch --show-current)\" == feat ]]"
 	fAssert "[da8mg] feat has upstream"      bash -c "cd '${cloneA}' && git rev-parse --abbrev-ref 'feat@{u}' >/dev/null"
 	fAssert "[da8mh] dirty edit carried uncommitted"  bash -c "cd '${cloneA}' && grep -q dirty2 file1.txt && ! git diff --quiet"
-	fAssert "[dab64] no WIP commit on main"  bash -c "cd '${cloneA}' && [[ \"\$(git rev-parse main)\" == \"\$(cat '${work}/$1-mainsha')\" ]] && ! git show main:file1.txt | grep -q dirty2"
+	fAssert "[dab64] no WIP commit on main"  bash -c "cd '${cloneA}' && [[ \"\$(git rev-parse main)\" == \"\$(cat '${work}/$1-mainsha')\" ]] && f=\"\$(git show main:file1.txt)\" && ! grep -q dirty2 <<< \"\${f}\""
 	( cd "${cloneA}" && git add --all && git commit --quiet -m "carried" )
 	fAssertFail "[da8mj] br create existing name rejected"  bash -c "cd '${cloneA}' && '${gitsby}' -q br create feat"
 	fAssertFail "[da8mk] br create bad name rejected"       bash -c "cd '${cloneA}' && '${gitsby}' -q br create 'bad name'"
@@ -2294,7 +2324,7 @@ fRunSuite(){
 	( cd "${cloneA}" && echo feat2 > feat2.txt )
 	fAssert "[da8t0] br land merges feat2 into dev"  bash -c "cd '${cloneA}' && '${gitsby}' -q br land 'merge feat2 work'"
 	fAssert "[da8t1] now on dev after land"       bash -c "cd '${cloneA}' && [[ \"\$(git branch --show-current)\" == dev ]]"
-	fAssert "[da8n1] feat2 merged into dev not main"  bash -c "cd '${cloneA}' && [[ -f feat2.txt ]] && ! git ls-tree --name-only main | grep -qx feat2.txt"
+	fAssert "[da8n1] feat2 merged into dev not main"  bash -c "cd '${cloneA}' && [[ -f feat2.txt ]] && t=\"\$(git ls-tree --name-only main)\" && ! grep -qx feat2.txt <<< \"\${t}\""
 	fAssert "[da8t2] br switch with no arg goes to dev"  bash -c "cd '${cloneA}' && '${gitsby}' -q br switch main && '${gitsby}' -q br switch && [[ \"\$(git branch --show-current)\" == dev ]]"
 	fAssertFail "[da8t3] br land from dev rejected"    bash -c "cd '${cloneA}' && '${gitsby}' -q br land"
 	fAssertFail "[da8t4] br land from main rejected (dev repo)"  bash -c "cd '${cloneA}' && '${gitsby}' -q br switch main && '${gitsby}' -q br land; rc=\$?; git checkout --quiet dev; exit \$rc"
@@ -2346,7 +2376,7 @@ fRunSuite(){
 	fAssertFail "[df519] a release whose push of main is refused fails"  bash -c "cd '${cloneA}' && '${gitsby}' -q release"
 	mv "${origin}/hooks/pre-receive" "${origin}/hooks/pre-receive.off"
 	fAssert     "[df51a] the next bare release pushes main and that release's tag"  bash -c "cd '${cloneA}' && '${gitsby}' -q release && [[ \"\$(git rev-parse main)\" == \"\$(git rev-parse origin/main)\" ]] && git ls-remote --exit-code --tags origin refs/tags/v1.4.1 >/dev/null"
-	fAssert     "[df51b] and cuts no second tag on the same commit"  bash -c "cd '${cloneA}' && ! git rev-parse -q --verify refs/tags/v1.4.2 >/dev/null && ! git ls-remote --exit-code --tags origin refs/tags/v1.4.2 >/dev/null"
+	fAssert     "[df51b] and cuts no second tag on the same commit"  bash -c "cd '${cloneA}' && ! git rev-parse -q --verify refs/tags/v1.4.2 >/dev/null && { git ls-remote --exit-code --tags origin refs/tags/v1.4.2 >/dev/null; [[ \$? == 2 ]]; }"
 	fAssert     "[df51c] and fast-forwards dev and pushes it"  bash -c "cd '${cloneA}' && [[ \"\$(git rev-parse dev)\" == \"\$(git rev-parse main)\" && \"\$(git rev-parse dev)\" == \"\$(git rev-parse origin/dev)\" ]]"
 	( cd "${cloneA}" && git checkout --quiet dev && echo hooked2 > hooked2.txt && mv "${origin}/hooks/pre-receive.off" "${origin}/hooks/pre-receive" )
 	fAssertFail "[df51d] the same with a version typed"  bash -c "cd '${cloneA}' && '${gitsby}' -q release v1.5.0"
@@ -2382,7 +2412,7 @@ fRunSuite(){
 	( cd "${cloneA}" || exit 1; mv "${origin}/hooks/pre-receive" "${origin}/hooks/pre-receive.off"; echo edit >> end5.txt )
 	fAssertFail "[dfndh] then a bare release there with an edit is refused"  bash -c "cd '${cloneA}' && '${gitsby}' -q release"
 	fAssertOut  "[dfndj] and says the edit is why"  "^gitsby: Release v1\.8\.0 is tagged here but never reached origin, and 'main' has uncommitted changes\. Nothing was done\.$"  bash -c "cd '${cloneA}' && '${gitsby}' -q release"
-	fAssert     "[dfndk] and commits and pushes nothing, and leaves the edit"  bash -c "cd '${cloneA}' && [[ \"\$(git rev-parse main)\" == \"\$(git rev-parse v1.8.0^{commit})\" && \"\$(git rev-parse dev)\" != \"\$(git rev-parse main)\" ]] && ! git ls-remote --exit-code origin refs/tags/v1.8.0 >/dev/null && ! git diff --quiet -- end5.txt"
+	fAssert     "[dfndk] and commits and pushes nothing, and leaves the edit"  bash -c "cd '${cloneA}' && [[ \"\$(git rev-parse main)\" == \"\$(git rev-parse v1.8.0^{commit})\" && \"\$(git rev-parse dev)\" != \"\$(git rev-parse main)\" ]] && { git ls-remote --exit-code origin refs/tags/v1.8.0 >/dev/null; [[ \$? == 2 ]]; } && ! git diff --quiet -- end5.txt"
 	( cd "${cloneA}" || exit 1; git checkout --quiet -- end5.txt )
 	fAssert     "[dfndm] with the edit gone, it finishes that release"  bash -c "cd '${cloneA}' && '${gitsby}' -q release && [[ \"\$(git rev-parse main)\" == \"\$(git rev-parse origin/main)\" && \"\$(git rev-parse main)\" == \"\$(git rev-parse v1.8.0^{commit})\" && \"\$(git branch --show-current)\" == dev ]] && git ls-remote --exit-code origin refs/tags/v1.8.0 >/dev/null"
 
@@ -2401,7 +2431,7 @@ fRunSuite(){
 	fAssertOut  "[dfjy4] the same with an edit in the tree"  'Nothing new to release since v1\.0\.0'  bash -c "cd '${rf}/c' && '${gitsby}' -q release 2>&1"
 	( cd "${rf}/c" || exit 1; echo s > s.txt && git add s.txt )
 	fAssertOut  "[dfjy5] the same under --staged with a staged edit"  'Nothing new to release since v1\.0\.0'  bash -c "cd '${rf}/c' && '${gitsby}' -q release --staged 2>&1"
-	fAssert     "[dfjy6] and none of them cut a tag"  bash -c "cd '${rf}/c' && [[ \"\$(git tag)\" == v1.0.0 ]] && ! git ls-remote --exit-code --tags origin refs/tags/v1.0.1 >/dev/null"
+	fAssert     "[dfjy6] and none of them cut a tag"  bash -c "cd '${rf}/c' && [[ \"\$(git tag)\" == v1.0.0 ]] && { git ls-remote --exit-code --tags origin refs/tags/v1.0.1 >/dev/null; [[ \$? == 2 ]]; }"
 	## A local dev ahead of origin's is merged by the release, so from elsewhere it still counts.
 	( cd "${rf}/c" || exit 1; git reset --quiet --hard; git checkout --quiet dev && echo e > e.txt && git add e.txt && git commit --quiet -m e && git checkout --quiet feat )
 	fAssert     "[dfjy7] from a feature branch, a local dev commit is still released"  bash -c "cd '${rf}/c' && '${gitsby}' -q release && git ls-tree --name-only v1.0.1 | grep -qx e.txt && [[ \"\$(git branch --show-current)\" == feat ]]"
@@ -2417,7 +2447,7 @@ fRunSuite(){
 	fAssertFail "[dfjy8] a release whose push of dev is refused fails"  bash -c "cd '${rf}/c' && '${gitsby}' -q release v1.1.0"
 	mv "${rf}/origin.git/hooks/pre-receive" "${rf}/pre-receive.off"
 	fAssertOut  "[dfjy9] the next bare release from dev says it finishes that release"  "Release v1\.1\.0 is out, but 'dev' never reached origin; finishing it\."  bash -c "cd '${rf}/c' && '${gitsby}' -q release 2>&1"
-	fAssert     "[dfjya] and pushed dev and cut no second tag"  bash -c "cd '${rf}/c' && [[ \"\$(git tag --points-at v1.1.0^{commit})\" == v1.1.0 && \"\$(git rev-parse dev)\" == \"\$(git rev-parse origin/dev)\" ]] && ! git ls-remote --exit-code --tags origin refs/tags/v1.1.1 >/dev/null"
+	fAssert     "[dfjya] and pushed dev and cut no second tag"  bash -c "cd '${rf}/c' && [[ \"\$(git tag --points-at v1.1.0^{commit})\" == v1.1.0 && \"\$(git rev-parse dev)\" == \"\$(git rev-parse origin/dev)\" ]] && { git ls-remote --exit-code --tags origin refs/tags/v1.1.1 >/dev/null; [[ \$? == 2 ]]; }"
 	## The same from a feature branch, which also finishes it rather than saying nothing is new.
 	( cd "${rf}/c" || exit 1; echo g > g.txt && git add g.txt && git commit --quiet -m g && git push --quiet && mv "${rf}/pre-receive.off" "${rf}/origin.git/hooks/pre-receive" )
 	fAssertFail "[dfjyb] a second refused push of dev"  bash -c "cd '${rf}/c' && '${gitsby}' -q release v1.2.0"
@@ -3534,7 +3564,7 @@ fRunSuite(){
 	fAssertOut    "[daggp] repo connect lists the files it will publish"  'Files to publish:'  bash -c "cd '${pubDir}' && TMPDIR='${pubTmp}' '${gitsby}' -q repo connect '${cn}/remote3.git' 2>&1"
 	fAssert       "[daggq] the listing probe cleaned up after itself"     bash -c "[[ -z \"\$(ls -A '${pubTmp}')\" ]]"
 	fAssert       "[daggr] and the dotfile went up, as the listing said"  bash -c "cd '${cn}/remote3.git' && git ls-tree -r --name-only main | grep -qx '\.env'"
-	fAssert       "[daggs] and the ignored file did not"                  bash -c "cd '${cn}/remote3.git' && ! git ls-tree -r --name-only main | grep -q 'skipme.log'"
+	fAssert       "[daggs] and the ignored file did not"                  bash -c "cd '${cn}/remote3.git' && t=\"\$(git ls-tree -r --name-only main)\" && ! grep -q 'skipme.log' <<< \"\${t}\""
 	## The list itself, line by line, on a fresh copy of the same tree: the stray dotfile is the
 	## point of the feature, and an ignored file appearing would make the whole list untrustworthy.
 	local pub2="${cn}/publish2"
@@ -4042,7 +4072,7 @@ GHEOF
 	fAssertPlan "[dacyp] pr ok plans the branch switch"  'git checkout dev'  bash -c "cd '${prc}' && PATH='${ghp}' FAKE_GH_BASE=dev '${gitsby}' -q pr ok 7"
 	fAssert    "[dacyq] pr ok ended on the merge target"  bash -c "cd '${prc}' && [[ \"\$(git branch --show-current)\" == dev ]]"
 	fAssert    "[dacyr] pr ok pulled the merged work"      bash -c "cd '${prc}' && git ls-tree --name-only dev | grep -qx work.txt"
-	fAssert    "[dacys] the merged branch is gone from origin"  bash -c "cd '${prc}' && ! git ls-remote --heads origin prfeat | grep -q prfeat"
+	fAssert    "[dacys] the merged branch is gone from origin"  bash -c "cd '${prc}' && { git ls-remote --exit-code --heads origin prfeat >/dev/null; [[ \$? == 2 ]]; }"
 	## Under --no-fetch nothing is pruned, so the branch's upstream still looks alive. The run
 	## moves to the merge target all the same, as its plan says.
 	local prcNf="${gh}/prok/nf"
@@ -4234,7 +4264,7 @@ GHEOF
 	( cd "${pno}" || exit 1; git switch --quiet --orphan pnorph; echo o > o.txt; git add o.txt; git commit --quiet -m "Own history" )
 	fAssertOut "[dfjg8] pr create on a branch whose history is its own refuses up front"  "^gitsby: 'pnorph' shares no history with 'dev', so origin won't open a pull request for it\\. Nothing was done\\. Joining unrelated histories is raw-git territory: git merge --allow-unrelated-histories origin/dev$" \
 		bash -c "cd '${pno}' && PATH='${ghp}' FAKE_GH_LOG='${gh}/prorph.log' '${gitsby}' -q pr create 'Orphan' 2>&1"
-	fAssert    "[dfjg9] and exits 1, with nothing pushed and no PR"  bash -c "cd '${pno}' && { PATH='${ghp}' FAKE_GH_LOG='${gh}/prorph.log' '${gitsby}' -q pr create 'Orphan' >/dev/null 2>&1; [[ \$? == 1 ]]; } && [[ -z \"\$(git ls-remote --heads origin pnorph)\" ]] && { [[ ! -f '${gh}/prorph.log' ]] || ! grep -q '^pr create' '${gh}/prorph.log'; }"
+	fAssert    "[dfjg9] and exits 1, with nothing pushed and no PR"  bash -c "cd '${pno}' && { PATH='${ghp}' FAKE_GH_LOG='${gh}/prorph.log' '${gitsby}' -q pr create 'Orphan' >/dev/null 2>&1; [[ \$? == 1 ]]; } && { git ls-remote --exit-code --heads origin pnorph >/dev/null; [[ \$? == 2 ]]; } && { [[ ! -f '${gh}/prorph.log' ]] || ! grep -q '^pr create' '${gh}/prorph.log'; }"
 	## A shallow clone can cut off the shared commit, and the git host has the whole history.
 	git clone --quiet --depth 1 --no-single-branch "file://${gh}/prnew/origin.git" "${gh}/prnew/shallow"
 	( cd "${gh}/prnew/shallow" || exit 1; git switch --quiet pnfeat )
@@ -4426,7 +4456,7 @@ GHEOF
 		bash -c "cd '${hfc}' && echo 'readme v2' > README.md && '${gitsby}' -q -NoFetch update wip >/dev/null 2>&1; '${gitsby}' -q -NoFetch br land 'Reword' 2>&1"
 	fAssert    "[daenc] it reached the default branch" bash -c "cd '${hfc}' && [[ \"\$(git show origin/main:README.md)\" == 'readme v2' ]]"
 	fAssert    "[daend] and was merged back to dev"   bash -c "cd '${hfc}' && [[ \"\$(git show origin/dev:README.md)\" == 'readme v2' ]]"
-	fAssert    "[daene] the branch is gone both sides" bash -c "cd '${hfc}' && [[ -z \"\$(git branch --list 'hotfix/*')\" ]] && [[ -z \"\$(git ls-remote --heads origin 'hotfix/*')\" ]]"
+	fAssert    "[daene] the branch is gone both sides" bash -c "cd '${hfc}' && [[ -z \"\$(git branch --list 'hotfix/*')\" ]] && { git ls-remote --exit-code --heads origin 'hotfix/*' >/dev/null; [[ \$? == 2 ]]; }"
 	## The back-merge takes origin's copy of the default branch by name, and a tag spelled the
 	## same, on an older commit, is what git merge would read first.
 	local hft="${work}/$1-hotfix-tag"
@@ -4556,7 +4586,7 @@ GHEOF
 		bash -c "cd '${hfc}' && git checkout --quiet dev && '${gitsby}' -q -NoFetch br create base3 2>&1"
 	## Said once, in the pre-flight. The after-shot would be claiming a branch that already exists.
 	fAssert "[dams3] and says it once, not again after the run"  \
-		bash -c "cd '${hfc}' && git checkout --quiet dev && [[ \"\$('${gitsby}' -q -NoFetch br create base4 2>&1 | grep -c 'New branch')\" == 1 ]]"
+		bash -c "set -o pipefail; cd '${hfc}' && git checkout --quiet dev && n=\"\$('${gitsby}' -q -NoFetch br create base4 2>&1 | grep -c 'New branch')\" && [[ \${n} == 1 ]]"
 	fAssertNotOut "[dams4] status claims no new branch at all"  'New branch' \
 		bash -c "cd '${hfc}' && '${gitsby}' -q status 2>&1"
 
@@ -4659,8 +4689,11 @@ GHEOF
 		bash -c "cd '${idc}' && ${idEnv} FAKE_GH_LOGIN=alice FAKE_SSH_LOGIN=bob '${gitsby}' -q -NoFetch pr create 'T'"
 	fAssertOut  "[dae5f] and the refusal names both accounts"  "acts as 'alice'.*authenticates as 'bob'" \
 		bash -c "cd '${idc}' && ${idEnv} FAKE_GH_LOGIN=alice FAKE_SSH_LOGIN=bob '${gitsby}' -q -NoFetch pr create 'T' 2>&1 || true"
-	fAssertFail "[dae5g] the mismatch refusal happens before anything runs" \
-		bash -c "cd '${idc}' && ${idEnv} FAKE_GH_LOGIN=alice FAKE_SSH_LOGIN=bob '${gitsby}' -q -NoFetch pr create 'T'; git -C '${idc}' ls-remote --heads origin idfeat | grep -q idfeat"
+	## origin is the scp url only the stub reaches, so the bare is read straight. A probe that can't
+	## get there reads as nothing pushed. A new commit, so a run above that got through can't have
+	## pushed it already.
+	fAssert     "[dae5g] the mismatch refusal happens before anything runs" \
+		bash -c "cd '${idc}' && git commit --quiet --allow-empty -m g && was=\"\$(git -C '${id}/origin.git' for-each-ref refs/heads/idfeat)\" && { ${idEnv} FAKE_GH_LOGIN=alice FAKE_SSH_LOGIN=bob '${gitsby}' -q -NoFetch pr create 'T'; now=\"\$(git -C '${id}/origin.git' for-each-ref refs/heads/idfeat)\"; } && [[ \"\${now}\" == \"\${was}\" ]]"
 	fAssert     "[dae5h] unknown ssh identity does not block"  \
 		bash -c "cd '${idc}' && ${idEnv} FAKE_GH_LOGIN=alice '${gitsby}' -q -NoFetch pr create 'T'"
 	fAssertOut  "[dae5j] and says there was nothing to compare"  'no ssh identity to compare' \
@@ -4731,8 +4764,9 @@ GHEOF
 		bash -c "${idSync} '${gitsby}' -q -NoFetch --config '${id}/mine.shcl' sync 'W'"
 	fAssertOut    "[db606] and the refusal names both"  "account is 'alice'.*authenticates as 'bob'" \
 		bash -c "${idSync} '${gitsby}' -q -NoFetch --config '${id}/mine.shcl' sync 'W' 2>&1 || true"
+	## An edit gives sync something no run above could have pushed.
 	fAssert       "[db607] the refusal happens before the push" \
-		bash -c "${idSync} '${gitsby}' -q -NoFetch --config '${id}/mine.shcl' sync 'W'; ! git -C '${idc}' ls-remote --heads origin idfeat 2>/dev/null | grep -q idfeat"
+		bash -c "cd '${idc}' && echo w2 >> w.txt && was=\"\$(git -C '${id}/origin.git' for-each-ref refs/heads/idfeat)\" && { ${idSync} '${gitsby}' -q -NoFetch --config '${id}/mine.shcl' sync 'W'; now=\"\$(git -C '${id}/origin.git' for-each-ref refs/heads/idfeat)\"; } && [[ \"\${now}\" == \"\${was}\" ]]"
 	fAssertNotOut "[db608] --any-identity says the difference is intended"  "authenticates as 'bob'" \
 		bash -c "${idSync} '${gitsby}' -q -NoFetch --any-identity --config '${id}/mine.shcl' sync 'W' 2>&1 || true"
 	## A blank ssh command split into nothing, and reading its first word crashed the run.
@@ -5829,7 +5863,7 @@ GHEOF
 	## second run's names it as UU, so a grep of all output passed with the list taken out.
 	fAssertFail "[daf7w] update refuses a conflicted autostash reapply"  bash -c "cd '${cf}/mine' && '${gitsby}' -q update 'mine' > '${cf}/update.out' 2>&1"
 	fAssert     "[daf7x] and names the conflicted file"  bash -c "grep -qx '    shared\.txt' <<< \"\$(grep -A1 -F 'Unresolved conflicts; nothing was committed:' '${cf}/update.out')\""
-	fAssert     "[daf7y] and commits no conflict markers"  bash -c "cd '${cf}/mine' && ! git log -p | grep -q '<<<<<<<'"
+	fAssert     "[daf7y] and commits no conflict markers"  bash -c "cd '${cf}/mine' && log=\"\$(git log -p)\" && ! grep -q '<<<<<<<' <<< \"\${log}\""
 	fAssert     "[daf7z] and leaves the merge unresolved for the user"  bash -c "cd '${cf}/mine' && [[ -n \"\$(git diff --name-only --diff-filter=U)\" ]]"
 
 	## br create and br hotfix pull with --autostash off a protected branch and commit nothing
@@ -5846,9 +5880,9 @@ GHEOF
 	done
 	fAssert     "[dfg1e] br create refuses a conflicted autostash reapply"  bash -c "[[ \"\$(cat '${cf}/br-create.rc')\" == 1 ]]"
 	fAssert     "[dfg1f] and names the conflicted file and the stash"  bash -c "grep -qx '    shared\.txt' '${cf}/br-create.out' && grep -qF \"run 'gitsby br create cfcreate' again. Git also kept your pre-pull tree - see 'git stash list'\" '${cf}/br-create.out'"
-	fAssert     "[dfg1g] and makes no branch, here or on origin"  bash -c "cd '${cf}/br-create' && [[ \"\$(git branch --show-current)\" == main ]] && ! git show-ref --quiet refs/heads/cfcreate && [[ -z \"\$(git ls-remote --heads origin cfcreate)\" ]]"
+	fAssert     "[dfg1g] and makes no branch, here or on origin"  bash -c "cd '${cf}/br-create' && [[ \"\$(git branch --show-current)\" == main ]] && ! git show-ref --quiet refs/heads/cfcreate && { git ls-remote --exit-code --heads origin cfcreate >/dev/null; [[ \$? == 2 ]]; }"
 	fAssert     "[dfg1h] br hotfix refuses it too"  bash -c "[[ \"\$(cat '${cf}/br-hotfix.rc')\" == 1 ]]"
-	fAssert     "[dfg1j] and makes no hotfix branch, leaving the conflict and the stash"  bash -c "cd '${cf}/br-hotfix' && ! git show-ref --quiet refs/heads/hotfix/cfhotfix && [[ -z \"\$(git ls-remote --heads origin hotfix/cfhotfix)\" ]] && [[ -n \"\$(git diff --name-only --diff-filter=U)\" ]] && [[ -n \"\$(git stash list)\" ]]"
+	fAssert     "[dfg1j] and makes no hotfix branch, leaving the conflict and the stash"  bash -c "cd '${cf}/br-hotfix' && ! git show-ref --quiet refs/heads/hotfix/cfhotfix && { git ls-remote --exit-code --heads origin hotfix/cfhotfix >/dev/null; [[ \$? == 2 ]]; } && [[ -n \"\$(git diff --name-only --diff-filter=U)\" ]] && [[ -n \"\$(git stash list)\" ]]"
 
 	## Every command that parks pulls with --autostash and stops in the commit's conflict check.
 	## The advice there named pullcom for all of them, which commits but doesn't push, switch or
@@ -5975,11 +6009,11 @@ GHEOF
 		cd "${smb}/theirs" && git add child && git commit --quiet -m bump && git push --quiet origin dev
 		cd "${smb}/mine" || exit 1
 		echo m > m.txt
-		"${gitsby}" -q pullcom 'mine' > "${smb}/pullcom.out" 2>&1
-		echo "$?" > "${smb}/pullcom.rc"
+		rc=0; "${gitsby}" -q pullcom 'mine' > "${smb}/pullcom.out" 2>&1 || rc=$?
+		echo "${rc}" > "${smb}/pullcom.rc"
 		git rev-parse HEAD > "${smb}/head.1"
-		"${gitsby}" -q pullcom 'again' > "${smb}/pullcom2.out" 2>&1
-		echo "$?" > "${smb}/pullcom2.rc"
+		rc=0; "${gitsby}" -q pullcom 'again' > "${smb}/pullcom2.out" 2>&1 || rc=$?
+		echo "${rc}" > "${smb}/pullcom2.rc"
 	)
 	fAssert     "[dfkzx] pullcom after origin bumps a submodule keeps the bump and commits the rest"  bash -c "cd '${smb}/mine' && [[ \"\$(cat ../pullcom.rc)\" == 0 && \"\$(git rev-parse HEAD:child)\" == \"\$(git -C '${smb}/origin.git' rev-parse dev:child)\" ]] && git log -1 --pretty=%s | grep -qx mine && git cat-file -e HEAD:m.txt"
 	fAssert     "[dfkzy] and says it left the submodule out, naming its path and git submodule update"  bash -c "cd '${smb}' && grep -qF 'WARNING: A submodule is checked out behind the commit this branch records for it, so it was left out of the commit' pullcom.out && grep -qF 'git submodule update' pullcom.out && grep -qE '^  File: .*/mine/child\$' pullcom.out"
@@ -6125,7 +6159,9 @@ GHEOF
 	git clone --quiet "${smr}/child.git" "${smr}/childwork" 2>/dev/null
 	git init --quiet --bare -b main "${smr}/origin.git"
 	git clone --quiet "${smr}/origin.git" "${smr}/theirs" 2>/dev/null
-	(
+	## The steps lean on what pullcom does, so one that fails with the fix taken out ends here,
+	## with the checks below red, and the suite goes on.
+	fSmrSteps(){
 		cd "${smr}/childwork" || exit 1
 		echo c > c.txt && git add --all && git commit --quiet -m child && git push --quiet origin main
 		cd "${smr}/theirs" || exit 1
@@ -6168,7 +6204,8 @@ GHEOF
 		git add child
 		rc=0; "${gitsby}" -q pullcom --staged -m 'r4' > "${smr}/r4.out" 2>&1 || rc=$?
 		echo "${rc}" > "${smr}/r4.rc"
-	)
+	}
+	fFixture "[dg5je] the submodule.recurse fixture runs to its end" fSmrSteps
 	fAssert     "[dfnaw] with submodule.recurse set, pullcom after a bump updates the submodule's checkout"  bash -c "cd '${smr}/mine' && [[ \"\$(cat ../r1.rc)\" == 0 && \"\$(cat ../child.1)\" == \"\$(cat ../recorded.1)\" && \"\$(cat ../subject.1)\" == r1 ]] && ! grep -qF WARNING ../r1.out"
 	fAssert     "[dfnax] and its plan lists the update"  bash -c "cd '${smr}' && grep -qE '^    git submodule update --recursive --checkout \\*\$' r1.out"
 	fAssert     "[dfnay] a submodule moved back on purpose is left out, and the warning names git add and --staged"  bash -c "cd '${smr}' && [[ \"\$(cat r2.rc)\" == 0 && \"\$(cat head.2after)\" == \"\$(cat head.2)\" ]] && grep -qF 'Nothing to commit.' r2.out && grep -qE \"^          git add '.*/mine/child'\\\$\" r2.out && grep -qE '^          gitsby pullcom --staged\$' r2.out && ! grep -qF 'that move' r2.out && ! grep -qF 'submodule update --recursive' r2.out"
@@ -6240,7 +6277,7 @@ GHEOF
 	)
 	fAssert     "[dfjwj] -q sync from sub/ with diff.relative refuses a conflicted autostash reapply outside it"  bash -c "[[ \"\$(cat '${dr}/sync.rc')\" == 1 ]]"
 	fAssert     "[dfjwk] and names the file in its refusal"  grep -qx '    shared\.txt' "${dr}/sync.out"
-	fAssert     "[dfjwm] and commits and pushes no conflict markers"  bash -c "cd '${dr}/mine' && ! git log -p | grep -q '<<<<<<<' && ! git -C '${dr}/origin.git' log -p drfeat | grep -q '<<<<<<<' && [[ -n \"\$(git diff --name-only --diff-filter=U)\" ]]"
+	fAssert     "[dfjwm] and commits and pushes no conflict markers"  bash -c "cd '${dr}/mine' && log=\"\$(git log -p)\" && ! grep -q '<<<<<<<' <<< \"\${log}\" && log=\"\$(git -C '${dr}/origin.git' log -p drfeat)\" && ! grep -q '<<<<<<<' <<< \"\${log}\" && [[ -n \"\$(git diff --name-only --diff-filter=U)\" ]]"
 	fAssert     "[dfjwn] pullcom from sub/ commits an edit outside it, which a textconv driver shows no change for"  bash -c "cd '${dr}/outside/sub' && '${gitsby}' -q pullcom 'dr out' && [[ -z \"\$(git status --porcelain)\" ]] && git log -1 --pretty=%s | grep -qx 'dr out'"
 
 	## In a sparse checkout, 'git add --all' stages what is inside it and then exits 1 over a
@@ -6279,7 +6316,7 @@ GHEOF
 	) >/dev/null 2>&1
 	fAssertOut  "[dfhkj] -q sync with an edited tracked file outside the sparse checkout refuses before the plan, naming it"  'File: out/o\.txt'  bash -c "cd '${sp}/edit/in' && '${gitsby}' -q sync 'sp' 2>&1"
 	fAssert     "[dfhkk] and commits and pushes nothing"  bash -c "cd '${sp}/edit' && rc=0 && out=\"\$('${gitsby}' -q sync 'sp' 2>&1)\" || rc=\$?; [[ \${rc} == 1 ]] && [[ \"\${out}\" != *'Going to do'* ]] && [[ \"\$(git diff --name-only | tr '\\n' ' ')\" == 'in/a.txt out/o.txt ' ]] && git diff --cached --quiet"
-	fAssert     "[dfhkm] an edit and a delete inside the sparse checkout still go out"  bash -c "cd '${sp}/inside' && '${gitsby}' -q sync 'sp' >/dev/null 2>&1 && [[ -z \"\$(git status --porcelain)\" ]] && ! git -C '${sp}/origin.git' ls-tree -r --name-only spfeat | grep -qx in/c\.txt"
+	fAssert     "[dfhkm] an edit and a delete inside the sparse checkout still go out"  bash -c "cd '${sp}/inside' && '${gitsby}' -q sync 'sp' >/dev/null 2>&1 && [[ -z \"\$(git status --porcelain)\" ]] && t=\"\$(git -C '${sp}/origin.git' ls-tree -r --name-only spfeat)\" && ! grep -qx in/c\.txt <<< \"\${t}\""
 
 	## Every command whose commit stages the whole tree, as stagesTree lists them, refuses that
 	## edit in a sparse checkout. Only sync was run, so dropping any other from the list went
@@ -8447,17 +8484,18 @@ LGEOF
 	## Built here rather than read off the suite's own binary: that one may have come from a
 	## hand-run 'go build', which legitimately has the stamps.
 	fAssert "[dbft1] and a build with them has no revision stamp" \
-		bash -c "cd '${root}/src-go' && go build -trimpath -buildvcs=false -o '${work}/vcsprobe' . && ! go version -m '${work}/vcsprobe' | grep -q 'vcs\.revision'"
+		bash -c "cd '${root}/src-go' && go build -trimpath -buildvcs=false -o '${work}/vcsprobe' . && v=\"\$(go version -m '${work}/vcsprobe')\" && ! grep -q 'vcs\.revision' <<< \"\${v}\""
 	## Size and start time come first for the binary. One crypto import pulls in Go's FIPS module,
 	## whose random generator alone is 32 MiB of BSS, and the data today is about 250 KB. nm counts
 	## BSS as D, and reads the probe above, which keeps its symbols.
 	fAssert "[df024] the build's data and bss stay under 2 MB" \
 		bash -c "go tool nm -size '${work}/vcsprobe' | awk '\$3==\"D\"{s+=\$2} END{exit !(s>0 && s<2000000)}'"
+	## A list go can't give, or one without fmt in it, fails these two rather than reading as clean.
 	fAssert "[df025] nothing in the build pulls in Go's crypto module" \
-		bash -c "cd '${root}/src-go' && ! grep -q '^crypto/' <<< \"\$(go list -deps .)\""
+		bash -c "cd '${root}/src-go' && deps=\"\$(go list -deps .)\" && grep -qx 'fmt' <<< \"\${deps}\" && ! grep -q '^crypto/' <<< \"\${deps}\""
 	## encoding/json was 344 KB of the binary for the 3 fields read from glab.
 	fAssert "[df04r] nothing in the build imports encoding/json" \
-		bash -c "cd '${root}/src-go' && ! grep -qx 'encoding/json' <<< \"\$(go list -deps .)\""
+		bash -c "cd '${root}/src-go' && deps=\"\$(go list -deps .)\" && grep -qx 'fmt' <<< \"\${deps}\" && ! grep -qx 'encoding/json' <<< \"\${deps}\""
 	## The build number is minutes since 2000, Crockford base32, lower case. Built here with a
 	## fixed stamp: the suite's own binary has whatever the last build gave it.
 	fAssertOut "[dbshs] a stamped build reports minutes since 2000 in Crockford base32"  '^gitsby v9\.9\.9 build dbd05$' \
@@ -8967,6 +9005,8 @@ LGEOF
 		test -z "$(fEarlyClose)"
 	fAssert "[dg5gg] no tracked bash outside legacy/ compares a wc count as text, or greps for a byte past ASCII outside the C locale" \
 		test -z "$(fBsdText)"
+	fAssert "[dg5jg] no check in the suites reads a failed probe as a pass: an ls-remote read as absent, a negated grep over a command, a gitsby run piped without pipefail, or an fAssertFail ending on a probe" \
+		test -z "$(fBlindChecks)"
 	fAssert "[dfq49] every function the pipeline's bash defines is called somewhere in it" \
 		test -z "$(fUnusedFunctions)"
 	## CodeQL comes from the image, checked against the sum config.bash keeps beside its version.
@@ -11489,7 +11529,7 @@ FSEOF
 		cat "${fg}/unset.shcl"
 	## A second run is a success with nothing to do, so a script can run it without checking first.
 	fAssert "[dd83s] a key already gone is nothing to do, not a failure" \
-		bash -c "cd '${fgRepo}' && PATH='${fgPath}' '${gitsby}' -q -NoFetch --config '${fg}/unset.shcl' account unset work host 2>&1 | grep -q 'nothing to do'"
+		bash -c "cd '${fgRepo}' && out=\"\$(PATH='${fgPath}' '${gitsby}' -q -NoFetch --config '${fg}/unset.shcl' account unset work host 2>&1)\" && grep -q 'nothing to do' <<< \"\${out}\""
 	fAssertOut "[df365] and names the file on its own line, not in the sentence"  '^\[ account\[work\] has no .host. in the accounts file; nothing to do\. \]$' \
 		bash -c "cd '${fgRepo}' && PATH='${fgPath}' '${gitsby}' -q -NoFetch --config '${fg}/unset.shcl' account unset work host 2>&1"
 	fAssertOut "[df368] with the file on a File line under it"  '^  File: /.*/unset\.shcl$' \
@@ -11661,6 +11701,7 @@ chmod +x "${gitsby}"
 fMakeFixture "${work}/go"
 fRunSuite "go"
 
+suiteDone=1; fOk "[dg5jf] the suite runs to its end"
 fEcho_Clean "passed: ${pass}, failed: ${fail}, skipped: ${skips}"
 ((fail == 0)) || exit 1
 
@@ -11842,3 +11883,4 @@ fEcho_Clean "passed: ${pass}, failed: ${fail}, skipped: ${skips}"
 ##		- 20261201 JC: go.mod's go line names the release toolchain, [dg27m].
 ##		- 20261203 JC: A submodule a pull or switch dropped leaves a folder the commit leaves out, so sync, pullcom and br switch commit and push nothing for it, [dg51q] to [dg51x].
 ##		- 20261204 JC: A 2.x name with a comma, an item with a quote before a "#", a line of only a no-break space and a mark before line 1 read as 2.x read them after the conversion, [dg5ha].
+##		- 20261204 JC: Checks that passed on a probe that couldn't run now fail: [dae5g] and [db607] read the bare origin, [df025] and [df04r] fail when go list does, [dd83s] and 6 more read the run's exit status, and 13 more read ls-remote and negated greps by their status. The submodule.recurse fixture stops with [dg5je] and the suite goes on, and a suite stopped between checks says where, [dg5jf]. [dg5jg] lists any that come back.

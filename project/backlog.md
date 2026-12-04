@@ -245,7 +245,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261203 item 13: test.bash [dae5g] and [db607] never look at origin, so they pass whatever is pushed
 	- ID: 2026120313540055
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
 	- Opened: 20261203-135400
@@ -256,6 +256,15 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: The checks fail when the branch reaches origin.
 	- Reproduced [Bug]: 2026-12-03 on b23 with a rig. Confirmed.
 	- Origin: 3e0351a (2026-07-26) and 8d108fd (2026-08-12). New ground.
+	- Closed reason: Done
+	- Actual cause [Bug]: Both probes ran ls-remote without the stub ssh, the only way to the scp-style origin, so they always failed, and each check read that failure as nothing pushed. By [db607], earlier checks had also pushed idfeat, so a probe that worked would still have passed.
+	- Actual fix [Bug]: Both read the bare origin straight, before and after the run, and pass only when idfeat didn't move. Each first gives the run something new to push, an empty commit for [dae5g] and an edit for [db607]. A read that fails fails the check.
+	- Test case: test.bash [dae5g] and [db607]. [dg5jg] fails on a new ls-remote read as absent, or an fAssertFail that ends on a probe.
+	- Verified: on a build with the 2 quiet identity refusals taken out, both fail and HEAD's forms pass. Both pass on the real build. [dg5jg] fails on the old [dae5g] and [db607] forms, a -z ls-remote and an != one. The quick gate with every area passed: test.bash 2488/0, fuzz 310/0.
+	- Swept: every ls-remote in test.bash, fuzz.bash and parity.bash. 12 more read a failed probe as absent and now want exit 2 from --exit-code: [ddj6r], [dfgxp], [dfh6x] to [dfh6z] through fGoneKept, [df51b], [dfndk], [dfjy6], [dfjya], [dacys], [dfjg9], [daene], [dfg1g] and [dfg1j]. The 2 other fAssertFail checks with a semicolon after the run, [da8t4] and [daggh], end on the run's own status.
+	- Branch: dec04-2026120313540055
+	- Acceptance signoff: Self-closed: both checks fail on the planted fault and pass on the real build, and the sweep is answered.
+	- Closed: 20261204-010712
 
 - Code Review 20261203 enhancement 2: Pin the git config gitsby's own porcelain reads depend on, in one place
 	- ID: 2026120313540441
@@ -527,7 +536,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261203 item 26: test.bash [df025] and [df04r] pass when go list fails
 	- ID: 2026120313540336
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261203-135403
@@ -538,11 +547,20 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: Both fail when the list can't be read, as [df024] beside them does.
 	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
 	- Origin: 90da6bb and 8db4c5c (round-20261107b). New ground.
+	- Closed reason: Done
+	- Actual cause [Bug]: Both negated a grep over the output of go list -deps, whose exit status nothing read, so an empty list read as clean.
+	- Actual fix [Bug]: The list is kept only when go list exits 0 and the list names fmt, which every build imports. Only then is the negated grep read.
+	- Test case: test.bash [df025] and [df04r]. [dg5jg] fails on a new negated grep over a command's output.
+	- Verified: with GOFLAGS=-mod=bogus, go list exits 1. HEAD's forms of both checks pass there, and the new forms fail. Both pass on the real tree. The quick gate with every area passed: test.bash 2488/0, fuzz 310/0.
+	- Swept: every negated grep in the 3 suites. 8 more read a command's output without its status and now keep it first: [dab64], [da8n1], [daggs], [daf7y], [dfjwm], [dfhkm], [dbft1] and the plan in fAssertNotPlan. A grep over a file the check already found, or over a variable, is left alone: [deywr], [dedq2], [dea4b], [dd812] and the gate's rule lines. The 82 empty-output tests over a command were looked at and left, since only their ls-remote ones read something that can be out of reach, and item 13 covers those.
+	- Branch: dec04-2026120313540055
+	- Acceptance signoff: Self-closed: both checks fail when go list does and pass on the real tree, and the sweep is answered.
+	- Closed: 20261204-010723
 
 - Code Review 20261203 item 27: test.bash [dd83s] never reads the exit status it names
 	- ID: 2026120313540356
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261203-135403
@@ -553,11 +571,20 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: The check fails when the exit is not 0.
 	- Reproduced [Bug]: 2026-12-03 on b23 with that mutation. Confirmed.
 	- Origin: 1ed0f3a (2026-09-28). New ground.
+	- Closed reason: Done
+	- Actual cause [Bug]: The run was piped into grep in a bash -c without pipefail, so only grep's status counted.
+	- Actual fix [Bug]: The output is kept in a variable, and grep reads it only when the run exited 0.
+	- Test case: test.bash [dd83s]. [dg5jg] fails on a gitsby run piped in fAssert without pipefail.
+	- Verified: on a build where account unset with nothing to do exits 3, [dd83s] fails and HEAD's form passes. It passes on the real build. The quick gate with every area passed: test.bash 2488/0, fuzz 310/0.
+	- Swept: every fAssert and fAssertFail that pipes a gitsby run. 6 more counted lines without the run's status and now run under pipefail, with the count in a variable: [dbshq], [df05h], [dbshr], [df05k], [dd5bx] and [dams3]. The fAssertOut family reads output whatever the status, by design. 2 fixture lines behind [dfkzx] and [dfkzz] wrote the exit code on the line after a run errexit would have stopped first, and now keep it with || rc=$?.
+	- Branch: dec04-2026120313540055
+	- Acceptance signoff: Self-closed: the check fails on the planted fault and passes on the real build, and the sweep is answered.
+	- Closed: 20261204-010723
 
 - Code Review 20261203 item 28: test.bash stops the whole suite when the submodule.recurse pull regresses, so its checks never report
 	- ID: 2026120313540377
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261203-135403
@@ -569,6 +596,16 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: The checks the fix names go red, and the rest of the suite runs.
 	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
 	- Origin: 177f700 (nov22). The gate still fails, so the regression is caught, but unnamed.
+	- Closed reason: Done
+	- Actual cause [Bug]: The fixture ran in a subshell under the suite's errexit, with nothing reading its status. Without the fix, the checkout of HEAD~1 in the submodule fails, which ended the subshell and then the whole suite, with no FAIL line.
+	- Actual fix [Bug]: The fixture's steps are a function that fFixture runs in a subshell under errexit, printing PASS or FAIL for [dg5je]. A failed step ends only that fixture, its checks go red, and the suite goes on. Any other errexit stop between checks now prints a FAIL for [dg5jf] naming the last check before it.
+	- Decisions: fFixture goes only where a step leans on the change under test. Other fixtures stay plain subshells, and [dg5jf] names where one stopped. No lint for this class, since a step that leans on gitsby can be any command.
+	- Test case: test.bash [dg5je], [dg5jf], and [dfnaw] to [dfnb0].
+	- Verified: with the update after the merge taken out, [dg5je], [dfnaw], [dfnay], [dfnaz] and [dfnb0] fail and the suite runs to its total. [dfnax] reads the plan, which that fault leaves alone. A false planted after [dbshq] gives a FAIL for [dg5jf] naming dbshq, with -q too. All pass on the real build. The quick gate with every area passed: test.bash 2488/0, fuzz 310/0.
+	- Swept: fixture code that runs gitsby outside a check. The 2 pullcom runs behind [dfkzx] and [dfkzz] now keep their exit code (item 27). 4 setup runs whose failure would still stop the suite are left, now named by [dg5jf]: the release v1.0.0 and v1.3.0 runs before [dfjy3] and [dfjyd], the update after [dab6t], and the br hotfix before [dfnf1].
+	- Branch: dec04-2026120313540055
+	- Acceptance signoff: Self-closed: its checks fail on the planted fault with the suite running on, and pass on the real build.
+	- Closed: 20261204-010733
 
 - Code Review 20261203 enhancement 3: One helper builds every pasted command line, and a source test fails on shellQuote outside the Unix-only fixes
 	- ID: 2026120313540462
