@@ -33,26 +33,23 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
-- pr create from a fork whose gh default repo is the upstream skips its own open pull request as a fork's, and gh refuses in place of gitsby
-	- ID: 2026120415311055
+- Code Review 20261203 follow-up: gh may pass an unscoped credential helper on fetch, pull and push, read after gitsby's reset
+	- ID: 2026120317325583
 	- Type: Bug
-	- Status: Queued
-	- Target version: v3.0.0-rc.1
+	- Status: Stalled
+		- Held for gh scoping its helper on fetch, pull and push, per the upstream draft.
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261204-153110
+	- Opened: 20261203-173255
 	- Opened by:
-	- Origin: dec04b diff pass on c8dd3ec..dec04b, read only. From 2026120313540098: openPrForBranch (src-go/pr.go:637) passes no -R, so gh lists the base repo it resolves. With origin a fork and gh's default the upstream, the branch's own pull request has isCrossRepository true and is skipped. Nothing is lost: gh refuses with its own already-exists error. Plausible: only if gitsby supports that setup.
-
-- whoami on an aliased ssh remote with an account sshKey runs ssh -G twice, since the cache key now has the ssh command's words
-	- ID: 2026120415311038
-	- Type: Bug
-	- Status: Queued
+	- Origin: dec03 diff pass, read only, twin of 2026120313540420. Clone scopes gh's helper to the host; fetch, pull and push may not. Reproduce with real gh against a stand-in API first, or close as Could not reproduce.
 	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261204-153110
-	- Opened by:
-	- Reproduced [Bug]: 2026-12-04 on b23 by the diff pass, with a logging fake ssh: 2 ssh -G calls on dec04b, 1 on c8dd3ec.
-	- Origin: dec04b diff pass on c8dd3ec..dec04b. From 2026120313540184: the account is picked before selectAccount sets the sshKey GIT_SSH_COMMAND, so originRef or the SSH line reads again with -i and -o IdentitiesOnly=yes. src-go/githost.go:161, src-go/account.go:76. The spawn baselines don't cover this case.
+	- Reproduced [Bug]: 2026-12-04 on b23, real gh 2.96 against a local stand-in API, made-up tokens. gh repo sync and gh pr checkout pass -c credential.helper= and then gh's helper with no host to their fetch, and that helper answered another host with GH_ENTERPRISE_TOKEN. Under raw gh repo sync in an Enterprise account's folder it answered with the account's token. Confirmed.
+	- Actual cause [Bug]: gh's Fetch, Pull and Push (git/client.go) use AllMatchingCredentialsPattern, so its helper names no host. Only Clone was scoped in 2.63. gitsby can't put anything after a -c pair the tool passes.
+	- Decisions: No workaround in gitsby. A gh config folder of gitsby's own, with only the account's host, would scope gh's helper but drop the user's gh config. Turning off submodule recursion for gh's git changes what gh's commands do and covers only one way to reach another host. design.md's token table and accounts.md say so. Check: entry in questions.md.
+	- Test case: None in the suites, since the leak is in gh. private/claude_simple/tools/realtool-ghfetch-rig.bash shows it against real gh.
+	- Note: Upstream draft, issue text and patch sketch, not filed: private/claude_simple/upstream/2026120317325583/.
+	- Note: gitsby's own `gh repo create --push` (repo.go) goes through gh's Push too. Read only, not run.
+	- Commit: 95bac93
 
 - Under a git -c caller, an older gitsby nested inside this build gets the outer account's token for the same host
 	- ID: 2026120415311022
@@ -76,23 +73,26 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Reproduced [Bug]: 2026-12-04 on b23 by the diff pass, with a test build and ssh -F ~/.ssh/work_config: the alias stayed unresolved, and the same file given by absolute path resolved to github.com.
 	- Origin: dec04b diff pass on c8dd3ec..dec04b, before the merge. Regression from 2026120313540184: sshConfigArgs (src-go/remote.go:193-202) passes the words of core.sshCommand or GIT_SSH_COMMAND to ssh -G, and ssh doesn't expand ~ in -F. git's shell does, so git connects to github.com while gitsby reads the alias as unresolved: the Git host line goes to tea, remoteOwner is empty, and the SSH line is gone. Plain ssh -G resolved it on c8dd3ec when -F named the default file.
 
-- Code Review 20261203 follow-up: gh may pass an unscoped credential helper on fetch, pull and push, read after gitsby's reset
-	- ID: 2026120317325583
+- pr create from a fork whose gh default repo is the upstream skips its own open pull request as a fork's, and gh refuses in place of gitsby
+	- ID: 2026120415311055
 	- Type: Bug
-	- Status: Stalled
-		- Held for gh scoping its helper on fetch, pull and push, per the upstream draft.
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261203-173255
-	- Opened by:
-	- Origin: dec03 diff pass, read only, twin of 2026120313540420. Clone scopes gh's helper to the host; fetch, pull and push may not. Reproduce with real gh against a stand-in API first, or close as Could not reproduce.
+	- Status: Queued
 	- Target version: v3.0.0-rc.1
-	- Reproduced [Bug]: 2026-12-04 on b23, real gh 2.96 against a local stand-in API, made-up tokens. gh repo sync and gh pr checkout pass -c credential.helper= and then gh's helper with no host to their fetch, and that helper answered another host with GH_ENTERPRISE_TOKEN. Under raw gh repo sync in an Enterprise account's folder it answered with the account's token. Confirmed.
-	- Actual cause [Bug]: gh's Fetch, Pull and Push (git/client.go) use AllMatchingCredentialsPattern, so its helper names no host. Only Clone was scoped in 2.63. gitsby can't put anything after a -c pair the tool passes.
-	- Decisions: No workaround in gitsby. A gh config folder of gitsby's own, with only the account's host, would scope gh's helper but drop the user's gh config. Turning off submodule recursion for gh's git changes what gh's commands do and covers only one way to reach another host. design.md's token table and accounts.md say so. Check: entry in questions.md.
-	- Test case: None in the suites, since the leak is in gh. private/claude_simple/tools/realtool-ghfetch-rig.bash shows it against real gh.
-	- Note: Upstream draft, issue text and patch sketch, not filed: private/claude_simple/upstream/2026120317325583/.
-	- Note: gitsby's own `gh repo create --push` (repo.go) goes through gh's Push too. Read only, not run.
-	- Commit: 95bac93
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261204-153110
+	- Opened by:
+	- Origin: dec04b diff pass on c8dd3ec..dec04b, read only. From 2026120313540098: openPrForBranch (src-go/pr.go:637) passes no -R, so gh lists the base repo it resolves. With origin a fork and gh's default the upstream, the branch's own pull request has isCrossRepository true and is skipped. Nothing is lost: gh refuses with its own already-exists error. Plausible: only if gitsby supports that setup.
+
+- whoami on an aliased ssh remote with an account sshKey runs ssh -G twice, since the cache key now has the ssh command's words
+	- ID: 2026120415311038
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261204-153110
+	- Opened by:
+	- Reproduced [Bug]: 2026-12-04 on b23 by the diff pass, with a logging fake ssh: 2 ssh -G calls on dec04b, 1 on c8dd3ec.
+	- Origin: dec04b diff pass on c8dd3ec..dec04b. From 2026120313540184: the account is picked before selectAccount sets the sshKey GIT_SSH_COMMAND, so originRef or the SSH line reads again with -i and -o IdentitiesOnly=yes. src-go/githost.go:161, src-go/account.go:76. The spawn baselines don't cover this case.
 
 - The flat accounts file reader keeps a form feed or vertical tab that v2.1.0 trimmed
 	- ID: 2026120415050301
