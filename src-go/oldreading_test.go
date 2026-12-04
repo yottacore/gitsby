@@ -90,6 +90,68 @@ func TestOld2xWholeReading(t *testing.T) { // [dg530]
 	}
 }
 
+// The line kinds of Code Review 20261203 items 7, 8, 20 and 21 convert, where they were kept: a list under a key read as one value goes in quotes as the one string 2.x read, a '* item' gets the quoting a value gets, a line of only Unicode spaces is written blank, and a mark before line 1 doesn't hide it from the line checks.
+func TestOld2xLineKindsConvert(t *testing.T) { // [dg5h9]
+	for _, c := range []struct {
+		name, body string
+		check      func(t *testing.T, cfg *config, file string)
+	}{
+		{"item 7, a comma in a name, email and key file", "account: w\n\tname: Doe,Jane\n\temail: j@x, k@y\n\ttokenfile: /k/a, b\n\tsshkey: ,/k/c\n", func(t *testing.T, cfg *config, _ string) {
+			wantValue(t, cfg, "w", "name", "Doe, Jane")
+			wantValue(t, cfg, "w", "email", "j@x, k@y")
+			wantValue(t, cfg, "w", "tokenfile", "/k/a, b")
+			wantValue(t, cfg, "w", "sshkey", "/k/c")
+		}},
+		{"item 7, quoted pieces", "account: w\n\tname: \"Doe Jr\", Jane # me\n", func(t *testing.T, cfg *config, _ string) {
+			wantValue(t, cfg, "w", "name", `"Doe Jr", Jane`)
+		}},
+		{"item 8, star items with a quote, a hash and a comma", "account: w\n\tname: W\n\tpathcontains:\n\t\t* dev/O'Brien#2\n\t\t* O'Brien, x\n\t\t* other # c\n\t\t* a, b\n", func(t *testing.T, cfg *config, _ string) {
+			var got []string
+			for _, r := range cfg.segments {
+				got = append(got, r.written)
+			}
+			if want := []string{"dev/O'Brien#2", "O'Brien, x", "other"}; !slices.Equal(got, want) {
+				t.Errorf("folder rules %q, want %q", got, want)
+			}
+		}},
+		{"item 20, lines of only Unicode spaces", "account: w\r\n\temail: e@x\r\n \r\n\f\r\n　 \r\n\tpath: /srv/w\r\n", func(t *testing.T, cfg *config, file string) {
+			wantValue(t, cfg, "w", "email", "e@x")
+			if len(cfg.paths) != 1 || cfg.paths[0].acct != "w" {
+				t.Errorf("path rules %+v", cfg.paths)
+			}
+			if lines := strings.Split(readBack(t, file), "\n"); lines[2] != "\r" || lines[3] != "\r" || lines[4] != "\r" {
+				t.Errorf("not written blank: %q", lines[:5])
+			}
+		}},
+		{"item 21, a mark before line 1", utf8BOM + "account.w.name: O\"Brien#2\naccount.w.email: a@x\n", func(t *testing.T, cfg *config, file string) {
+			wantValue(t, cfg, "w", "name", `O"Brien#2`)
+			if !strings.HasPrefix(readBack(t, file), utf8BOM+"account.w.name: ") {
+				t.Errorf("the mark or the line moved:\n%q", readBack(t, file))
+			}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			body := c.body + shcl2Footer
+			cfg := writeConfig(t, body)
+			if cfg.migration == nil || !cfg.migration.done {
+				t.Fatalf("not converted: %+v", cfg.migration)
+			}
+			if bad := readingsDiffer(realReading2x(body), readingNow(readBack(t, cfg.file))); bad > 0 {
+				t.Errorf("line %d reads differently after the conversion:\n%s", bad, readBack(t, cfg.file))
+			}
+			if cfg.migration.changed == 0 {
+				t.Error("no line counted as re-spelled")
+			}
+			c.check(t, cfg, cfg.file)
+		})
+	}
+	// A string 2.x read that no quote keeps, here one with a backslash, still keeps the file.
+	body := "account: w\n\tname: a\\tb, c\n" + shcl2Footer
+	if cfg := writeConfig(t, body); cfg.migration == nil || cfg.migration.done || cfg.migration.why != "line 2 reads one way in the old format and another in the new" || readBack(t, cfg.file) != body {
+		t.Errorf("not kept: %+v", cfg.migration)
+	}
+}
+
 // The copy of 2.x's reader reads each kind of line the way the real module does, or names the line as one it can't follow.
 func TestOld2xReadingCopy(t *testing.T) { // [dg531]
 	for _, c := range []struct {

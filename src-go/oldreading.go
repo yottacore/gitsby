@@ -27,10 +27,15 @@ type heldValue struct {
 
 // heldText is what a node reads: the pieces for a key gitsby takes as a list, the one string for any other. 2.x read a list as one string for a single-valued key, so a name of Doe, Jane is that string and not 2 pieces.
 func heldText(name string, pieces []string, str string) string {
-	if name == "path" || name == "pathcontains" {
+	if !oneValued(name) {
 		return "L" + strings.Join(pieces, "\x00")
 	}
 	return "S" + str
+}
+
+// oneValued is a key gitsby reads as one string rather than a list of folders.
+func oneValued(name string) bool {
+	return name != "path" && name != "pathcontains"
 }
 
 // readingNow is every value the current format reads from text, as the load reads it.
@@ -221,7 +226,7 @@ func reading2x(text string) ([]heldValue, int) {
 				pieces = append(pieces, escapes2x(e.text))
 			}
 			str, ok := string2x(kid.els)
-			if !ok && kid.name != "path" && kid.name != "pathcontains" {
+			if !ok && oneValued(kid.name) {
 				return kid.line
 			}
 			out = append(out, heldValue{path, kid.line, heldText(kid.name, pieces, str)})

@@ -11336,6 +11336,12 @@ FSEOF
 	printf 'account: work\n\tname: \x87\n\n#\n# This config file format is SHCL.\n# "Simple Hierarchical Config Language"\n#\n' > "${fg}/old2xbyte/config.shcl"
 	fAssertOut "[dfg5c] a 2.x value with a byte that isn't UTF-8 reads as 2.x read it after the conversion"  '^ok$' \
 		bash -c "cd '${fgRepo}' && out=\$(PATH='${fgPath}' '${gitsby}' -NoFetch --config '${fg}/old2xbyte/config.shcl' account list 2>&1); [[ \$out == *'1 line(s) were re-spelled'* && \$out == *\$'\\xef\\xbf\\xbd <'* ]] && LC_ALL=C grep -qxF \$'\\tname: \\xef\\xbf\\xbd' '${fg}/old2xbyte/config.shcl' && echo ok"
+	## 2.x read a comma under name as one string, a '* item' with a quote before a '#' whole, a line
+	## of only a no-break space as blank, and line 1 after a mark. The converted file reads the same.
+	mkdir -p "${fg}/old2xkinds"
+	printf '\xef\xbb\xbfaccount: work\n\tname: Doe, Jane\n\temail: j@x\n\xc2\xa0\n\tpathcontains:\n\t\t* dev/O'"'"'Brien#2\n\t\t* other\n\n#\n# This config file format is SHCL.\n# "Simple Hierarchical Config Language"\n#\n' > "${fg}/old2xkinds/config.shcl"
+	fAssertOut "[dg5ha] a 2.x name with a comma, an item with a quote before a '#', a no-break space line and a mark read as 2.x read them after the conversion"  '^ok$' \
+		bash -c "cd '${fgRepo}' && out=\$(PATH='${fgPath}' '${gitsby}' -NoFetch --config '${fg}/old2xkinds/config.shcl' account list 2>&1); [[ \$out == *'Converted the accounts file from the SHCL 2.x format'* && \$out == *'commits .: Doe, Jane <j@x>'* && \$out == *\"anywhere : .../dev/O'Brien#2/...\"* ]] && grep -qxF \"	name: 'Doe, Jane'\" '${fg}/old2xkinds/config.shcl' && echo ok"
 	## The same on a file the last build on shcl 2.x wrote itself, compiled here from its commit.
 	## Nothing may be downloaded in this suite, so its shcl module has to be in the module cache
 	## already. go.mod lists it for the Go tests, so the lint and unit test stages fetch it.
@@ -11835,3 +11841,4 @@ fEcho_Clean "passed: ${pass}, failed: ${fail}, skipped: ${skips}"
 ##		- 20261124 JC: The text after a WARNING, SKIP, FAIL, Error or Note label in the pipeline scripts and installers starts with a capital, [dfr2g].
 ##		- 20261201 JC: go.mod's go line names the release toolchain, [dg27m].
 ##		- 20261203 JC: A submodule a pull or switch dropped leaves a folder the commit leaves out, so sync, pullcom and br switch commit and push nothing for it, [dg51q] to [dg51x].
+##		- 20261204 JC: A 2.x name with a comma, an item with a quote before a "#", a line of only a no-break space and a mark before line 1 read as 2.x read them after the conversion, [dg5ha].

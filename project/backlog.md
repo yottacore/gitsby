@@ -123,7 +123,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261203 item 7: A 2.x name, email or file key with a comma converts to a list
 	- ID: 2026120313535925
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
 	- Opened: 20261203-135359
@@ -136,11 +136,21 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Reproduced [Bug]: 2026-12-03 on b23 against the 2.x reader. Confirmed.
 	- Origin: ca74ed4 (nov18, 2026111016332218). FuzzOld2xHandTyped compares single-valued keys as lists since fuzz-list (2026120307124700), so it can't see this. Missed twin of fuzz-list.
 	- Decisions: Answered 2026-12-03: fixed with enhancement 4 (2026120313540483), under its rule. A name, email or file value with a comma is quoted whole.
+		- 20261204: [dfg4d] FuzzOld2xHandTyped held a list under name to its pieces, from 2026120307124700. That branch is commented out, and the list is held to 2.x's string read, as this item's Decisions row asks. 2026120307124700's own call, refusing a list rather than quoting it piece by piece, still holds for path and pathcontains.
+	- Closed reason: Done
+	- Actual cause [Bug]: 2.x read a comma list under any key as one string in the list's own spelling, and the module writes it as a list. The line checks asked only whether both read a list, so before dec03's whole-reading check the file converted wrong, and after it the file was kept.
+	- Actual fix [Bug]: Before the module runs, `quote2xRuns` in cfgformat.go writes a list under any key but path and pathcontains as the one string 2.x read, in quotes. Where no quote fits, such as a string with a backslash or both quotes, the file is still kept. design.md row: "A comma under a key gitsby reads as one value".
+	- Test case: Go [dg5h9] TestOld2xLineKindsConvert, [dfg4d] FuzzOld2xHandTyped, test.bash [dg5ha].
+	- Verified: [dg5h9] fails on the cfgformat.go before the fix, with the file kept, and passes after. [dg5ha] fails on a binary built before the fix and passes on one built after. FuzzOld2xWholeFile [dg532] 10 minutes after the fix, about 510,000 runs, and FuzzOld2xHandTyped [dfg4d] 1 minute, found nothing. Quick gate, every area: test.bash 2485/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
+	- Swept: `quote2xRuns` and `readings2xDiffer` tell a key read as one value by `oneValued`, which the whole reading's `heldText` uses too. A `* item` list under such a key, which 2.x also read as one string, isn't re-spelled, and the whole-reading check keeps that file.
+	- Branch: dec04-2026120313535925
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261204-003706
 
 - Code Review 20261203 item 8: Star list items in a 2.x file skip every conversion check, so a quote before # or a comma is cut or dropped
 	- ID: 2026120313535946
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
 	- Opened: 20261203-135359
@@ -153,6 +163,16 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
 	- Origin: ca74ed4 (nov18). The checks look only at lines with a key and a colon, and the fuzzer only types values after `name:` and a space. Missed twin of 2026120306543200 and 2026120307124700, fourth in the class.
 	- Decisions: Answered 2026-12-03: fixed with enhancement 4 (2026120313540483), under its rule. A star item gets the checks a key line gets.
+		- 20261204: `broken2xBytes` leaves an item's bytes alone, since 2.x kept them as they were, unlike a key line's.
+	- Closed reason: Done
+	- Actual cause [Bug]: The line checks took apart only lines with a key and a colon, so a `* item` reached the module as it was. The module's 2.x reading doesn't run a quote opened mid-item to the end of the line, so it cut the item at a `#` and split it at a `,`.
+	- Actual fix [Bug]: `line2x` in cfgformat.go takes a `* item` apart as a value, so `trim2xEdges`, `quote2xRuns` and `readings2xDiffer` hold it to what 2.x read, as they do a key line. An empty item, or one with a bare comma, read as nothing in 2.x and is left to the whole-reading check. design.md row: "A `* item` under a key".
+	- Test case: Go [dg5h9] TestOld2xLineKindsConvert, test.bash [dg5ha].
+	- Verified: [dg5h9] fails on the cfgformat.go before the fix, with the file kept, and passes after. [dg5ha] fails on a binary built before the fix and passes on one built after. FuzzOld2xWholeFile [dg532] 10 minutes after the fix, about 510,000 runs, found nothing. Quick gate, every area: test.bash 2485/0, fuzz 310/0, parity 32/0.
+	- Swept: every caller of `line2x`: `broken2xBytes`, `trim2xEdges`, `quote2xRuns` and `readings2xDiffer`.
+	- Branch: dec04-2026120313535925
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261204-003706
 
 - Code Review 20261203 item 9: A hotfix stopped after its merge into main leaves dev without it, and no rerun can finish it
 	- ID: 2026120313535969
@@ -385,7 +405,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261203 item 20: A 2.x line holding only a form feed or a Unicode space breaks its account block after conversion
 	- ID: 2026120313540205
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261203-135402
@@ -398,11 +418,20 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
 	- Origin: ca74ed4 (nov18). Missed twin of 2026120306543200, which fixed Unicode spaces at value edges only.
 	- Decisions: Answered 2026-12-03: fixed with enhancement 4 (2026120313540483), under its rule. The line is written blank, as 2.x read it.
+	- Closed reason: Done
+	- Actual cause [Bug]: 2.x trimmed every Unicode space from a line, so a line of only a no-break space or a form feed was blank. The new format reads it as text, which ends the account's block, and nothing re-spelled the line.
+	- Actual fix [Bug]: `trim2xEdges` in cfgformat.go writes such a line blank, keeping its CR. design.md row: "Only Unicode spaces".
+	- Test case: Go [dg5h9] TestOld2xLineKindsConvert, test.bash [dg5ha].
+	- Verified: [dg5h9] fails on the cfgformat.go before the fix, with the file kept, and passes after. [dg5ha] fails on a binary built before the fix and passes on one built after. FuzzOld2xWholeFile [dg532] 10 minutes after the fix, about 510,000 runs, found nothing. Quick gate, every area: test.bash 2485/0, fuzz 310/0, parity 32/0.
+	- Swept: a line with a key or an item gets its edge spaces made plain since 2026120306543200. A line of Unicode spaces before a comment isn't re-spelled, and is left to the whole-reading check.
+	- Branch: dec04-2026120313535925
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261204-003706
 
 - Code Review 20261203 item 21: A BOM turns off the 2.x conversion checks on line 1
 	- ID: 2026120313540228
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261203-135402
@@ -414,6 +443,15 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
 	- Origin: ca74ed4 (nov18). New ground. load() strips the BOM for every other read.
 	- Decisions: Answered 2026-12-03: fixed with enhancement 4 (2026120313540483), under its rule.
+	- Closed reason: Done
+	- Actual cause [Bug]: The line checks read the mark as part of line 1's key, so they found no value there, and line 1 reached the module unchecked.
+	- Actual fix [Bug]: `convert2x` in cfgformat.go takes the mark off before the line checks and puts it back on the converted text, as the module keeps it. design.md row: "A byte-order mark before line 1".
+	- Test case: Go [dg5h9] TestOld2xLineKindsConvert, test.bash [dg5ha].
+	- Verified: [dg5h9] fails on the cfgformat.go before the fix, with the file kept, and passes after. [dg5ha] fails on a binary built before the fix and passes on one built after. FuzzOld2xWholeFile [dg532] 10 minutes after the fix, about 510,000 runs, found nothing. Quick gate, every area: test.bash 2485/0, fuzz 310/0, parity 32/0.
+	- Swept: `convert2x` is the one place the line checks run. `reading2x`, the load and the module each take the mark off themselves, and the flat branch of the load takes it off before `isFlatConfig`.
+	- Branch: dec04-2026120313535925
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261204-003706
 
 - Code Review 20261203 item 22: account set says "Run this again" when the 2.x conversion fails on a folder that can't be written
 	- ID: 2026120313540250
