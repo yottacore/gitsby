@@ -54,6 +54,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Branch: fix2
 	- Acceptance signoff: Self-closed: the wording is the one the Decisions row gives, and its test failed before and passes after.
 	- Closed: 20261204-100710
+	- Commit: f03da69
 
 - Go test [dg5h9] TestOld2xLineKindsConvert fails on Windows, in its subtest for lines of only Unicode spaces
 	- ID: 2026120408570526
