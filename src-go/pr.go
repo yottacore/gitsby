@@ -506,7 +506,7 @@ func (a *app) prPreflight() error {
 	// An open PR for this branch already is the answer to 'pr create' - say so
 	// instead of letting the git host error.
 	if existing := a.openPrForBranch(head); existing != "" {
-		return usagef("PR #%s is already open for '%s'. View it: %s pr %s", existing, head, meName, existing)
+		return usagef("PR #%s is already open for '%s'. View it: %s", existing, head, pasteLine(runtime.GOOS, meName+" pr", existing))
 	}
 	return nil
 }
@@ -539,8 +539,8 @@ func (a *app) refuseUnrelatedPr(branch string) error {
 	if runOK("git", "merge-base", "refs/heads/"+branch, baseRef) || runOut("git", "rev-parse", "--is-shallow-repository") == "true" {
 		return nil
 	}
-	return usagef("'%s' shares no history with '%s', so %s won't open a pull request for it. Nothing was done. Joining unrelated histories is raw-git territory: git merge --allow-unrelated-histories %s",
-		branch, base, a.hostName(), typedArg(strings.TrimPrefix(strings.TrimPrefix(baseRef, "refs/heads/"), "refs/remotes/"), runtime.GOOS))
+	return usagef("'%s' shares no history with '%s', so %s won't open a pull request for it. Nothing was done. Joining unrelated histories is raw-git territory: %s",
+		branch, base, a.hostName(), pasteLine(runtime.GOOS, "git merge --allow-unrelated-histories", strings.TrimPrefix(strings.TrimPrefix(baseRef, "refs/heads/"), "refs/remotes/")))
 }
 
 // prTarget is what the PR merges into. For create it's read off the branch the
@@ -681,7 +681,7 @@ func (a *app) prAcceptPreflight(prBranch string) error {
 	// The base can be any branch the PR was opened against, and the checkout after
 	// the merge would fail on one this clone has never fetched, with the merge done.
 	if a.prOkMoves() && !a.branchExistsLocal(a.pr.baseBranch) && !a.branchExistsRemote(a.pr.baseBranch) {
-		return usagef("PR #%s goes into '%s', which this clone has no copy of, so the checkout after the merge would fail. Fetch it first:\n  git fetch origin %s", a.pr.num, a.pr.baseBranch, typedArg(a.pr.baseBranch+":refs/remotes/origin/"+a.pr.baseBranch, runtime.GOOS))
+		return usagef("PR #%s goes into '%s', which this clone has no copy of, so the checkout after the merge would fail. Fetch it first:\n  %s", a.pr.num, a.pr.baseBranch, pasteLine(runtime.GOOS, "git fetch origin", a.pr.baseBranch+":refs/remotes/origin/"+a.pr.baseBranch))
 	}
 	// The git host merges what origin already has, then the branch goes local and remote.
 	// Work that never reached origin is outside the PR and outside the merge -
@@ -699,10 +699,10 @@ func (a *app) prAcceptPreflight(prBranch string) error {
 	// branch here of the same name isn't its.
 	if !a.pr.fork && a.branchExistsLocal(a.pr.headBranch) {
 		if !a.branchExistsRemote(a.pr.headBranch) {
-			return usagef("'%s' is here but not on origin, so PR #%s holds none of it - and it would be deleted. Push it first:\n  git push -u origin %s", a.pr.headBranch, a.pr.num, typedArg(a.pr.headBranch, runtime.GOOS))
+			return usagef("'%s' is here but not on origin, so PR #%s holds none of it - and it would be deleted. Push it first:\n  %s", a.pr.headBranch, a.pr.num, pasteLine(runtime.GOOS, "git push -u origin", a.pr.headBranch))
 		}
 		if branchHasUnpushed(a.pr.headBranch) {
-			return usagef("'%s' has commits that never reached origin, so PR #%s can't include them - and it would be deleted. Push them first:\n  git push origin %s", a.pr.headBranch, a.pr.num, typedArg(a.pr.headBranch, runtime.GOOS))
+			return usagef("'%s' has commits that never reached origin, so PR #%s can't include them - and it would be deleted. Push them first:\n  %s", a.pr.headBranch, a.pr.num, pasteLine(runtime.GOOS, "git push origin", a.pr.headBranch))
 		}
 	}
 	return nil

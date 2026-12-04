@@ -825,10 +825,9 @@ func TestReadGlabMR(t *testing.T) { // [df04m]
 	}
 }
 
-// A Fix that names an account key spells it the way 'account set' and the file
-// take it. tokenFile came back in 3 notes after the key went lower case.
+// A Fix that names an account key spells it the way 'account set' and the file take it. tokenFile came back in 3 notes after the key went lower case. The second form is pasteLine's, which these lines go through since 2026120313540462.
 func TestFixKeysAreSetFields(t *testing.T) { // [df366]
-	keyRE := regexp.MustCompile(`account set "\s*\+[^+]+\+\s*" (\w+)`)
+	keyRE := regexp.MustCompile(`account set "\s*\+[^+]+\+\s*" (\w+)|account set", [^,()]+(?:\)\s*\+\s*" |, ")(\w+)`)
 	seen := 0
 	for _, f := range binarySources(t) {
 		body, err := os.ReadFile(f)
@@ -837,8 +836,9 @@ func TestFixKeysAreSetFields(t *testing.T) { // [df366]
 		}
 		for _, m := range keyRE.FindAllStringSubmatch(string(body), -1) {
 			seen++
-			if !slices.Contains(accountSetFields, m[1]) {
-				t.Errorf("%s: 'account set <name> %s' isn't a key 'account set' takes", f, m[1])
+			key := m[1] + m[2]
+			if !slices.Contains(accountSetFields, key) {
+				t.Errorf("%s: 'account set <name> %s' isn't a key 'account set' takes", f, key)
 			}
 		}
 	}

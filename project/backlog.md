@@ -271,7 +271,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261203 item 25: 2 paste lines quote a path for sh, so PowerShell can't parse them when the path has an apostrophe
 	- ID: 2026120313540314
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on automated testing
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261203-135403
@@ -284,11 +284,20 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Reproduced [Bug]: 2026-12-03 on vm925w and b29w for the worktree line. Confirmed.
 	- Origin: branchcmd.go:111 from e8f30aa (nov21, item 24) and mutate.go:205 from 177f700 (nov22, 2026112118464455). Missed twins of item 34, whose sweep grep missed the indented form. Fourth time for this class.
 	- Decisions: Answered 2026-12-03: fixed through enhancement 3 (2026120313540462) as one change.
+		- Against: 2026112017135532 and 2026112118464455 quoted the folder with shellQuote, as Fix lines quoted a path then. Item 34's call, which this item's expected behavior names, takes typedArg, so a plain folder off Windows loses its quotes.
+		- 2026-12-04: test.bash [dfnay]'s add-line pattern takes the folder with or without quotes. It wanted quotes always. [dfkyq] is unchanged, since its folder has a space.
+	- Needs external testing: Go [dfhfc] TestPasteLinesReadBack on vm925w, from a Windows test build, so Windows PowerShell 5.1 and pwsh 7 read the 2 lines back there. Here only pwsh 7.6 on Linux ran, with its Legacy leg standing in for 5.1.
+	- Actual cause [Bug]: As read. The worktree unlock line and the submodule add line quoted the folder with shellQuote, sh's spelling, on every platform.
+	- Actual fix [Bug]: Both lines are built by pasteLine (enhancement 3), which spells the folder through typedArg. Off Windows a folder with nothing a shell reads prints bare, as in other paste lines. The changelog says so.
+	- Test case: Go [dfhfc] TestPasteLinesReadBack, which now reads both lines back for every word, 4 folders with an apostrophe or a space among them. Go [dg678] fails on either line built by hand.
+	- Verified: [dfhfc] fails with the 2 lines put back to shellQuote and passes after. Before, pwsh ran hostname from a folder named with a curly quote, and couldn't parse others. It passed under pwsh 7.6, pwsh Legacy, sh and zsh. The quick gate with every area passed, as on enhancement 3.
+	- Swept: enhancement 3's walk covers every paste line.
+	- Branch: dec04b-2026120313540462
 
 - Code Review 20261203 enhancement 3: One helper builds every pasted command line, and a source test fails on shellQuote outside the Unix-only fixes
 	- ID: 2026120313540462
 	- Type: Enhancement
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261203-135404
@@ -297,6 +306,20 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Requirements [Feature]: Item 25 is the fourth time a paste line skipped typedArg, after Code Review 20261119 items 14 and 29 and 20261120 item 34. A sweep by grep missed the indented form each time.
 	- Origin: Repeat class.
 	- Decisions: Answered 2026-12-03: taken with item 25 as one change. The test reads the Go source by its syntax tree, since a grep missed a form each of the 3 times before.
+		- pasteLine(goos, cmd, words...) builds every paste line. cmd is gitsby's own text, and the walk fails on one that isn't constant. Each word goes through typedArg.
+		- Every paste line moved to it, commands inside a sentence and the account set lines included. Output is the same, apart from item 25's 2 lines and the masked URL below.
+		- shellQuote stays in the 4 Fix lines never given on Windows, per 2026110912215206's call that a path there is always single-quoted, and in the plan's git config --file line, per 2026111910223104. The test names each with its reason.
+		- Step names and plan lines aren't paste lines, per 2026111910223104: planPad lines, *Disp functions, announces ending in '...', and 4 named functions are left out of the walk.
+		- pasteLine masks a URL's userinfo per word, since usagef masked only a whole argument. [dfg4z] caught the leak. repo create's 'repo connect' line now quotes the masked URL, since *** is a glob.
+		- [df366] TestFixKeysAreSetFields reads the account set key in pasteLine's form too, since those lines moved to it. Its old pattern is kept, and it fails on a bad key in the new form.
+	- Closed reason: Done
+	- Note: pasteLine in prune.go builds every command line gitsby prints to be typed or pasted, and spells each word through typedArg. Every hand-built line moved to it. design.md's Output sweep table has the rule as a row.
+	- Test case: Go [dg678] TestPasteLinesOneBuilder, [dg679] TestPasteLinesOneBuilderFinds, and [dfhfc] TestPasteLinesReadBack for what pasteLine prints.
+	- Verified: [dg678] fails on the tree before the change, naming item 25's 2 lines and about 40 hand-built ones, and passes after. With item 25's 2 lines put back, it names both. [dg679] finds each of 11 hand-built forms the repo has had, and passes 4 built right. The quick gate with every area passed: test.bash 2522/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
+	- Swept: the walk is the sweep. It reads every source the binary is built from, and fails on any typedArg or shellQuote call outside the named functions, and on command text joined to a value by + or a format verb. Converted: branch.go, branchcmd.go, githost.go, main.go, mutate.go, pr.go, prune.go, release.go, repo.go and show.go.
+	- Branch: dec04b-2026120313540462
+	- Acceptance signoff: Self-closed: its test failed before and passes after, and the walk answers the sweep.
+	- Closed: 20261204-122012
 
 - Code Review 20261203 enhancement 5: Drop net/url from the URL host read, which adds 98 KB to the release binary
 	- ID: 2026120313540504

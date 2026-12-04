@@ -731,6 +731,7 @@ The first 4 of these output rules came back after 2 sweeps, each time at sites t
 | One word per thing                             | Every name for the same thing in output: labels, the accounts file, and the old config formats.
 | One name per placeholder                       | The `usages` table in usage.go, which the help and every Syntax line read, and any placeholder written into another message. test.bash compares the README's Commands table with the help.
 | A capital after a label's colon               | Every `WARNING:` and `NOTE:` literal and every help line, which 2 Go tests check, and every bold or plain label in the public docs.
+| A paste line spelled for the shell it's for    | Every command line printed to be typed or pasted, a Fix line or one inside a sentence. Each is built by `pasteLine`, which spells every word through `typedArg`: PowerShell's quoting on Windows, sh's elsewhere. `shellQuote` is left to Fix lines never given on Windows. A Go test reads the syntax tree and fails on a line built any other way, since a grep missed a form 3 times (2026120313540462).
 
 ### Testing
 

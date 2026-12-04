@@ -201,7 +201,7 @@ func (a *app) refuseNarrowFetch() error {
 
 func narrowFetchRefusal(what string) error {
 	return refusalBlock("This clone fetches only some of origin's branches, so it can't tell "+what+". Nothing was done.", [][]string{
-		noteLines("Fix", "Fetch all of them first:", "  git remote set-branches origin "+typedArg("*", runtime.GOOS), "  git fetch origin"),
+		noteLines("Fix", "Fetch all of them first:", "  "+pasteLine(runtime.GOOS, "git remote set-branches origin", "*"), "  git fetch origin"),
 	}, nil)
 }
 

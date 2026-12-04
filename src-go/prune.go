@@ -195,7 +195,7 @@ func leaseArg(branch, object string) string {
 // leaseDeleteLine is one branch's leased delete as a line to type later, once
 // origin can be reached.
 func leaseDeleteLine(branch, object, goos string) string {
-	return "git push " + typedArg(leaseArg(branch, object), goos) + " origin --delete " + typedArg("refs/heads/"+branch, goos)
+	return pasteLine(goos, "git push", leaseArg(branch, object), "origin", "--delete", "refs/heads/"+branch)
 }
 
 // psQuotes: PowerShell takes any of these 5 as a single quote, and inside single
@@ -252,6 +252,14 @@ func typedArg(word, goos string) string {
 		return word
 	}
 	return shellQuote(word)
+}
+
+// pasteLine builds every command line someone will paste, so none can skip typedArg. cmd is gitsby's own text; each word goes through typedArg. Hand-built lines missed that 4 times (2026120313540462), and TestPasteLinesOneBuilder fails on one. Masked per word, since usagef masks a URL only when it's the whole argument.
+func pasteLine(goos, cmd string, words ...string) string {
+	for _, word := range words {
+		cmd += " " + typedArg(maskURL(word), goos)
+	}
+	return cmd
 }
 
 // pruneNothingToDo says WHY the plan is empty - "no branch is merged" would be a

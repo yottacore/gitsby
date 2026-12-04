@@ -227,6 +227,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - For a branch held by a locked worktree whose folder is gone, the refusal names mounting the folder again, or `git worktree unlock` and then `git worktree prune`. It used to name prune alone, which passes over a locked worktree, so the next run refused the same way.
 
+- On Windows, the `git worktree unlock` line for a locked worktree, and the `git add` line for a submodule left out of a commit, quote the folder the way PowerShell reads it. They quoted it for sh, so a folder with an apostrophe in its name gave a line PowerShell couldn't read. Elsewhere a folder with nothing a shell reads in it is no longer quoted, as in the other lines Gitsby gives to paste.
+
 - `repo connect` and `repo create` refuse before anything runs in a shallow clone, naming `git fetch --unshallow`, since git refuses to push its cut-off history to a new repo. `repo connect` also refuses a local repo with a working tree that has the branch it would push checked out. Both used to commit and add the remote, and then the push failed, on every rerun too.
 
 - A hotfix's `br merge` merges `main` back into `dev` before it deletes the branch, so a run stopped part way can be run again from the branch, and finishes. It used to delete the branch first, and a run stopped after that left `dev` without the hotfix. From `main`, `br merge` names `git merge origin/main` on `dev` when `dev` lacks it.

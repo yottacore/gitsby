@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -474,12 +475,12 @@ func (a *app) showAccountOtherHost() {
 		a.showAccountKept()
 		a.showAccountFix("Declare an account for "+host+" in "+a.accountFileRef()+
 			", then name that one here. To start one:",
-			"  "+meName+" account set <name> host "+host)
+			"  "+pasteLine(runtime.GOOS, meName+" account set <name> host", host))
 	case a.cfg.hostIgnored(a.acct.name):
 		a.showAccountNote("Why", "That block's host isn't a plain host name, so it was ignored. A block with no host gets no token anywhere.")
 		a.showAccountKept()
 		a.showAccountFix("Set its host to a plain host name, such as this repo's:",
-			"  "+meName+" account set "+a.acct.name+" host "+host)
+			"  "+pasteLine(runtime.GOOS, meName+" account set", a.acct.name, "host", host))
 	case a.cfg.value(a.acct.name, "host") == "":
 		// An account that never named a host is TAKEN to be a github.com one, for the
 		// configs written before the key existed. Said in the same words as a host
@@ -488,13 +489,13 @@ func (a *app) showAccountOtherHost() {
 			host+", and a token issued by one host is no use at another.")
 		a.showAccountKept()
 		a.showAccountFix("Run this:",
-			"  "+meName+" account set "+a.acct.name+" host "+host)
+			"  "+pasteLine(runtime.GOOS, meName+" account set", a.acct.name, "host", host))
 	default:
 		a.showAccountNote("Why", "That block is declared for "+a.accountHost()+
 			", and this repo's origin is at "+host+". A token issued by one host is no use at another.")
 		a.showAccountKept()
 		a.showAccountFix("Name an account declared for "+host+" here, or move this one to that host:",
-			"  "+meName+" account set "+a.acct.name+" host "+host)
+			"  "+pasteLine(runtime.GOOS, meName+" account set", a.acct.name, "host", host))
 	}
 }
 
@@ -512,7 +513,7 @@ func (a *app) showAccountNoToken() {
 			return
 		}
 		a.showAccountFix("Run 'gh auth login' as "+who+", or point this block at a file holding its token:",
-			"  "+meName+" account set "+a.acct.name+" tokenfile <file>")
+			"  "+pasteLine(runtime.GOOS, meName+" account set", a.acct.name)+" tokenfile <file>")
 		return
 	}
 	a.showAccountNote("Why", "An account is applied by handing git its access token, and "+meName+
@@ -522,7 +523,7 @@ func (a *app) showAccountNoToken() {
 		return
 	}
 	a.showAccountFix("Point this block at a file holding a "+a.accountHost()+" token for it:",
-		"  "+meName+" account set "+a.acct.name+" tokenfile <file>")
+		"  "+pasteLine(runtime.GOOS, meName+" account set", a.acct.name)+" tokenfile <file>")
 }
 
 // showAccountLine leads the block, because it explains the lines under it: the key

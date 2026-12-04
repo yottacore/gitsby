@@ -139,7 +139,7 @@ func probedConnect(url string, state repoExistence, reason string) error {
 	case repoMissing:
 		return usagef("'%s' doesn't exist, or you have no access to it. Create it first, or on GitHub: %s repo create <owner/name>", maskURL(url), meName)
 	case repoNonEmpty:
-		return usagef("'%s' already has history; clone it instead (%s repo clone %s), or reconcile with raw git.", maskURL(url), meName, typedArg(maskURL(url), runtime.GOOS))
+		return usagef("'%s' already has history; clone it instead (%s), or reconcile with raw git.", maskURL(url), pasteLine(runtime.GOOS, meName+" repo clone", maskURL(url)))
 	default:
 		// Nothing but reaching the host settles it, so no command is offered.
 		return usagef("Couldn't get an answer from '%s', so there is no telling whether it exists: %s", maskURL(url), reason)
@@ -364,7 +364,7 @@ func (a *app) settleRepoCreate() error {
 		return usageOf("repo create").refuse("No target given.")
 	}
 	if !ownerNameRE.MatchString(a.cmd.arg) || pathExists(a.cmd.arg) {
-		return usagef("'%s' isn't a GitHub 'owner/name'; only GitHub repos can be created from here. For a remote that already exists: %s repo connect %s", a.cmd.arg, meName, typedArg(a.cmd.arg, runtime.GOOS))
+		return usagef("'%s' isn't a GitHub 'owner/name'; only GitHub repos can be created from here. For a remote that already exists: %s", a.cmd.arg, pasteLine(runtime.GOOS, meName+" repo connect", a.cmd.arg))
 	}
 	if err := mustBeInPath("gh"); err != nil {
 		return err
@@ -374,7 +374,7 @@ func (a *app) settleRepoCreate() error {
 		return err
 	}
 	if state == repoEmpty {
-		return usagef("github.com/%s already exists and is empty; connect to it instead: %s repo connect %s", a.tgt.ghTarget, meName, a.tgt.ghTarget)
+		return usagef("github.com/%s already exists and is empty; connect to it instead: %s", a.tgt.ghTarget, pasteLine(runtime.GOOS, meName+" repo connect", a.tgt.ghTarget))
 	}
 	a.tgt.connectMode = "create"
 	return nil
@@ -406,7 +406,7 @@ func (a *app) settleRepoConnectTo() error {
 		return err
 	}
 	if state == repoMissing {
-		return usagef("github.com/%s doesn't exist, or you can't see it. To create it: %s repo create %s", a.tgt.ghTarget, meName, a.tgt.ghTarget)
+		return usagef("github.com/%s doesn't exist, or you can't see it. To create it: %s", a.tgt.ghTarget, pasteLine(runtime.GOOS, meName+" repo create", a.tgt.ghTarget))
 	}
 	// gh never uses a host alias, so this is the canonical url. We build this one
 	// ourselves, so the config's transport applies - unlike 'repo create', where gh

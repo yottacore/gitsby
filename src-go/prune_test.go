@@ -163,12 +163,7 @@ func TestTypedArg(t *testing.T) { // [dcnmn]
 	}
 }
 
-// Every paste line reads back as the words it names, in the shell it's printed for:
-// PowerShell on Windows, pwsh and Windows PowerShell where each is there, and sh and
-// zsh elsewhere. 'git rev-parse --sq-quote' takes the git command's place, so each line
-// goes through the real parser and the real argument passing, and git says what it got.
-// PowerShell reads all 5 of its single quotes as quotes, and @ at the start of a word as
-// splatting, and zsh expands a word that starts with =. 2026111910223104, 2026111910222886.
+// Every paste line reads back as the words it names, in the shell it's printed for: PowerShell on Windows, pwsh and Windows PowerShell where each is there, and sh and zsh elsewhere. 'git rev-parse --sq-quote' takes the git command's place, so each line goes through the real parser and the real argument passing, and git says what it got. PowerShell reads all 5 of its single quotes as quotes, and @ at the start of a word as splatting, and zsh expands a word that starts with =. 2026111910223104, 2026111910222886. The worktree unlock and submodule add lines quoted a path for sh on Windows (2026120313540314).
 func TestPasteLinesReadBack(t *testing.T) { // [dfhfc]
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")
@@ -178,6 +173,7 @@ func TestPasteLinesReadBack(t *testing.T) { // [dfhfc]
 		"@foo", "@", "a@b", "@(x)", "=x", "a=b", "-a.b", "feature/v1.2", "1.0", "0x10", "1kb", "+5",
 		"$x", "`x", "a;b", "a,b", "a&b", "(x)", "{x}", "%PATH%", "~x", "a#b", "*", "it's",
 		`a"b`, `"`, `""`, `"a"`, `x";hostname;#`, `-a".b`, "a\"\u2019;b", `a\"b`, `a\\"b`, `a"b\`,
+		`..\wt'x`, `C:\Users\O'Brien\wt x`, "/home/o'brien/a b", "/srv/wt\u2019x",
 	}
 	type shell struct {
 		name, goos string
@@ -190,7 +186,8 @@ func TestPasteLinesReadBack(t *testing.T) { // [dfhfc]
 	const legacy = "$PSNativeCommandArgumentPassing = 'Legacy'\n"
 	gitLines := func(goos string) func(string) []string {
 		return func(word string) []string {
-			return []string{leaseDeleteLine(word, "0f", goos), "git switch " + typedArg(word, goos)}
+			return []string{leaseDeleteLine(word, "0f", goos), pasteLine(goos, "git switch", word),
+				strings.TrimSpace(lockedWorktreeFix(goos, word)[1]), submoduleAddLine(goos, []string{word, "b"})}
 		}
 	}
 	var shells []shell
@@ -226,9 +223,14 @@ func TestPasteLinesReadBack(t *testing.T) { // [dfhfc]
 		for _, word := range words {
 			for _, line := range sh.lines(word) {
 				lines = append(lines, line)
-				if strings.HasPrefix(line, "git push ") {
+				switch strings.Fields(line)[1] {
+				case "push":
 					wants = append(wants, []string{"push", leaseArg(word, "0f"), "origin", "--delete", "refs/heads/" + word})
-				} else {
+				case "worktree":
+					wants = append(wants, []string{"worktree", "unlock", word})
+				case "add":
+					wants = append(wants, []string{"add", word, "b"})
+				default:
 					wants = append(wants, []string{"switch", word})
 				}
 			}
@@ -247,10 +249,34 @@ func probeLine(line string) string {
 	return "git rev-parse --sq-quote" + strings.TrimPrefix(line, "git")
 }
 
-// sqWords reads back what 'git rev-parse --sq-quote' printed, one word per argument.
+// sqWords reads back what 'git rev-parse --sq-quote' printed, one word per argument. A space inside quotes stays in its word, for paths.
 func sqWords(out string) []string {
+	var fields []string
+	var field strings.Builder
+	quoted := false
+	for i := 0; i < len(out); i++ {
+		c := out[i]
+		switch {
+		case c == '\'':
+			quoted = !quoted
+		case !quoted && c == '\\' && i+1 < len(out):
+			field.WriteByte(c)
+			i++
+			c = out[i]
+		case !quoted && strings.IndexByte(" \t\r\n", c) >= 0:
+			if field.Len() > 0 {
+				fields = append(fields, field.String())
+				field.Reset()
+			}
+			continue
+		}
+		field.WriteByte(c)
+	}
+	if field.Len() > 0 || quoted {
+		fields = append(fields, field.String())
+	}
 	var words []string
-	for _, field := range strings.Fields(out) {
+	for _, field := range fields {
 		if word, ok := shWord(field); ok {
 			words = append(words, word)
 		} else {
