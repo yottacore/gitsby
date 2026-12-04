@@ -220,6 +220,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: every line that names the account a run acts as. raw's in main.go. The identity block's Account line already read both flags. teaAsAccount's warning says tea is not acting as the account. account list's line says what is configured, not what applied. No other 'acting as' in src-go.
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
 	- Closed: 20261204-130552
+	- Commit: c69fdb2
 
 - Code Review 20261203 item 17: With GIT_DIR exported, a forward submodule bump reads as behind and is left out
 	- ID: 2026120313540140
