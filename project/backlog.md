@@ -584,6 +584,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 		- repo connect's push to another remote is refused only when something would go, as for the other pushes of the current branch.
 		- 20261203: TestOtherBranchPushes [dfq6b]'s cases 'merge, dev not here, push remote' and 'merge, dev not here, its own push remote' expect a refusal naming 'branch.dev.pushRemote origin', where they expected none. The rest of the test is as it was.
 	- Commit: 5e9fbb1
+	- Check answered 20261203: the call stands. Park pushes of sync, br switch, br create, br hotfix and release from a feature branch keep following the fork, per 2026111016332392, since they only save the user's branch.
 
 - Code Review 20261203 item 2: pullcom, sync and br switch commit back a submodule origin removed, and push it
 	- ID: 2026120313535821
@@ -700,7 +701,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Closed reason: Done
 	- Closed: 20261203-180224
 	- Acceptance signoff: Self-closed: both whole-file fuzz targets ran 30 minutes clean on 4c96046.
-	- Verified: FuzzOld2xWholeFile 30m2s, 2784404 execs, PASS, and FuzzOldFlatWholeFile 30m2s, 2408619 execs, PASS, both on dec03 at 4c96046, -parallel 8 (20261203-172411_002 and _003 run logs).
+	- Verified: FuzzOld2xWholeFile 30m2s, 2784404 execs, PASS, and FuzzOldFlatWholeFile 30m2s, 2408619 execs, PASS, both on dec03 at 4c96046, -parallel 8 (run logs `20261203-172411_002` and `20261203-172411_003`).
 
 - After pulling a submodule bump, pullcom commits the submodule back to its old commit
 	- ID: 2026112112175066
@@ -4153,7 +4154,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 		- A 2.x file the whole-reading check keeps gets the old Fix, to put the value on line N in quotes. That is wrong for a line of only spaces or a mark, which items 20 and 21 are to convert.
 	- Needs local test suite run?: No
 	- Progress log: The whole-reading check is in. `readingNow`, `reading2x` and `flatReadingDiffers` in oldreading.go read a whole file the new way and the old way. `convert2x` runs the 2.x check last, and load's flat branch and account set's flat rewrite run the flat one. design.md has the table, under "Old accounts file lines".
-		- Verified: FuzzOld2xWholeFile 30m2s, 2784404 execs, PASS, and FuzzOldFlatWholeFile 30m2s, 2408619 execs, PASS, both on dec03 at 4c96046, -parallel 8 (20261203-172411_002 and _003 run logs).
+		- Verified: FuzzOld2xWholeFile 30m2s, 2784404 execs, PASS, and FuzzOldFlatWholeFile 30m2s, 2408619 execs, PASS, both on dec03 at 4c96046, -parallel 8 (run logs `20261203-172411_002` and `20261203-172411_003`).
 	- Test case: Go [dg530] TestOld2xWholeReading, [dg531] TestOld2xReadingCopy, [dg532] FuzzOld2xWholeFile, [dg533] FuzzOldFlatWholeFile, and the fuzz input kept under `testdata/fuzz/FuzzOld2xWholeFile/`.
 	- Verified: [dg530], 3 of [dg532]'s seeds and one of [dg533]'s fail with the whole-reading checks taken out, and pass with them. [dg531] passes. FuzzOld2xWholeFile found one fault in the copy's list spelling, fixed, then nothing in 5.5 more minutes (260,000 runs). FuzzOldFlatWholeFile found nothing in 2.5 minutes (200,000). Quick gate, every area: test.bash 2475/0, fuzz 310/0, parity 32/0, and lint, unit and fuzz again after the last change.
 	- Swept: `convert2x` is the one 2.x conversion. `flatToSHCL` has 2 callers, load and account set's `loadForEdit`, and both check now. The earlier SHCL 3 re-spelling, `oldPinRespelled`, is a third layout outside this rule and was left alone.
