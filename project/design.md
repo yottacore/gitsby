@@ -35,6 +35,7 @@ This is a decision log, not a specification. Each entry says what was decided an
 	- [UI](#ui)
 		- [Output sweep](#output-sweep)
 	- [Testing](#testing)
+		- [Edits carried over the pipeline's pull](#edits-carried-over-the-pipelines-pull)
 	- [Demo](#demo)
 	- [Release policy](#release-policy)
 	- [Automating a release](#automating-a-release)
@@ -743,6 +744,18 @@ The first 4 of these output rules came back after 2 sweeps, each time at sites t
 	- The fuzz suite deliberately does not, and skips the affected checks with a printed reason. A `.cmd` goes through `cmd.exe`, which re-parses an unquoted `&` or `>` in an argument - so a vector this suite hands gitsby would partly run for real, and be reported as an injection that gitsby never had. Its glob vectors break the same way. A named skip is worth more than a green that means nothing.
 	- Checks that reach a confirmation need it to refuse rather than wait, which `setsid` does where it exists. The Bash installer falls back to `/dev/tty`, so its checks additionally require that open to fail.
 	- Every check that measures the *fix* for a defect is run against the build that preceded it before it is kept. A check that passes both ways is a regression guard, and is labeled as one rather than counted as coverage.
+
+#### Edits carried over the pipeline's pull
+
+The rule for putting uncommitted edits back after stage 0's merge from origin and the publisher's pull. Both go through one function, `fStashPopIndex` in `cicd/utility/include/stash-pop.bash`. A new case gets a row here and a check in test.bash.
+
+| Edit | Answer
+| :-- | :--
+| Staged, in a file the pull didn't change | Back, still staged.
+| Staged, away from the lines the pull changed, near or far | Merged back, still staged, on git 2.40 or later. An older git can only patch it in, which refuses within 3 lines of a change, so the run stops as for a clash.
+| Staged, on the lines the pull changed | The run stops. Stage 0 backs its merge out and puts the edits back. The publisher keeps them in the stash. Nothing is committed.
+| Unstaged, clashing with the pull | The run stops. Stage 0 backs its merge out, puts the edits back and names the files. The publisher leaves the conflicts in the tree and keeps the stash.
+| Untracked, where the pull adds a file of that name | The publisher stops, naming the file, and keeps it in the stash.
 
 ### Demo
 

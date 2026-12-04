@@ -111,6 +111,7 @@ source "${here}/utility/include/gfs-rotate.bash"       ## gfs_rotate() for the a
 source "${here}/utility/include/go-test-lines.bash"    ## fGoTestLines(), shared with remote-tests.bash
 source "${here}/utility/include/image-go.bash"         ## fImageGo(), fImageRecipe() and fImageBuild(), shared with remote-tests.bash and release.bash
 source "${here}/utility/include/safe-rm.bash"          ## fSafeRm(), the guard every recursive removal goes through
+source "${here}/utility/include/stash-pop.bash"        ## fStashPopIndex(), shared with the publisher
 fLowPriority
 cd "${root}"
 ## UTC, since the image runs in UTC and its records share folders with the box's.
@@ -1122,8 +1123,8 @@ fi
 
 ## Stage 0's merge of '@{u}', with the merge options in $@. Returns 1 when git's merge fails, with
 ## the tree and the edits as they were. The edits are stashed by hand rather than with --autostash,
-## which git puts back without --index, so staged edits came back unstaged. 'stash pop --index'
-## says when it can't put them back, which --autostash doesn't. Then back out to where it started,
+## which git puts back without --index, so staged edits came back unstaged. fStashPopIndex says
+## when it can't put them back, which --autostash doesn't. Then back out to where it started,
 ## where the stash applies clean, and stop.
 fSyncMerge(){
 	local pre="" stashWas="" stashed=0 clash=""
@@ -1138,7 +1139,7 @@ fSyncMerge(){
 		fDie "The merge from origin failed, and putting the uncommitted edits back failed too. They're in stash@{0}."
 	fi
 	((stashed)) || return 0
-	git stash pop --quiet --index >/dev/null 2>&1 && return 0
+	fStashPopIndex -q >/dev/null 2>&1 && return 0
 	## A clash in the tree leaves unmerged files. One in the index puts nothing back, so name the
 	## files both the stash and the merge changed.
 	clash="$(git diff --no-relative --name-only --diff-filter=U | paste -sd ' ' -)"
@@ -1583,3 +1584,4 @@ fEcho_Clean
 ##		- 2026-11-23 JC: Lint also runs staticcheck's unused check without the tests, so code only a test calls fails the gate.
 ##		- 2026-11-23 JC: In the container, the run's uid gets a passwd entry through nss_wrapper, so ssh starts there.
 ##		- 2026-11-24 JC: Warnings start with a capital after their label.
+##		- 2026-12-04 JC: Stage 0 puts its stash back through fStashPopIndex, shared with the publisher, so a staged edit near a change from origin no longer stops the run as a clash.

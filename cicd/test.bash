@@ -585,7 +585,7 @@ fMakeGateFixture(){
 	cp "${root}/cicd/cicd.bash" "${root}/cicd/config.bash" "${gateDir}/cicd/"
 	cp "${root}/cicd/container/Dockerfile" "${root}/cicd/container/requirements.txt" "${gateDir}/cicd/container/"
 	cp "${root}/cicd/container/markdownlint/package.json" "${root}/cicd/container/markdownlint/package-lock.json" "${gateDir}/cicd/container/markdownlint/"
-	cp "${root}/cicd/utility/include/gfs-rotate.bash" "${root}/cicd/utility/include/go-test-lines.bash" "${root}/cicd/utility/include/image-go.bash" "${root}/cicd/utility/include/safe-rm.bash" "${root}/cicd/utility/include/safe-rm.sh" "${gateDir}/cicd/utility/include/"
+	cp "${root}/cicd/utility/include/gfs-rotate.bash" "${root}/cicd/utility/include/go-test-lines.bash" "${root}/cicd/utility/include/image-go.bash" "${root}/cicd/utility/include/safe-rm.bash" "${root}/cicd/utility/include/safe-rm.sh" "${root}/cicd/utility/include/stash-pop.bash" "${gateDir}/cicd/utility/include/"
 	## Empty, so the lint globs and PY_LINT_FILES resolve, and stage 6 finds a scenario.
 	: > "${gateDir}/install.bash"; : > "${gateDir}/install.ps1"; : > "${gateDir}/cicd/utility/demo/gen-demo-gif.py"
 	: > "${gateDir}/cicd/utility/codeql-findings.py"; : > "${gateDir}/src-go/go.mod"; : > "${gateDir}/src-go/main.go"
@@ -1538,6 +1538,15 @@ fPubRun(){
 	pubRc=0
 	( cd "${pubDir}/repo" || exit 1; GIT_BACKUP_AND_PUBLISH_NOBACKUP=1 PATH="${pubDir}/bin:${PATH}" \
 		bash "${root}/cicd/utility/n8git_backup-and-publish" "$@" ) </dev/null >"${pubDir}/out" 2>&1 || pubRc=$?
+}
+## A git before 2.40, first on PATH from ${work}/oldgit: it has no 'merge-tree --merge-base'.
+fOldGit(){
+	mkdir -p "${work}/oldgit"
+	fStub "${work}/oldgit/git" <<-EOF
+		#!/usr/bin/env bash
+		[[ "\${1:-}" != merge-tree ]] || { echo 'usage: git merge-tree' >&2; exit 129; }
+		exec '$(command -v git)' "\$@"
+	EOF
 }
 ## A commit pushed to the pipeline fixture's origin from a second clone, adding the line $1 to the
 ## file $2, upstream.txt when left out.
@@ -9722,6 +9731,29 @@ sys.exit(0 if 0 < ms < 120000 else 1)' "${root}/assets/demo.gif"
 		fAssert "[dfkw1] and when the pull clashes with a staged edit, stops with the stash kept and nothing committed" \
 			bash -c "[[ '${pubRc}' != 0 && \"\$(git -C '${pubDir}/repo' rev-parse HEAD)\" == \"\$(git -C '${pubDir}/other' rev-parse HEAD)\" && \"\$(git -C '${pubDir}/repo' rev-parse HEAD)\" == \"\$(git -C '${pubDir}/origin.git' rev-parse main)\" && \"\$(git -C '${pubDir}/repo' show 'stash@{0}^2:c.txt')\" == \$'c\\nmine' && \"\$(git -C '${pubDir}/repo' stash list --format=%s)\" == 'On main: auto-stash' ]] && grep -qF 'staged edits clash with what the pull brought in' '${pubDir}/out'"
 		git -C "${pubDir}/repo" stash drop --quiet
+		## Staged edits far from and near to what the pull changed come back staged. --index patched
+		## the staged part in, so 3 lines of context refused the near one, and the run stopped.
+		seq 1 20 > "${pubDir}/other/n.txt" && git -C "${pubDir}/other" add n.txt && git -C "${pubDir}/other" commit --quiet -m n && git -C "${pubDir}/other" push --quiet 2>/dev/null
+		git -C "${pubDir}/repo" pull --quiet --ff-only 2>/dev/null
+		sed -i 's/^18$/mine/' "${pubDir}/repo/n.txt" && git -C "${pubDir}/repo" add n.txt && echo later >> "${pubDir}/repo/n.txt" && echo a6 >> "${pubDir}/repo/a.txt"
+		sed -i 's/^3$/theirs/' "${pubDir}/other/n.txt" && git -C "${pubDir}/other" commit --quiet -m far -- n.txt && git -C "${pubDir}/other" push --quiet 2>/dev/null
+		GIT_BACKUP_AND_PUBLISH_PATHS=a.txt fPubRun -q -m pub
+		fAssert "[dg5p1] and a staged edit far from what the pull changed comes back staged" \
+			bash -c "[[ '${pubRc}' == 0 && \"\$(git -C '${pubDir}/repo' show --name-only --format= HEAD)\" == a.txt && \"\$(git -C '${pubDir}/repo' show :n.txt | sed -n '3p;18p' | paste -sd ' ' -)\" == 'theirs mine' && \"\$(tail -n 1 '${pubDir}/repo/n.txt')\" == later && \"\$(git -C '${pubDir}/repo' rev-parse HEAD)\" == \"\$(git -C '${pubDir}/origin.git' rev-parse main)\" && -z \"\$(git -C '${pubDir}/repo' stash list)\" ]]"
+		git -C "${pubDir}/other" pull --quiet --ff-only 2>/dev/null
+		sed -i 's/^16$/theirs/' "${pubDir}/other/n.txt" && git -C "${pubDir}/other" commit --quiet -m near -- n.txt && git -C "${pubDir}/other" push --quiet 2>/dev/null
+		echo a7 >> "${pubDir}/repo/a.txt"
+		GIT_BACKUP_AND_PUBLISH_PATHS=a.txt fPubRun -q -m pub
+		fAssert "[dg5nz] and one 2 lines from it does too, rather than stopping the run as a clash" \
+			bash -c "[[ '${pubRc}' == 0 && \"\$(git -C '${pubDir}/repo' show --name-only --format= HEAD)\" == a.txt && \"\$(git -C '${pubDir}/repo' show :n.txt | sed -n '16p;18p' | paste -sd ' ' -)\" == 'theirs mine' && \"\$(tail -n 1 '${pubDir}/repo/n.txt')\" == later && \"\$(git -C '${pubDir}/repo' rev-parse HEAD)\" == \"\$(git -C '${pubDir}/origin.git' rev-parse main)\" && -z \"\$(git -C '${pubDir}/repo' stash list)\" ]] && ! grep -qF 'staged edits clash' '${pubDir}/out'"
+		## A git before 2.40 can't merge it, and stops there as before, with the stash kept.
+		fOldGit
+		git -C "${pubDir}/other" pull --quiet --ff-only 2>/dev/null
+		sed -i 's/^20$/theirs/' "${pubDir}/other/n.txt" && git -C "${pubDir}/other" commit --quiet -m near2 -- n.txt && git -C "${pubDir}/other" push --quiet 2>/dev/null
+		PATH="${work}/oldgit:${PATH}" GIT_BACKUP_AND_PUBLISH_PATHS=a.txt fPubRun -q -m pub
+		fAssert "[dg5p0] and on a git before 2.40, that one stops the run with the stash kept, as a staged clash" \
+			bash -c "[[ '${pubRc}' != 0 && \"\$(git -C '${pubDir}/repo' rev-parse HEAD)\" == \"\$(git -C '${pubDir}/origin.git' rev-parse main)\" && \"\$(git -C '${pubDir}/repo' show 'stash@{0}^2:n.txt' | sed -n 18p)\" == mine && \"\$(git -C '${pubDir}/repo' stash list --format=%s)\" == 'On main: auto-stash' ]] && grep -qF 'staged edits clash with what the pull brought in' '${pubDir}/out'"
+		git -C "${pubDir}/repo" stash drop --quiet
 		## An untracked file in the way of a pulled one also fails the pop with the tracked files
 		## untouched. With nothing staged, that's not the clash above.
 		echo mine > "${pubDir}/repo/u.txt"
@@ -9994,6 +10026,33 @@ sys.exit(0 if 0 < ms < 120000 else 1)' "${root}/assets/demo.gif"
 		fGateOnly sync
 		fAssert "[dfkwp] a staged edit that clashes with what came in stops the run, named, with the edit still staged" \
 			bash -c "[[ '${gateRc}' == 1 && \"\$(git -C '${gateDir}' rev-parse HEAD)\" == '${syncHead}' && \"\$(git -C '${gateDir}' show :notes.txt | tail -n 1)\" == mine && -z \"\$(git -C '${gateDir}' diff --name-only)\" && \"\$(git -C '${gateDir}' stash list --format=%s)\" == 'On main: older' && -z \"\$(git -C '${gateDir}' ls-files -u)\" ]] && grep -qF 'Uncommitted edits clash with origin in notes.txt, so the merge was backed out' '${gateOut}'"
+		## A staged edit 2 lines from what came in goes back staged, over a fast-forward and a merge.
+		## --index patched it in, and 3 lines of context stopped the run as a clash.
+		git -C "${gateDir}" reset --quiet --hard '@{u}'
+		seq 1 20 > "${gateOther}/near.txt" && git -C "${gateOther}" add near.txt && git -C "${gateOther}" commit --quiet -m near && git -C "${gateOther}" push --quiet 2>/dev/null
+		git -C "${gateDir}" fetch --quiet && git -C "${gateDir}" merge --quiet --ff-only '@{u}'
+		sed -i 's/^10$/theirs/' "${gateOther}/near.txt" && git -C "${gateOther}" commit --quiet -m theirs -- near.txt && git -C "${gateOther}" push --quiet 2>/dev/null
+		sed -i 's/^12$/mine/' "${gateDir}/near.txt" && git -C "${gateDir}" add near.txt && echo later >> "${gateDir}/near.txt"
+		fGateOnly sync
+		fAssert "[dg5p2] stage 0 puts back a staged edit near what it fast-forwarded over, still staged" \
+			bash -c "[[ '${gateRc}' == 0 && \"\$(git -C '${gateDir}' rev-parse HEAD)\" == \"\$(git -C '${gateOther}' rev-parse HEAD)\" && \"\$(git -C '${gateDir}' show :near.txt | sed -n '10p;12p' | paste -sd ' ' -)\" == 'theirs mine' && \"\$(tail -n 1 '${gateDir}/near.txt')\" == later && \"\$(git -C '${gateDir}' stash list --format=%s)\" == 'On main: older' ]]"
+		git -C "${gateDir}" reset --quiet --hard '@{u}'
+		echo mine > "${gateDir}/mine2.txt" && git -C "${gateDir}" add mine2.txt && git -C "${gateDir}" commit --quiet -m mine2 -- mine2.txt
+		sed -i 's/^14$/theirs/' "${gateOther}/near.txt" && git -C "${gateOther}" commit --quiet -m theirs2 -- near.txt && git -C "${gateOther}" push --quiet 2>/dev/null
+		sed -i 's/^12$/mine/' "${gateDir}/near.txt" && git -C "${gateDir}" add near.txt && echo later >> "${gateDir}/near.txt"
+		syncHead="$(git -C "${gateDir}" rev-parse HEAD)"
+		fGateOnly sync
+		fAssert "[dg5p3] and over a merge" \
+			bash -c "[[ '${gateRc}' == 0 && \"\$(git -C '${gateDir}' rev-parse HEAD^2)\" == \"\$(git -C '${gateOther}' rev-parse HEAD)\" && \"\$(git -C '${gateDir}' show :near.txt | sed -n '12p;14p' | paste -sd ' ' -)\" == 'mine theirs' && \"\$(tail -n 1 '${gateDir}/near.txt')\" == later && \"\$(git -C '${gateDir}' stash list --format=%s)\" == 'On main: older' ]]"
+		## A git before 2.40 can't merge it, so stage 0 stops there as before, with the edit still staged.
+		git -C "${gateDir}" reset --quiet --hard '@{u}'
+		sed -i 's/^16$/theirs/' "${gateOther}/near.txt" && git -C "${gateOther}" commit --quiet -m theirs3 -- near.txt && git -C "${gateOther}" push --quiet 2>/dev/null
+		sed -i 's/^18$/mine/' "${gateDir}/near.txt" && git -C "${gateDir}" add near.txt
+		syncHead="$(git -C "${gateDir}" rev-parse HEAD)"
+		[[ -x "${work}/oldgit/git" ]] || fOldGit
+		PATH="${work}/oldgit:${PATH}" fGateOnly sync
+		fAssert "[dg5p4] and on a git before 2.40 stops there as a clash, with the edit still staged" \
+			bash -c "[[ '${gateRc}' == 1 && \"\$(git -C '${gateDir}' rev-parse HEAD)\" == '${syncHead}' && \"\$(git -C '${gateDir}' show :near.txt | sed -n 18p)\" == mine && -z \"\$(git -C '${gateDir}' diff --name-only)\" && \"\$(git -C '${gateDir}' stash list --format=%s)\" == 'On main: older' ]] && grep -qF 'Uncommitted edits clash with origin in near.txt, so the merge was backed out' '${gateOut}'"
 		git -C "${gateDir}" remote set-url origin "${work}/gate-pipe-nowhere.git"
 		fGateOnly sync
 		fAssert "[dd5g4] an origin it can't reach is a warning, not a stop"  fGateRanSaying 0 "WARNING: Can't reach origin"
@@ -12013,3 +12072,4 @@ fEcho_Clean "passed: ${pass}, failed: ${fail}, skipped: ${skips}"
 ##		- 20261203 JC: A submodule a pull or switch dropped leaves a folder the commit leaves out, so sync, pullcom and br switch commit and push nothing for it, [dg51q] to [dg51x].
 ##		- 20261204 JC: A 2.x name with a comma, an item with a quote before a "#", a line of only a no-break space and a mark before line 1 read as 2.x read them after the conversion, [dg5ha].
 ##		- 20261204 JC: Checks that passed on a probe that couldn't run now fail: [dae5g] and [db607] read the bare origin, [df025] and [df04r] fail when go list does, [dd83s] and 6 more read the run's exit status, and 13 more read ls-remote and negated greps by their status. The submodule.recurse fixture stops with [dg5je] and the suite goes on, and a suite stopped between checks says where, [dg5jf]. [dg5jg] lists any that come back.
+##		- 20261204 JC: Staged edits near what the publisher's pull and stage 0 bring in come back staged, and a git before 2.40 stops as before, [dg5p1], [dg5nz], [dg5p0], [dg5p2] to [dg5p4].

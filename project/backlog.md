@@ -255,7 +255,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261203 item 10: Stage 0 and the publisher stop with a false clash when a staged edit sits near an incoming change
 	- ID: 2026120313535991
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
 	- Opened: 20261203-135359
@@ -268,6 +268,16 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Reproduced [Bug]: 2026-12-03 on b23 with the real scripts and a local origin. Confirmed.
 	- Origin: Stage 0 c84692f and the publisher 604246a, both nov21, from 2026112110520434 and Code Review 20261120 item 27. Regression from both.
 	- Sweep: stage 0 and the publisher.
+	- Closed reason: Done
+	- Actual cause [Bug]: `git stash pop --index` puts the staged part back as a patch with 3 lines of context, so it refused a staged edit within 3 lines of a change the merge or pull brought in, not only one on the same lines. Stage 0 and the publisher both popped that way.
+	- Actual fix [Bug]: One function for both, fStashPopIndex in cicd/utility/include/stash-pop.bash. It merges the staged part 3 ways from the commit the stash was made on, and stops with nothing touched only when that merge clashes. Then git's own apply puts the tree back, and the index is set to the merge, as --index sets it to the patched copy. On a git before 2.40, which has no `merge-tree --merge-base`, it is git's own pop --index, so that git keeps the old stop.
+	- Decisions: A 3-way merge of the staged part rather than a plain pop when --index refuses, since a plain pop drops an edit that is only staged, per 2026112017135488's Decisions, which still hold. The tree goes back through git's own apply, so conflicts and untracked files go as before. When that apply fails, such as on an untracked file in the way, the index isn't set and the staged part is only in the kept stash, which the publisher's message already says to keep. The publisher falls back to git's own pop --index when the include is missing, as it does for gfs-rotate.bash. design.md has the table for this class, under Testing.
+	- Test case: test.bash [dg5p1], [dg5nz] and [dg5p0] for the publisher, [dg5p2], [dg5p3] and [dg5p4] for stage 0. [dfkvz], [dfkw0], [dfkw1], [dfkw5], [dfk07] to [dfk0a] and [dfkwk] to [dfkwp] still pass.
+	- Verified: With fStashPopIndex put back to a plain pop --index, [dg5nz], [dg5p2] and [dg5p3] fail, and [dg5p0] after them, while [dg5p1] and [dg5p4] pass, as guards. With its old-git fallback made a plain pop, [dg5p0] fails, and the suite stops before [dg5p4]. The quick gate with every area passed: test.bash 2513/0, fuzz 310/0, parity 32/0.
+	- Swept: every stash pop and apply in cicd/, src-go and the installers, by grep. Stage 0's pop after the merge and both of the publisher's pops, through fStashPop, now go through fStashPopIndex. Stage 0's 2 pops after a back-out run on the commit the stash was made on, where the patch always applies, so they stay plain --index. The Go pulls take no --autostash under --staged and pop nothing (2026112017135488).
+	- Branch: dec04-2026120313535991
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed: 20261204-030200
 
 - Code Review 20261203 item 11: install.ps1 can install a different release than install.bash once there are more than 16 releases
 	- ID: 2026120313540013
