@@ -412,7 +412,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261203 item 24: On Windows, repo clone into a rooted folder whose first name is one letter takes the account of that drive letter
 	- ID: 2026120313540293
 	- Type: Bug
-	- Status: Waiting on automated testing
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261203-135402
@@ -424,20 +424,22 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: 2026112214033583 says the account comes from the folder the clone goes into, as git resolves it.
 	- Reproduced [Bug]: 2026-12-03 on vm925w and b29w. Confirmed.
 	- Origin: absDir folds `/j/...` as an MSYS drive before filepath.Abs (8da8951, f4d53c3). cbb7e56 (nov22, 2026112214033583) added Abs after the fold. Its test folder starts with `\Users`, so it never met a one-letter name.
-	- Needs external testing: Go [dfnff] in the Windows Go tests on vm925w. There too, from cmd, `gitsby repo clone <url> ~\x` should plan and clone into `.\~\x`, since only Linux git was checked for `~`.
 	- Actual cause [Bug]: absDir folded the typed path the way a config rule is spelled before filepath.Abs. A rooted path whose first name is one letter became that drive, as MSYS spells it, and a leading `~`, `${HOME}` or `%USERPROFILE%` became the home folder. git does neither, so the account came from another folder than the clone.
 	- Actual fix [Bug]: absDir and the clone's File line both take the folder from typedAbs, which is filepath.Abs of the path as typed. absDir folds it for the rules only after that.
 	- Decisions: The home forms go with the one-letter case, since they are the same fold and git expands none of them. A quoted `~/x` clones into `./~/x` with git on Linux. A shell that expands `~` first still hands gitsby the expanded path, as before.
 	- Test case: Go [dfnff] TestAbsDirFollowsChdir, with new cases for `\j\x`, `/j/x` and `\j`, and for a leading `~`, `${HOME}` and `%USERPROFILE%`.
-	- Verified: [dfnff] in the Windows test build under wine failed 6 cases before the fix and passes after: the 3 one-letter paths went to drive J, and the 3 home forms to HOME. On Linux its `~` and `${HOME}` cases failed before and pass after. Quick run of every area passed: test.bash 2537/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
+	- Verified: [dfnff] in the Windows test build under wine failed 6 cases before the fix and passes after: the 3 one-letter paths went to drive J, and the 3 home forms to HOME. On Linux its `~` and `${HOME}` cases failed before and pass after. Quick run of every area passed: test.bash 2537/0, fuzz 310/0, parity 32/0. gosec 34, as on dev. 2026-12-04 on vm925w, from a Windows test build of dec04b: [dfnff] passed. From cmd there, `gitsby -q repo clone <origin> ~\x` named the work folder's account, planned `.\~\x`, and cloned there, and `${HOME}\y` did the same. Nothing was made under the home folder.
 	- Swept: absDir's one caller, repo clone's account in settleAccount. The clone's File line, cloneDirShown, now reads typedAbs too. raw's -C moves for real in enterToolRepo, so the account follows where git goes. The other canonPath and expandHome sites fold config values or paths git printed, where the fold is meant.
 	- Branch: dec04b-2026120313540293
 	- Commit: 3eb0eb8
+	- Closed reason [Closed]: Done
+	- Closed: 20261204-151921
+	- Acceptance signoff: Self-closed: [dfnff] and the cmd clone check passed on vm925w.
 
 - Code Review 20261203 item 25: 2 paste lines quote a path for sh, so PowerShell can't parse them when the path has an apostrophe
 	- ID: 2026120313540314
 	- Type: Bug
-	- Status: Waiting on automated testing
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261203-135403
@@ -452,14 +454,16 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Decisions: Answered 2026-12-03: fixed through enhancement 3 (2026120313540462) as one change.
 		- Against: 2026112017135532 and 2026112118464455 quoted the folder with shellQuote, as Fix lines quoted a path then. Item 34's call, which this item's expected behavior names, takes typedArg, so a plain folder off Windows loses its quotes.
 		- 2026-12-04: test.bash [dfnay]'s add-line pattern takes the folder with or without quotes. It wanted quotes always. [dfkyq] is unchanged, since its folder has a space.
-	- Needs external testing: Go [dfhfc] TestPasteLinesReadBack on vm925w, from a Windows test build, so Windows PowerShell 5.1 and pwsh 7 read the 2 lines back there. Here only pwsh 7.6 on Linux ran, with its Legacy leg standing in for 5.1.
 	- Actual cause [Bug]: As read. The worktree unlock line and the submodule add line quoted the folder with shellQuote, sh's spelling, on every platform.
 	- Actual fix [Bug]: Both lines are built by pasteLine (enhancement 3), which spells the folder through typedArg. Off Windows a folder with nothing a shell reads prints bare, as in other paste lines. The changelog says so.
 	- Test case: Go [dfhfc] TestPasteLinesReadBack, which now reads both lines back for every word, 4 folders with an apostrophe or a space among them. Go [dg678] fails on either line built by hand.
-	- Verified: [dfhfc] fails with the 2 lines put back to shellQuote and passes after. Before, pwsh ran hostname from a folder named with a curly quote, and couldn't parse others. It passed under pwsh 7.6, pwsh Legacy, sh and zsh. The quick gate with every area passed, as on enhancement 3.
+	- Verified: [dfhfc] fails with the 2 lines put back to shellQuote and passes after. Before, pwsh ran hostname from a folder named with a curly quote, and couldn't parse others. It passed under pwsh 7.6, pwsh Legacy, sh and zsh. The quick gate with every area passed, as on enhancement 3. 2026-12-04 on vm925w, from a Windows test build of dec04b: [dfhfc] passed, with pwsh 7 and Windows PowerShell 5.1 both on PATH.
 	- Swept: enhancement 3's walk covers every paste line.
 	- Branch: dec04b-2026120313540462
 	- Commit: 10e7039
+	- Closed reason [Closed]: Done
+	- Closed: 20261204-151921
+	- Acceptance signoff: Self-closed: [dfhfc] passed on vm925w under pwsh 7 and Windows PowerShell 5.1.
 
 - Code Review 20261203 enhancement 3: One helper builds every pasted command line, and a source test fails on shellQuote outside the Unix-only fixes
 	- ID: 2026120313540462
