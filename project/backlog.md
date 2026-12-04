@@ -48,7 +48,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Go test [dg5h9] TestOld2xLineKindsConvert fails on Windows, in its subtest for lines of only Unicode spaces
 	- ID: 2026120408570526
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
 	- Opened: 20261204-085705
@@ -56,6 +56,16 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Progress log:
 		- The log shows only the subtest's FAIL line, so the cause isn't known yet. Line endings are the first guess, since the fix keeps a line's CR.
 	- Origin: Full run 2026-12-04 on dev fa076dc, stage 7: failed natively on b29w (windows/amd64) and under Wine on vmDebARM64, passed on b26, vmKt6m and vmFreeBSD. Log /mnt/ext/wip2/wip/tmp/gitsby/20261204-035218_007/run.log, lines 3931 and 13523. From 2026120313540205 (round dec04).
+	- Closed reason: Done
+	- Reproduced [Bug]: 2026-12-04, a windows/amd64 test build under Wine on b23, with -test.run. Confirmed.
+	- Actual cause [Bug]: The test was wrong on Windows, not the conversion. Its file named the folder '/srv/w', which has no drive, so on Windows it is root-relative and gitsby ignores the rule by design. The account had no path rule there, CR or not.
+	- Actual fix [Bug]: The subtest's file goes through driveFixture, as config_test.go's do, so the folder is 'C:/srv/w' on Windows. Linux and macOS read the same file as before.
+	- Test case: Go [dg5h9] TestOld2xLineKindsConvert, the subtest itself.
+	- Verified: [dg5h9] failed under Wine before the change, as in the full run on b29w, and passes after under Wine, natively on b29w, and on Linux. Quick gate, every area: test.bash 2522/0, fuzz 310/0, parity 32/0.
+	- Swept: oldreading_test.go's other '/srv/w' bodies are read only as values, which a rule refused on Windows doesn't change, so they pass there. The flat whole-file check at line 303 compares path rules, which on Windows are empty on both sides, so it checks less there but doesn't fail.
+	- Branch: fix2
+	- Acceptance signoff: Self-closed: reproduced, and the test passes on Windows and Linux after the change.
+	- Closed: 20261204-095534
 
 - fStashPopIndex's read-tree clears skip-worktree bits in a sparse checkout, so files outside it show as deleted
 	- ID: 2026120403354222
