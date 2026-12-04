@@ -241,6 +241,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - The merge back into `dev` after a hotfix makes a merge commit under `merge.ff=only`. It used to be refused, and the run said `dev` was still mid-merge when no merge had started.
 
+- `raw` says it isn't acting as the folder's account when no token of the account's was used, because the account is for another host than the repo's or has no token, and names what of the account still applied. It used to say it was acting as that account.
+
 ## v3.0.0-beta.1 - 2026-11-08
 
 ### Notes

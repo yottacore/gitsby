@@ -461,6 +461,22 @@ func (a *app) noTokenText() string {
 	return " - no access token used"
 }
 
+// rawUnappliedText is raw's one-line form of an account that didn't authenticate: noTokenText, and what of the account applied anyway, as showAccountKept says it.
+func (a *app) rawUnappliedText() string {
+	text := strings.TrimPrefix(a.noTokenText(), " - ")
+	var kept []string
+	if a.acct.usedSSHKey != "" {
+		kept = append(kept, "SSH key")
+	}
+	if a.acct.usedIdentity {
+		kept = append(kept, "commit identity")
+	}
+	if len(kept) > 0 {
+		text += ", though its " + strings.Join(kept, " and ") + " still applied"
+	}
+	return text
+}
+
 // showAccountOtherHost explains an account whose credentials bank somewhere other
 // than where this remote lives. Three different mistakes end up here and they have
 // three different fixes, so they get three different notes - said in one wording,

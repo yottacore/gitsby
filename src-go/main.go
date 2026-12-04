@@ -1020,7 +1020,12 @@ func (a *app) cmdPassthrough(tool string, args []string) error {
 	if who == "" {
 		who = a.accountWho(a.acct.credHost)
 	}
-	if !a.opt.quiet && !a.acct.bypassed && !warned && who != "" && a.accountDecidedSomething() {
+	switch {
+	case a.opt.quiet || a.acct.bypassed || warned:
+	case a.acct.otherHost || a.acct.noToken:
+		// No token went anywhere, so the line says what the identity block's Account line says, not who it would have been (2026120313540119).
+		a.out.errorf("not acting as %s: %s (from %s)", a.accountSubject(), a.rawUnappliedText(), a.acct.source)
+	case who != "" && a.accountDecidedSomething():
 		a.out.errorf("acting as %s (from %s)", who, a.acct.source)
 	}
 	// Back in the folder raw started in, which the chain entry and the tool's own

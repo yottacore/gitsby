@@ -162,7 +162,7 @@ It is safe to re-run: it replaces only the entries it wrote before, leaves any y
 gitsby raw git push origin HEAD
 gitsby raw gh pr list --json number
 
-## One line on stderr says who you are acting as. -q silences it.
+## One line on stderr says who you are acting as, or that no token of the account's is used. -q silences it.
 gitsby -q raw git rev-parse HEAD
 ~~~
 

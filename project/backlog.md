@@ -199,7 +199,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261203 item 16: raw says "acting as" an account whose host isn't origin's, or that has no token
 	- ID: 2026120313540119
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261203-135401
@@ -210,6 +210,16 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: The line says only what applies, as the identity block does.
 	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
 	- Origin: f8bf68a (raw-tools, 2026100611524343). New ground. Twin of Code Review 20260819a item 6.
+	- Closed reason: Done
+	- Actual cause [Bug]: raw's line named the login the account would have used whenever the account was configured or asked for. It never read the two flags the identity block reads for an account whose host isn't origin's, or that has no token.
+	- Actual fix [Bug]: raw's line reads those flags. When no token of the account's is used it says "not acting as <login>: no access token used for <host>", in the identity block's words, and names the SSH key or commit identity that still applied (rawUnappliedText in show.go). accounts.md and the changelog say so.
+	- Decisions: A "not acting as" line rather than no line, since the account's SSH key and commit identity can still apply. The login is the one on the account's own host, as the identity block names it. Only for a configured or asked-for account, as before. So a github.com account with no user, in a GitLab repo, now gets this line where it got none.
+	- Branch: dec04b-2026120313540119
+	- Test case: test.bash [dg693] to [dg696].
+	- Verified: [dg693] to [dg696] fail on the unfixed build (test.bash 2525/4) and pass after. By hand, the line names the SSH key and commit identity when both applied, and -q and --any-identity print nothing. Quick gate passed, all areas: test.bash 2530/0, fuzz 310/0, parity 32/0. gosec on src-go: 34, as on dev.
+	- Swept: every line that names the account a run acts as. raw's in main.go. The identity block's Account line already read both flags. teaAsAccount's warning says tea is not acting as the account. account list's line says what is configured, not what applied. No other 'acting as' in src-go.
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261204-130552
 
 - Code Review 20261203 item 17: With GIT_DIR exported, a forward submodule bump reads as behind and is left out
 	- ID: 2026120313540140

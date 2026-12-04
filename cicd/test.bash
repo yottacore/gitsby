@@ -11467,6 +11467,32 @@ FSEOF
 	fAssertOut "[df047] with the reason and the fix as notes under it"  "^  Fix:  Update tea, or run it anyway with --any-identity\.$" \
 		bash -c "cd '${fgRepo}' && PATH='${fgPath}' FAKE_TEA_USER=someoneelse '${gitsby}' -q -NoFetch --config '${fg}/tea-acct.shcl' raw tea whoami 2>&1"
 
+	## raw named the account it would have acted as when no token was used: a Gitea account in a
+	## github.com repo, and a GitHub account gh holds no token for. Its line says what the identity
+	## block's Account line says.
+	local fgHub="${fg}/hubproj"
+	git init --quiet -b main "${fgHub}"
+	git -C "${fgHub}" remote add origin https://github.com/acme/proj.git
+	cat > "${fg}/hub-gitea.shcl" <<-EOF
+		account.work.path      = $(fWinPath "${fgHub}")
+		account.work.host      = git.example.test
+		account.work.user      = giteauser
+		account.work.email     = gitea@example.test
+		account.work.tokenFile = $(fWinPath "${fg}/token")
+	EOF
+	cat > "${fg}/hub-notoken.shcl" <<-EOF
+		account.work.path      = $(fWinPath "${fgHub}")
+		account.work.ghAccount = ghnotoken
+	EOF
+	fAssertOut    "[dg693] raw in a repo on another host than the account's says it isn't acting as it"  "not acting as giteauser: no access token used for github\.com, though its commit identity still applied \(from an account block named 'work'\)" \
+		bash -c "cd '${fgHub}' && PATH='${fgPath}' '${gitsby}' -NoFetch --config '${fg}/hub-gitea.shcl' raw git status 2>&1 >/dev/null"
+	fAssertNotOut "[dg694] and doesn't claim it"  ': acting as' \
+		bash -c "cd '${fgHub}' && PATH='${fgPath}' '${gitsby}' -NoFetch --config '${fg}/hub-gitea.shcl' raw git status 2>&1 >/dev/null"
+	fAssertOut    "[dg695] nor for an account with no token"  "not acting as ghnotoken: no access token used for github\.com \(from an account block named 'work'\)" \
+		bash -c "cd '${fgHub}' && PATH='${fgPath}' '${gitsby}' -NoFetch --config '${fg}/hub-notoken.shcl' raw git status 2>&1 >/dev/null"
+	fAssertNotOut "[dg696] which isn't claimed either"  ': acting as' \
+		bash -c "cd '${fgHub}' && PATH='${fgPath}' '${gitsby}' -NoFetch --config '${fg}/hub-notoken.shcl' raw git status 2>&1 >/dev/null"
+
 	## An account with no host is taken to be github.com, and must say so apart from a typed host.
 	## It also names no GitHub login, as a Gitea one wouldn't.
 	cat > "${fg}/nohost.shcl" <<-EOF
@@ -12120,3 +12146,4 @@ fEcho_Clean "passed: ${pass}, failed: ${fail}, skipped: ${skips}"
 ##		- 20261204 JC: A 2.x name with a comma, an item with a quote before a "#", a line of only a no-break space and a mark before line 1 read as 2.x read them after the conversion, [dg5ha].
 ##		- 20261204 JC: Checks that passed on a probe that couldn't run now fail: [dae5g] and [db607] read the bare origin, [df025] and [df04r] fail when go list does, [dd83s] and 6 more read the run's exit status, and 13 more read ls-remote and negated greps by their status. The submodule.recurse fixture stops with [dg5je] and the suite goes on, and a suite stopped between checks says where, [dg5jf]. [dg5jg] lists any that come back.
 ##		- 20261204 JC: Staged edits near what the publisher's pull and stage 0 bring in come back staged, and a git before 2.40 stops as before, [dg5p1], [dg5nz], [dg5p0], [dg5p2] to [dg5p4].
+##		- 20261204 JC: raw in a repo on another host than the account's, or with no token for it, says it isn't acting as the account, [dg693] to [dg696].
