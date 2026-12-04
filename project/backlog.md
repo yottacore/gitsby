@@ -36,7 +36,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Go tests [dg4zs] and [dg4zt] fail under Wine on vmDebARM64: every credential helper answers empty
 	- ID: 2026120323403936
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
 	- Opened: 20261203-234039
@@ -44,6 +44,17 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Progress log:
 		- TestHostCLIGitGetsOnlyOurHelper and TestNestedRunHelperKeepsItsHost get an empty answer for every host. Other tests there skip for no git or no sh, and these 2 don't.
 	- Origin: Full run 2026-12-03 on dev 98a201e, stage 7, log /mnt/ext/wip2/wip/tmp/gitsby/20261203-201823_006/run.log. stage 7's windows/arm64 run under Wine. Added in round dec03 for Code Review 20261203 enhancement 1 with items 3 and 4. Passed natively on b29w (windows/amd64).
+	- Closed reason: Done
+	- Actual cause [Bug]: Wine on vmDebARM64 has no git on its PATH. credFill threw away the error from a git that never started and read it as no answer, so both tests failed where their neighbors skip for no git. gitsby's helper isn't involved: the git it would run under is missing.
+	- Actual fix [Bug]: credFixture, which both tests call, skips with 'no git' when toolPath finds none. credFill now fails the test on any error but a git exit, so a git that can't start no longer passes the cases that want nothing back.
+	- Decisions: Skip, as the neighbors do, rather than change the helper, since no git ran. The check uses toolPath, the same look credFill's toolCmd makes, rather than exec.LookPath.
+	- Branch: dec04-2026120323403936
+	- Test case: Go [dg4zs] and [dg4zt] themselves, which now skip with no git and fail when git can't start.
+	- Verified: on b23 under Wine with a windows/amd64 test build, both tests fail before the fix with the same lines as the full run, and skip after. With the skip taken out, both fail on 'git credential fill didn't run: Not found in path: git'. Natively on Linux both pass. Quick gate passed, all areas: test.bash 2484/0, fuzz 310/0, parity 32/0. gosec on src-go: 34, as before.
+	- Swept: credFill and credFixture have no other callers. The one other ignored Output in githost_test.go, in [dfjxc], runs a fake tool, and fakeTool skips on Windows.
+	- Note: not run on vmDebARM64 or as windows/arm64, which b23 can't run. The change has no arch-dependent code, and that box's Wine run at the next full run's stage 7 should list both as SKIP.
+	- Acceptance signoff: Self-closed: reproduced under Wine, failed before the fix and skips after.
+	- Closed: 20261204-000309
 
 - test.bash [dg534] fails on vmKt6m and vmFreeBSD: a flat file with a byte that isn't UTF-8
 	- ID: 2026120323403914
