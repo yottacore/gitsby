@@ -263,23 +263,23 @@ func resolveLinks(p string) string {
 	return strings.TrimRight(resolved, "/") + "/" + tail
 }
 
-// absDir puts a relative path on the current directory, so a folder rule sees the
-// same spelling it would for a folder we were standing in. Folded first, because
-// '/c/x' is already absolute on Windows and joining it to the cwd would bury it.
-// filepath.Abs rather than a join, since on Windows \foo is on the current drive's
-// root and C:foo on that drive's current folder, as git takes them.
+// absDir is a typed folder in full as a folder rule sees it, from the same typedAbs the clone's File line uses, so the account and the clone agree on where it goes.
 func absDir(p string) string {
-	if p = canonPath(p); p == "" {
+	if p == "" {
 		return ""
 	}
-	// Native separators, since wine reads a /-led path as a Unix one, on Z:.
-	full, err := filepath.Abs(filepath.FromSlash(p))
+	full, err := typedAbs(p)
 	if err != nil {
-		return p
+		return canonPath(p)
 	}
-	// '..' has to go before a rule sees it, or a destination reached by climbing out
-	// of one tree still reads as a folder inside it. Abs cleans it.
+	// '..' has to go before a rule sees it, or a destination reached by climbing out of one tree still reads as a folder inside it. Abs cleans it.
 	return canonPath(filepath.ToSlash(full))
+}
+
+// typedAbs is where git puts a folder typed on its command line: filepath.Abs of the path as typed, so on Windows \foo is on the current drive's root and C:foo in that drive's current folder. Nothing is folded first, since git folds neither '~' nor an MSYS '/j/x', which is the current drive's \j\x and not drive J (2026120313540293).
+func typedAbs(p string) (string, error) {
+	// Native separators, since wine reads a /-led path as a Unix one, on Z:.
+	return filepath.Abs(filepath.FromSlash(p))
 }
 
 // canonSegment folds a 'pathContains' run of folder names the same way canonPath

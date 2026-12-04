@@ -15,6 +15,7 @@ import (
 	neturl "net/url"
 	"os"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"unicode"
@@ -37,16 +38,19 @@ func (r remoteRef) target() string {
 	return r.owner + "/" + r.name
 }
 
-// parseRemote splits a remote URL into host, owner and name, for every caller. An
-// ssh_config alias is resolved for the ssh spellings only.
-func parseRemote(url string) remoteRef {
+// parseRemote splits a remote URL into host, owner and name, for every caller. An ssh_config alias is resolved for the ssh spellings only, through the ssh command sshCmd gives, asked only then. A nil sshCmd asks plain ssh.
+func parseRemote(url string, sshCmd func() []string) remoteRef {
 	ref, viaSSH := parseRemoteText(url)
 	// A host gh already serves is a real hostname, not an alias, so asking ssh about
 	// it spends a process to be told what we started with. That skip is why the
 	// ordinary 'git@github.com:owner/name' remote costs no ssh call at all - dropping
 	// it put one into the spawn count of every command on every GitHub repo.
 	if viaSSH && !isGitHubHost(ref.host) {
-		ref.host = resolveSSHHost(ref.host, sshDest(url))
+		var cmd []string
+		if sshCmd != nil {
+			cmd = sshCmd()
+		}
+		ref.host = resolveSSHHost(ref.host, cmd, sshDest(url))
 	}
 	return ref
 }
@@ -86,16 +90,13 @@ func splitRemoteURL(url string) (host, path string, viaSSH bool) {
 	case len(url) > 0 && isLetter(url[0]) && strings.Contains(url, "://"):
 		return splitURLForm(url)
 	default:
-		// scp-like '[user@]host:path'. A colon at position zero is not a host.
-		colon := strings.Index(url, ":")
+		// scp-like '[user@]host:path', where the path starts after a bracketed host's ']', as git reads it. A colon at position zero is not a host.
+		colon := sshHostEnd(url, ':')
 		if colon < 1 {
 			return "", "", false
 		}
-		host, path, viaSSH = url[:colon], url[colon+1:], true
-		if at := strings.LastIndex(host, "@"); at >= 0 {
-			host = host[at+1:]
-		}
-		return hostOrNothing(host, strings.TrimPrefix(path, "/"), viaSSH)
+		_, host, _ = splitSSHHostPort(url[:colon])
+		return hostOrNothing(host, strings.TrimPrefix(url[colon+1:], "/"), true)
 	}
 }
 
@@ -114,7 +115,10 @@ func splitURLForm(url string) (host, path string, viaSSH bool) {
 	if end := strings.IndexAny(path, "?#"); end >= 0 {
 		path = path[:end]
 	}
-	if u, err := neturl.Parse(url); err == nil && u.Host == authority[strings.LastIndex(authority, "@")+1:] {
+	if viaSSH && sshBracket(authority) >= 0 {
+		// git's brackets, not a URL's: '[git@host:2222]' is host on port 2222.
+		_, host, _ = splitSSHHostPort(authority)
+	} else if u, err := neturl.Parse(url); err == nil && u.Host == authority[strings.LastIndex(authority, "@")+1:] {
 		host = u.Hostname()
 	} else {
 		host = authority[strings.LastIndex(authority, "@")+1:]
@@ -154,7 +158,7 @@ func isGitHubHost(host string) bool {
 // originRef is origin taken apart, asked once. The parse is cheap but the alias
 // resolution behind it is a process, and half a dozen callers want the answer.
 func (a *app) originRef() remoteRef {
-	return a.git.originRef.get(func() remoteRef { return parseRemote(a.originURL()) })
+	return a.git.originRef.get(func() remoteRef { return parseRemote(a.originURL(), a.sshArgv) })
 }
 
 // originHost is where origin lives, or nothing for a local path or no remote at all.
@@ -430,7 +434,7 @@ func (a *app) teaAsAccount(cli string) (bool, error) {
 	if !gave {
 		why = "The account has no token for " + a.acct.credHost + "."
 		fix = noteLines("Fix", "Point the account at a file holding a "+a.acct.credHost+" token, or run it anyway with --any-identity:",
-			"  "+meName+" account set "+a.acct.name+" tokenfile <file>")
+			"  "+pasteLine(runtime.GOOS, meName+" account set", a.acct.name)+" tokenfile <file>")
 	}
 	if a.opt.quiet {
 		return false, refusalBlock("tea would act as '"+printable(got)+"', its own login for "+a.acct.credHost+", not as '"+printable(want)+"'.", [][]string{noteLines("Why", why), fix}, nil)
@@ -560,7 +564,7 @@ func (a *app) hostLogin(cli, host string) (user, failure string) {
 			return hostAnswer{failure: err.Error()}
 		}
 		for _, record := range parseTeaTable(strings.TrimRight(string(out), "\r\n")) {
-			if strings.EqualFold(parseRemote(record["url"]).host, host) {
+			if strings.EqualFold(parseRemote(record["url"], a.sshArgv).host, host) {
 				return hostAnswer{user: record["user"]}
 			}
 		}

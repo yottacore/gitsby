@@ -55,7 +55,7 @@ func borrowedName(argv0 string) error {
 	base := filepath.Base(argv0)
 	name := strings.TrimSuffix(strings.ToLower(base), ".exe")
 	if slices.Contains(rawTools, name) || name == "tea-cli" {
-		return usagef("Started as '%s', which is the name of a tool '%s raw %s' runs. Rename or remove that link or copy, and run %s by its own name.", base, meName, name, meName)
+		return usagef("Started as '%s', which is the name of a tool '%s' runs. Rename or remove that link or copy, and run %s by its own name.", base, pasteLine(runtime.GOOS, meName+" raw", name), meName)
 	}
 	return nil
 }
@@ -484,7 +484,7 @@ func (a *app) preflightBranch() error {
 		if a.isProtectedBranch("") {
 			// On the default branch, with origin's dev lacking it, as after a hotfix run that stopped short of its back-merge, the merge the other way is what's owed.
 			if cur, dev := a.currentBranch(), a.mergeTarget(); cur == a.defaultBranch() && cur != dev && a.branchExistsRemote(cur) && a.branchExistsRemote(dev) && !runOK("git", "merge-base", "--is-ancestor", "refs/remotes/origin/"+cur, "refs/remotes/origin/"+dev) {
-				return usagef("'%s' is a protected branch; landing it would delete it. But '%s' doesn't have all of it, as after a hotfix that never merged back. Merge it there:\n  git checkout %s\n  git merge %s", cur, dev, typedArg(dev, runtime.GOOS), typedArg("origin/"+cur, runtime.GOOS))
+				return usagef("'%s' is a protected branch; landing it would delete it. But '%s' doesn't have all of it, as after a hotfix that never merged back. Merge it there:\n  %s\n  %s", cur, dev, pasteLine(runtime.GOOS, "git checkout", dev), pasteLine(runtime.GOOS, "git merge", "origin/"+cur))
 			}
 			return usagef("'%s' is a protected branch; landing it would delete it. Run this from a work branch instead.", a.currentBranch())
 		}
@@ -506,7 +506,7 @@ func (a *app) preflightBranch() error {
 			if strings.HasPrefix(a.cmd.arg, "-") {
 				return usagef("No branch '%s' locally or on origin, and a branch name can't start with a dash.", a.cmd.arg)
 			}
-			return usagef("No branch '%s' locally or on origin. To create it: %s br create %s", a.cmd.arg, meName, typedArg(a.cmd.arg, runtime.GOOS))
+			return usagef("No branch '%s' locally or on origin. To create it: %s", a.cmd.arg, pasteLine(runtime.GOOS, meName+" br create", a.cmd.arg))
 		}
 		// After '--' the target can start with a dash, and checkout would read it as an
 		// option. One made by raw git or a clone exists, so it gets past the check above.
@@ -567,8 +567,8 @@ func (a *app) refuseUnrelatedMerge() error {
 		return nil
 	}
 	if refs.tip["refs/heads/"+branch] == "" {
-		return usagef("'%s' has no commits yet, so its first would share no history with '%s', and git won't merge that. Nothing was done. To start it from '%s' with the work so far: git switch %s, then %s br create %s",
-			branch, target, target, typedArg(target, runtime.GOOS), meName, typedArg(branch, runtime.GOOS))
+		return usagef("'%s' has no commits yet, so its first would share no history with '%s', and git won't merge that. Nothing was done. To start it from '%s' with the work so far: %s, then %s",
+			branch, target, target, pasteLine(runtime.GOOS, "git switch", target), pasteLine(runtime.GOOS, meName+" br create", branch))
 	}
 	if runOK("git", "merge-base", "refs/heads/"+branch, targetRef) {
 		return nil
@@ -950,7 +950,7 @@ func (a *app) cmdPassthrough(tool string, args []string) error {
 		}
 	}
 	if path == "" && len(passed) > 0 {
-		return usagef("Looping: '%s' is already running under a 'raw %s' above this one, and there's no other %s after it on PATH. A %s on PATH that calls '%s raw %s' does that.", strings.Join(passed, "', '"), tool, tool, tool, meName, tool)
+		return usagef("Looping: '%s' is already running under a 'raw %s' above this one, and there's no other %s after it on PATH. A %s on PATH that calls '%s' does that.", strings.Join(passed, "', '"), tool, tool, tool, pasteLine(runtime.GOOS, meName+" raw", tool))
 	}
 	if path == "" {
 		return notInPath(tool, ours, batch)
@@ -1020,7 +1020,12 @@ func (a *app) cmdPassthrough(tool string, args []string) error {
 	if who == "" {
 		who = a.accountWho(a.acct.credHost)
 	}
-	if !a.opt.quiet && !a.acct.bypassed && !warned && who != "" && a.accountDecidedSomething() {
+	switch {
+	case a.opt.quiet || a.acct.bypassed || warned:
+	case a.acct.otherHost || a.acct.noToken:
+		// No token went anywhere, so the line says what the identity block's Account line says, not who it would have been (2026120313540119).
+		a.out.errorf("not acting as %s: %s (from %s)", a.accountSubject(), a.rawUnappliedText(), a.acct.source)
+	case who != "" && a.accountDecidedSomething():
 		a.out.errorf("acting as %s (from %s)", who, a.acct.source)
 	}
 	// Back in the folder raw started in, which the chain entry and the tool's own

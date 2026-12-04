@@ -555,6 +555,9 @@ func (mig *formatMigration) formatName() string {
 	return "SHCL " + strconv.Itoa(mig.from) + ".x format"
 }
 
+// folderWriteFix is the Fix where a conversion couldn't write in the file's folder.
+const folderWriteFix = "Make the folder it is in writable, then run this again."
+
 // replaceOldFormat keeps the file as read under its backup name, then writes the
 // converted text over it. Under the same lock 'account set' takes, and only while
 // the file still has what was read: another run may have converted it already.
@@ -571,7 +574,8 @@ func replaceOldFormat(file, read, converted string, mig *formatMigration) {
 	if err != nil {
 		switch cause := errors.Unwrap(err); {
 		case errors.Is(err, fs.ErrPermission):
-			mig.why = "the folder it is in can't be written"
+			// A new file of ours, so not the held-file Fix the rename gets; without one, account set says to run it again, which fails the same way.
+			mig.why, mig.fix = "the folder it is in can't be written", folderWriteFix
 		case cause != nil:
 			mig.why = "the lock beside it couldn't be made: " + causeText(cause)
 		default:
@@ -600,6 +604,9 @@ func replaceOldFormat(file, read, converted string, mig *formatMigration) {
 	backup := backupName(target, mig, time.Now())
 	if _, err := createNew(backup, read, fi.Mode().Perm()); err != nil {
 		mig.why = "the old copy couldn't be written: " + causeText(err)
+		if errors.Is(err, fs.ErrPermission) {
+			mig.fix = folderWriteFix
+		}
 		return
 	}
 	// The file's own time, so a copy moved back reads as the file did: the time is
@@ -616,7 +623,7 @@ func replaceOldFormat(file, read, converted string, mig *formatMigration) {
 		// A rename over the file, as the save in 'account set' is, so the same Fix:
 		// on Windows a program holding the file refuses it as a permissions error.
 		if errors.Is(err, fs.ErrPermission) {
-			mig.fix = replaceFix(runtime.GOOS, "Make the folder it is in writable, then run this again.")
+			mig.fix = replaceFix(runtime.GOOS, folderWriteFix)
 		}
 		return
 	}

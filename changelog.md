@@ -79,6 +79,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - A Gitsby run started inside another one, from a git alias, a hook or `submodule foreach`, no longer gives its token to the outer run's host. The helper the outer run set read the inner run's token. Gitsby's helper now answers only for the host its token is for.
 
+- A credential helper given to a git above Gitsby with `-c`, such as `git -c credential.helper=store` running an alias that runs Gitsby, no longer gets the account's token. git reads those after the helpers Gitsby clears, so a git that `raw gh`, `raw glab` or `raw tea` starts still asked it about any host, and git asked it to store the token. Gitsby now clears them again after yours.
+
+- A v3.0.0-beta.1 run started inside a run of this version, or around one, no longer gives its token to the other run's host. Both builds read the token from the same variable. Gitsby's helper now reads it from one older builds don't set.
+
 - A github.com account no longer takes the token gh holds for the same login on an Enterprise host. Gitsby and the helper `account apply` writes asked gh for the login's token without naming a host, so gh answered for the host `GH_HOST` names. Run `account apply` again to rewrite the helper.
 
 - An account whose `host` was ignored, such as `https://gitea.example` or `gitea.example:3000`, no longer counts as a github.com one. Its token went to github.com, and `account apply` wrote a github.com helper with its token file. It now gets no token anywhere, and the identity block says why.
@@ -128,6 +132,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `pr ok` refuses a pull request from `main`, `dev` or the default branch, before anything runs, and says to merge it on the git host's page. Its merge deletes the branch it merged, so one from `dev` into `main`, opened on the git host's page, deleted `dev` on origin where the git host allowed it, and here. For `dev` into `main` it names `release`.
 
 - `pr ok` merges a pull request from a fork with no branch delete, here or on the git host, and doesn't refuse one from the fork's `main` or `dev`. It read the fork's branch as origin's branch of that name. One from a fork's `main` was refused as a protected branch, one from a branch named like a branch only here was told to push that branch, and through gh the merge would have deleted the branch here of that name.
+
+- `pr create` passes over a fork's open pull request from a branch of the same name when it checks for one already open. It refused as if this branch had one.
 
 - The plan for `pr create` on GitLab names `--target-branch`, the flag glab runs with. It said `--base`, which glab doesn't have.
 
@@ -227,6 +233,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - For a branch held by a locked worktree whose folder is gone, the refusal names mounting the folder again, or `git worktree unlock` and then `git worktree prune`. It used to name prune alone, which passes over a locked worktree, so the next run refused the same way.
 
+- On Windows, the `git worktree unlock` line for a locked worktree, and the `git add` line for a submodule left out of a commit, quote the folder the way PowerShell reads it. They quoted it for sh, so a folder with an apostrophe in its name gave a line PowerShell couldn't read. Elsewhere a folder with nothing a shell reads in it is no longer quoted, as in the other lines Gitsby gives to paste.
+
 - `repo connect` and `repo create` refuse before anything runs in a shallow clone, naming `git fetch --unshallow`, since git refuses to push its cut-off history to a new repo. `repo connect` also refuses a local repo with a working tree that has the branch it would push checked out. Both used to commit and add the remote, and then the push failed, on every rerun too.
 
 - A hotfix's `br merge` merges `main` back into `dev` before it deletes the branch, so a run stopped part way can be run again from the branch, and finishes. It used to delete the branch first, and a run stopped after that left `dev` without the hotfix. From `main`, `br merge` names `git merge origin/main` on `dev` when `dev` lacks it.
@@ -236,6 +244,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `release` run again after it stopped between its push of `main` and bringing `dev` up to the release, finishes it: it pushes the tag and moves `dev`. It used to say there was nothing new to release, and `dev` stayed behind `main`.
 
 - The merge back into `dev` after a hotfix makes a merge commit under `merge.ff=only`. It used to be refused, and the run said `dev` was still mid-merge when no merge had started.
+
+- `raw` says it isn't acting as the folder's account when no token of the account's was used, because the account is for another host than the repo's or has no token, and names what of the account still applied. It used to say it was acting as that account.
+
+- With `GIT_DIR` exported, as a git hook does, `pullcom` and the other commands that commit now treat submodules the same as without it. A submodule moved forward read as behind and was left out of the commit, and the folder of a submodule origin dropped was committed back. `repo connect` refused an empty bare repo as checked out, and `repo clone` didn't check out dev. Gitsby's git calls on another repo read this one, since `-C` doesn't override `GIT_DIR`.
 
 ## v3.0.0-beta.1 - 2026-11-08
 

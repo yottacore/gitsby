@@ -3978,7 +3978,11 @@ case "$1 $2" in
 	               esac ;;
 	"config get")  ## The host's 'user' is gh's active login, read from its config with no token involved.
 	               if [[ " $* " == *" user "* ]]; then echo "${FAKE_GH_LOGIN:-ghuser}"; else echo "${FAKE_GH_PROTO:-https}"; fi ;;
-	"pr list")     echo "${FAKE_GH_EXISTING:-}" ;;  ## an already-open PR number for this branch, or nothing
+	"pr list")     ## The open PRs from a branch of this name, as gh's JSON: origin's FAKE_GH_EXISTING, after a fork's FAKE_GH_FORKPR, since --head matches a fork's branch of that name too.
+	               prs=()
+	               [[ -n "${FAKE_GH_FORKPR:-}" ]] && prs+=("{\"number\":${FAKE_GH_FORKPR},\"isCrossRepository\":true}")
+	               [[ -n "${FAKE_GH_EXISTING:-}" ]] && prs+=("{\"number\":${FAKE_GH_EXISTING},\"isCrossRepository\":false}")
+	               (IFS=,; echo "[${prs[*]}]") ;;
 	"pr create")   echo "https://github.com/me/proj/pull/${FAKE_GH_NEWPR:-1}" ;;
 	"pr review")   : ;;  ## gitsby treats approval as best-effort; nothing to fake
 	"pr view")     ## A number gh can't resolve fails, like the real thing - it does not answer with
@@ -4292,6 +4296,12 @@ GHEOF
 	)
 	fAssert "[dg5kr] with log.showSignature, pr create titles the PR with the commit subject alone" \
 		bash -c "cd '${pnc}' && PATH='${ghp}' FAKE_GH_LOG='${gh}/prsig.log' GIT_CONFIG_GLOBAL='${gh}/prsig.gitconfig' '${gitsby}' -q pr create && grep -q -- '--title Signed subject' '${gh}/prsig.log' && ! grep -q 'No signature' '${gh}/prsig.log'"
+	## gh's --head matches a fork's branch of the same name too, and that PR isn't this branch's.
+	( cd "${pnc}" && git checkout --quiet -b pnfork dev && echo fk > fk.txt && git add --all && git commit --quiet -m "Fork namesake" )
+	fAssertOut "[dg68a] pr create passes over a fork's open PR from a branch of the same name"  'PR #99 is already open' \
+		bash -c "cd '${pnc}' && PATH='${ghp}' FAKE_GH_FORKPR=98 FAKE_GH_EXISTING=99 '${gitsby}' -q pr create 2>&1 || true"
+	fAssert    "[dg68b] and with only the fork's open, opens its own" \
+		bash -c "cd '${pnc}' && PATH='${ghp}' FAKE_GH_FORKPR=98 FAKE_GH_LOG='${gh}/prfork.log' '${gitsby}' -q pr create && grep -q '^pr create ' '${gh}/prfork.log'"
 	## A hotfix merges into the default branch, so its PR is based there, not on dev.
 	( cd "${pnc}" && git checkout --quiet -b hotfix/prfix main && echo fix > fix.txt && git add --all && git commit --quiet -m "Fix it" )
 	fAssert "[dd5ch] pr create from a hotfix bases the PR on the default branch" \
@@ -6189,6 +6199,50 @@ GHEOF
 	fAssert     "[dfm0a] -q sync on dev with only that submodule isn't a direct push, and pushes no move back"  bash -c "cd '${smb}/mine' && git checkout --quiet dev && '${gitsby}' -q sync 'smb' >/dev/null 2>&1 && [[ \"\$(git -C '${smb}/origin.git' rev-parse dev:child)\" == \"\$(git rev-parse HEAD:child)\" && \"\$(git -C child rev-parse HEAD)\" != \"\$(git rev-parse HEAD:child)\" ]]"
 	fAssert     "[dfm0b] a submodule moved sideways still counts as work on dev"  bash -c "cd '${smb}/mine' && ( cd child && git checkout --quiet -b side && git commit --quiet --allow-empty -m side ) && ! '${gitsby}' -q br switch smbfeat >/dev/null 2>&1; rc=\$?; git -C child checkout --quiet --detach HEAD~1; exit \${rc}"
 
+	## With GIT_DIR exported, as a hook does, git -C on a submodule or another repo still read this one, so a forward bump read as behind and was left out, a dropped submodule's folder was committed, repo connect refused an empty bare target, and repo clone didn't check out dev. Each run below exports it.
+	local sgd="${work}/$1-submodulegitdir"
+	mkdir -p "${sgd}"
+	git init --quiet --bare -b main "${sgd}/child.git"
+	git clone --quiet "${sgd}/child.git" "${sgd}/childwork" 2>/dev/null
+	git init --quiet --bare -b main "${sgd}/origin.git"
+	git clone --quiet "${sgd}/origin.git" "${sgd}/theirs" 2>/dev/null
+	git init --quiet --bare -b main "${sgd}/target.git"
+	(
+		cd "${sgd}/childwork" || exit 1
+		echo c > c.txt && git add --all && git commit --quiet -m child && git push --quiet origin main
+		cd "${sgd}/theirs" || exit 1
+		echo a > a.txt && git add --all
+		git -c protocol.file.allow=always submodule --quiet add "${sgd}/child.git" child
+		git -c protocol.file.allow=always submodule --quiet add "${sgd}/child.git" gone
+		git commit --quiet -m init && git push --quiet -u origin main
+		git checkout --quiet -b dev && git push --quiet -u origin dev
+		for clone in fwd behind drop; do
+			git -c protocol.file.allow=always clone --quiet --recurse-submodules -b dev "${sgd}/origin.git" "${sgd}/${clone}" 2>/dev/null
+			git -C "${sgd}/${clone}" config protocol.file.allow always
+		done
+		cd "${sgd}/childwork" && echo d >> c.txt && git commit --quiet -am more && git push --quiet origin main
+		cd "${sgd}/fwd/child" && git pull --quiet origin main
+		cd "${sgd}/fwd" || exit 1
+		rc=0; GIT_DIR="${sgd}/fwd/.git" GIT_WORK_TREE="${sgd}/fwd" "${gitsby}" -q pullcom 'fwd' > "${sgd}/fwd.out" 2>&1 || rc=$?
+		echo "${rc}" > "${sgd}/fwd.rc"
+		cd "${sgd}/theirs/child" && git pull --quiet origin main
+		cd "${sgd}/theirs" && git add child && git commit --quiet -m bump && git push --quiet origin dev
+		cd "${sgd}/behind" || exit 1
+		GIT_DIR="${sgd}/behind/.git" GIT_WORK_TREE="${sgd}/behind" "${gitsby}" -q pullcom 'behind' > "${sgd}/behind.out" 2>&1
+		cd "${sgd}/theirs" && git rm --quiet gone && git commit --quiet -m drop && git push --quiet origin dev
+		cd "${sgd}/drop" && git pull --quiet 2>/dev/null
+		GIT_DIR="${sgd}/drop/.git" GIT_WORK_TREE="${sgd}/drop" "${gitsby}" -q pullcom 'drop' > "${sgd}/drop.out" 2>&1
+		git init --quiet -b main "${sgd}/conn" && cd "${sgd}/conn" && echo x > x.txt && git add x.txt && git commit --quiet -m x
+		GIT_DIR="${sgd}/conn/.git" GIT_WORK_TREE="${sgd}/conn" "${gitsby}" -q repo connect "${sgd}/target.git" > "${sgd}/conn.out" 2>&1
+		## Only GIT_DIR, since git clone itself refuses an exported GIT_WORK_TREE.
+		GIT_DIR="${sgd}/conn/.git" "${gitsby}" -q repo clone "${sgd}/origin.git" "${sgd}/cloned" > "${sgd}/clone.out" 2>&1
+	)
+	fAssert     "[dg6av] pullcom with GIT_DIR exported commits a submodule moved forward"  bash -c "cd '${sgd}/fwd' && [[ \"\$(cat ../fwd.rc)\" == 0 && \"\$(git rev-parse HEAD:child)\" == \"\$(git -C child rev-parse HEAD)\" ]] && git log -1 --pretty=%s | grep -qx fwd"
+	fAssert     "[dg6aw] and still leaves out one a pull left behind"  bash -c "cd '${sgd}/behind' && [[ \"\$(git rev-parse HEAD:child)\" == \"\$(git -C '${sgd}/origin.git' rev-parse dev~1:child)\" && \"\$(git -C child rev-parse HEAD)\" != \"\$(git rev-parse HEAD:child)\" ]] && grep -qF 'WARNING: A submodule is checked out behind' ../behind.out"
+	fAssert     "[dg6ax] and leaves out the folder of a submodule origin dropped"  bash -c "cd '${sgd}/drop' && [[ -e gone/.git && -z \"\$(git ls-tree HEAD gone)\" ]] && grep -qF \"WARNING: A folder holds a submodule this branch doesn't have\" ../drop.out"
+	fAssert     "[dg6ay] repo connect with GIT_DIR exported pushes to an empty bare target"  bash -c "[[ \"\$(git -C '${sgd}/target.git' rev-parse -q --verify main)\" == \"\$(git -C '${sgd}/conn' rev-parse HEAD)\" ]]"
+	fAssert     "[dg6az] repo clone with GIT_DIR exported checks out dev in the clone"  bash -c "[[ \"\$(git -C '${sgd}/cloned' branch --show-current)\" == dev && -z \"\$(git -C '${sgd}/conn' branch --list dev)\" ]]"
+
 	## A pull or switch that drops a submodule leaves its folder, since git won't delete a repository. 'git add --all' staged it as an embedded repo, so the commit put the submodule back with no .gitmodules entry and sync pushed it, and a move left origin with both folders. Every case asserts one thing: a tree with no edits commits nothing. Each has its own clone, so one doesn't start from what another committed.
 	local smo="${work}/$1-submoduledropped"
 	mkdir -p "${smo}"
@@ -6372,7 +6426,7 @@ GHEOF
 	fFixture "[dg5je] the submodule.recurse fixture runs to its end" fSmrSteps
 	fAssert     "[dfnaw] with submodule.recurse set, pullcom after a bump updates the submodule's checkout"  bash -c "cd '${smr}/mine' && [[ \"\$(cat ../r1.rc)\" == 0 && \"\$(cat ../child.1)\" == \"\$(cat ../recorded.1)\" && \"\$(cat ../subject.1)\" == r1 ]] && ! grep -qF WARNING ../r1.out"
 	fAssert     "[dfnax] and its plan lists the update"  bash -c "cd '${smr}' && grep -qE '^    git submodule update --recursive --checkout \\*\$' r1.out"
-	fAssert     "[dfnay] a submodule moved back on purpose is left out, and the warning names git add and --staged"  bash -c "cd '${smr}' && [[ \"\$(cat r2.rc)\" == 0 && \"\$(cat head.2after)\" == \"\$(cat head.2)\" ]] && grep -qF 'Nothing to commit.' r2.out && grep -qE \"^          git add '.*/mine/child'\\\$\" r2.out && grep -qE '^          gitsby pullcom --staged\$' r2.out && ! grep -qF 'that move' r2.out && ! grep -qF 'submodule update --recursive' r2.out"
+	fAssert     "[dfnay] a submodule moved back on purpose is left out, and the warning names git add and --staged"  bash -c "cd '${smr}' && [[ \"\$(cat r2.rc)\" == 0 && \"\$(cat head.2after)\" == \"\$(cat head.2)\" ]] && grep -qF 'Nothing to commit.' r2.out && grep -qE \"^          git add '?.*/mine/child'?\\\$\" r2.out && grep -qE '^          gitsby pullcom --staged\$' r2.out && ! grep -qF 'that move' r2.out && ! grep -qF 'submodule update --recursive' r2.out"
 	fAssert     "[dfnaz] a failed submodule update warns, and the run commits the rest and keeps the bump"  bash -c "cd '${smr}/mine' && [[ \"\$(cat ../r3.rc)\" == 0 && \"\$(cat ../recorded.3)\" == \"\$(git -C '${smr}/origin.git' rev-parse dev:child)\" && \"\$(cat ../subject.3)\" == r3 && -e ../x.3 ]] && grep -qF \"WARNING: 'git submodule update --recursive --checkout' failed (exit \" ../r3.out"
 	fAssert     "[dfnb0] with it set, git add and --staged commit the move back, which the update keeps"  bash -c "cd '${smr}/mine' && [[ \"\$(cat ../r4.rc)\" == 0 && \"\$(git rev-parse HEAD:child)\" == \"\$(git -C child rev-parse HEAD)\" && \"\$(git rev-parse HEAD:child)\" != \"\$(git -C '${smr}/origin.git' rev-parse dev:child)\" ]] && git log -1 --pretty=%s | grep -qx r4 && grep -qF 'git submodule update --recursive --checkout ...' ../r4.out"
 
@@ -10883,7 +10937,8 @@ case "$1 $2" in
 "logins list") [[ -n "${FAKE_TEA_FAIL:-}" ]] && { echo "${FAKE_TEA_FAIL}" >&2; exit 1; }
                printf '"Name"\t"URL"\t"SSHHost"\t"User"\t"Default"\n' ;
                printf '"work"\t"%s"\t""\t"%s"\t"true"\n' "${FAKE_TEA_URL:-https://git.example.test}" "${FAKE_TEA_USER:-giteauser}" ;;
-"pulls list")  printf '"index"\t"head"\n' ; [[ -n "${FAKE_TEA_EXISTING:-}" ]] && printf '"%s"\t"%s"\n' "${FAKE_TEA_EXISTING}" "${FAKE_TEA_HEAD:-feat}" ;;
+"pulls list")  printf '"index"\t"head"\n' ; [[ -n "${FAKE_TEA_FORKPR:-}" ]] && printf '"%s"\t"someone:%s"\n' "${FAKE_TEA_FORKPR}" "${FAKE_TEA_HEAD:-feat}"
+               [[ -n "${FAKE_TEA_EXISTING:-}" ]] && printf '"%s"\t"%s"\n' "${FAKE_TEA_EXISTING}" "${FAKE_TEA_HEAD:-feat}" ;;
 "pulls "[0-9]*) printf '"index"\t"head"\t"base"\t"state"\n"%s"\t"%s"\t"%s"\t"open"\n' "$2" "${FAKE_TEA_HEAD:-feat}" "${FAKE_TEA_BASE:-dev}" ;;
 *)             [[ -n "${FAKE_TEA_ENV:-}" ]] && echo "url=${GITEA_INSTANCE_URL:-} token=${GITEA_TOKEN:-}" ;;
 esac
@@ -11033,7 +11088,11 @@ GHEOF
 [[ -n "${FAKE_GLAB_LOG:-}" ]] && echo "$* api=${GITLAB_API_HOST:-} host=${GITLAB_HOST:-} token=${GITLAB_TOKEN:-}" >> "${FAKE_GLAB_LOG}"
 case "$1 $2" in
 "mr view")  if [[ -n "${FAKE_GLAB_VIEW:-}" ]]; then printf '%s\n' "${FAKE_GLAB_VIEW}"; else echo "{\"iid\":7,\"state\":\"${FAKE_GLAB_STATE:-opened}\",\"source_branch\":\"glfeat\",\"target_branch\":\"main\"}"; fi ;;
-"mr list")  if [[ -n "${FAKE_GLAB_EXISTING:-}" ]]; then echo "[{\"iid\":${FAKE_GLAB_EXISTING}}]"; else echo "[]"; fi ;;
+"mr list")  ## glab's --source-branch matches a fork's branch of that name too, which FAKE_GLAB_FORKMR lists first.
+            mrs=()
+            [[ -n "${FAKE_GLAB_FORKMR:-}" ]] && mrs+=("{\"iid\":${FAKE_GLAB_FORKMR},\"source_project_id\":41,\"target_project_id\":7}")
+            [[ -n "${FAKE_GLAB_EXISTING:-}" ]] && mrs+=("{\"iid\":${FAKE_GLAB_EXISTING}}")
+            (IFS=,; echo "[${mrs[*]}]") ;;
 esac
 exit 0
 GLEOF
@@ -11091,6 +11150,12 @@ GLEOF
 		bash -c "cd '${fgUn}/gl' && PATH='${fgGlPath}' FAKE_GLAB_EXISTING=3 '${gitsby}' -q -NoFetch pr create 2>&1 || true"
 	fAssertOut "[dfjgc] and through tea it refuses up front"  "^gitsby: 'glown' shares no history with 'main', so git\\.example\\.test won't open a pull request for it\\." \
 		bash -c "cd '${fgUn}/tea' && PATH='${fgPath}' FAKE_TEA_EXISTING=5 FAKE_TEA_HEAD=glown '${gitsby}' -q -NoFetch pr create 2>&1 || true"
+	## A fork's pull request from a branch of the same name isn't this branch's, through glab or tea.
+	fAssertOut "[dg68c] pr create through glab passes over a fork's open merge request from a branch of the same name"  'PR #3 is already open' \
+		bash -c "cd '${fgUn}/gl' && PATH='${fgGlPath}' FAKE_GLAB_FORKMR=2 FAKE_GLAB_EXISTING=3 '${gitsby}' -q -NoFetch pr create 2>&1 || true"
+	( cd "${fgUn}/tea" || exit 1; git switch --quiet -c teafeat main; echo t > t.txt; git add t.txt; git commit --quiet -m teafeat )
+	fAssertOut "[dg68d] and through tea"  'PR #5 is already open' \
+		bash -c "cd '${fgUn}/tea' && PATH='${fgPath}' FAKE_TEA_FORKPR=4 FAKE_TEA_EXISTING=5 FAKE_TEA_HEAD=teafeat '${gitsby}' -q -NoFetch pr create 2>&1 || true"
 	fAssertOut "[dea1a] pr ok reads glab's 'merged' as not open" 'PR #7 is merged, not open' \
 		bash -c "cd '${fgGl}' && PATH='${fgGlPath}' FAKE_GLAB_STATE=merged '${gitsby}' -q -NoFetch pr ok 7 2>&1 || true"
 	## glab's JSON is read by hand. The author's own state comes first and must not count, and the
@@ -11179,7 +11244,7 @@ GLEOF
 	: > "${fg}/rawdeb.log"
 	fAssert "[ddk67] raw tea runs Debian's tea-cli when that is the one installed" \
 		bash -c "cd '${fgRepo}' && PATH='${fgDeb}' FAKE_TEA_LOG='${fg}/rawdeb.log' '${gitsby}' -q -NoFetch --config '${fg}/tea-acct.shcl' raw tea whoami && grep -qx whoami '${fg}/rawdeb.log'"
-	fAssertOut "[ddk68] raw tig gets the account through git"  'password=\$\{GITSBY_HOST_TOKEN\}' \
+	fAssertOut "[ddk68] raw tig gets the account through git"  'password=\$\{GITSBY_GRANT_TOKEN\}' \
 		bash -c "cd '${fgRepo}' && PATH='${fgPath}' '${gitsby}' -q -NoFetch --config '${fg}/tea-acct.shcl' raw tig"
 	## gh reads GH_ENTERPRISE_TOKEN for an Enterprise host and never GH_TOKEN, so on a host GH_HOST
 	## names the token goes there, and git's helper reads it from the same place.
@@ -11334,10 +11399,11 @@ FSEOF
 		"a git raw glab repo clone starts, asking for another GitLab host through glab's helper"
 		"a git raw tea clone starts, asking for another GitLab host"
 		"raw git in the nested Gitea folder, started by a raw git in the outer github.com folder, asked for github.com"
+		"a git raw gh repo clone starts, under a git alias given -c credential.helper with gh's helper, asking for a second Enterprise host, on Enterprise"
 	)
 	local -a twWhere=( gh/gt/proj gh/gt/proj gh/gt/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/proj gh/proj gl/proj
 		ghe/proj ghe/proj gl/feat ghe/proj ghe/proj gl/proj bad/proj bad/proj bad/proj gh/proj loose/gt loose/gh loose/gh
-		ghe/proj gl/proj gh/gt/proj gh/proj )
+		ghe/proj gl/proj gh/gt/proj gh/proj ghe/proj )
 	local -a twRun=(
 		"printf 'protocol=https\nhost=github.com\n\n' | env ${twEnv} git credential fill"
 		"printf 'protocol=https\nhost=github.com\n\n' | ${twG} raw git credential fill"
@@ -11366,6 +11432,7 @@ FSEOF
 		"TW_ASK=gitlab2.walk.test ${twG} raw glab repo clone acme/proj"
 		"TW_ASK=gitlab2.walk.test ${twG} raw tea clone acme/proj"
 		"${twNest} TW_NEST='${tw}/trees/gh/gt/proj' TW_ASK=github.com ${twG} raw git -c alias.nest='!twnest' nest"
+		"${twNest} ${twGhe} TW_ASK=ghe2.walk.test env ${twEnv} git -c 'credential.helper=!gh auth git-credential' -c alias.w='!\"\${TW_GITSBY}\" -q -NoFetch --config \"\${TW_CFG}\" raw gh repo clone acme/proj' w"
 	)
 	for twItem in "${!twRun[@]}"; do
 		fAssertNotOut "[dfh5s] no token for a host it isn't for: ${twWhat[twItem]}"  'tok_walk_' \
@@ -11387,9 +11454,10 @@ FSEOF
 		"a git raw glab repo clone starts, asking for the account's GitLab host through gitsby's helper"
 		"a git raw tea clone starts, asking for the account's Gitea host through gitsby's helper"
 		"raw git in the nested Gitea folder, started by a raw git in the outer github.com folder, asked for the Gitea host"
+		"a git raw gh repo clone starts, under a git alias given -c credential.helper, asking for the Enterprise host"
 	)
-	twWhere=( gh/gt/proj gh/proj gh/gt/proj ghe/proj ghe/proj ghe/proj gh/proj gl/proj gl/proj gh/gt/proj loose/gh ghe/proj gl/proj gh/gt/proj gh/proj )
-	local -a twWant=( gt gh gt ghe ghe ghe gh gl gl gt hand ghe gl gt gt )
+	twWhere=( gh/gt/proj gh/proj gh/gt/proj ghe/proj ghe/proj ghe/proj gh/proj gl/proj gl/proj gh/gt/proj loose/gh ghe/proj gl/proj gh/gt/proj gh/proj ghe/proj )
+	local -a twWant=( gt gh gt ghe ghe ghe gh gl gl gt hand ghe gl gt gt ghe )
 	twRun=(
 		"printf 'protocol=https\nhost=gitea.walk.test\n\n' | env ${twEnv} git credential fill"
 		"printf 'protocol=https\nhost=github.com\n\n' | env ${twEnv} git credential fill"
@@ -11406,6 +11474,7 @@ FSEOF
 		"TW_ASK=gitlab.walk.test ${twG} raw glab repo clone acme/proj"
 		"TW_ASK=gitea.walk.test ${twG} raw tea clone acme/proj"
 		"${twNest} TW_NEST='${tw}/trees/gh/gt/proj' TW_ASK=gitea.walk.test ${twG} raw git -c alias.nest='!twnest' nest"
+		"${twNest} ${twGhe} TW_ASK=ghe.walk.test env ${twEnv} git -c 'credential.helper=!gh auth git-credential' -c alias.w='!\"\${TW_GITSBY}\" -q -NoFetch --config \"\${TW_CFG}\" raw gh repo clone acme/proj' w"
 	)
 	for twItem in "${!twRun[@]}"; do
 		fAssertOut "[dfh5t] and the token still goes to its own host: ${twWhat[twItem]}"  "tok_walk_${twWant[twItem]}" \
@@ -11445,6 +11514,32 @@ FSEOF
 		bash -c "cd '${fgRepo}' && PATH='${fgPath}' FAKE_TEA_USER=someoneelse '${gitsby}' -q -NoFetch --config '${fg}/tea-acct.shcl' raw tea whoami 2>&1"
 	fAssertOut "[df047] with the reason and the fix as notes under it"  "^  Fix:  Update tea, or run it anyway with --any-identity\.$" \
 		bash -c "cd '${fgRepo}' && PATH='${fgPath}' FAKE_TEA_USER=someoneelse '${gitsby}' -q -NoFetch --config '${fg}/tea-acct.shcl' raw tea whoami 2>&1"
+
+	## raw named the account it would have acted as when no token was used: a Gitea account in a
+	## github.com repo, and a GitHub account gh holds no token for. Its line says what the identity
+	## block's Account line says.
+	local fgHub="${fg}/hubproj"
+	git init --quiet -b main "${fgHub}"
+	git -C "${fgHub}" remote add origin https://github.com/acme/proj.git
+	cat > "${fg}/hub-gitea.shcl" <<-EOF
+		account.work.path      = $(fWinPath "${fgHub}")
+		account.work.host      = git.example.test
+		account.work.user      = giteauser
+		account.work.email     = gitea@example.test
+		account.work.tokenFile = $(fWinPath "${fg}/token")
+	EOF
+	cat > "${fg}/hub-notoken.shcl" <<-EOF
+		account.work.path      = $(fWinPath "${fgHub}")
+		account.work.ghAccount = ghnotoken
+	EOF
+	fAssertOut    "[dg693] raw in a repo on another host than the account's says it isn't acting as it"  "not acting as giteauser: no access token used for github\.com, though its commit identity still applied \(from an account block named 'work'\)" \
+		bash -c "cd '${fgHub}' && PATH='${fgPath}' '${gitsby}' -NoFetch --config '${fg}/hub-gitea.shcl' raw git status 2>&1 >/dev/null"
+	fAssertNotOut "[dg694] and doesn't claim it"  ': acting as' \
+		bash -c "cd '${fgHub}' && PATH='${fgPath}' '${gitsby}' -NoFetch --config '${fg}/hub-gitea.shcl' raw git status 2>&1 >/dev/null"
+	fAssertOut    "[dg695] nor for an account with no token"  "not acting as ghnotoken: no access token used for github\.com \(from an account block named 'work'\)" \
+		bash -c "cd '${fgHub}' && PATH='${fgPath}' '${gitsby}' -NoFetch --config '${fg}/hub-notoken.shcl' raw git status 2>&1 >/dev/null"
+	fAssertNotOut "[dg696] which isn't claimed either"  ': acting as' \
+		bash -c "cd '${fgHub}' && PATH='${fgPath}' '${gitsby}' -NoFetch --config '${fg}/hub-notoken.shcl' raw git status 2>&1 >/dev/null"
 
 	## An account with no host is taken to be github.com, and must say so apart from a typed host.
 	## It also names no GitHub login, as a Gitea one wouldn't.
@@ -12099,3 +12194,5 @@ fEcho_Clean "passed: ${pass}, failed: ${fail}, skipped: ${skips}"
 ##		- 20261204 JC: A 2.x name with a comma, an item with a quote before a "#", a line of only a no-break space and a mark before line 1 read as 2.x read them after the conversion, [dg5ha].
 ##		- 20261204 JC: Checks that passed on a probe that couldn't run now fail: [dae5g] and [db607] read the bare origin, [df025] and [df04r] fail when go list does, [dd83s] and 6 more read the run's exit status, and 13 more read ls-remote and negated greps by their status. The submodule.recurse fixture stops with [dg5je] and the suite goes on, and a suite stopped between checks says where, [dg5jf]. [dg5jg] lists any that come back.
 ##		- 20261204 JC: Staged edits near what the publisher's pull and stage 0 bring in come back staged, and a git before 2.40 stops as before, [dg5p1], [dg5nz], [dg5p0], [dg5p2] to [dg5p4].
+##		- 20261204 JC: With GIT_DIR exported, pullcom commits a submodule moved forward and leaves out a dropped one's folder, repo connect takes an empty bare target, and repo clone checks out dev, [dg6av] to [dg6az].
+##		- 20261204 JC: raw in a repo on another host than the account's, or with no token for it, says it isn't acting as the account, [dg693] to [dg696].

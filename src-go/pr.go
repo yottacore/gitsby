@@ -232,14 +232,35 @@ type glabMR struct {
 	TargetProject string
 }
 
-// readGlabMR reads one merge request from glab's JSON: the object itself, or the
-// first one in a list. Only top-level members count, so the author's "state"
-// never reads as the merge request's.
+// readGlabMR reads one merge request from glab's JSON: the object itself, or in a list the first one whose source is the project itself, since glab's --source-branch matches a fork's branch of that name too (2026120313540098). Only top-level members count, so the author's "state" never reads as the merge request's.
 func readGlabMR(out string, list bool) (glabMR, bool) {
 	j := &jsonScan{s: out}
-	if list && (!j.eat('[') || j.eat(']')) {
-		return glabMR{}, false
+	if !list {
+		mr, read := j.glabMR()
+		j.ws()
+		if !read || j.i != len(j.s) {
+			return glabMR{}, false
+		}
+		return mr, true
 	}
+	// The rest of a list goes unread once one is found.
+	var own glabMR
+	found := false
+	if j.eat('[') {
+		j.items(']', func() bool {
+			mr, read := j.glabMR()
+			if read && mr.SourceProject == mr.TargetProject {
+				own, found = mr, true
+				return false
+			}
+			return read
+		})
+	}
+	return own, found
+}
+
+// glabMR reads one merge request object.
+func (j *jsonScan) glabMR() (glabMR, bool) {
 	var mr glabMR
 	read := j.eat('{') && j.items('}', func() bool {
 		key, ok := j.str()
@@ -264,15 +285,40 @@ func readGlabMR(out string, list bool) (glabMR, bool) {
 		}
 		return ok
 	})
-	// The rest of a list goes unread; a lone object has nothing after it.
-	if !list {
-		j.ws()
-		read = read && j.i == len(j.s)
+	return mr, read
+}
+
+// readGhOwnPr is the number of the first PR in gh's 'pr list --json number,isCrossRepository' whose branch is on origin itself, or "". gh's --head matches a fork's branch of that name too (2026120313540098).
+func readGhOwnPr(out string) string {
+	j := &jsonScan{s: out}
+	own := ""
+	if j.eat('[') {
+		j.items(']', func() bool {
+			num, cross := "", ""
+			read := j.eat('{') && j.items('}', func() bool {
+				key, ok := j.str()
+				if !ok || !j.eat(':') {
+					return false
+				}
+				switch key {
+				case "number":
+					num, ok = j.wholeNumber()
+				case "isCrossRepository":
+					cross = j.lit()
+					ok = cross == "true" || cross == "false"
+				default:
+					ok = j.skip(0)
+				}
+				return ok
+			})
+			if read && cross == "false" && num != "" {
+				own = num
+				return false
+			}
+			return read
+		})
 	}
-	if !read {
-		return glabMR{}, false
-	}
-	return mr, true
+	return own
 }
 
 var jsonNumberRE = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][-+]?[0-9]+)?$`)
@@ -506,7 +552,7 @@ func (a *app) prPreflight() error {
 	// An open PR for this branch already is the answer to 'pr create' - say so
 	// instead of letting the git host error.
 	if existing := a.openPrForBranch(head); existing != "" {
-		return usagef("PR #%s is already open for '%s'. View it: %s pr %s", existing, head, meName, existing)
+		return usagef("PR #%s is already open for '%s'. View it: %s", existing, head, pasteLine(runtime.GOOS, meName+" pr", existing))
 	}
 	return nil
 }
@@ -539,8 +585,8 @@ func (a *app) refuseUnrelatedPr(branch string) error {
 	if runOK("git", "merge-base", "refs/heads/"+branch, baseRef) || runOut("git", "rev-parse", "--is-shallow-repository") == "true" {
 		return nil
 	}
-	return usagef("'%s' shares no history with '%s', so %s won't open a pull request for it. Nothing was done. Joining unrelated histories is raw-git territory: git merge --allow-unrelated-histories %s",
-		branch, base, a.hostName(), typedArg(strings.TrimPrefix(strings.TrimPrefix(baseRef, "refs/heads/"), "refs/remotes/"), runtime.GOOS))
+	return usagef("'%s' shares no history with '%s', so %s won't open a pull request for it. Nothing was done. Joining unrelated histories is raw-git territory: %s",
+		branch, base, a.hostName(), pasteLine(runtime.GOOS, "git merge --allow-unrelated-histories", strings.TrimPrefix(strings.TrimPrefix(baseRef, "refs/heads/"), "refs/remotes/")))
 }
 
 // prTarget is what the PR merges into. For create it's read off the branch the
@@ -578,34 +624,40 @@ func (a *app) prCreateHead(branch string) (string, error) {
 	return a.parkHead(branch)
 }
 
-// openPrForBranch is the number of the open PR proposing this branch, or nothing -
-// which covers both "there isn't one" and "we couldn't ask". Only a courtesy
-// message hangs off it, so the two collapsing into one answer costs nothing.
+// openPrForBranch is the number of the open PR proposing this branch from origin, or nothing - which covers both "there isn't one" and "we couldn't ask". Only a courtesy message hangs off it, so the two collapsing into one answer costs nothing.
 func (a *app) openPrForBranch(prBranch string) string {
-	if a.pr.tool == toolGlab {
-		out, ok := runOutOK(a.pr.cli, a.glabArgs("mr", "list", "--source-branch", prBranch, "--output", "json")...)
-		if !ok {
-			return ""
-		}
-		mr, ok := readGlabMR(out, true)
-		if !ok {
-			return ""
-		}
-		return mr.IID
+	var out string
+	var ok bool
+	switch a.pr.tool {
+	case toolGlab:
+		out, ok = runOutOK(a.pr.cli, a.glabArgs("mr", "list", "--source-branch", prBranch, "--output", "json")...)
+	case toolTea:
+		out, ok = runOutOK(a.pr.cli, "pulls", "list", "--state", "open", "--fields", "index,head", "--output", "tsv")
+	default:
+		out, ok = runOutOK("gh", "pr", "list", "--head", prBranch, "--state", "open", "--json", "number,isCrossRepository")
 	}
-	if a.pr.tool == toolTea {
-		out, ok := runOutOK(a.pr.cli, "pulls", "list", "--state", "open", "--fields", "index,head", "--output", "tsv")
-		if !ok {
-			return ""
-		}
+	if !ok {
+		return ""
+	}
+	return ownOpenPr(a.pr.tool, out, prBranch)
+}
+
+// ownOpenPr picks the open PR from origin's own branch out of a tool's list. A fork's PR from a branch of the same name isn't this branch's, and each tool's list has those too.
+func ownOpenPr(tool hostTool, out, prBranch string) string {
+	switch tool {
+	case toolGlab:
+		mr, _ := readGlabMR(out, true)
+		return mr.IID
+	case toolTea:
+		// tea lists every open PR, a fork's head as owner:branch, and a branch name can't hold a colon.
 		for _, record := range parseTeaTable(out) {
-			if headBranchName(record["head"]) == prBranch {
+			if record["head"] == prBranch {
 				return record["index"]
 			}
 		}
 		return ""
 	}
-	return runOut("gh", "pr", "list", "--head", prBranch, "--state", "open", "--json", "number", "--jq", ".[0].number // empty")
+	return readGhOwnPr(out)
 }
 
 // readPr asks the git host which branch a PR proposes, which one it goes into,
@@ -681,7 +733,7 @@ func (a *app) prAcceptPreflight(prBranch string) error {
 	// The base can be any branch the PR was opened against, and the checkout after
 	// the merge would fail on one this clone has never fetched, with the merge done.
 	if a.prOkMoves() && !a.branchExistsLocal(a.pr.baseBranch) && !a.branchExistsRemote(a.pr.baseBranch) {
-		return usagef("PR #%s goes into '%s', which this clone has no copy of, so the checkout after the merge would fail. Fetch it first:\n  git fetch origin %s", a.pr.num, a.pr.baseBranch, typedArg(a.pr.baseBranch+":refs/remotes/origin/"+a.pr.baseBranch, runtime.GOOS))
+		return usagef("PR #%s goes into '%s', which this clone has no copy of, so the checkout after the merge would fail. Fetch it first:\n  %s", a.pr.num, a.pr.baseBranch, pasteLine(runtime.GOOS, "git fetch origin", a.pr.baseBranch+":refs/remotes/origin/"+a.pr.baseBranch))
 	}
 	// The git host merges what origin already has, then the branch goes local and remote.
 	// Work that never reached origin is outside the PR and outside the merge -
@@ -699,10 +751,10 @@ func (a *app) prAcceptPreflight(prBranch string) error {
 	// branch here of the same name isn't its.
 	if !a.pr.fork && a.branchExistsLocal(a.pr.headBranch) {
 		if !a.branchExistsRemote(a.pr.headBranch) {
-			return usagef("'%s' is here but not on origin, so PR #%s holds none of it - and it would be deleted. Push it first:\n  git push -u origin %s", a.pr.headBranch, a.pr.num, typedArg(a.pr.headBranch, runtime.GOOS))
+			return usagef("'%s' is here but not on origin, so PR #%s holds none of it - and it would be deleted. Push it first:\n  %s", a.pr.headBranch, a.pr.num, pasteLine(runtime.GOOS, "git push -u origin", a.pr.headBranch))
 		}
 		if branchHasUnpushed(a.pr.headBranch) {
-			return usagef("'%s' has commits that never reached origin, so PR #%s can't include them - and it would be deleted. Push them first:\n  git push origin %s", a.pr.headBranch, a.pr.num, typedArg(a.pr.headBranch, runtime.GOOS))
+			return usagef("'%s' has commits that never reached origin, so PR #%s can't include them - and it would be deleted. Push them first:\n  %s", a.pr.headBranch, a.pr.num, pasteLine(runtime.GOOS, "git push origin", a.pr.headBranch))
 		}
 	}
 	return nil

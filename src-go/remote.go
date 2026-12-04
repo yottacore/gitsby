@@ -58,48 +58,98 @@ func identityMismatchText(cli, cliWho, sshWho string) string {
 	return cli + " acts as '" + cliWho + "', but this remote's key authenticates as '" + sshWho + "'."
 }
 
-// sshURLHostPort splits an ssh:// URL's authority into host and port text. A
-// bracketed IPv6 host keeps its colons and loses the brackets, as ssh wants it, and
-// only a ':' after the ']' starts the port. An '@' in the path is part of the path.
-func sshURLHostPort(url string) (host, port string) {
-	authority := strings.TrimPrefix(url, "ssh://")
-	if slash := strings.IndexByte(authority, '/'); slash >= 0 {
-		authority = authority[:slash]
+// sshRemote reads an ssh remote the way git's connect.c does, so every ssh gitsby runs about it goes where git's own ssh goes: the user, the host and the port. Nothing for a remote that isn't ssh. git keeps everything up to the first '/' of an ssh:// URL, or the first ':' of an scp-like one, past any '[...]' starting the host or right after its '@'.
+func sshRemote(url string) (user, host, port string) {
+	var hostPort string
+	switch {
+	case strings.HasPrefix(url, "ssh://"):
+		rest := url[len("ssh://"):]
+		hostPort = rest
+		if end := sshHostEnd(rest, '/'); end >= 0 {
+			hostPort = rest[:end]
+		}
+	case strings.Contains(url, "://"): // https/git/file: no ssh identity involved
+		return "", "", ""
+	case isDrivePath(url): // a Windows drive path, not 'host:path'
+		return "", "", ""
+	default: // scp-like: [user@]host:path, a colon at position zero being no host
+		end := sshHostEnd(url, ':')
+		if end < 1 {
+			return "", "", ""
+		}
+		hostPort = url[:end]
 	}
-	authority = authority[strings.LastIndexByte(authority, '@')+1:]
-	if strings.HasPrefix(authority, "[") {
-		if end := strings.IndexByte(authority, ']'); end > 0 {
-			host = authority[1:end]
-			port = strings.TrimPrefix(authority[end+1:], ":")
-			return host, port
+	return splitSSHHostPort(hostPort)
+}
+
+// sshHostEnd is where git ends an ssh remote's host and port: the first sep after the ']' of a bracketed host, as git's host_end finds one, or the first sep at all. -1 for none.
+func sshHostEnd(s string, sep byte) int {
+	from := 0
+	if open := sshBracket(s); open >= 0 {
+		if end := strings.IndexByte(s[open+1:], ']'); end >= 0 {
+			from = open + 1 + end
 		}
 	}
-	host, port, _ = strings.Cut(authority, ":")
-	return host, port
+	end := strings.IndexByte(s[from:], sep)
+	if end < 0 {
+		return -1
+	}
+	return from + end
+}
+
+// sshBracket is where git's host_end looks for a '[': right after the first "@[", or at the start. -1 for no bracket.
+func sshBracket(s string) int {
+	if at := strings.Index(s, "@["); at >= 0 {
+		return at + 1
+	}
+	if strings.HasPrefix(s, "[") {
+		return 0
+	}
+	return -1
+}
+
+// splitSSHHostPort is git's get_host_and_port and get_port over '[user@]host[:port]'. The brackets go, and anything after the ']' but a port with them. With no port after the ']', a ':' and a port inside them name one, so '[git@host:2222]' and 'git@[host:2222]' connect to host with -p 2222, as git does, and '[::1]' keeps its colons. ssh splits the user off at the last '@'.
+func splitSSHHostPort(hostPort string) (user, host, port string) {
+	s := hostPort
+	bracketed := false
+	if open := sshBracket(s); open >= 0 {
+		if end := strings.IndexByte(s[open+1:], ']'); end >= 0 {
+			end += open + 1
+			if _, after, found := strings.Cut(s[end+1:], ":"); found && isSSHPort(after) {
+				port = after
+			}
+			s, bracketed = s[:open]+s[open+1:end], true
+		}
+	}
+	if port == "" {
+		at := strings.LastIndexByte(s, '@')
+		if bracketed {
+			at = -1 // git's get_port reads the first ':' of the whole name
+		}
+		if colon := strings.IndexByte(s[at+1:], ':'); colon >= 0 {
+			colon += at + 1
+			if p := s[colon+1:]; isSSHPort(p) || !bracketed {
+				port, s = p, s[:colon]
+			}
+		}
+	}
+	if at := strings.LastIndexByte(s, '@'); at >= 0 {
+		user, s = s[:at], s[at+1:]
+	}
+	return user, s, port
+}
+
+// isSSHPort is a port git hands ssh: digits only, under 65536, since git can't connect with anything else.
+func isSSHPort(p string) bool {
+	n, err := strconv.Atoi(p)
+	return err == nil && strings.Trim(p, "0123456789") == "" && n < 65536
 }
 
 // sshTarget is the host to ask ssh about, pulled out of a remote URL. Empty for
 // https and local-path remotes - and for a Windows drive path, which is not
 // 'host:path' however much it looks like one.
 func sshTarget(url string) string {
-	switch {
-	case strings.HasPrefix(url, "ssh://"):
-		host, _ := sshURLHostPort(url)
-		return host
-	case strings.Contains(url, "://"): // https/git/file: no ssh identity involved
-		return ""
-	case isDrivePath(url):
-		return ""
-	}
-	// scp-like: [user@]host:path.
-	c := strings.Index(url, ":")
-	if c < 1 {
-		return ""
-	}
-	host := url[:c]
-	if at := strings.LastIndex(host, "@"); at >= 0 {
-		host = host[at+1:]
-	}
+	_, host, _ := sshRemote(url)
 	return host
 }
 
@@ -107,42 +157,20 @@ func sshTarget(url string) string {
 // user in the remote URL is honored. sshTarget returns the bare host, which is
 // the alias to name in the display.
 func sshConnectTarget(url string) string {
-	host := sshTarget(url)
-	if host == "" {
-		return ""
-	}
-	user := ""
+	user, host, _ := sshRemote(url)
 	switch {
-	case strings.HasPrefix(url, "ssh://"):
-		// The user part ends at the authority; an '@' in the path is part of the path.
-		authority := url[len("ssh://"):]
-		if slash := strings.IndexByte(authority, '/'); slash >= 0 {
-			authority = authority[:slash]
-		}
-		if at := strings.LastIndexByte(authority, '@'); at >= 0 {
-			user = authority[:at]
-		}
-	case strings.Contains(url, "://"):
-	default:
-		if at := strings.Index(url, "@"); at >= 0 && strings.Contains(url[at:], ":") {
-			user = url[:at]
-		}
-	}
-	if user != "" {
+	case host == "":
+		return ""
+	case user != "":
 		return user + "@" + host
 	}
 	return host
 }
 
-// sshPort is the port an ssh:// remote names, or nothing. git hands it to ssh as
-// '-p', after the ssh command's own words, and so does every ssh gitsby runs about
-// that remote. Digits only, since git can't connect with anything else either.
+// sshPort is the port an ssh remote names, or nothing. git hands it to ssh as '-p', after the ssh command's own words, and so does every ssh gitsby runs about that remote. An scp-like remote names one only inside brackets, as in '[host:2222]:o/r'.
 func sshPort(url string) string {
-	if !strings.HasPrefix(url, "ssh://") {
-		return ""
-	}
-	_, port := sshURLHostPort(url)
-	if port == "" || strings.Trim(port, "0123456789") != "" {
+	_, host, port := sshRemote(url)
+	if host == "" || !isSSHPort(port) {
 		return ""
 	}
 	return port
@@ -160,6 +188,17 @@ func sshDest(url string) []string {
 		return []string{"-p", port, "--", target}
 	}
 	return []string{"--", target}
+}
+
+// sshConfigArgs is the 'ssh -G' read about dest, with the ssh command's own words, such as -F and -o, so they shape the answer as they shape git's connection. The program is PATH's ssh, since one named in GIT_SSH or the command may not answer -G, as git's own probe of an unknown program allows. None of the words for a program that takes no OpenSSH options, such as PuTTY's, which reads no ssh_config anyway. Nothing when dest is nothing.
+func sshConfigArgs(sshCmd, dest []string) []string {
+	if len(dest) == 0 {
+		return nil
+	}
+	if len(sshCmd) == 0 || !sshTakesOptions(sshCmd[0]) {
+		sshCmd = []string{"ssh"}
+	}
+	return slices.Concat([]string{"ssh"}, sshCmd[1:], []string{"-G"}, dest)
 }
 
 // gitSSHCommand is the ssh command git would run, so probes ask as the key git pushes

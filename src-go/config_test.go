@@ -299,6 +299,8 @@ func TestAbsDirFollowsChdir(t *testing.T) { // [dfnff]
 	}
 	start := filepath.Join(root, "top")
 	t.Chdir(start)
+	// git expands no home, so a HOME that exists keeps a '~' that gitsby expanded from passing by luck.
+	t.Setenv("HOME", filepath.Join(root, "a"))
 	vol := filepath.VolumeName(root)
 	rooted := root[len(vol):]
 	// Each case is the path as typed, the folder a chdir there ends in, and what
@@ -306,12 +308,16 @@ func TestAbsDirFollowsChdir(t *testing.T) { // [dfnff]
 	cases := [][3]string{
 		{"foo", "foo", ""}, {"..", "..", ""}, {filepath.Join("..", "a", "b"), filepath.Join("..", "a", "b"), ""},
 		{filepath.Join(root, "a"), filepath.Join(root, "a"), ""}, {filepath.Join("..", "a", "new"), filepath.Join("..", "a"), "new"},
+		{filepath.Join("~", "new"), ".", "~/new"}, {filepath.Join("${HOME}", "new"), ".", "${HOME}/new"},
 	}
 	if vol != "" {
 		cases = append(cases,
 			[3]string{vol + "foo", vol + "foo", ""}, [3]string{vol + `..\a`, vol + `..\a`, ""}, [3]string{vol + "new", vol, "new"},
 			[3]string{filepath.Join(rooted, "a", "b"), filepath.Join(rooted, "a", "b"), ""},
 			[3]string{filepath.Join(rooted, "a", "new"), filepath.Join(rooted, "a"), "new"},
+			// A rooted folder whose first name is one letter is on the current drive, as git takes it, and not on that letter's drive, in either slash (2026120313540293).
+			[3]string{`\j\x`, `\`, "j/x"}, [3]string{"/j/x", `\`, "j/x"}, [3]string{`\j`, `\`, "j"},
+			[3]string{`%USERPROFILE%\new`, ".", "%USERPROFILE%/new"},
 		)
 	}
 	for _, tc := range cases {

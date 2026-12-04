@@ -201,7 +201,7 @@ func (a *app) releasePreflight() error {
 	if relExisting := runOut("git", "describe", "--exact-match", "--tags", relTarget); relExisting != "" {
 		a.out.status("Nothing new to release since " + relExisting + ".")
 		a.out.clean("  If that tag never reached origin, push it:")
-		a.out.clean("    git push origin tag " + typedArg(relExisting, runtime.GOOS))
+		a.out.clean("    " + pasteLine(runtime.GOOS, "git push origin tag", relExisting))
 		a.out.clean("")
 		return errDone
 	}
@@ -379,10 +379,10 @@ func (a *app) cutRelease(mainBranch, devBranch, startBranch string) error {
 		if err := a.step("git", "merge", "--no-ff", "refs/heads/"+devBranch, "-m", mergeMessage); err != nil {
 			rerun := meName + " release"
 			if a.cmd.arg != "" {
-				rerun += " " + typedArg(a.cmd.arg, runtime.GOOS)
+				rerun = pasteLine(runtime.GOOS, meName+" release", a.cmd.arg)
 			}
 			return a.backOutMerge(err, devBranch, mainBranch, startBranch,
-				[]string{"git checkout " + typedArg(devBranch, runtime.GOOS), "git merge " + typedArg(mainBranch, runtime.GOOS)}, rerun)
+				[]string{pasteLine(runtime.GOOS, "git checkout", devBranch), pasteLine(runtime.GOOS, "git merge", mainBranch)}, rerun)
 		}
 	}
 	return a.step("git", "tag", "-a", a.rel.tag, "-m", a.rel.tag)

@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -460,6 +461,22 @@ func (a *app) noTokenText() string {
 	return " - no access token used"
 }
 
+// rawUnappliedText is raw's one-line form of an account that didn't authenticate: noTokenText, and what of the account applied anyway, as showAccountKept says it.
+func (a *app) rawUnappliedText() string {
+	text := strings.TrimPrefix(a.noTokenText(), " - ")
+	var kept []string
+	if a.acct.usedSSHKey != "" {
+		kept = append(kept, "SSH key")
+	}
+	if a.acct.usedIdentity {
+		kept = append(kept, "commit identity")
+	}
+	if len(kept) > 0 {
+		text += ", though its " + strings.Join(kept, " and ") + " still applied"
+	}
+	return text
+}
+
 // showAccountOtherHost explains an account whose credentials bank somewhere other
 // than where this remote lives. Three different mistakes end up here and they have
 // three different fixes, so they get three different notes - said in one wording,
@@ -474,12 +491,12 @@ func (a *app) showAccountOtherHost() {
 		a.showAccountKept()
 		a.showAccountFix("Declare an account for "+host+" in "+a.accountFileRef()+
 			", then name that one here. To start one:",
-			"  "+meName+" account set <name> host "+host)
+			"  "+pasteLine(runtime.GOOS, meName+" account set <name> host", host))
 	case a.cfg.hostIgnored(a.acct.name):
 		a.showAccountNote("Why", "That block's host isn't a plain host name, so it was ignored. A block with no host gets no token anywhere.")
 		a.showAccountKept()
 		a.showAccountFix("Set its host to a plain host name, such as this repo's:",
-			"  "+meName+" account set "+a.acct.name+" host "+host)
+			"  "+pasteLine(runtime.GOOS, meName+" account set", a.acct.name, "host", host))
 	case a.cfg.value(a.acct.name, "host") == "":
 		// An account that never named a host is TAKEN to be a github.com one, for the
 		// configs written before the key existed. Said in the same words as a host
@@ -488,13 +505,13 @@ func (a *app) showAccountOtherHost() {
 			host+", and a token issued by one host is no use at another.")
 		a.showAccountKept()
 		a.showAccountFix("Run this:",
-			"  "+meName+" account set "+a.acct.name+" host "+host)
+			"  "+pasteLine(runtime.GOOS, meName+" account set", a.acct.name, "host", host))
 	default:
 		a.showAccountNote("Why", "That block is declared for "+a.accountHost()+
 			", and this repo's origin is at "+host+". A token issued by one host is no use at another.")
 		a.showAccountKept()
 		a.showAccountFix("Name an account declared for "+host+" here, or move this one to that host:",
-			"  "+meName+" account set "+a.acct.name+" host "+host)
+			"  "+pasteLine(runtime.GOOS, meName+" account set", a.acct.name, "host", host))
 	}
 }
 
@@ -512,7 +529,7 @@ func (a *app) showAccountNoToken() {
 			return
 		}
 		a.showAccountFix("Run 'gh auth login' as "+who+", or point this block at a file holding its token:",
-			"  "+meName+" account set "+a.acct.name+" tokenfile <file>")
+			"  "+pasteLine(runtime.GOOS, meName+" account set", a.acct.name)+" tokenfile <file>")
 		return
 	}
 	a.showAccountNote("Why", "An account is applied by handing git its access token, and "+meName+
@@ -522,7 +539,7 @@ func (a *app) showAccountNoToken() {
 		return
 	}
 	a.showAccountFix("Point this block at a file holding a "+a.accountHost()+" token for it:",
-		"  "+meName+" account set "+a.acct.name+" tokenfile <file>")
+		"  "+pasteLine(runtime.GOOS, meName+" account set", a.acct.name)+" tokenfile <file>")
 }
 
 // showAccountLine leads the block, because it explains the lines under it: the key
@@ -598,9 +615,9 @@ type sshConfig struct {
 // 'ssh -G' answers with the local login name - neither who we connect as nor the
 // account we act as, and on a personal box it looks plausible enough to be
 // believed. '--': an option-shaped host must not parse as an option.
-func readSSHConfig(dest []string) sshConfig {
+func readSSHConfig(args []string) sshConfig {
 	var cfg sshConfig
-	for _, line := range splitLines(sshConfigText(dest)) {
+	for _, line := range splitLines(sshConfigText(args)) {
 		key, value, found := strings.Cut(line, " ")
 		if !found || value == "" {
 			continue
@@ -625,24 +642,23 @@ func readSSHConfig(dest []string) sshConfig {
 	return cfg
 }
 
-// sshConfigCache keeps 'ssh -G' answers by target. PATH is in the key, since a
-// test may change it in one process. Locked, since look-ahead goroutines read
-// remotes too.
+// sshConfigCache keeps 'ssh -G' answers by the whole command line. PATH is in the key, since a test may change it in one process. Locked, since look-ahead goroutines read remotes too.
 var sshConfigCache = struct {
 	sync.Mutex
 	text map[[2]string]string
 }{text: map[[2]string]string{}}
 
-// sshConfigText is what 'ssh -G' says about dest, sshDest's port and target, asked
-// once per run. No ssh, or a target it refuses, reads as no config, so every field
-// stays unknown. '--': an option-shaped host must not parse as an option.
-func sshConfigText(dest []string) string {
-	key := [2]string{strings.Join(dest, "\x00"), os.Getenv("PATH")}
+// sshConfigText is what an 'ssh -G' command line from sshConfigArgs says, asked once per run. No ssh, or a target it refuses, reads as no config, so every field stays unknown. '--': an option-shaped host must not parse as an option.
+func sshConfigText(args []string) string {
+	if len(args) == 0 {
+		return ""
+	}
+	key := [2]string{strings.Join(args, "\x00"), os.Getenv("PATH")}
 	sshConfigCache.Lock()
 	defer sshConfigCache.Unlock()
 	text, asked := sshConfigCache.text[key]
 	if !asked {
-		out, _ := toolCmd("ssh", append([]string{"-G"}, dest...)...).Output()
+		out, _ := toolCmd(args[0], args[1:]...).Output()
 		text = string(out)
 		sshConfigCache.text[key] = text
 	}
@@ -674,7 +690,7 @@ func (a *app) showSSHLine(remoteURL string) {
 	if hostAlias == "" || !inPath("ssh") {
 		return
 	}
-	ssh := readSSHConfig(sshDest(remoteURL))
+	ssh := readSSHConfig(sshConfigArgs(a.sshArgv(), sshDest(remoteURL)))
 	// An '-i' in git's own ssh command outranks ssh -G's pick, since with IdentitiesOnly
 	// ssh_config's candidates never get a look in.
 	fields := a.sshArgv()

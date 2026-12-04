@@ -366,3 +366,38 @@ func TestBatchFile(t *testing.T) { // [dfhmh]
 		t.Errorf("neither: %v", err)
 	}
 }
+
+func TestOtherGitLeavesThisRepo(t *testing.T) { // [dg6b0]
+	here, other := t.TempDir(), t.TempDir()
+	for _, dir := range []string{here, other} {
+		if out, err := toolCmd("git", "init", "-q", dir).CombinedOutput(); err != nil {
+			t.Fatalf("git init %s: %v %s", dir, err, out)
+		}
+	}
+	t.Setenv("GIT_DIR", filepath.Join(here, ".git"))
+	t.Setenv("GIT_WORK_TREE", here)
+	t.Setenv("GIT_INDEX_FILE", filepath.Join(here, ".git", "index"))
+	t.Setenv("GIT_CONFIG_PARAMETERS", "'gitsby.probe'='kept'")
+	gitDir, ok := otherOutOK(other, "rev-parse", "--absolute-git-dir")
+	want, _ := os.Stat(filepath.Join(other, ".git"))
+	if got, err := os.Stat(gitDir); !ok || err != nil || !os.SameFile(got, want) {
+		t.Errorf("otherGit read %q, want %s/.git", gitDir, other)
+	}
+	if got := otherOut(other, "config", "gitsby.probe"); got != "kept" {
+		t.Errorf("otherGit dropped the -c settings: got %q", got)
+	}
+	// The list follows git's own, so a variable a newer git adds fails here.
+	for _, name := range runLines("git", "rev-parse", "--local-env-vars") {
+		if name != "GIT_CONFIG_PARAMETERS" && name != "GIT_CONFIG_COUNT" && !slices.Contains(repoEnvVars, name) {
+			t.Errorf("repoEnvVars lacks %s", name)
+		}
+	}
+	got := withoutRepoEnv([]string{"GIT_DIR=x", "git_dir=y", "GIT_DIRX=z", "GIT_CONFIG_COUNT=1"})
+	want2 := []string{"git_dir=y", "GIT_DIRX=z", "GIT_CONFIG_COUNT=1"}
+	if runtime.GOOS == "windows" {
+		want2 = want2[1:]
+	}
+	if !slices.Equal(got, want2) {
+		t.Errorf("withoutRepoEnv = %q, want %q", got, want2)
+	}
+}

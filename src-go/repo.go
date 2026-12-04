@@ -139,7 +139,7 @@ func probedConnect(url string, state repoExistence, reason string) error {
 	case repoMissing:
 		return usagef("'%s' doesn't exist, or you have no access to it. Create it first, or on GitHub: %s repo create <owner/name>", maskURL(url), meName)
 	case repoNonEmpty:
-		return usagef("'%s' already has history; clone it instead (%s repo clone %s), or reconcile with raw git.", maskURL(url), meName, typedArg(maskURL(url), runtime.GOOS))
+		return usagef("'%s' already has history; clone it instead (%s), or reconcile with raw git.", maskURL(url), pasteLine(runtime.GOOS, meName+" repo clone", maskURL(url)))
 	default:
 		// Nothing but reaching the host settles it, so no command is offered.
 		return usagef("Couldn't get an answer from '%s', so there is no telling whether it exists: %s", maskURL(url), reason)
@@ -232,7 +232,7 @@ func (a *app) cloneDestDir() string { return cloneDestDir(a.cmd.arg, a.cmd.arg2)
 // but the line that says where the repo goes names the folder gitsby worked out,
 // which a relative spelling leaves to the reader.
 func (a *app) cloneDirShown() string {
-	if full, err := filepath.Abs(a.tgt.cloneDir); err == nil {
+	if full, err := typedAbs(a.tgt.cloneDir); err == nil {
 		return nativePath(filepath.ToSlash(full))
 	}
 	return a.tgt.cloneDir
@@ -254,7 +254,7 @@ func (a *app) settleRepoClone() (bool, error) {
 		return false, usagef("Can't derive a directory name from '%s'; give one explicitly.", maskURL(a.tgt.cloneURL))
 	}
 	if pathExists(a.tgt.cloneDir) {
-		existingURL := runOut("git", "-C", a.tgt.cloneDir, "remote", "get-url", "origin")
+		existingURL := otherOut(a.tgt.cloneDir, "remote", "get-url", "origin")
 		if pathExists(a.tgt.cloneDir+"/.git") && sameRemote(existingURL, a.tgt.cloneURL) {
 			a.out.statusNotes("Already a clone of that URL; nothing to do.", noteLines("File", a.cloneDirShown()))
 			a.out.clean("")
@@ -341,18 +341,18 @@ func (a *app) refuseShallowPublish() error {
 // Asked only of a target with no branches yet, so that branch is the unborn one its
 // 'git init' named, and the push goes to the branch of the same name here.
 func (a *app) refuseCheckedOutTarget(dir string) error {
-	if runOut("git", "-C", dir, "rev-parse", "--is-bare-repository") != "false" {
+	if otherOut(dir, "rev-parse", "--is-bare-repository") != "false" {
 		return nil
 	}
 	branch := "main" // what cmdConnect's 'git init' names
 	if a.inRepo {
 		branch = a.currentBranch()
 	}
-	if head := runOut("git", "-C", dir, "symbolic-ref", "-q", "HEAD"); head != "refs/heads/"+branch {
+	if head := otherOut(dir, "symbolic-ref", "-q", "HEAD"); head != "refs/heads/"+branch {
 		return nil
 	}
 	// git reads it as a bool or a word, in any case, and refuses when it's unset.
-	switch strings.ToLower(runOut("git", "-C", dir, "config", "--get", "receive.denyCurrentBranch")) {
+	switch strings.ToLower(otherOut(dir, "config", "--get", "receive.denyCurrentBranch")) {
 	case "ignore", "warn", "updateinstead", "false", "no", "off", "0":
 		return nil
 	}
@@ -364,7 +364,7 @@ func (a *app) settleRepoCreate() error {
 		return usageOf("repo create").refuse("No target given.")
 	}
 	if !ownerNameRE.MatchString(a.cmd.arg) || pathExists(a.cmd.arg) {
-		return usagef("'%s' isn't a GitHub 'owner/name'; only GitHub repos can be created from here. For a remote that already exists: %s repo connect %s", a.cmd.arg, meName, typedArg(a.cmd.arg, runtime.GOOS))
+		return usagef("'%s' isn't a GitHub 'owner/name'; only GitHub repos can be created from here. For a remote that already exists: %s", a.cmd.arg, pasteLine(runtime.GOOS, meName+" repo connect", a.cmd.arg))
 	}
 	if err := mustBeInPath("gh"); err != nil {
 		return err
@@ -374,7 +374,7 @@ func (a *app) settleRepoCreate() error {
 		return err
 	}
 	if state == repoEmpty {
-		return usagef("github.com/%s already exists and is empty; connect to it instead: %s repo connect %s", a.tgt.ghTarget, meName, a.tgt.ghTarget)
+		return usagef("github.com/%s already exists and is empty; connect to it instead: %s", a.tgt.ghTarget, pasteLine(runtime.GOOS, meName+" repo connect", a.tgt.ghTarget))
 	}
 	a.tgt.connectMode = "create"
 	return nil
@@ -406,7 +406,7 @@ func (a *app) settleRepoConnectTo() error {
 		return err
 	}
 	if state == repoMissing {
-		return usagef("github.com/%s doesn't exist, or you can't see it. To create it: %s repo create %s", a.tgt.ghTarget, meName, a.tgt.ghTarget)
+		return usagef("github.com/%s doesn't exist, or you can't see it. To create it: %s", a.tgt.ghTarget, pasteLine(runtime.GOOS, meName+" repo create", a.tgt.ghTarget))
 	}
 	// gh never uses a host alias, so this is the canonical url. We build this one
 	// ourselves, so the config's transport applies - unlike 'repo create', where gh
@@ -438,18 +438,16 @@ func (a *app) cmdClone() error {
 	}
 	// Opinionated: if the repo works dev-first, start there. A local dev means it's
 	// the default branch and already checked out.
-	if runOK("git", "-C", a.tgt.cloneDir, "show-ref", "--verify", "--quiet", "refs/remotes/origin/dev") &&
-		!runOK("git", "-C", a.tgt.cloneDir, "show-ref", "--verify", "--quiet", "refs/heads/dev") {
-		return a.step("git", cloneDevArgs(a.tgt.cloneDir)...)
+	if otherGit(a.tgt.cloneDir, "show-ref", "--verify", "--quiet", "refs/remotes/origin/dev").Run() == nil &&
+		otherGit(a.tgt.cloneDir, "show-ref", "--verify", "--quiet", "refs/heads/dev").Run() != nil {
+		return a.stepOther(a.tgt.cloneDir, cloneDevArgs...)
 	}
 	return nil
 }
 
 // cloneDevArgs names the branch in full, since a plain 'checkout dev' takes a tag
 // named dev over origin's branch and leaves HEAD detached.
-func cloneDevArgs(dir string) []string {
-	return []string{"-C", dir, "checkout", "-b", "dev", "--track", "refs/remotes/origin/dev"}
-}
+var cloneDevArgs = []string{"checkout", "-b", "dev", "--track", "refs/remotes/origin/dev"}
 
 // cmdConnect serves both 'repo create' and 'repo connect'; connectMode is what
 // they disagree about.
@@ -543,7 +541,7 @@ func (a *app) showFilesToPublish() {
 	// A cwd nothing can name makes the probe list nothing; the confirm then shows an
 	// empty list instead of dying, on a machine already in deeper trouble.
 	wd, _ := os.Getwd()
-	env := append(toolEnv("git"), "GIT_DIR="+probeDir, "GIT_WORK_TREE="+wd)
+	env := append(withoutRepoEnv(toolEnv("git")), "GIT_DIR="+probeDir, "GIT_WORK_TREE="+wd)
 	initCmd := toolCmd("git", "init", "--quiet")
 	initCmd.Env = env
 	_ = initCmd.Run()

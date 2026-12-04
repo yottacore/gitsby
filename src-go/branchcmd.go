@@ -29,10 +29,10 @@ func (a *app) checkNewBranchName(name string) error {
 		return usagef("'%s' is not a valid branch name.", name)
 	}
 	if a.branchExistsLocal(name) {
-		return usagef("Branch '%s' already exists; use: %s br switch %s", name, meName, typedArg(name, runtime.GOOS))
+		return usagef("Branch '%s' already exists; use: %s", name, pasteLine(runtime.GOOS, meName+" br switch", name))
 	}
 	if a.branchExistsRemote(name) {
-		return usagef("Branch '%s' already exists on origin; use: %s br switch %s", name, meName, typedArg(name, runtime.GOOS))
+		return usagef("Branch '%s' already exists on origin; use: %s", name, pasteLine(runtime.GOOS, meName+" br switch", name))
 	}
 	// Origin may have it unfetched, and if not, its first push makes a branch the
 	// fetch never updates, which reads as gone from then on.
@@ -108,7 +108,7 @@ func (a *app) refuseHeldBranch() error {
 			// and prune passes over a locked one, such as one on a drive that's out.
 			fixes = []string{"That folder is gone, so 'git worktree prune' frees the branch. Then run this again."}
 			if a.worktreeLocked(where) {
-				fixes = []string{"That folder is gone, but its worktree is locked, so 'git worktree prune' keeps the branch. Mount or put back the folder, or unlock the worktree and prune it, then run this again:", "  git worktree unlock " + shellQuote(nativePath(where)), "  git worktree prune"}
+				fixes = lockedWorktreeFix(runtime.GOOS, nativePath(where))
 			}
 		}
 		return refusalBlock("'"+branch+"' is "+what+" in another worktree, and this run has to check it out here. Nothing was done.", [][]string{
@@ -208,6 +208,11 @@ func worktreeBusyWith(gitDir, branch string) string {
 		return "bisect"
 	}
 	return ""
+}
+
+// lockedWorktreeFix takes the platform, so the Windows line is testable from either.
+func lockedWorktreeFix(goos, folder string) []string {
+	return []string{"That folder is gone, but its worktree is locked, so 'git worktree prune' keeps the branch. Mount or put back the folder, or unlock the worktree and prune it, then run this again:", "  " + pasteLine(goos, "git worktree unlock", folder), "  git worktree prune"}
 }
 
 // worktreeLocked: whether the linked worktree at folder is locked, from the
@@ -340,7 +345,7 @@ func (a *app) cmdMerge() error {
 	// remote delete below is leased on the branch's tip.
 	if err := a.step("git", "merge", "--no-ff", "refs/heads/"+workBranch, "-m", mergeMessage); err != nil {
 		return a.backOutMerge(err, workBranch, targetBranch, workBranch,
-			[]string{"git merge " + typedArg(targetBranch, runtime.GOOS)}, meName+" br merge")
+			[]string{pasteLine(runtime.GOOS, "git merge", targetBranch)}, meName+" br merge")
 	}
 	// Read before the push and the local delete: whether origin has a copy, and the tip that was
 	// merged, which is all origin's copy may hold when it goes.
@@ -367,7 +372,7 @@ func (a *app) cmdMerge() error {
 		// - stale on origin. The switch's park push publishes dev on the way, so two
 		// commands cover both.
 		if wasHotfix {
-			a.out.status("WARNING: Remote unreachable; the merge to '" + targetBranch + "' is local only - once online, '" + meName + " br switch " + typedArg(targetBranch, runtime.GOOS) + "' then '" + meName + " sync' publishes it.")
+			a.out.status("WARNING: Remote unreachable; the merge to '" + targetBranch + "' is local only - once online, '" + pasteLine(runtime.GOOS, meName+" br switch", targetBranch) + "' then '" + meName + " sync' publishes it.")
 		} else {
 			a.out.status("WARNING: Remote unreachable; the merge to '" + targetBranch + "' is local only - '" + meName + " sync' publishes it.")
 		}
@@ -473,7 +478,7 @@ func (a *app) mergeDeleteRemote(branch, mergedTip, landed, merge string) {
 		if !a.opt.fetch {
 			fetch = " without --no-fetch"
 		}
-		a.out.status("WARNING: origin's '" + branch + "' has commits this merge doesn't; left it alone - '" + meName + " br switch " + typedArg(branch, runtime.GOOS) + "'" + fetch + ", then '" + meName + " br merge', brings them in.")
+		a.out.status("WARNING: origin's '" + branch + "' has commits this merge doesn't; left it alone - '" + pasteLine(runtime.GOOS, meName+" br switch", branch) + "'" + fetch + ", then '" + meName + " br merge', brings them in.")
 	case len(send) > 0:
 		a.out.clean("")
 		a.out.status("git push --force-with-lease origin --delete " + branch + " ...")
@@ -496,7 +501,7 @@ func (a *app) backOutMerge(stepErr error, from, into, returnTo string, settle []
 		a.out.resetBlank()
 		fix := []string{"Drop the merge:", "  git merge --abort"}
 		if returnTo != "" && returnTo != into {
-			fix = []string{"Drop the merge, then go back to '" + returnTo + "':", "  git merge --abort", "  git checkout " + typedArg(returnTo, runtime.GOOS)}
+			fix = []string{"Drop the merge, then go back to '" + returnTo + "':", "  git merge --abort", "  " + pasteLine(runtime.GOOS, "git checkout", returnTo)}
 		}
 		fix = append(fix, "Then merge the other way, and settle the conflict by hand:")
 		fix = append(fix, literalLines(settle...)...)
@@ -576,7 +581,7 @@ func (a *app) backMergeToDev() error {
 		a.out.resetBlank()
 		return refusalBlock("'"+mainBranch+"' didn't merge into '"+devBranch+"'.", [][]string{
 			noteLines("Kept", "The hotfix is in '"+mainBranch+"' - that part is done. Nothing was committed to '"+devBranch+"'."),
-			noteLines("Fix", "Clear what git named, then merge it on '"+devBranch+"':", "  git merge "+typedArg(mergeRef, runtime.GOOS)),
+			noteLines("Fix", "Clear what git named, then merge it on '"+devBranch+"':", "  "+pasteLine(runtime.GOOS, "git merge", mergeRef)),
 		}, nil)
 	}
 	// A failed abort leaves the tree mid-merge, which no later command should
@@ -587,15 +592,15 @@ func (a *app) backMergeToDev() error {
 			noteLines("Why", "'git merge --abort' failed, so '"+devBranch+"' is still mid-merge."),
 			noteLines("Kept", "The hotfix is in '"+mainBranch+"' - that part is done. Nothing was committed to '"+devBranch+"'."),
 			noteLines("Fix", "Settle the conflict by hand and commit it, which brings the hotfix over. Or drop the merge for now:", "  git merge --abort",
-				"Then merge it by hand later:", "  git merge "+typedArg(mergeRef, runtime.GOOS)),
+				"Then merge it by hand later:", "  "+pasteLine(runtime.GOOS, "git merge", mergeRef)),
 		}, nil)
 	}
 	a.out.resetBlank()
 	a.out.status("WARNING: '" + mainBranch + "' would not merge cleanly into '" + devBranch + "'; left '" + devBranch + "' untouched.")
 	a.out.clean("  The hotfix is in '" + mainBranch + "' - that part is done.")
 	a.out.clean("  Merge it by hand:")
-	a.out.clean("    git checkout " + typedArg(devBranch, runtime.GOOS))
-	a.out.clean("    git merge " + typedArg(mergeRef, runtime.GOOS))
+	a.out.clean("    " + pasteLine(runtime.GOOS, "git checkout", devBranch))
+	a.out.clean("    " + pasteLine(runtime.GOOS, "git merge", mergeRef))
 	return nil
 }
 

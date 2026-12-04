@@ -45,6 +45,39 @@ func runOK(name string, args ...string) bool {
 	return toolCmd(name, args...).Run() == nil
 }
 
+// repoEnvVars are the variables that tie git to one repo, as 'git rev-parse --local-env-vars' lists them, less the -c settings, which git keeps for a submodule too.
+var repoEnvVars = []string{"GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE", "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX", "GIT_SHALLOW_FILE", "GIT_COMMON_DIR"}
+
+// otherGit is git run in the repo at dir, such as a submodule or a clone target, rather than this one. -C doesn't beat a GIT_DIR a hook or the caller exported, so those come off, as git does when it runs in a submodule (2026120313540140).
+func otherGit(dir string, args ...string) *exec.Cmd {
+	cmd := toolCmd("git", append([]string{"-C", dir}, args...)...)
+	cmd.Env = withoutRepoEnv(cmd.Environ())
+	return cmd
+}
+
+func withoutRepoEnv(env []string) []string {
+	return slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return slices.ContainsFunc(repoEnvVars, func(v string) bool {
+			return v == name || (runtime.GOOS == "windows" && strings.EqualFold(v, name))
+		})
+	})
+}
+
+// otherOut and otherOutOK are runOut and runOutOK through otherGit.
+func otherOut(dir string, args ...string) string {
+	out, _ := otherOutOK(dir, args...)
+	return out
+}
+
+func otherOutOK(dir string, args ...string) (string, bool) {
+	out, err := otherGit(dir, args...).Output()
+	if err != nil {
+		return "", false
+	}
+	return strings.TrimRight(string(out), "\r\n"), true
+}
+
 // splitLines cuts captured output into lines. The trailing '\r' comes off every
 // one of them: trimming only the end of the whole capture leaves the interior
 // ones in place, so the first line of a two-line answer had a stray carriage
@@ -155,6 +188,19 @@ func (a *app) stepAs(announce, label, name string, args ...string) error {
 	a.out.status(announce + " ...")
 	if rc := a.inheritRC(name, args...); rc != 0 {
 		return &stepError{disp: label, code: rc}
+	}
+	a.out.resetBlank()
+	return nil
+}
+
+// stepOther is step for git in another repo, through otherGit.
+func (a *app) stepOther(dir string, args ...string) error {
+	disp := stepDisp("git", append([]string{"-C", dir}, args...)...)
+	a.out.clean("")
+	a.out.status(disp + " ...")
+	a.git.forget()
+	if rc := exitCode(stdio(otherGit(dir, args...)).Run()); rc != 0 {
+		return &stepError{disp: disp, code: rc}
 	}
 	a.out.resetBlank()
 	return nil

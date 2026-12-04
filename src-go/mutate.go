@@ -170,12 +170,12 @@ func (a *app) refusePendingOp() error {
 		return nil
 	}
 	why := "git stopped partway through it. A commit, pull or switch now would take in its half-done work, or leave the rest to land on another branch."
-	fix := []string{"Finish it:", "  git " + op.name + " " + op.finish, "Or drop it:", "  git " + op.name + " " + op.drop}
+	fix := []string{"Finish it:", "  " + pasteLine(runtime.GOOS, "git", op.name, op.finish), "Or drop it:", "  " + pasteLine(runtime.GOOS, "git", op.name, op.drop)}
 	if op.finish == "" {
 		why = "A switch or commit now moves HEAD off what it is testing, and 'git bisect reset' moves it back."
-		fix = []string{"End it:", "  git " + op.name + " " + op.drop}
+		fix = []string{"End it:", "  " + pasteLine(runtime.GOOS, "git", op.name, op.drop)}
 	}
-	return refusalBlock("A 'git "+op.name+"' is in progress here.", [][]string{
+	return refusalBlock("A '"+pasteLine(runtime.GOOS, "git", op.name)+"' is in progress here.", [][]string{
 		noteLines("Why", why),
 		noteLines("Fix", append(fix, "Then run this again.")...),
 	}, nil)
@@ -203,15 +203,16 @@ func (a *app) refuseConflicts(stopped, rerun string) error {
 // the command again with --staged, which commits the index as it is. repo create and
 // repo connect don't take --staged, so there the commit is by hand.
 func (a *app) behindFix(paths []string) []string {
-	add := "  git add"
-	for _, path := range paths {
-		add += " " + shellQuote(path)
-	}
-	fix := []string{"To check out the recorded commit:", "  git submodule update", "To commit the older one on purpose:", add}
+	fix := []string{"To check out the recorded commit:", "  git submodule update", "To commit the older one on purpose:", "  " + submoduleAddLine(runtime.GOOS, paths)}
 	if !slices.Contains(stagedCmds, typedName(a.cmd)) {
 		return append(fix, "  git commit", "Then run this again.")
 	}
 	return append(fix, "  "+a.rerunText()+" --staged")
+}
+
+// submoduleAddLine takes the platform, so the Windows line is testable from either.
+func submoduleAddLine(goos string, paths []string) string {
+	return pasteLine(goos, "git add", paths...)
 }
 
 // goneFix: submodule add writes the .gitmodules entry, after which the next run's add takes the folder as a submodule.
@@ -279,17 +280,17 @@ func (a *app) pullIfOnline(extra ...string) error {
 // check, so naming pullcom there sent sync and the rest to a command that doesn't
 // push or move.
 func (a *app) rerunText() string {
-	rerun := meName + " " + typedName(a.cmd)
+	var words []string
 	switch a.cmd.name {
 	case "br-create", "br-hotfix", "br-switch", "release", "repo-create", "repo-connect":
 		if a.cmd.arg != "" {
-			rerun += " " + typedArg(a.cmd.arg, runtime.GOOS)
+			words = append(words, a.cmd.arg)
 		}
 	}
 	if a.opt.staged {
-		rerun += " --staged"
+		words = append(words, "--staged")
 	}
-	return rerun
+	return pasteLine(runtime.GOOS, meName+" "+typedName(a.cmd), words...)
 }
 
 // pullArgs is the pull for a branch with an upstream. It merges what the command's fetch
@@ -432,8 +433,8 @@ func (a *app) goneFolder(path string) bool {
 // of recorded, or doesn't have recorded at all. See behindGitlinks.
 func (a *app) gitlinkBehind(path, checkedOut, recorded string) bool {
 	dir := filepath.Join(a.workTop, path)
-	rc := exitCode(toolCmd("git", "-C", dir, "merge-base", "--is-ancestor", checkedOut, recorded).Run())
-	return rc == 0 || (rc == 128 && !runOK("git", "-C", dir, "cat-file", "-e", recorded+"^{commit}"))
+	rc := exitCode(otherGit(dir, "merge-base", "--is-ancestor", checkedOut, recorded).Run())
+	return rc == 0 || (rc == 128 && otherGit(dir, "cat-file", "-e", recorded+"^{commit}").Run() != nil)
 }
 
 // diffArgs is 'git diff' over args, read the same whatever the user's diff config.
@@ -522,7 +523,7 @@ func (a *app) goneSubmodules(paths []string) []string {
 		if fi, err := os.Lstat(filepath.Join(dir, ".git")); err != nil || !fi.Mode().IsRegular() {
 			continue
 		}
-		if gitDir, ok := runOutOK("git", "-C", dir, "rev-parse", "--absolute-git-dir"); ok && dirWithin(gitDir, modules) {
+		if gitDir, ok := otherOutOK(dir, "rev-parse", "--absolute-git-dir"); ok && dirWithin(gitDir, modules) {
 			gone = append(gone, path)
 		}
 	}
@@ -689,7 +690,7 @@ func (a *app) keepOffText(committed bool) string {
 	if !committed {
 		return "'" + meName + " br create <branch-name>'"
 	}
-	return "'git checkout -b <branch-name>', then 'git branch -f " + typedArg(a.currentBranch(), runtime.GOOS) + " " + typedArg(a.upstream().short, runtime.GOOS) + "'"
+	return "'git checkout -b <branch-name>', then '" + pasteLine(runtime.GOOS, "git branch -f", a.currentBranch(), a.upstream().short) + "'"
 }
 
 // directPushText names where the push lands, which for a branch tracking another
@@ -736,7 +737,7 @@ func (a *app) goneBranchLeave() string {
 	case "br-hotfix":
 		target = a.defaultBranch()
 	}
-	return "'git switch " + typedArg(target, runtime.GOOS) + "'"
+	return "'" + pasteLine(runtime.GOOS, "git switch", target) + "'"
 }
 
 // refuseGoneBranch: the -q side of the warning above the prompt.
@@ -1144,13 +1145,13 @@ func (a *app) ownPushText(target string) string {
 // ownPushOff keeps the commits as a branch of their own and puts the target back
 // on its upstream, from where the run stands, since the target isn't checked out.
 func (a *app) ownPushOff(target string) string {
-	return "'git branch <branch-name> " + typedArg(target, runtime.GOOS) + "', then 'git branch -f " + typedArg(target, runtime.GOOS) + " " + typedArg(a.upstreamOf(target).short, runtime.GOOS) + "'"
+	return "'" + pasteLine(runtime.GOOS, "git branch <branch-name>", target) + "', then '" + pasteLine(runtime.GOOS, "git branch -f", target, a.upstreamOf(target).short) + "'"
 }
 
 // ownPushOn is the way to send them as meant. --direct stays sync's and br
 // switch's, per 2026111910223293.
 func (a *app) ownPushOn(target string) string {
-	return "'" + meName + " br switch " + typedArg(target, runtime.GOOS) + "', then '" + meName + " sync --direct'"
+	return "'" + pasteLine(runtime.GOOS, meName+" br switch", target) + "', then '" + meName + " sync --direct'"
 }
 
 // refuseMergePushesOwn: the -q side of the warning above the prompt.
@@ -1189,10 +1190,10 @@ func (a *app) refusePlannedPushes() error {
 			continue
 		}
 		if elsewhere {
-			return usagef("'%s' pushes to the remote '%s', but %s. Nothing was done. To push it to origin, run 'git config %s origin' first.", p.branch, p.remote, a.originWhy(p), typedArg("branch."+p.branch+".pushRemote", runtime.GOOS))
+			return usagef("'%s' pushes to the remote '%s', but %s. Nothing was done. To push it to origin, run '%s' first.", p.branch, p.remote, a.originWhy(p), pasteLine(runtime.GOOS, "git config", "branch."+p.branch+".pushRemote", "origin"))
 		}
 		if !ok && p.branch != a.currentBranch() {
-			return usagef("%s Nothing was done. To publish it under its own name, run 'git branch --unset-upstream %s' first.", p.refused, typedArg(p.branch, runtime.GOOS))
+			return usagef("%s Nothing was done. To publish it under its own name, run '%s' first.", p.refused, pasteLine(runtime.GOOS, "git branch --unset-upstream", p.branch))
 		}
 		if !ok {
 			return p.refusal()
