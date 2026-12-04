@@ -403,6 +403,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: [dfnff] in the Windows test build under wine failed 6 cases before the fix and passes after: the 3 one-letter paths went to drive J, and the 3 home forms to HOME. On Linux its `~` and `${HOME}` cases failed before and pass after. Quick run of every area passed: test.bash 2537/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
 	- Swept: absDir's one caller, repo clone's account in settleAccount. The clone's File line, cloneDirShown, now reads typedAbs too. raw's -C moves for real in enterToolRepo, so the account follows where git goes. The other canonPath and expandHome sites fold config values or paths git printed, where the fold is meant.
 	- Branch: dec04b-2026120313540293
+	- Commit: 3eb0eb8
 
 - Code Review 20261203 item 25: 2 paste lines quote a path for sh, so PowerShell can't parse them when the path has an apostrophe
 	- ID: 2026120313540314
