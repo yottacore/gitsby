@@ -33,6 +33,18 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- release's resume header says the release stopped when dev was only left behind a tagged main some other way
+	- ID: 2026120409435947
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261204-094359
+	- Opened by:
+	- Related IDs: 2026120313540077
+	- Decisions: Keep the fast-forward and the plan. Word the header to fit a stopped release and a dev left behind some other way alike, such as "'dev' is behind release v1.0.0; bringing it up." The leftDevPush header stays as it is.
+	- Origin: 2026120313540077's call, answered 2026-12-04. Shown on fa076dc: a repo released with plain git, dev never brought up, then a bare release printed 'Release v1.0.0 stopped before 'dev' was brought up to it; finishing it.'
+
 - Go test [dg5h9] TestOld2xLineKindsConvert fails on Windows, in its subtest for lines of only Unicode spaces
 	- ID: 2026120408570526
 	- Type: Bug
@@ -5397,6 +5409,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
 	- Closed: 20261204-021056
 	- Commit: b2582c2
+	- Answered 2026-12-04: a bare release keeps bringing a dev that's behind a tagged main up to it, since a release always ends with dev on main and the plan asks first. The header says the release stopped, which isn't true when dev was left behind some other way, so it gets reworded to fit both (2026120409435947).
 
 - Code Review 20261203 item 18: Under merge.ff=only, the hotfix back-merge reports a conflict and a merge in progress that don't exist
 	- ID: 2026120313540162
