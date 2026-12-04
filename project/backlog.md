@@ -90,6 +90,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Decisions: Only a folder whose git dir git keeps for this repo's submodules is left out. A repo made in the tree by hand, with its git dir in the folder or apart, is still committed, as before, since git warns about that itself and the choice is the user's. The folder stays untracked, as plain git leaves it, and every run that would have staged it warns, rather than deleting it, since it may hold work. The warning names git submodule add, which writes the .gitmodules entry, so the next run commits it ([dg51w]). The git dir is compared by file identity rather than by text, so a symlink or a Windows short name doesn't hide it. One reset step unstages both kinds.
 	- Needs external testing: Go [dg51y] TestGoneSubmodules on vm925w, since the git dir comparison meets Windows path spellings there.
 	- Branch: dec03-2026120313535821
+	- Commit: 07c9df3
 
 - Code Review 20261203 item 3: A git that raw glab or raw gh starts sends the tool's token to any host through glab's or gh's credential helper
 	- ID: 2026120313535843
