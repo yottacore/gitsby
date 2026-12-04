@@ -194,6 +194,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Closed reason: Done
 	- Verified: TestOwnOpenPr [dg689] fails 7 cases with the first listed pull request taken, as before the fix, and TestReadGlabMR's 2 new cases fail too. Both pass with the fix. The stand-in gh run above opened the pull request on the fixed build, and named origin's 99 when both were open. [dg68a] and [dg68b] fail on the build before the fix, which asked for one number rather than the list test.bash's gh now gives, and pass with it. [dg68c] and [dg68d] pass with the fix and were not run on the build before it. The quick gate passed with every area: test.bash 2526/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
 	- Closed: 20261204-124857
+	- Commit: 49292e4
 
 - Code Review 20261203 item 16: raw says "acting as" an account whose host isn't origin's, or that has no token
 	- ID: 2026120313540119
