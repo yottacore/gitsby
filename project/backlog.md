@@ -33,6 +33,24 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- Code Review 20261203 follow-up: gh may pass an unscoped credential helper on fetch, pull and push, read after gitsby's reset
+	- ID: 2026120317325583
+	- Type: Bug
+	- Status: Stalled
+		- Held for gh scoping its helper on fetch, pull and push, per the upstream draft.
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-173255
+	- Opened by:
+	- Origin: dec03 diff pass, read only, twin of 2026120313540420. Clone scopes gh's helper to the host; fetch, pull and push may not. Reproduce with real gh against a stand-in API first, or close as Could not reproduce.
+	- Target version: v3.0.0-rc.1
+	- Reproduced [Bug]: 2026-12-04 on b23, real gh 2.96 against a local stand-in API, made-up tokens. gh repo sync and gh pr checkout pass -c credential.helper= and then gh's helper with no host to their fetch, and that helper answered another host with GH_ENTERPRISE_TOKEN. Under raw gh repo sync in an Enterprise account's folder it answered with the account's token. Confirmed.
+	- Actual cause [Bug]: gh's Fetch, Pull and Push (git/client.go) use AllMatchingCredentialsPattern, so its helper names no host. Only Clone was scoped in 2.63. gitsby can't put anything after a -c pair the tool passes.
+	- Decisions: No workaround in gitsby. A gh config folder of gitsby's own, with only the account's host, would scope gh's helper but drop the user's gh config. Turning off submodule recursion for gh's git changes what gh's commands do and covers only one way to reach another host. design.md's token table and accounts.md say so. Check: entry in questions.md.
+	- Test case: None in the suites, since the leak is in gh. private/claude_simple/tools/realtool-ghfetch-rig.bash shows it against real gh.
+	- Note: Upstream draft, issue text and patch sketch, not filed: private/claude_simple/upstream/2026120317325583/.
+	- Note: gitsby's own `gh repo create --push` (repo.go) goes through gh's Push too. Read only, not run.
+	- Commit: 95bac93
+
 - The flat accounts file reader keeps a form feed or vertical tab that v2.1.0 trimmed
 	- ID: 2026120415050301
 	- Type: Bug
@@ -82,62 +100,6 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Origin: 58a3654 (2026112017135807), which made splitURLForm end the host at '?' and '#' for every scheme. git's connect.c ends an ssh:// host only at '/'. Found while working 2026120313540184.
 	- Against: 2026112017135807, 'The host ends at the first /, ? or #, as net/url and git read it'. [dfjxd] pins host.test for this URL.
 
-- Stage 7 can't be rerun on one box: a box another session held is skipped, and covering it means running every box again
-	- ID: 2026120411234977
-	- Type: Enhancement
-	- Status: Queued
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261204-112349
-	- Opened by:
-	- Origin: Stage 7 rerun 2026-12-04 on dev 9d575c3 skipped vmDebARM64, held by another session. The host lists are fixed in cicd/config.bash, and remote-tests.bash has no host option.
-
-- release's resume header says the release stopped when dev was only left behind a tagged main some other way
-	- ID: 2026120409435947
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261204-094359
-	- Opened by:
-	- Related IDs: 2026120313540077
-	- Decisions: Keep the fast-forward and the plan. Word the header to fit a stopped release and a dev left behind some other way alike, such as "'dev' is behind release v1.0.0; bringing it up." The leftDevPush header stays as it is.
-	- Origin: 2026120313540077's call, answered 2026-12-04. Shown on fa076dc: a repo released with plain git, dev never brought up, then a bare release printed 'Release v1.0.0 stopped before 'dev' was brought up to it; finishing it.'
-	- Closed reason: Done
-	- Actual cause [Bug]: releasePreflight gave the leftDev case a header that said the release had stopped, but leftDev only reads that dev, here and on origin, is behind a tagged default branch level with origin's. A release cut with plain git reads the same.
-	- Actual fix [Bug]: That case now prints "'dev' is behind release vX; bringing it up." Its refusal for uncommitted changes on the default branch starts the same way. The other two resume headers are as they were. design.md and the changelog don't quote it.
-	- Test case: test.bash [dg5mf].
-		- 20261204: [dg5mf]'s pattern changed from 'Release v1.1.0 stopped before 'dev' was brought up to it; finishing it.' to "'dev' is behind release v1.1.0; bringing it up." Its setup and [dg5mg] are as they were.
-	- Verified: [dg5mf]'s new pattern misses the build before the fix and matches with it, on its own setup run by hand. The quick gate passed with every area: test.bash 2522/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
-	- Swept: every place that prints or matches the header, by grep for 'stopped before' and 'finishing it' in src-go, cicd, design.md and the changelog. Only releasePreflight builds it, and only [dg5mf] matches it.
-	- Branch: fix2
-	- Acceptance signoff: Self-closed: the wording is the one the Decisions row gives, and its test failed before and passes after.
-	- Closed: 20261204-100710
-	- Commit: f03da69
-
-- Go test [dg5h9] TestOld2xLineKindsConvert fails on Windows, in its subtest for lines of only Unicode spaces
-	- ID: 2026120408570526
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
-	- Opened: 20261204-085705
-	- Opened by:
-	- Progress log:
-		- The log shows only the subtest's FAIL line, so the cause isn't known yet. Line endings are the first guess, since the fix keeps a line's CR.
-	- Origin: Full run 2026-12-04 on dev fa076dc, stage 7: failed natively on b29w (windows/amd64) and under Wine on vmDebARM64, passed on b26, vmKt6m and vmFreeBSD. Log /mnt/ext/wip2/wip/tmp/gitsby/20261204-035218_007/run.log, lines 3931 and 13523. From 2026120313540205 (round dec04).
-	- Closed reason: Done
-	- Reproduced [Bug]: 2026-12-04, a windows/amd64 test build under Wine on b23, with -test.run. Confirmed.
-	- Actual cause [Bug]: The test was wrong on Windows, not the conversion. Its file named the folder '/srv/w', which has no drive, so on Windows it is root-relative and gitsby ignores the rule by design. The account had no path rule there, CR or not.
-	- Actual fix [Bug]: The subtest's file goes through driveFixture, as config_test.go's do, so the folder is 'C:/srv/w' on Windows. Linux and macOS read the same file as before.
-	- Test case: Go [dg5h9] TestOld2xLineKindsConvert, the subtest itself.
-	- Verified: [dg5h9] failed under Wine before the change, as in the full run on b29w, and passes after under Wine, natively on b29w, and on Linux. Quick gate, every area: test.bash 2522/0, fuzz 310/0, parity 32/0.
-	- Swept: oldreading_test.go's other '/srv/w' bodies are read only as values, which a rule refused on Windows doesn't change, so they pass there. The flat whole-file check at line 303 compares path rules, which on Windows are empty on both sides, so it checks less there but doesn't fail.
-	- Branch: fix2
-	- Acceptance signoff: Self-closed: reproduced, and the test passes on Windows and Linux after the change.
-	- Closed: 20261204-095534
-	- Commit: 4ae806a
-
 - fStashPopIndex's read-tree clears skip-worktree bits in a sparse checkout, so files outside it show as deleted
 	- ID: 2026120403354222
 	- Type: Bug
@@ -182,316 +144,15 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Possible cause [Bug]: release.bash:368 runs git log -1 --format=%cd; git show -s --no-show-signature or rev-list's --no-commit-header --format reads past it.
 	- Origin: Found in the sweep for 2026120313540441, which covers src-go only. Same class.
 
-- FuzzOldFlatWholeFile checks the converted file with the same comparison flatReadingDiffers makes, so it can't catch a wrong conversion
-	- ID: 2026120317325635
-	- Type: Bug
-	- Status: Closed
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261203-173256
-	- Opened by:
-	- Origin: dec03 diff pass, read only. FuzzOld2xWholeFile compares against the real module; the flat one needs an independent reading of the old flat file to compare against.
-	- Target version: v3.0.0-rc.1
-	- Reproduced [Bug]: 2026-12-04 on b23. With splitFlatValue taking any '#' as a comment, the conversion and the load's reading agree, so the fuzz's comparison passes on a file whose name and folder rule lost their '#2' and '#b'. Confirmed.
-	- Actual cause [Bug]: The fuzz held the converted file to loadFlat, which is the same reading flatReadingDiffers checks it against before a file converts. A converted file always passed, and a parse fault shared by the load and flatToSHCL was invisible to both.
-	- Actual fix [Bug]: The fuzz also runs v2.1.0's own fpLoadConfig, taken from legacy/bin/gitsby, under bash in the C locale, and compares every value and folder rule the converted file reads with it. The load's own value rules apply to both sides, so only the parsing is compared.
-	- Decisions: The real v2.1.0 reader, not a Go copy of it, since legacy/ is frozen and bash is on every box the fuzz runs long on. Left out where v2.1.0's bash and PowerShell builds read a file differently: a stray CR, a NUL byte, and a key with non-ASCII letters. Also left out for now, a vertical tab or form feed, which both builds trimmed and the load keeps (Bug 2026120415050301). A byte-order mark is taken off first, as the load does. host and user came after v2.1.0, so those are compared with the load's reading. Skipped, with a log line, on Windows and where there is no bash 4 or no legacy/.
-	- Test case: Go [dg533] FuzzOldFlatWholeFile, with a new seed of a '#' inside a name and a folder rule.
-	- Verified: [dg533] fails on the new seed with the injected splitFlatValue fault and passes with the fault taken out, and the load half alone passes with the fault in. A first fuzz run found a trailing form feed that v2.1.0 trims and the load keeps, filed as 2026120415050301. After that was left out, 3 minutes and 160,000 runs were clean. Quick gate, every area: test.bash 2537/0, fuzz 310/0, parity 32/0.
-	- Swept: FuzzOld2xWholeFile already compares with the real 2.x module. No other test compares a flat file with an independent reading.
-	- Branch: dec04b-2026120317325635
-	- Closed reason: Done
-	- Closed: 20261204-150437
-	- Acceptance signoff: Self-closed: the fuzz fails on an injected parse fault it passed before, and the gate is green.
-	- Commit: 400653f
-
-- Code Review 20261203 follow-up: an older gitsby run nested inside this build swaps the token but not GITSBY_TOKEN_HOST
-	- ID: 2026120317325610
-	- Type: Bug
-	- Status: Closed
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261203-173256
-	- Opened by:
-	- Origin: dec03 diff pass, read only, twin of 2026120313535864. grantHelper checks the inherited host but prints whatever GITSBY_HOST_TOKEN holds, so an older inner build's token goes to the outer host. A host-keyed token variable would close it.
-	- Closed reason: Done
-	- Target version: v3.0.0-rc.1
-	- Reproduced [Bug]: 2026-12-04 on b23, made-up tokens, with v3.0.0-beta.1's helper text. Go [dg6a0] fails on the unfixed build both ways round. Confirmed.
-	- Actual cause [Bug]: Builds before 2026120313535864 put the token in GITSBY_HOST_TOKEN with no host beside it, and this build's helper read the same name. Nested under this run, such a build swapped the token while this run's host stayed in GITSBY_TOKEN_HOST. Above this run, its helper line read this run's token.
-	- Actual fix [Bug]: The token goes in GITSBY_GRANT_TOKEN, which only builds that also set GITSBY_TOKEN_HOST write (hostTokenVar in account.go). The comment there says a change to what the helper reads or checks takes a new name. design.md says so under the credentials decision.
-	- Decisions: A new name rather than one per host. A name per host needs the helper to build a variable name from what git sends, with eval in sh and an encoding that can't map 2 hosts to one name. The new name already keeps older builds' variables apart. The username stays in GITSBY_HOST_USER: an older nested build can still swap it, which sends the wrong name with the right token to the right host.
-	- Branch: dec04b-2026120317325559
-	- Test case: Go [dg6a0].
-		- 20261204: assert values changed for the new name, GITSBY_HOST_TOKEN to GITSBY_GRANT_TOKEN: Go [dfgvm]'s 2 off-GitHub rows, the fake gh's line in [dfjxc], and test.bash [ddk68].
-	- Verified: [dg6a0] fails with the old name (this run's host got the nested build's token, and the beta.1 helper line above got this run's token) and passes after. Quick gate passed, all areas: test.bash 2532/0, fuzz 310/0, parity 32/0.
-	- Swept: every read and write of the name: grantEnv, grantHelper, and tokenEnvVar's fallback for gh off GitHub. fuzz.bash [dbg6e] reads only the username, and the fragment helper reads no gitsby variable.
-	- Acceptance signoff: Self-closed: reproduced, its test failed before the fix and passes after.
-	- Closed: 20261204-133112
-	- Commit: 95bac93
-
-- Code Review 20261203 follow-up: gh may pass an unscoped credential helper on fetch, pull and push, read after gitsby's reset
-	- ID: 2026120317325583
-	- Type: Bug
-	- Status: Stalled
-		- Held for gh scoping its helper on fetch, pull and push, per the upstream draft.
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261203-173255
-	- Opened by:
-	- Origin: dec03 diff pass, read only, twin of 2026120313540420. Clone scopes gh's helper to the host; fetch, pull and push may not. Reproduce with real gh against a stand-in API first, or close as Could not reproduce.
-	- Target version: v3.0.0-rc.1
-	- Reproduced [Bug]: 2026-12-04 on b23, real gh 2.96 against a local stand-in API, made-up tokens. gh repo sync and gh pr checkout pass -c credential.helper= and then gh's helper with no host to their fetch, and that helper answered another host with GH_ENTERPRISE_TOKEN. Under raw gh repo sync in an Enterprise account's folder it answered with the account's token. Confirmed.
-	- Actual cause [Bug]: gh's Fetch, Pull and Push (git/client.go) use AllMatchingCredentialsPattern, so its helper names no host. Only Clone was scoped in 2.63. gitsby can't put anything after a -c pair the tool passes.
-	- Decisions: No workaround in gitsby. A gh config folder of gitsby's own, with only the account's host, would scope gh's helper but drop the user's gh config. Turning off submodule recursion for gh's git changes what gh's commands do and covers only one way to reach another host. design.md's token table and accounts.md say so. Check: entry in questions.md.
-	- Test case: None in the suites, since the leak is in gh. private/claude_simple/tools/realtool-ghfetch-rig.bash shows it against real gh.
-	- Note: Upstream draft, issue text and patch sketch, not filed: private/claude_simple/upstream/2026120317325583/.
-	- Note: gitsby's own `gh repo create --push` (repo.go) goes through gh's Push too. Read only, not run.
-	- Commit: 95bac93
-
-- Code Review 20261203 follow-up: a credential helper in GIT_CONFIG_PARAMETERS survives the reset gitsby gives gh, glab and tea
-	- ID: 2026120317325559
-	- Type: Bug
-	- Status: Closed
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261203-173255
-	- Opened by:
-	- Origin: dec03 diff pass, twin of 2026120313540420. git reads GIT_CONFIG_PARAMETERS after the GIT_CONFIG_COUNT keys, so an inherited git -c credential.helper still answers any host. Shown on git 2.51 with credential fill.
-	- Closed reason: Done
-	- Target version: v3.0.0-rc.1
-	- Reproduced [Bug]: 2026-12-04 on b23, made-up tokens. Go [dg69z] and a token walk case fail on the unfixed build. Confirmed.
-	- Actual cause [Bug]: git reads GIT_CONFIG_PARAMETERS, where a git above gitsby leaves its -c pairs, after every GIT_CONFIG_COUNT key. A helper there outlasted both of gitsby's clears. Under gh, glab and tea it answered any host, and every git asked it to store the grant's token.
-	- Actual fix [Bug]: When the caller passed -c pairs, gitsby adds its clear and its helper to the end of GIT_CONFIG_PARAMETERS too, quoted as git quotes them (configParamsAfter, setGrantHelper and helperOnlyOurs in account.go). design.md's token table has a row for it.
-	- Decisions: Only when GIT_CONFIG_PARAMETERS is already set, since its format is git's own rather than a documented interface. GIT_CONFIG_COUNT stays the way gitsby adds keys otherwise. The caller's pairs are kept, ahead of gitsby's. Written in the 'key=value' form every git reads, since a git before 2.31 dies on the newer 'key'='value' form. The newer form only for a key holding '='.
-	- Branch: dec04b-2026120317325559
-	- Test case: Go [dg69z]. test.bash [dfh5s] 'a git raw gh repo clone starts, under a git alias given -c credential.helper with gh's helper', and its [dfh5t] twin for the Enterprise host.
-	- Verified: [dg69z] fails with configParamsAfter emptied (gh, glab and tea answer another host from the caller's helper, which is also asked to store the grant's token), and with only selectAccount's half taken out (the store). Its read-back through real git fails with a quote left unescaped, and with a key holding '=' in the older form. The walk case fails on the unfixed build (walk alone 47/1) and passes after (48/0). gosec on src-go: 34, as on dev. Quick gate passed, all areas: test.bash 2532/0, fuzz 310/0, parity 32/0.
-	- Swept: both places gitsby sets its helper, selectAccount through setGrantHelper, and helperOnlyOurs. gitConfigEnv's other keys, user.name and user.email, were left alone: a -c user.name above gitsby is the caller's own choice. The fragment helper account apply writes is in the config files, read before both.
-	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
-	- Closed: 20261204-133103
-	- Commit: 95bac93
-
-- Code Review 20261203 item 15: pr create refuses when a fork's pull request from a branch of the same name is open
-	- ID: 2026120313540098
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261203-135400
-	- Opened by:
-	- Related IDs: 2026112309121204
-	- Target OS: All
-	- Steps to reproduce [Bug]: An open pull request from a fork's `feat`. Run `gitsby pr create` from your own `feat`.
-	- Incorrect behavior [Bug]: It refuses as if your branch had an open pull request. Nothing moves.
-	- Expected behavior [Bug]: A fork's pull request doesn't count as yours.
-	- Reproduced [Bug]: 2026-12-04 on b23 with a stand-in gh whose list held a fork's pull request 98 from feat, and gh's --jq applied through jq. pr create from feat refused with 'PR #98 is already open', and with origin's 99 open too it still named 98. gh's --head is a GraphQL headRefName filter, read in gh's lister.go, which matches a fork's branch. By reading for glab's --source-branch and tea's list. Confirmed for gh.
-	- Origin: Missed twin of 2026112309121204 (nov23), which taught readPr about forks but not openPrForBranch.
-	- Actual cause [Bug]: openPrForBranch took the first pull request each tool listed for the branch's name. gh's --head and glab's --source-branch match a fork's branch of that name too, and tea's head lost the fork's owner through headBranchName.
-	- Actual fix [Bug]: openPrForBranch passes over a fork's pull request. gh's list gives isCrossRepository and gitsby reads its JSON, glab's takes the first merge request whose source_project_id is its target_project_id, and tea's head has to be the branch name alone. design.md and the changelog say so.
-	- Branch: dec04b-2026120313540098
-	- Test case: Go TestOwnOpenPr [dg689], and TestReadGlabMR [df04m] with 2 fork cases; test.bash [dg68a] to [dg68d].
-	- Swept: every list of pull requests by branch name: openPrForBranch is the only one. readPr already reads the fork for each tool. The create calls of gh, glab and tea name the head and list nothing. A bare pr passes the tool's own list through, which is the listing asked for.
-	- Decisions: gitsby reads gh's JSON itself rather than through --jq, so the stand-in gh in test.bash, with no jq in the image, gives what the real one does. A pull request whose fork flag can't be read counts as none open, since gh's create then gives its own answer. A glab merge request with no project IDs still reads as from origin, per 2026112309121204.
-	- Acceptance signoff: Self-closed: reproduced with a stand-in, its tests failed before the fix and pass after, and the sweep is answered.
-	- Closed reason: Done
-	- Verified: TestOwnOpenPr [dg689] fails 7 cases with the first listed pull request taken, as before the fix, and TestReadGlabMR's 2 new cases fail too. Both pass with the fix. The stand-in gh run above opened the pull request on the fixed build, and named origin's 99 when both were open. [dg68a] and [dg68b] fail on the build before the fix, which asked for one number rather than the list test.bash's gh now gives, and pass with it. [dg68c] and [dg68d] pass with the fix and were not run on the build before it. The quick gate passed with every area: test.bash 2526/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
-	- Closed: 20261204-124857
-	- Commit: 49292e4
-
-- Code Review 20261203 item 16: raw says "acting as" an account whose host isn't origin's, or that has no token
-	- ID: 2026120313540119
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261203-135401
-	- Opened by:
-	- Target OS: All
-	- Steps to reproduce [Bug]: In a Gitea account's folder, a repo with a github.com origin. Run `gitsby raw git status`.
-	- Incorrect behavior [Bug]: It prints "acting as" the Gitea user, while nothing is applied and whoami says no token is used.
-	- Expected behavior [Bug]: The line says only what applies, as the identity block does.
-	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
-	- Origin: f8bf68a (raw-tools, 2026100611524343). New ground. Twin of Code Review 20260819a item 6.
-	- Closed reason: Done
-	- Actual cause [Bug]: raw's line named the login the account would have used whenever the account was configured or asked for. It never read the two flags the identity block reads for an account whose host isn't origin's, or that has no token.
-	- Actual fix [Bug]: raw's line reads those flags. When no token of the account's is used it says "not acting as <login>: no access token used for <host>", in the identity block's words, and names the SSH key or commit identity that still applied (rawUnappliedText in show.go). accounts.md and the changelog say so.
-	- Decisions: A "not acting as" line rather than no line, since the account's SSH key and commit identity can still apply. The login is the one on the account's own host, as the identity block names it. Only for a configured or asked-for account, as before. So a github.com account with no user, in a GitLab repo, now gets this line where it got none.
-	- Branch: dec04b-2026120313540119
-	- Test case: test.bash [dg693] to [dg696].
-	- Verified: [dg693] to [dg696] fail on the unfixed build (test.bash 2525/4) and pass after. By hand, the line names the SSH key and commit identity when both applied, and -q and --any-identity print nothing. Quick gate passed, all areas: test.bash 2530/0, fuzz 310/0, parity 32/0. gosec on src-go: 34, as on dev.
-	- Swept: every line that names the account a run acts as. raw's in main.go. The identity block's Account line already read both flags. teaAsAccount's warning says tea is not acting as the account. account list's line says what is configured, not what applied. No other 'acting as' in src-go.
-	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
-	- Closed: 20261204-130552
-	- Commit: c69fdb2
-
-- Code Review 20261203 item 17: With GIT_DIR exported, a forward submodule bump reads as behind and is left out
-	- ID: 2026120313540140
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261203-135401
-	- Opened by:
-	- Related IDs: 2026112112175066
-	- Target OS: All
-	- Steps to reproduce [Bug]: Pull a submodule forward, then run `GIT_DIR=<repo>/.git GIT_WORK_TREE=<repo> gitsby -q pullcom`.
-	- Incorrect behavior [Bug]: It unstages the bump, warns that it is behind, and says nothing to commit. Without GIT_DIR the bump is committed.
-	- Expected behavior [Bug]: The same result with and without GIT_DIR.
-	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
-	- Origin: nov21 (2026112112175066). The probes run git -C on the submodule with the inherited GIT_DIR. Regression.
-	- Sweep: every git -C on another repo, refuseCheckedOutTarget included.
-	- Actual cause [Bug]: git reads an exported GIT_DIR ahead of -C, so every git call gitsby made on another repo read this one. The submodule probes looked for the submodule's commits here, found none, and took that as a submodule lacking the recorded commit, so a forward move read as behind. goneSubmodules got this repo's git dir, so a dropped submodule's folder was committed. repo connect's checked-out check and repo clone's origin and dev checks read this repo too.
-	- Actual fix [Bug]: otherGit in exec.go runs git -C on another repo without the variables that tie git to one repo, as git rev-parse --local-env-vars lists them, less the -c settings, as git does for a submodule. gitlinkBehind, goneSubmodules, refuseCheckedOutTarget and repo clone's checks and dev checkout go through it. design.md and the changelog say so.
-	- Test case: test.bash [dg6av] to [dg6az], Go [dg6b0] TestOtherGitLeavesThisRepo.
-	- Swept: every git -C in src-go outside tests, by grep. Through otherGit: gitlinkBehind's 2 calls, goneSubmodules, refuseCheckedOutTarget's 3, repo clone's origin read, its 2 show-refs and the dev checkout. showFilesToPublish's probe sets its own GIT_DIR and GIT_WORK_TREE and now drops the rest, such as a hook's GIT_INDEX_FILE, pinned only through withoutRepoEnv's case in [dg6b0]. Left alone: the unstage and goneFolder's status run -C on this repo's top, where GIT_DIR is right. valueOutsideFragments keeps only global and system values from files outside the fragments folder, so this repo's GIT_DIR changes nothing it keeps. raw sets GIT_DIR on purpose (2026111016332367).
-	- Decisions: The list is fixed in the code rather than asked of git each run, which would cost a spawn. [dg6b0] fails when git lists a variable it lacks. GIT_CONFIG_PARAMETERS and GIT_CONFIG_COUNT stay, as git keeps them for a submodule, so -c settings and the account's helper still apply. repo clone's own git clone runs as before, under the caller's environment, and git refuses an exported GIT_WORK_TREE there itself. The dev checkout's step line still shows git -C <clone> checkout.
-	- Branch: dec04b-2026120313540140
-	- Closed reason: Done
-	- Verified: [dg6av], [dg6ax], [dg6ay] and [dg6az] fail on the build before the fix and pass with it. [dg6aw] passes on both, as a guard, and fails with gitlinkBehind never reporting behind. [dg6b0] fails with otherGit keeping the environment, and with GIT_DIR and GIT_WORK_TREE taken off the list. The quick gate with every area passed: test.bash 2537/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
-	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
-	- Closed: 20261204-135807
-	- Commit: 966da1e
-
-- Code Review 20261203 item 19: Bracketed scp-like remotes are misread, and the ssh -G read ignores the ssh command's -F and -o
-	- ID: 2026120313540184
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261203-135401
-	- Opened by:
-	- Related IDs: 2026112111542213, 2026112020462137
-	- Target OS: All
-	- Steps to reproduce [Bug]: A remote `[git@host:2222]:o/r.git`, or `git@[::1]:o/r.git`, or core.sshCommand with `-F` naming a config that maps an alias to github.com. Run `gitsby whoami`.
-	- Incorrect behavior [Bug]: The probe asks the wrong target with no port, the host reads with its brackets, and the alias case names the alias as a Gitea host. git itself connects with -p 2222 to the bare host.
-	- Expected behavior [Bug]: gitsby reads the host and port git connects to.
-	- Reproduced [Bug]: 2026-12-03 on b23 with a logging ssh stand-in. Confirmed by 2 readers.
-	- Origin: 3d22222 (gocmds), and the -G read from nov21 on top of the port. Missed twin of 2026112111542213 and 2026112020462137. That item's Decisions line says an scp-like URL has no port as in git, but git 2.51 passes -p for the bracketed form.
-	- Sweep: sshTarget, sshConnectTarget, sshPort, splitRemoteURL, sshConfigText.
-	- Against: 2026112020462137, 'An scp-like URL has no port to give, as in git'.
-	- Decisions: Answered 2026-12-03: follow git. That line meant to match git, and git 2.51 passes -p for the bracketed form, so only its fact changes.
-		- The -G read runs PATH's ssh with the command's words, not the command's own program. A GIT_SSH program may not answer -G, and test.bash [dfg2j]'s stand-in doesn't, which dropped the SSH line.
-		- A port is digits under 65536, as git reads one. A port git can't use is left out, as before.
-		- An unbracketed ssh:// authority keeps its reading: the user up to the last '@', and the port after the next ':'. git differs only for a port it can't connect with, which [dfkxt] pins.
-	- Closed reason: Done
-	- Actual cause [Bug]: sshTarget, sshConnectTarget and splitRemoteURL cut an scp-like remote at its first ':' and read no brackets, so `[git@host:2222]:o/r.git` gave '[git@host' and `git@[::1]:o/r.git` gave '['. git also takes a port from inside the brackets when none follows them. The ssh -G read ran plain `ssh -G`, without the words of git's ssh command.
-	- Actual fix [Bug]: A new sshRemote in remote.go reads the user, host and port as git's connect.c does. The host part ends at the first ':' of an scp-like remote, or '/' of an ssh:// one, after any bracketed part. The brackets go, and a port inside them counts when none follows. sshTarget, sshConnectTarget, sshPort and splitRemoteURL take it. The ssh -G read, for the alias lookup and the SSH line alike, runs with the ssh command's own words ahead of -G (sshConfigArgs), and its cache is keyed on the whole command line.
-	- Branch: dec04b-2026120313540184
-	- Test case: Go [dg6bb] TestSSHDestGoesWhereGitGoes reads where real git's ssh connects for 21 remote spellings, and compares sshDest, sshTarget, splitRemoteURL and remoteTarget with it. Go [dg6bc] TestSSHConfigReadTakesTheSSHCommand covers the -F and -o case.
-	- Verified: [dg6bb] fails on HEAD's remote.go and githost.go for 14 of its 21 spellings, and passes after. [dg6bc] fails with the command's words left out of the -G read, and passes with them. Quick gate passed, all areas: test.bash 2537/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
-	- Swept: sshTarget, sshConnectTarget, sshPort and sshDest read through sshRemote. splitRemoteURL's scp-like case and splitURLForm's ssh:// case read brackets the same way. Every ssh -G goes through sshConfigText, from readSSHConfig (the SSH line) and resolveSSHHost (parseRemote, whose 4 callers pass the ssh command), both built by sshConfigArgs. isLocalPath in repo.go already reads a bracketed remote as not local, as git does. The login probe already took the command's words.
-	- Note: Examined and left alone: an ssh:// authority with '?@' or '#@', where splitRemoteURL and git's ssh disagree. Filed as 2026120414055627.
-	- Acceptance signoff: Self-closed: reproduced against real git, its tests failed before the fix and pass after, and the sweep is answered.
-	- Closed: 20261204-142611
-	- Commit: 552c025
-
-- Code Review 20261203 item 22: account set says "Run this again" when the 2.x conversion fails on a folder that can't be written
-	- ID: 2026120313540250
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261203-135402
-	- Opened by:
-	- Related IDs: 2026112017135370
-	- Target OS: All
-	- Steps to reproduce [Bug]: A 2.x file in a folder with mode 0555. Run `gitsby account set ...`.
-	- Incorrect behavior [Bug]: The Fix says to run it again, which fails the same way every time.
-	- Expected behavior [Bug]: The Fix names making the folder writable.
-	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
-	- Origin: Twin of Code Review 20261120 item 35 (2026112017135370), whose fix covered the rename only.
-	- Closed reason: Done
-	- Actual cause [Bug]: replaceOldFormat set only the Why when the lock beside the file couldn't be made for lack of permission, so account set fell back to saying to run it again. The same went for the old copy. Only the rename over the file had a Fix.
-	- Actual fix [Bug]: A permissions error on the lock or the old copy sets the conversion's Fix to make the folder writable, the text the lock in account set's own save gives. The notice and account set's refusal both show it. This covers 2.x, flat and earlier SHCL 3 files, which all convert through replaceOldFormat.
-	- Decisions: The lock and the old copy get the plain folder Fix, not the held-file one, since both are new files and replace nothing. A lock or copy refused for another reason, such as a full disk, keeps its Why with no Fix.
-	- Against: 2026112017135370's Decisions row, which left the lock and the old copy with no Fix. Its reason, that they replace nothing, still holds for the held-file text, which they still don't get.
-	- Test case: Go [dg6c7] TestOldFormatUnwritableFolderFix: a 2.x, a flat and an earlier SHCL 3 file in a folder of mode 0500 each give the folder Fix in the notice and in account set's refusal, never the run-again one, and the file is left as it was.
-	- Verified: [dg6c7] fails on the build before for all 3 kinds, with no Fix in the notice and the run-again Fix in the refusal, and passes after, with [ddf02], [df067] and [dfg4b]. gosec gives 34, as on dev, none on a changed line.
-	- Swept: every Why set in replaceOldFormat. The lock and the old copy now have the Fix on a permissions error, and the rename had it already. Another run's lock and a file changed meanwhile are right to say run it again. The read again, the Stat and the copy's time follow a read and a create that just worked in the same folder, so they are left alone. config.go's 2 line checks set their own Fix.
-	- Acceptance signoff: Self-closed: reproduced, and its test fails before the fix and passes after.
-	- Closed: 20261204-143334
-	- Branch: dec04b-2026120313540250
-	- Commit: 28328ef
-
-- Code Review 20261203 item 24: On Windows, repo clone into a rooted folder whose first name is one letter takes the account of that drive letter
-	- ID: 2026120313540293
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261203-135402
-	- Opened by:
-	- Related IDs: 2026112214033583, 2026112017135400
-	- Target OS: Windows
-	- Steps to reproduce [Bug]: An account with `path: j:/x`. From R:\a, run `gitsby repo clone <url> \j\x`.
-	- Incorrect behavior [Bug]: The plan names the J: account, while git clones into R:\j\x. The plan's own Clone into line disagrees with its Account line.
-	- Expected behavior [Bug]: 2026112214033583 says the account comes from the folder the clone goes into, as git resolves it.
-	- Reproduced [Bug]: 2026-12-03 on vm925w and b29w. Confirmed.
-	- Origin: absDir folds `/j/...` as an MSYS drive before filepath.Abs (8da8951, f4d53c3). cbb7e56 (nov22, 2026112214033583) added Abs after the fold. Its test folder starts with `\Users`, so it never met a one-letter name.
-	- Actual cause [Bug]: absDir folded the typed path the way a config rule is spelled before filepath.Abs. A rooted path whose first name is one letter became that drive, as MSYS spells it, and a leading `~`, `${HOME}` or `%USERPROFILE%` became the home folder. git does neither, so the account came from another folder than the clone.
-	- Actual fix [Bug]: absDir and the clone's File line both take the folder from typedAbs, which is filepath.Abs of the path as typed. absDir folds it for the rules only after that.
-	- Decisions: The home forms go with the one-letter case, since they are the same fold and git expands none of them. A quoted `~/x` clones into `./~/x` with git on Linux. A shell that expands `~` first still hands gitsby the expanded path, as before.
-	- Test case: Go [dfnff] TestAbsDirFollowsChdir, with new cases for `\j\x`, `/j/x` and `\j`, and for a leading `~`, `${HOME}` and `%USERPROFILE%`.
-	- Verified: [dfnff] in the Windows test build under wine failed 6 cases before the fix and passes after: the 3 one-letter paths went to drive J, and the 3 home forms to HOME. On Linux its `~` and `${HOME}` cases failed before and pass after. Quick run of every area passed: test.bash 2537/0, fuzz 310/0, parity 32/0. gosec 34, as on dev. 2026-12-04 on vm925w, from a Windows test build of dec04b: [dfnff] passed. From cmd there, `gitsby -q repo clone <origin> ~\x` named the work folder's account, planned `.\~\x`, and cloned there, and `${HOME}\y` did the same. Nothing was made under the home folder.
-	- Swept: absDir's one caller, repo clone's account in settleAccount. The clone's File line, cloneDirShown, now reads typedAbs too. raw's -C moves for real in enterToolRepo, so the account follows where git goes. The other canonPath and expandHome sites fold config values or paths git printed, where the fold is meant.
-	- Branch: dec04b-2026120313540293
-	- Commit: 3eb0eb8
-	- Closed reason [Closed]: Done
-	- Closed: 20261204-151921
-	- Acceptance signoff: Self-closed: [dfnff] and the cmd clone check passed on vm925w.
-
-- Code Review 20261203 item 25: 2 paste lines quote a path for sh, so PowerShell can't parse them when the path has an apostrophe
-	- ID: 2026120313540314
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261203-135403
-	- Opened by:
-	- Related IDs: 2026112017135384, 2026112017135532, 2026112118464455, 2026120313540462
-	- Target OS: Windows
-	- Steps to reproduce [Bug]: A locked worktree at `..\wt'x` whose folder is gone. Run `gitsby -q br switch held`.
-	- Incorrect behavior [Bug]: The Fix line `git worktree unlock` has sh quoting, and pasting it fails to parse in 5.1 and 7. The submodule `git add` line in behindFix is the same, by reading.
-	- Expected behavior [Bug]: Code Review 20261120 item 34 decided paths in paste lines go through typedArg.
-	- Reproduced [Bug]: 2026-12-03 on vm925w and b29w for the worktree line. Confirmed.
-	- Origin: branchcmd.go:111 from e8f30aa (nov21, item 24) and mutate.go:205 from 177f700 (nov22, 2026112118464455). Missed twins of item 34, whose sweep grep missed the indented form. Fourth time for this class.
-	- Decisions: Answered 2026-12-03: fixed through enhancement 3 (2026120313540462) as one change.
-		- Against: 2026112017135532 and 2026112118464455 quoted the folder with shellQuote, as Fix lines quoted a path then. Item 34's call, which this item's expected behavior names, takes typedArg, so a plain folder off Windows loses its quotes.
-		- 2026-12-04: test.bash [dfnay]'s add-line pattern takes the folder with or without quotes. It wanted quotes always. [dfkyq] is unchanged, since its folder has a space.
-	- Actual cause [Bug]: As read. The worktree unlock line and the submodule add line quoted the folder with shellQuote, sh's spelling, on every platform.
-	- Actual fix [Bug]: Both lines are built by pasteLine (enhancement 3), which spells the folder through typedArg. Off Windows a folder with nothing a shell reads prints bare, as in other paste lines. The changelog says so.
-	- Test case: Go [dfhfc] TestPasteLinesReadBack, which now reads both lines back for every word, 4 folders with an apostrophe or a space among them. Go [dg678] fails on either line built by hand.
-	- Verified: [dfhfc] fails with the 2 lines put back to shellQuote and passes after. Before, pwsh ran hostname from a folder named with a curly quote, and couldn't parse others. It passed under pwsh 7.6, pwsh Legacy, sh and zsh. The quick gate with every area passed, as on enhancement 3. 2026-12-04 on vm925w, from a Windows test build of dec04b: [dfhfc] passed, with pwsh 7 and Windows PowerShell 5.1 both on PATH.
-	- Swept: enhancement 3's walk covers every paste line.
-	- Branch: dec04b-2026120313540462
-	- Commit: 10e7039
-	- Closed reason [Closed]: Done
-	- Closed: 20261204-151921
-	- Acceptance signoff: Self-closed: [dfhfc] passed on vm925w under pwsh 7 and Windows PowerShell 5.1.
-
-- Code Review 20261203 enhancement 3: One helper builds every pasted command line, and a source test fails on shellQuote outside the Unix-only fixes
-	- ID: 2026120313540462
+- Stage 7 can't be rerun on one box: a box another session held is skipped, and covering it means running every box again
+	- ID: 2026120411234977
 	- Type: Enhancement
-	- Status: Closed
+	- Status: Queued
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261203-135404
+	- Opened: 20261204-112349
 	- Opened by:
-	- Related IDs: 2026112017135384
-	- Requirements [Feature]: Item 25 is the fourth time a paste line skipped typedArg, after Code Review 20261119 items 14 and 29 and 20261120 item 34. A sweep by grep missed the indented form each time.
-	- Origin: Repeat class.
-	- Decisions: Answered 2026-12-03: taken with item 25 as one change. The test reads the Go source by its syntax tree, since a grep missed a form each of the 3 times before.
-		- pasteLine(goos, cmd, words...) builds every paste line. cmd is gitsby's own text, and the walk fails on one that isn't constant. Each word goes through typedArg.
-		- Every paste line moved to it, commands inside a sentence and the account set lines included. Output is the same, apart from item 25's 2 lines and the masked URL below.
-		- shellQuote stays in the 4 Fix lines never given on Windows, per 2026110912215206's call that a path there is always single-quoted, and in the plan's git config --file line, per 2026111910223104. The test names each with its reason.
-		- Step names and plan lines aren't paste lines, per 2026111910223104: planPad lines, *Disp functions, announces ending in '...', and 4 named functions are left out of the walk.
-		- pasteLine masks a URL's userinfo per word, since usagef masked only a whole argument. [dfg4z] caught the leak. repo create's 'repo connect' line now quotes the masked URL, since *** is a glob.
-		- [df366] TestFixKeysAreSetFields reads the account set key in pasteLine's form too, since those lines moved to it. Its old pattern is kept, and it fails on a bad key in the new form.
-	- Closed reason: Done
-	- Note: pasteLine in prune.go builds every command line gitsby prints to be typed or pasted, and spells each word through typedArg. Every hand-built line moved to it. design.md's Output sweep table has the rule as a row.
-	- Test case: Go [dg678] TestPasteLinesOneBuilder, [dg679] TestPasteLinesOneBuilderFinds, and [dfhfc] TestPasteLinesReadBack for what pasteLine prints.
-	- Verified: [dg678] fails on the tree before the change, naming item 25's 2 lines and about 40 hand-built ones, and passes after. With item 25's 2 lines put back, it names both. [dg679] finds each of 11 hand-built forms the repo has had, and passes 4 built right. The quick gate with every area passed: test.bash 2522/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
-	- Swept: the walk is the sweep. It reads every source the binary is built from, and fails on any typedArg or shellQuote call outside the named functions, and on command text joined to a value by + or a format verb. Converted: branch.go, branchcmd.go, githost.go, main.go, mutate.go, pr.go, prune.go, release.go, repo.go and show.go.
-	- Branch: dec04b-2026120313540462
-	- Acceptance signoff: Self-closed: its test failed before and passes after, and the walk answers the sweep.
-	- Closed: 20261204-122012
-	- Commit: 10e7039
+	- Origin: Stage 7 rerun 2026-12-04 on dev 9d575c3 skipped vmDebARM64, held by another session. The host lists are fixed in cicd/config.bash, and remote-tests.bash has no host option.
 
 - Code Review 20261203 enhancement 5: Drop net/url from the URL host read, which adds 98 KB to the release binary
 	- ID: 2026120313540504
@@ -2379,6 +2040,29 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept (2026-10-05, `pr create` and `release`): every step after their commit. In release.go the pulls of `dev` and the default branch, both checkouts, the merge and its back-out, the tag, both pushes, and the fast-forward of `dev`. Its nothing-new check read the whole tree as work to release, and now reads the index under the flag. In pr.go the push and the `gh` or `tea` call. `pr ok` reads the whole tree to refuse, and refuses the flag. The line above about pr.go and release.go held only while they refused the flag.
 	- Acceptance signoff: 2026-10-05, all 3 choices answered.
 	- Closed: 2026-10-05
+
+- Go test [dg5h9] TestOld2xLineKindsConvert fails on Windows, in its subtest for lines of only Unicode spaces
+	- ID: 2026120408570526
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261204-085705
+	- Opened by:
+	- Progress log:
+		- The log shows only the subtest's FAIL line, so the cause isn't known yet. Line endings are the first guess, since the fix keeps a line's CR.
+	- Origin: Full run 2026-12-04 on dev fa076dc, stage 7: failed natively on b29w (windows/amd64) and under Wine on vmDebARM64, passed on b26, vmKt6m and vmFreeBSD. Log /mnt/ext/wip2/wip/tmp/gitsby/20261204-035218_007/run.log, lines 3931 and 13523. From 2026120313540205 (round dec04).
+	- Closed reason: Done
+	- Reproduced [Bug]: 2026-12-04, a windows/amd64 test build under Wine on b23, with -test.run. Confirmed.
+	- Actual cause [Bug]: The test was wrong on Windows, not the conversion. Its file named the folder '/srv/w', which has no drive, so on Windows it is root-relative and gitsby ignores the rule by design. The account had no path rule there, CR or not.
+	- Actual fix [Bug]: The subtest's file goes through driveFixture, as config_test.go's do, so the folder is 'C:/srv/w' on Windows. Linux and macOS read the same file as before.
+	- Test case: Go [dg5h9] TestOld2xLineKindsConvert, the subtest itself.
+	- Verified: [dg5h9] failed under Wine before the change, as in the full run on b29w, and passes after under Wine, natively on b29w, and on Linux. Quick gate, every area: test.bash 2522/0, fuzz 310/0, parity 32/0.
+	- Swept: oldreading_test.go's other '/srv/w' bodies are read only as values, which a rule refused on Windows doesn't change, so they pass there. The flat whole-file check at line 303 compares path rules, which on Windows are empty on both sides, so it checks less there but doesn't fail.
+	- Branch: fix2
+	- Acceptance signoff: Self-closed: reproduced, and the test passes on Windows and Linux after the change.
+	- Closed: 20261204-095534
+	- Commit: 4ae806a
 
 - pr create's title read uses rev-list --no-commit-header, which git before 2.33 lacks, so it says there are no commits
 	- ID: 2026120403354187
@@ -5588,6 +5272,294 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: stage 7's harness on gover after round 4, 2026-10-04. b26: Go tests pass, and test.bash against the universal build 1255/0. vmFreeBSD, vmDebARM64 and vm925w: Go tests pass. The Unix boxes ran Go tests only this time, since no Unix builds were passed. Their full test.bash ran earlier the same day and failed only `[db712]`, fixed since.
 	- Acceptance signoff: Self-closed: tested on every box, and its one question is answered.
 	- Closed: 20261004-190953
+
+- release's resume header says the release stopped when dev was only left behind a tagged main some other way
+	- ID: 2026120409435947
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261204-094359
+	- Opened by:
+	- Related IDs: 2026120313540077
+	- Decisions: Keep the fast-forward and the plan. Word the header to fit a stopped release and a dev left behind some other way alike, such as "'dev' is behind release v1.0.0; bringing it up." The leftDevPush header stays as it is.
+	- Origin: 2026120313540077's call, answered 2026-12-04. Shown on fa076dc: a repo released with plain git, dev never brought up, then a bare release printed 'Release v1.0.0 stopped before 'dev' was brought up to it; finishing it.'
+	- Closed reason: Done
+	- Actual cause [Bug]: releasePreflight gave the leftDev case a header that said the release had stopped, but leftDev only reads that dev, here and on origin, is behind a tagged default branch level with origin's. A release cut with plain git reads the same.
+	- Actual fix [Bug]: That case now prints "'dev' is behind release vX; bringing it up." Its refusal for uncommitted changes on the default branch starts the same way. The other two resume headers are as they were. design.md and the changelog don't quote it.
+	- Test case: test.bash [dg5mf].
+		- 20261204: [dg5mf]'s pattern changed from 'Release v1.1.0 stopped before 'dev' was brought up to it; finishing it.' to "'dev' is behind release v1.1.0; bringing it up." Its setup and [dg5mg] are as they were.
+	- Verified: [dg5mf]'s new pattern misses the build before the fix and matches with it, on its own setup run by hand. The quick gate passed with every area: test.bash 2522/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
+	- Swept: every place that prints or matches the header, by grep for 'stopped before' and 'finishing it' in src-go, cicd, design.md and the changelog. Only releasePreflight builds it, and only [dg5mf] matches it.
+	- Branch: fix2
+	- Acceptance signoff: Self-closed: the wording is the one the Decisions row gives, and its test failed before and passes after.
+	- Closed: 20261204-100710
+	- Commit: f03da69
+
+- FuzzOldFlatWholeFile checks the converted file with the same comparison flatReadingDiffers makes, so it can't catch a wrong conversion
+	- ID: 2026120317325635
+	- Type: Bug
+	- Status: Closed
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-173256
+	- Opened by:
+	- Origin: dec03 diff pass, read only. FuzzOld2xWholeFile compares against the real module; the flat one needs an independent reading of the old flat file to compare against.
+	- Target version: v3.0.0-rc.1
+	- Reproduced [Bug]: 2026-12-04 on b23. With splitFlatValue taking any '#' as a comment, the conversion and the load's reading agree, so the fuzz's comparison passes on a file whose name and folder rule lost their '#2' and '#b'. Confirmed.
+	- Actual cause [Bug]: The fuzz held the converted file to loadFlat, which is the same reading flatReadingDiffers checks it against before a file converts. A converted file always passed, and a parse fault shared by the load and flatToSHCL was invisible to both.
+	- Actual fix [Bug]: The fuzz also runs v2.1.0's own fpLoadConfig, taken from legacy/bin/gitsby, under bash in the C locale, and compares every value and folder rule the converted file reads with it. The load's own value rules apply to both sides, so only the parsing is compared.
+	- Decisions: The real v2.1.0 reader, not a Go copy of it, since legacy/ is frozen and bash is on every box the fuzz runs long on. Left out where v2.1.0's bash and PowerShell builds read a file differently: a stray CR, a NUL byte, and a key with non-ASCII letters. Also left out for now, a vertical tab or form feed, which both builds trimmed and the load keeps (Bug 2026120415050301). A byte-order mark is taken off first, as the load does. host and user came after v2.1.0, so those are compared with the load's reading. Skipped, with a log line, on Windows and where there is no bash 4 or no legacy/.
+	- Test case: Go [dg533] FuzzOldFlatWholeFile, with a new seed of a '#' inside a name and a folder rule.
+	- Verified: [dg533] fails on the new seed with the injected splitFlatValue fault and passes with the fault taken out, and the load half alone passes with the fault in. A first fuzz run found a trailing form feed that v2.1.0 trims and the load keeps, filed as 2026120415050301. After that was left out, 3 minutes and 160,000 runs were clean. Quick gate, every area: test.bash 2537/0, fuzz 310/0, parity 32/0.
+	- Swept: FuzzOld2xWholeFile already compares with the real 2.x module. No other test compares a flat file with an independent reading.
+	- Branch: dec04b-2026120317325635
+	- Closed reason: Done
+	- Closed: 20261204-150437
+	- Acceptance signoff: Self-closed: the fuzz fails on an injected parse fault it passed before, and the gate is green.
+	- Commit: 400653f
+
+- Code Review 20261203 follow-up: an older gitsby run nested inside this build swaps the token but not GITSBY_TOKEN_HOST
+	- ID: 2026120317325610
+	- Type: Bug
+	- Status: Closed
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-173256
+	- Opened by:
+	- Origin: dec03 diff pass, read only, twin of 2026120313535864. grantHelper checks the inherited host but prints whatever GITSBY_HOST_TOKEN holds, so an older inner build's token goes to the outer host. A host-keyed token variable would close it.
+	- Closed reason: Done
+	- Target version: v3.0.0-rc.1
+	- Reproduced [Bug]: 2026-12-04 on b23, made-up tokens, with v3.0.0-beta.1's helper text. Go [dg6a0] fails on the unfixed build both ways round. Confirmed.
+	- Actual cause [Bug]: Builds before 2026120313535864 put the token in GITSBY_HOST_TOKEN with no host beside it, and this build's helper read the same name. Nested under this run, such a build swapped the token while this run's host stayed in GITSBY_TOKEN_HOST. Above this run, its helper line read this run's token.
+	- Actual fix [Bug]: The token goes in GITSBY_GRANT_TOKEN, which only builds that also set GITSBY_TOKEN_HOST write (hostTokenVar in account.go). The comment there says a change to what the helper reads or checks takes a new name. design.md says so under the credentials decision.
+	- Decisions: A new name rather than one per host. A name per host needs the helper to build a variable name from what git sends, with eval in sh and an encoding that can't map 2 hosts to one name. The new name already keeps older builds' variables apart. The username stays in GITSBY_HOST_USER: an older nested build can still swap it, which sends the wrong name with the right token to the right host.
+	- Branch: dec04b-2026120317325559
+	- Test case: Go [dg6a0].
+		- 20261204: assert values changed for the new name, GITSBY_HOST_TOKEN to GITSBY_GRANT_TOKEN: Go [dfgvm]'s 2 off-GitHub rows, the fake gh's line in [dfjxc], and test.bash [ddk68].
+	- Verified: [dg6a0] fails with the old name (this run's host got the nested build's token, and the beta.1 helper line above got this run's token) and passes after. Quick gate passed, all areas: test.bash 2532/0, fuzz 310/0, parity 32/0.
+	- Swept: every read and write of the name: grantEnv, grantHelper, and tokenEnvVar's fallback for gh off GitHub. fuzz.bash [dbg6e] reads only the username, and the fragment helper reads no gitsby variable.
+	- Acceptance signoff: Self-closed: reproduced, its test failed before the fix and passes after.
+	- Closed: 20261204-133112
+	- Commit: 95bac93
+
+- Code Review 20261203 follow-up: a credential helper in GIT_CONFIG_PARAMETERS survives the reset gitsby gives gh, glab and tea
+	- ID: 2026120317325559
+	- Type: Bug
+	- Status: Closed
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-173255
+	- Opened by:
+	- Origin: dec03 diff pass, twin of 2026120313540420. git reads GIT_CONFIG_PARAMETERS after the GIT_CONFIG_COUNT keys, so an inherited git -c credential.helper still answers any host. Shown on git 2.51 with credential fill.
+	- Closed reason: Done
+	- Target version: v3.0.0-rc.1
+	- Reproduced [Bug]: 2026-12-04 on b23, made-up tokens. Go [dg69z] and a token walk case fail on the unfixed build. Confirmed.
+	- Actual cause [Bug]: git reads GIT_CONFIG_PARAMETERS, where a git above gitsby leaves its -c pairs, after every GIT_CONFIG_COUNT key. A helper there outlasted both of gitsby's clears. Under gh, glab and tea it answered any host, and every git asked it to store the grant's token.
+	- Actual fix [Bug]: When the caller passed -c pairs, gitsby adds its clear and its helper to the end of GIT_CONFIG_PARAMETERS too, quoted as git quotes them (configParamsAfter, setGrantHelper and helperOnlyOurs in account.go). design.md's token table has a row for it.
+	- Decisions: Only when GIT_CONFIG_PARAMETERS is already set, since its format is git's own rather than a documented interface. GIT_CONFIG_COUNT stays the way gitsby adds keys otherwise. The caller's pairs are kept, ahead of gitsby's. Written in the 'key=value' form every git reads, since a git before 2.31 dies on the newer 'key'='value' form. The newer form only for a key holding '='.
+	- Branch: dec04b-2026120317325559
+	- Test case: Go [dg69z]. test.bash [dfh5s] 'a git raw gh repo clone starts, under a git alias given -c credential.helper with gh's helper', and its [dfh5t] twin for the Enterprise host.
+	- Verified: [dg69z] fails with configParamsAfter emptied (gh, glab and tea answer another host from the caller's helper, which is also asked to store the grant's token), and with only selectAccount's half taken out (the store). Its read-back through real git fails with a quote left unescaped, and with a key holding '=' in the older form. The walk case fails on the unfixed build (walk alone 47/1) and passes after (48/0). gosec on src-go: 34, as on dev. Quick gate passed, all areas: test.bash 2532/0, fuzz 310/0, parity 32/0.
+	- Swept: both places gitsby sets its helper, selectAccount through setGrantHelper, and helperOnlyOurs. gitConfigEnv's other keys, user.name and user.email, were left alone: a -c user.name above gitsby is the caller's own choice. The fragment helper account apply writes is in the config files, read before both.
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261204-133103
+	- Commit: 95bac93
+
+- Code Review 20261203 item 15: pr create refuses when a fork's pull request from a branch of the same name is open
+	- ID: 2026120313540098
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-135400
+	- Opened by:
+	- Related IDs: 2026112309121204
+	- Target OS: All
+	- Steps to reproduce [Bug]: An open pull request from a fork's `feat`. Run `gitsby pr create` from your own `feat`.
+	- Incorrect behavior [Bug]: It refuses as if your branch had an open pull request. Nothing moves.
+	- Expected behavior [Bug]: A fork's pull request doesn't count as yours.
+	- Reproduced [Bug]: 2026-12-04 on b23 with a stand-in gh whose list held a fork's pull request 98 from feat, and gh's --jq applied through jq. pr create from feat refused with 'PR #98 is already open', and with origin's 99 open too it still named 98. gh's --head is a GraphQL headRefName filter, read in gh's lister.go, which matches a fork's branch. By reading for glab's --source-branch and tea's list. Confirmed for gh.
+	- Origin: Missed twin of 2026112309121204 (nov23), which taught readPr about forks but not openPrForBranch.
+	- Actual cause [Bug]: openPrForBranch took the first pull request each tool listed for the branch's name. gh's --head and glab's --source-branch match a fork's branch of that name too, and tea's head lost the fork's owner through headBranchName.
+	- Actual fix [Bug]: openPrForBranch passes over a fork's pull request. gh's list gives isCrossRepository and gitsby reads its JSON, glab's takes the first merge request whose source_project_id is its target_project_id, and tea's head has to be the branch name alone. design.md and the changelog say so.
+	- Branch: dec04b-2026120313540098
+	- Test case: Go TestOwnOpenPr [dg689], and TestReadGlabMR [df04m] with 2 fork cases; test.bash [dg68a] to [dg68d].
+	- Swept: every list of pull requests by branch name: openPrForBranch is the only one. readPr already reads the fork for each tool. The create calls of gh, glab and tea name the head and list nothing. A bare pr passes the tool's own list through, which is the listing asked for.
+	- Decisions: gitsby reads gh's JSON itself rather than through --jq, so the stand-in gh in test.bash, with no jq in the image, gives what the real one does. A pull request whose fork flag can't be read counts as none open, since gh's create then gives its own answer. A glab merge request with no project IDs still reads as from origin, per 2026112309121204.
+	- Acceptance signoff: Self-closed: reproduced with a stand-in, its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed reason: Done
+	- Verified: TestOwnOpenPr [dg689] fails 7 cases with the first listed pull request taken, as before the fix, and TestReadGlabMR's 2 new cases fail too. Both pass with the fix. The stand-in gh run above opened the pull request on the fixed build, and named origin's 99 when both were open. [dg68a] and [dg68b] fail on the build before the fix, which asked for one number rather than the list test.bash's gh now gives, and pass with it. [dg68c] and [dg68d] pass with the fix and were not run on the build before it. The quick gate passed with every area: test.bash 2526/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
+	- Closed: 20261204-124857
+	- Commit: 49292e4
+
+- Code Review 20261203 item 16: raw says "acting as" an account whose host isn't origin's, or that has no token
+	- ID: 2026120313540119
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-135401
+	- Opened by:
+	- Target OS: All
+	- Steps to reproduce [Bug]: In a Gitea account's folder, a repo with a github.com origin. Run `gitsby raw git status`.
+	- Incorrect behavior [Bug]: It prints "acting as" the Gitea user, while nothing is applied and whoami says no token is used.
+	- Expected behavior [Bug]: The line says only what applies, as the identity block does.
+	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
+	- Origin: f8bf68a (raw-tools, 2026100611524343). New ground. Twin of Code Review 20260819a item 6.
+	- Closed reason: Done
+	- Actual cause [Bug]: raw's line named the login the account would have used whenever the account was configured or asked for. It never read the two flags the identity block reads for an account whose host isn't origin's, or that has no token.
+	- Actual fix [Bug]: raw's line reads those flags. When no token of the account's is used it says "not acting as <login>: no access token used for <host>", in the identity block's words, and names the SSH key or commit identity that still applied (rawUnappliedText in show.go). accounts.md and the changelog say so.
+	- Decisions: A "not acting as" line rather than no line, since the account's SSH key and commit identity can still apply. The login is the one on the account's own host, as the identity block names it. Only for a configured or asked-for account, as before. So a github.com account with no user, in a GitLab repo, now gets this line where it got none.
+	- Branch: dec04b-2026120313540119
+	- Test case: test.bash [dg693] to [dg696].
+	- Verified: [dg693] to [dg696] fail on the unfixed build (test.bash 2525/4) and pass after. By hand, the line names the SSH key and commit identity when both applied, and -q and --any-identity print nothing. Quick gate passed, all areas: test.bash 2530/0, fuzz 310/0, parity 32/0. gosec on src-go: 34, as on dev.
+	- Swept: every line that names the account a run acts as. raw's in main.go. The identity block's Account line already read both flags. teaAsAccount's warning says tea is not acting as the account. account list's line says what is configured, not what applied. No other 'acting as' in src-go.
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261204-130552
+	- Commit: c69fdb2
+
+- Code Review 20261203 item 17: With GIT_DIR exported, a forward submodule bump reads as behind and is left out
+	- ID: 2026120313540140
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-135401
+	- Opened by:
+	- Related IDs: 2026112112175066
+	- Target OS: All
+	- Steps to reproduce [Bug]: Pull a submodule forward, then run `GIT_DIR=<repo>/.git GIT_WORK_TREE=<repo> gitsby -q pullcom`.
+	- Incorrect behavior [Bug]: It unstages the bump, warns that it is behind, and says nothing to commit. Without GIT_DIR the bump is committed.
+	- Expected behavior [Bug]: The same result with and without GIT_DIR.
+	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
+	- Origin: nov21 (2026112112175066). The probes run git -C on the submodule with the inherited GIT_DIR. Regression.
+	- Sweep: every git -C on another repo, refuseCheckedOutTarget included.
+	- Actual cause [Bug]: git reads an exported GIT_DIR ahead of -C, so every git call gitsby made on another repo read this one. The submodule probes looked for the submodule's commits here, found none, and took that as a submodule lacking the recorded commit, so a forward move read as behind. goneSubmodules got this repo's git dir, so a dropped submodule's folder was committed. repo connect's checked-out check and repo clone's origin and dev checks read this repo too.
+	- Actual fix [Bug]: otherGit in exec.go runs git -C on another repo without the variables that tie git to one repo, as git rev-parse --local-env-vars lists them, less the -c settings, as git does for a submodule. gitlinkBehind, goneSubmodules, refuseCheckedOutTarget and repo clone's checks and dev checkout go through it. design.md and the changelog say so.
+	- Test case: test.bash [dg6av] to [dg6az], Go [dg6b0] TestOtherGitLeavesThisRepo.
+	- Swept: every git -C in src-go outside tests, by grep. Through otherGit: gitlinkBehind's 2 calls, goneSubmodules, refuseCheckedOutTarget's 3, repo clone's origin read, its 2 show-refs and the dev checkout. showFilesToPublish's probe sets its own GIT_DIR and GIT_WORK_TREE and now drops the rest, such as a hook's GIT_INDEX_FILE, pinned only through withoutRepoEnv's case in [dg6b0]. Left alone: the unstage and goneFolder's status run -C on this repo's top, where GIT_DIR is right. valueOutsideFragments keeps only global and system values from files outside the fragments folder, so this repo's GIT_DIR changes nothing it keeps. raw sets GIT_DIR on purpose (2026111016332367).
+	- Decisions: The list is fixed in the code rather than asked of git each run, which would cost a spawn. [dg6b0] fails when git lists a variable it lacks. GIT_CONFIG_PARAMETERS and GIT_CONFIG_COUNT stay, as git keeps them for a submodule, so -c settings and the account's helper still apply. repo clone's own git clone runs as before, under the caller's environment, and git refuses an exported GIT_WORK_TREE there itself. The dev checkout's step line still shows git -C <clone> checkout.
+	- Branch: dec04b-2026120313540140
+	- Closed reason: Done
+	- Verified: [dg6av], [dg6ax], [dg6ay] and [dg6az] fail on the build before the fix and pass with it. [dg6aw] passes on both, as a guard, and fails with gitlinkBehind never reporting behind. [dg6b0] fails with otherGit keeping the environment, and with GIT_DIR and GIT_WORK_TREE taken off the list. The quick gate with every area passed: test.bash 2537/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed: 20261204-135807
+	- Commit: 966da1e
+
+- Code Review 20261203 item 19: Bracketed scp-like remotes are misread, and the ssh -G read ignores the ssh command's -F and -o
+	- ID: 2026120313540184
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-135401
+	- Opened by:
+	- Related IDs: 2026112111542213, 2026112020462137
+	- Target OS: All
+	- Steps to reproduce [Bug]: A remote `[git@host:2222]:o/r.git`, or `git@[::1]:o/r.git`, or core.sshCommand with `-F` naming a config that maps an alias to github.com. Run `gitsby whoami`.
+	- Incorrect behavior [Bug]: The probe asks the wrong target with no port, the host reads with its brackets, and the alias case names the alias as a Gitea host. git itself connects with -p 2222 to the bare host.
+	- Expected behavior [Bug]: gitsby reads the host and port git connects to.
+	- Reproduced [Bug]: 2026-12-03 on b23 with a logging ssh stand-in. Confirmed by 2 readers.
+	- Origin: 3d22222 (gocmds), and the -G read from nov21 on top of the port. Missed twin of 2026112111542213 and 2026112020462137. That item's Decisions line says an scp-like URL has no port as in git, but git 2.51 passes -p for the bracketed form.
+	- Sweep: sshTarget, sshConnectTarget, sshPort, splitRemoteURL, sshConfigText.
+	- Against: 2026112020462137, 'An scp-like URL has no port to give, as in git'.
+	- Decisions: Answered 2026-12-03: follow git. That line meant to match git, and git 2.51 passes -p for the bracketed form, so only its fact changes.
+		- The -G read runs PATH's ssh with the command's words, not the command's own program. A GIT_SSH program may not answer -G, and test.bash [dfg2j]'s stand-in doesn't, which dropped the SSH line.
+		- A port is digits under 65536, as git reads one. A port git can't use is left out, as before.
+		- An unbracketed ssh:// authority keeps its reading: the user up to the last '@', and the port after the next ':'. git differs only for a port it can't connect with, which [dfkxt] pins.
+	- Closed reason: Done
+	- Actual cause [Bug]: sshTarget, sshConnectTarget and splitRemoteURL cut an scp-like remote at its first ':' and read no brackets, so `[git@host:2222]:o/r.git` gave '[git@host' and `git@[::1]:o/r.git` gave '['. git also takes a port from inside the brackets when none follows them. The ssh -G read ran plain `ssh -G`, without the words of git's ssh command.
+	- Actual fix [Bug]: A new sshRemote in remote.go reads the user, host and port as git's connect.c does. The host part ends at the first ':' of an scp-like remote, or '/' of an ssh:// one, after any bracketed part. The brackets go, and a port inside them counts when none follows. sshTarget, sshConnectTarget, sshPort and splitRemoteURL take it. The ssh -G read, for the alias lookup and the SSH line alike, runs with the ssh command's own words ahead of -G (sshConfigArgs), and its cache is keyed on the whole command line.
+	- Branch: dec04b-2026120313540184
+	- Test case: Go [dg6bb] TestSSHDestGoesWhereGitGoes reads where real git's ssh connects for 21 remote spellings, and compares sshDest, sshTarget, splitRemoteURL and remoteTarget with it. Go [dg6bc] TestSSHConfigReadTakesTheSSHCommand covers the -F and -o case.
+	- Verified: [dg6bb] fails on HEAD's remote.go and githost.go for 14 of its 21 spellings, and passes after. [dg6bc] fails with the command's words left out of the -G read, and passes with them. Quick gate passed, all areas: test.bash 2537/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
+	- Swept: sshTarget, sshConnectTarget, sshPort and sshDest read through sshRemote. splitRemoteURL's scp-like case and splitURLForm's ssh:// case read brackets the same way. Every ssh -G goes through sshConfigText, from readSSHConfig (the SSH line) and resolveSSHHost (parseRemote, whose 4 callers pass the ssh command), both built by sshConfigArgs. isLocalPath in repo.go already reads a bracketed remote as not local, as git does. The login probe already took the command's words.
+	- Note: Examined and left alone: an ssh:// authority with '?@' or '#@', where splitRemoteURL and git's ssh disagree. Filed as 2026120414055627.
+	- Acceptance signoff: Self-closed: reproduced against real git, its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed: 20261204-142611
+	- Commit: 552c025
+
+- Code Review 20261203 item 22: account set says "Run this again" when the 2.x conversion fails on a folder that can't be written
+	- ID: 2026120313540250
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-135402
+	- Opened by:
+	- Related IDs: 2026112017135370
+	- Target OS: All
+	- Steps to reproduce [Bug]: A 2.x file in a folder with mode 0555. Run `gitsby account set ...`.
+	- Incorrect behavior [Bug]: The Fix says to run it again, which fails the same way every time.
+	- Expected behavior [Bug]: The Fix names making the folder writable.
+	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
+	- Origin: Twin of Code Review 20261120 item 35 (2026112017135370), whose fix covered the rename only.
+	- Closed reason: Done
+	- Actual cause [Bug]: replaceOldFormat set only the Why when the lock beside the file couldn't be made for lack of permission, so account set fell back to saying to run it again. The same went for the old copy. Only the rename over the file had a Fix.
+	- Actual fix [Bug]: A permissions error on the lock or the old copy sets the conversion's Fix to make the folder writable, the text the lock in account set's own save gives. The notice and account set's refusal both show it. This covers 2.x, flat and earlier SHCL 3 files, which all convert through replaceOldFormat.
+	- Decisions: The lock and the old copy get the plain folder Fix, not the held-file one, since both are new files and replace nothing. A lock or copy refused for another reason, such as a full disk, keeps its Why with no Fix.
+	- Against: 2026112017135370's Decisions row, which left the lock and the old copy with no Fix. Its reason, that they replace nothing, still holds for the held-file text, which they still don't get.
+	- Test case: Go [dg6c7] TestOldFormatUnwritableFolderFix: a 2.x, a flat and an earlier SHCL 3 file in a folder of mode 0500 each give the folder Fix in the notice and in account set's refusal, never the run-again one, and the file is left as it was.
+	- Verified: [dg6c7] fails on the build before for all 3 kinds, with no Fix in the notice and the run-again Fix in the refusal, and passes after, with [ddf02], [df067] and [dfg4b]. gosec gives 34, as on dev, none on a changed line.
+	- Swept: every Why set in replaceOldFormat. The lock and the old copy now have the Fix on a permissions error, and the rename had it already. Another run's lock and a file changed meanwhile are right to say run it again. The read again, the Stat and the copy's time follow a read and a create that just worked in the same folder, so they are left alone. config.go's 2 line checks set their own Fix.
+	- Acceptance signoff: Self-closed: reproduced, and its test fails before the fix and passes after.
+	- Closed: 20261204-143334
+	- Branch: dec04b-2026120313540250
+	- Commit: 28328ef
+
+- Code Review 20261203 item 24: On Windows, repo clone into a rooted folder whose first name is one letter takes the account of that drive letter
+	- ID: 2026120313540293
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-135402
+	- Opened by:
+	- Related IDs: 2026112214033583, 2026112017135400
+	- Target OS: Windows
+	- Steps to reproduce [Bug]: An account with `path: j:/x`. From R:\a, run `gitsby repo clone <url> \j\x`.
+	- Incorrect behavior [Bug]: The plan names the J: account, while git clones into R:\j\x. The plan's own Clone into line disagrees with its Account line.
+	- Expected behavior [Bug]: 2026112214033583 says the account comes from the folder the clone goes into, as git resolves it.
+	- Reproduced [Bug]: 2026-12-03 on vm925w and b29w. Confirmed.
+	- Origin: absDir folds `/j/...` as an MSYS drive before filepath.Abs (8da8951, f4d53c3). cbb7e56 (nov22, 2026112214033583) added Abs after the fold. Its test folder starts with `\Users`, so it never met a one-letter name.
+	- Actual cause [Bug]: absDir folded the typed path the way a config rule is spelled before filepath.Abs. A rooted path whose first name is one letter became that drive, as MSYS spells it, and a leading `~`, `${HOME}` or `%USERPROFILE%` became the home folder. git does neither, so the account came from another folder than the clone.
+	- Actual fix [Bug]: absDir and the clone's File line both take the folder from typedAbs, which is filepath.Abs of the path as typed. absDir folds it for the rules only after that.
+	- Decisions: The home forms go with the one-letter case, since they are the same fold and git expands none of them. A quoted `~/x` clones into `./~/x` with git on Linux. A shell that expands `~` first still hands gitsby the expanded path, as before.
+	- Test case: Go [dfnff] TestAbsDirFollowsChdir, with new cases for `\j\x`, `/j/x` and `\j`, and for a leading `~`, `${HOME}` and `%USERPROFILE%`.
+	- Verified: [dfnff] in the Windows test build under wine failed 6 cases before the fix and passes after: the 3 one-letter paths went to drive J, and the 3 home forms to HOME. On Linux its `~` and `${HOME}` cases failed before and pass after. Quick run of every area passed: test.bash 2537/0, fuzz 310/0, parity 32/0. gosec 34, as on dev. 2026-12-04 on vm925w, from a Windows test build of dec04b: [dfnff] passed. From cmd there, `gitsby -q repo clone <origin> ~\x` named the work folder's account, planned `.\~\x`, and cloned there, and `${HOME}\y` did the same. Nothing was made under the home folder.
+	- Swept: absDir's one caller, repo clone's account in settleAccount. The clone's File line, cloneDirShown, now reads typedAbs too. raw's -C moves for real in enterToolRepo, so the account follows where git goes. The other canonPath and expandHome sites fold config values or paths git printed, where the fold is meant.
+	- Branch: dec04b-2026120313540293
+	- Commit: 3eb0eb8
+	- Closed reason [Closed]: Done
+	- Closed: 20261204-151921
+	- Acceptance signoff: Self-closed: [dfnff] and the cmd clone check passed on vm925w.
+
+- Code Review 20261203 item 25: 2 paste lines quote a path for sh, so PowerShell can't parse them when the path has an apostrophe
+	- ID: 2026120313540314
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-135403
+	- Opened by:
+	- Related IDs: 2026112017135384, 2026112017135532, 2026112118464455, 2026120313540462
+	- Target OS: Windows
+	- Steps to reproduce [Bug]: A locked worktree at `..\wt'x` whose folder is gone. Run `gitsby -q br switch held`.
+	- Incorrect behavior [Bug]: The Fix line `git worktree unlock` has sh quoting, and pasting it fails to parse in 5.1 and 7. The submodule `git add` line in behindFix is the same, by reading.
+	- Expected behavior [Bug]: Code Review 20261120 item 34 decided paths in paste lines go through typedArg.
+	- Reproduced [Bug]: 2026-12-03 on vm925w and b29w for the worktree line. Confirmed.
+	- Origin: branchcmd.go:111 from e8f30aa (nov21, item 24) and mutate.go:205 from 177f700 (nov22, 2026112118464455). Missed twins of item 34, whose sweep grep missed the indented form. Fourth time for this class.
+	- Decisions: Answered 2026-12-03: fixed through enhancement 3 (2026120313540462) as one change.
+		- Against: 2026112017135532 and 2026112118464455 quoted the folder with shellQuote, as Fix lines quoted a path then. Item 34's call, which this item's expected behavior names, takes typedArg, so a plain folder off Windows loses its quotes.
+		- 2026-12-04: test.bash [dfnay]'s add-line pattern takes the folder with or without quotes. It wanted quotes always. [dfkyq] is unchanged, since its folder has a space.
+	- Actual cause [Bug]: As read. The worktree unlock line and the submodule add line quoted the folder with shellQuote, sh's spelling, on every platform.
+	- Actual fix [Bug]: Both lines are built by pasteLine (enhancement 3), which spells the folder through typedArg. Off Windows a folder with nothing a shell reads prints bare, as in other paste lines. The changelog says so.
+	- Test case: Go [dfhfc] TestPasteLinesReadBack, which now reads both lines back for every word, 4 folders with an apostrophe or a space among them. Go [dg678] fails on either line built by hand.
+	- Verified: [dfhfc] fails with the 2 lines put back to shellQuote and passes after. Before, pwsh ran hostname from a folder named with a curly quote, and couldn't parse others. It passed under pwsh 7.6, pwsh Legacy, sh and zsh. The quick gate with every area passed, as on enhancement 3. 2026-12-04 on vm925w, from a Windows test build of dec04b: [dfhfc] passed, with pwsh 7 and Windows PowerShell 5.1 both on PATH.
+	- Swept: enhancement 3's walk covers every paste line.
+	- Branch: dec04b-2026120313540462
+	- Commit: 10e7039
+	- Closed reason [Closed]: Done
+	- Closed: 20261204-151921
+	- Acceptance signoff: Self-closed: [dfhfc] passed on vm925w under pwsh 7 and Windows PowerShell 5.1.
 
 - The back-merge's plan line says git merge --no-ff origin/main, and the step it runs announces git merge origin/main
 	- ID: 2026120403354205
@@ -10199,6 +10171,34 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Test case: [ddf4q] and [ddf4r] in test.bash.
 	- Acceptance signoff: Self-closed: the intent was clear, and its tests fail before and pass after.
 	- Closed: 20261003-145130
+
+- Code Review 20261203 enhancement 3: One helper builds every pasted command line, and a source test fails on shellQuote outside the Unix-only fixes
+	- ID: 2026120313540462
+	- Type: Enhancement
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-135404
+	- Opened by:
+	- Related IDs: 2026112017135384
+	- Requirements [Feature]: Item 25 is the fourth time a paste line skipped typedArg, after Code Review 20261119 items 14 and 29 and 20261120 item 34. A sweep by grep missed the indented form each time.
+	- Origin: Repeat class.
+	- Decisions: Answered 2026-12-03: taken with item 25 as one change. The test reads the Go source by its syntax tree, since a grep missed a form each of the 3 times before.
+		- pasteLine(goos, cmd, words...) builds every paste line. cmd is gitsby's own text, and the walk fails on one that isn't constant. Each word goes through typedArg.
+		- Every paste line moved to it, commands inside a sentence and the account set lines included. Output is the same, apart from item 25's 2 lines and the masked URL below.
+		- shellQuote stays in the 4 Fix lines never given on Windows, per 2026110912215206's call that a path there is always single-quoted, and in the plan's git config --file line, per 2026111910223104. The test names each with its reason.
+		- Step names and plan lines aren't paste lines, per 2026111910223104: planPad lines, *Disp functions, announces ending in '...', and 4 named functions are left out of the walk.
+		- pasteLine masks a URL's userinfo per word, since usagef masked only a whole argument. [dfg4z] caught the leak. repo create's 'repo connect' line now quotes the masked URL, since *** is a glob.
+		- [df366] TestFixKeysAreSetFields reads the account set key in pasteLine's form too, since those lines moved to it. Its old pattern is kept, and it fails on a bad key in the new form.
+	- Closed reason: Done
+	- Note: pasteLine in prune.go builds every command line gitsby prints to be typed or pasted, and spells each word through typedArg. Every hand-built line moved to it. design.md's Output sweep table has the rule as a row.
+	- Test case: Go [dg678] TestPasteLinesOneBuilder, [dg679] TestPasteLinesOneBuilderFinds, and [dfhfc] TestPasteLinesReadBack for what pasteLine prints.
+	- Verified: [dg678] fails on the tree before the change, naming item 25's 2 lines and about 40 hand-built ones, and passes after. With item 25's 2 lines put back, it names both. [dg679] finds each of 11 hand-built forms the repo has had, and passes 4 built right. The quick gate with every area passed: test.bash 2522/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
+	- Swept: the walk is the sweep. It reads every source the binary is built from, and fails on any typedArg or shellQuote call outside the named functions, and on command text joined to a value by + or a format verb. Converted: branch.go, branchcmd.go, githost.go, main.go, mutate.go, pr.go, prune.go, release.go, repo.go and show.go.
+	- Branch: dec04b-2026120313540462
+	- Acceptance signoff: Self-closed: its test failed before and passes after, and the walk answers the sweep.
+	- Closed: 20261204-122012
+	- Commit: 10e7039
 
 - The pipeline's FAILED lines and the utility scripts' errors start in lower case after their label
 	- ID: 2026112410304905
