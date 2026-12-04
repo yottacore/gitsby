@@ -33,6 +33,16 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- Stage 7 can't be rerun on one box: a box another session held is skipped, and covering it means running every box again
+	- ID: 2026120411234977
+	- Type: Enhancement
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261204-112349
+	- Opened by:
+	- Origin: Stage 7 rerun 2026-12-04 on dev 9d575c3 skipped vmDebARM64, held by another session. The host lists are fixed in cicd/config.bash, and remote-tests.bash has no host option.
+
 - release's resume header says the release stopped when dev was only left behind a tagged main some other way
 	- ID: 2026120409435947
 	- Type: Bug
