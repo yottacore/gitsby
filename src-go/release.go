@@ -141,12 +141,13 @@ func (a *app) releasePreflight() error {
 	// deliberate, so it still cuts its own.
 	typed := strings.TrimPrefix(a.cmd.arg, "v") != ""
 	if pending, left := a.unpushedRelease(); pending != "" && (!typed || strings.TrimPrefix(pending, "v") == ver) {
-		head := "Release " + pending + " is tagged here but never reached origin"
+		head, tail := "Release "+pending+" is tagged here but never reached origin", "; finishing it."
 		switch left {
 		case leftDevPush:
 			head = "Release " + pending + " is out, but 'dev' never reached origin"
 		case leftDev:
-			head = "Release " + pending + " stopped before 'dev' was brought up to it"
+			// Not "stopped": a release cut with plain git, dev never moved, reads the same.
+			head, tail = "'dev' is behind release "+pending, "; bringing it up."
 		}
 		// cmdRelease parks the current branch before the pushes. On the default
 		// branch that commits past the tag and pushes it, then dev fast-forwards onto
@@ -158,7 +159,7 @@ func (a *app) releasePreflight() error {
 			}, nil)
 		}
 		a.rel = releasePlan{tag: pending, resume: true}
-		a.out.status(head + "; finishing it.")
+		a.out.status(head + tail)
 		return nil
 	}
 	// Either spelling, or 'release 1.2.3' in a repo tagged v1.2.3 cuts a second tag

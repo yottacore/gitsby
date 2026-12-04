@@ -4647,7 +4647,7 @@ GHEOF
 	local rs="${work}/$1-relstop"
 	fStopRepo "${rs}"
 	( cd "${rs}/c" || exit 1; git checkout --quiet main && git merge --quiet --no-ff dev -m "Release v1.1.0" && git tag -a v1.1.0 -m v1.1.0 && git push --quiet origin main && git checkout --quiet dev )
-	fAssertOut "[dg5mf] a release stopped after its main push is finished by a bare rerun"  "Release v1\.1\.0 stopped before 'dev' was brought up to it; finishing it\." \
+	fAssertOut "[dg5mf] a release stopped after its main push is finished by a bare rerun"  "'dev' is behind release v1\.1\.0; bringing it up\." \
 		bash -c "cd '${rs}/c' && '${gitsby}' -q release 2>&1"
 	fAssert    "[dg5mg] which pushes its tag and brings dev up to it" \
 		bash -c "cd '${rs}/origin.git' && [[ \"\$(git rev-parse refs/heads/dev)\" == \"\$(git rev-parse refs/heads/main)\" && \"\$(git rev-parse 'refs/tags/v1.1.0^{commit}')\" == \"\$(git rev-parse refs/heads/main)\" ]]"

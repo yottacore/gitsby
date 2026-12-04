@@ -33,10 +33,33 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- release's resume header says the release stopped when dev was only left behind a tagged main some other way
+	- ID: 2026120409435947
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261204-094359
+	- Opened by:
+	- Related IDs: 2026120313540077
+	- Decisions: Keep the fast-forward and the plan. Word the header to fit a stopped release and a dev left behind some other way alike, such as "'dev' is behind release v1.0.0; bringing it up." The leftDevPush header stays as it is.
+	- Origin: 2026120313540077's call, answered 2026-12-04. Shown on fa076dc: a repo released with plain git, dev never brought up, then a bare release printed 'Release v1.0.0 stopped before 'dev' was brought up to it; finishing it.'
+	- Closed reason: Done
+	- Actual cause [Bug]: releasePreflight gave the leftDev case a header that said the release had stopped, but leftDev only reads that dev, here and on origin, is behind a tagged default branch level with origin's. A release cut with plain git reads the same.
+	- Actual fix [Bug]: That case now prints "'dev' is behind release vX; bringing it up." Its refusal for uncommitted changes on the default branch starts the same way. The other two resume headers are as they were. design.md and the changelog don't quote it.
+	- Test case: test.bash [dg5mf].
+		- 20261204: [dg5mf]'s pattern changed from 'Release v1.1.0 stopped before 'dev' was brought up to it; finishing it.' to "'dev' is behind release v1.1.0; bringing it up." Its setup and [dg5mg] are as they were.
+	- Verified: [dg5mf]'s new pattern misses the build before the fix and matches with it, on its own setup run by hand. The quick gate passed with every area: test.bash 2522/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
+	- Swept: every place that prints or matches the header, by grep for 'stopped before' and 'finishing it' in src-go, cicd, design.md and the changelog. Only releasePreflight builds it, and only [dg5mf] matches it.
+	- Branch: fix2
+	- Acceptance signoff: Self-closed: the wording is the one the Decisions row gives, and its test failed before and passes after.
+	- Closed: 20261204-100710
+	- Commit: f03da69
+
 - Go test [dg5h9] TestOld2xLineKindsConvert fails on Windows, in its subtest for lines of only Unicode spaces
 	- ID: 2026120408570526
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
 	- Opened: 20261204-085705
@@ -44,6 +67,17 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Progress log:
 		- The log shows only the subtest's FAIL line, so the cause isn't known yet. Line endings are the first guess, since the fix keeps a line's CR.
 	- Origin: Full run 2026-12-04 on dev fa076dc, stage 7: failed natively on b29w (windows/amd64) and under Wine on vmDebARM64, passed on b26, vmKt6m and vmFreeBSD. Log /mnt/ext/wip2/wip/tmp/gitsby/20261204-035218_007/run.log, lines 3931 and 13523. From 2026120313540205 (round dec04).
+	- Closed reason: Done
+	- Reproduced [Bug]: 2026-12-04, a windows/amd64 test build under Wine on b23, with -test.run. Confirmed.
+	- Actual cause [Bug]: The test was wrong on Windows, not the conversion. Its file named the folder '/srv/w', which has no drive, so on Windows it is root-relative and gitsby ignores the rule by design. The account had no path rule there, CR or not.
+	- Actual fix [Bug]: The subtest's file goes through driveFixture, as config_test.go's do, so the folder is 'C:/srv/w' on Windows. Linux and macOS read the same file as before.
+	- Test case: Go [dg5h9] TestOld2xLineKindsConvert, the subtest itself.
+	- Verified: [dg5h9] failed under Wine before the change, as in the full run on b29w, and passes after under Wine, natively on b29w, and on Linux. Quick gate, every area: test.bash 2522/0, fuzz 310/0, parity 32/0.
+	- Swept: oldreading_test.go's other '/srv/w' bodies are read only as values, which a rule refused on Windows doesn't change, so they pass there. The flat whole-file check at line 303 compares path rules, which on Windows are empty on both sides, so it checks less there but doesn't fail.
+	- Branch: fix2
+	- Acceptance signoff: Self-closed: reproduced, and the test passes on Windows and Linux after the change.
+	- Closed: 20261204-095534
+	- Commit: 4ae806a
 
 - fStashPopIndex's read-tree clears skip-worktree bits in a sparse checkout, so files outside it show as deleted
 	- ID: 2026120403354222
@@ -5397,6 +5431,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
 	- Closed: 20261204-021056
 	- Commit: b2582c2
+	- Answered 2026-12-04: a bare release keeps bringing a dev that's behind a tagged main up to it, since a release always ends with dev on main and the plan asks first. The header says the release stopped, which isn't true when dev was left behind some other way, so it gets reworded to fit both (2026120409435947).
 
 - Code Review 20261203 item 18: Under merge.ff=only, the hotfix back-merge reports a conflict and a merge in progress that don't exist
 	- ID: 2026120313540162

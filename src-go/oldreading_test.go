@@ -114,7 +114,7 @@ func TestOld2xLineKindsConvert(t *testing.T) { // [dg5h9]
 				t.Errorf("folder rules %q, want %q", got, want)
 			}
 		}},
-		{"item 20, lines of only Unicode spaces", "account: w\r\n\temail: e@x\r\n \r\n\f\r\n　 \r\n\tpath: /srv/w\r\n", func(t *testing.T, cfg *config, file string) {
+		{"item 20, lines of only Unicode spaces", driveFixture("account: w\r\n\temail: e@x\r\n \r\n\f\r\n　 \r\n\tpath: /srv/w\r\n"), func(t *testing.T, cfg *config, file string) {
 			wantValue(t, cfg, "w", "email", "e@x")
 			if len(cfg.paths) != 1 || cfg.paths[0].acct != "w" {
 				t.Errorf("path rules %+v", cfg.paths)
