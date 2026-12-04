@@ -67,6 +67,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Test case: [dg534], and [dg5gg] for the class.
 	- Acceptance signoff: Self-closed: the check was wrong, and the fixed one passes on both boxes.
 	- Closed: 20261203-235315
+	- Commit: d8eb5bd
 
 - test.bash [dg51x] fails on vmKt6m and vmFreeBSD: a repo made in the tree by hand isn't committed as 2 gitlinks
 	- ID: 2026120323403890
@@ -90,6 +91,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Test case: [dg51x], and [dg5gg] for the class.
 	- Acceptance signoff: Self-closed: the check was wrong, and the fixed one passes on both boxes.
 	- Closed: 20261203-235315
+	- Commit: d8eb5bd
 
 - Code Review 20261203 item 6: A single-valued key given A, then B, then A reads B
 	- ID: 2026120313535905
