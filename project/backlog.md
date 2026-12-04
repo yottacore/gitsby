@@ -165,6 +165,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Note: shcl friction. `account: w` with `email: A`, `email: B`, `email: A` under it gives Count 2 and Lines [2 3] for account.email, so the third line is gone from the reading. shcl's own doc for Lines says a repeated field gives every binding's line. A reader that wants the last line gets a wrong answer without a word: the only trace is hint H002, and it isn't given where the kept line is the newest kept sibling, as in A, B, B and the last line of A, B, A, B. Same on shcl dev at 7fbb5668 and on v3.0.0-beta1.
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
 	- Closed: 20261204-023333
+	- Commit: f10f079
 
 - Code Review 20261203 item 7: A 2.x name, email or file key with a comma converts to a list
 	- ID: 2026120313535925
