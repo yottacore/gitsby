@@ -323,6 +323,36 @@ func TestPrForkDeletesNothing(t *testing.T) { // [dfq0v]
 	}
 }
 
+// pr create's open-PR check reads each tool's list, which has a fork's PR from a branch of the same name too, and that one isn't this branch's.
+func TestOwnOpenPr(t *testing.T) { // [dg689]
+	for _, c := range []struct {
+		tool hostTool
+		out  string
+		want string
+	}{
+		{toolGh, `[{"isCrossRepository":false,"number":12}]`, "12"},
+		{toolGh, `[{"isCrossRepository":true,"number":11}]`, ""},
+		{toolGh, `[{"number":11,"isCrossRepository":true},{"title":"x","number":12,"isCrossRepository":false}]`, "12"},
+		{toolGh, "[\n  {\n    \"isCrossRepository\": false,\n    \"number\": 4\n  }\n]\n", "4"},
+		{toolGh, `[]`, ""},
+		{toolGh, `[{"number":12}]`, ""},
+		{toolGh, `12`, ""},
+		{toolGh, ``, ""},
+		{toolGlab, `[{"iid":3,"source_project_id":7,"target_project_id":7}]`, "3"},
+		{toolGlab, `[{"iid":3,"source_project_id":41,"target_project_id":7}]`, ""},
+		{toolGlab, `[{"iid":3,"source_project_id":41,"target_project_id":7},{"iid":4,"source_project_id":7,"target_project_id":7}]`, "4"},
+		{toolGlab, `[]`, ""},
+		{toolTea, "\"index\"\t\"head\"\n\"5\"\t\"feat\"\n", "5"},
+		{toolTea, "\"index\"\t\"head\"\n\"5\"\t\"someone:feat\"\n", ""},
+		{toolTea, "\"index\"\t\"head\"\n\"5\"\t\"delete:feat\"\n\"6\"\t\"feat\"\n", "6"},
+		{toolTea, "\"index\"\t\"head\"\n\"5\"\t\"other\"\n", ""},
+	} {
+		if got := ownOpenPr(c.tool, c.out, "feat"); got != c.want {
+			t.Errorf("tool %d, %q: ownOpenPr() = %q, want %q", c.tool, c.out, got, c.want)
+		}
+	}
+}
+
 // The state block names the PR's branch and its base, since the merge line
 // names neither. pr create's plan line names its base already.
 func TestPrOkLine(t *testing.T) { // [dfq5d]
@@ -817,6 +847,8 @@ func TestReadGlabMR(t *testing.T) { // [df04m]
 		{`{"source_project_id":"41"}`, false, false, glabMR{}},
 		{`{"source_project_id":-4}`, false, false, glabMR{}},
 		{`{"target_project_id":null}`, false, false, glabMR{}},
+		{`[{"iid":3,"source_project_id":41,"target_project_id":7},{"iid":4,"source_project_id":7,"target_project_id":7}]`, true, true, glabMR{"4", "", "", "", "7", "7"}},
+		{`[{"iid":3,"source_project_id":41,"target_project_id":7}]`, true, false, glabMR{}},
 	} {
 		got, ok := readGlabMR(c.in, c.list)
 		if ok != c.ok || got != c.want {

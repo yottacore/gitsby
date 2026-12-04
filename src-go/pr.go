@@ -232,14 +232,35 @@ type glabMR struct {
 	TargetProject string
 }
 
-// readGlabMR reads one merge request from glab's JSON: the object itself, or the
-// first one in a list. Only top-level members count, so the author's "state"
-// never reads as the merge request's.
+// readGlabMR reads one merge request from glab's JSON: the object itself, or in a list the first one whose source is the project itself, since glab's --source-branch matches a fork's branch of that name too (2026120313540098). Only top-level members count, so the author's "state" never reads as the merge request's.
 func readGlabMR(out string, list bool) (glabMR, bool) {
 	j := &jsonScan{s: out}
-	if list && (!j.eat('[') || j.eat(']')) {
-		return glabMR{}, false
+	if !list {
+		mr, read := j.glabMR()
+		j.ws()
+		if !read || j.i != len(j.s) {
+			return glabMR{}, false
+		}
+		return mr, true
 	}
+	// The rest of a list goes unread once one is found.
+	var own glabMR
+	found := false
+	if j.eat('[') {
+		j.items(']', func() bool {
+			mr, read := j.glabMR()
+			if read && mr.SourceProject == mr.TargetProject {
+				own, found = mr, true
+				return false
+			}
+			return read
+		})
+	}
+	return own, found
+}
+
+// glabMR reads one merge request object.
+func (j *jsonScan) glabMR() (glabMR, bool) {
 	var mr glabMR
 	read := j.eat('{') && j.items('}', func() bool {
 		key, ok := j.str()
@@ -264,15 +285,40 @@ func readGlabMR(out string, list bool) (glabMR, bool) {
 		}
 		return ok
 	})
-	// The rest of a list goes unread; a lone object has nothing after it.
-	if !list {
-		j.ws()
-		read = read && j.i == len(j.s)
+	return mr, read
+}
+
+// readGhOwnPr is the number of the first PR in gh's 'pr list --json number,isCrossRepository' whose branch is on origin itself, or "". gh's --head matches a fork's branch of that name too (2026120313540098).
+func readGhOwnPr(out string) string {
+	j := &jsonScan{s: out}
+	own := ""
+	if j.eat('[') {
+		j.items(']', func() bool {
+			num, cross := "", ""
+			read := j.eat('{') && j.items('}', func() bool {
+				key, ok := j.str()
+				if !ok || !j.eat(':') {
+					return false
+				}
+				switch key {
+				case "number":
+					num, ok = j.wholeNumber()
+				case "isCrossRepository":
+					cross = j.lit()
+					ok = cross == "true" || cross == "false"
+				default:
+					ok = j.skip(0)
+				}
+				return ok
+			})
+			if read && cross == "false" && num != "" {
+				own = num
+				return false
+			}
+			return read
+		})
 	}
-	if !read {
-		return glabMR{}, false
-	}
-	return mr, true
+	return own
 }
 
 var jsonNumberRE = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][-+]?[0-9]+)?$`)
@@ -578,34 +624,40 @@ func (a *app) prCreateHead(branch string) (string, error) {
 	return a.parkHead(branch)
 }
 
-// openPrForBranch is the number of the open PR proposing this branch, or nothing -
-// which covers both "there isn't one" and "we couldn't ask". Only a courtesy
-// message hangs off it, so the two collapsing into one answer costs nothing.
+// openPrForBranch is the number of the open PR proposing this branch from origin, or nothing - which covers both "there isn't one" and "we couldn't ask". Only a courtesy message hangs off it, so the two collapsing into one answer costs nothing.
 func (a *app) openPrForBranch(prBranch string) string {
-	if a.pr.tool == toolGlab {
-		out, ok := runOutOK(a.pr.cli, a.glabArgs("mr", "list", "--source-branch", prBranch, "--output", "json")...)
-		if !ok {
-			return ""
-		}
-		mr, ok := readGlabMR(out, true)
-		if !ok {
-			return ""
-		}
-		return mr.IID
+	var out string
+	var ok bool
+	switch a.pr.tool {
+	case toolGlab:
+		out, ok = runOutOK(a.pr.cli, a.glabArgs("mr", "list", "--source-branch", prBranch, "--output", "json")...)
+	case toolTea:
+		out, ok = runOutOK(a.pr.cli, "pulls", "list", "--state", "open", "--fields", "index,head", "--output", "tsv")
+	default:
+		out, ok = runOutOK("gh", "pr", "list", "--head", prBranch, "--state", "open", "--json", "number,isCrossRepository")
 	}
-	if a.pr.tool == toolTea {
-		out, ok := runOutOK(a.pr.cli, "pulls", "list", "--state", "open", "--fields", "index,head", "--output", "tsv")
-		if !ok {
-			return ""
-		}
+	if !ok {
+		return ""
+	}
+	return ownOpenPr(a.pr.tool, out, prBranch)
+}
+
+// ownOpenPr picks the open PR from origin's own branch out of a tool's list. A fork's PR from a branch of the same name isn't this branch's, and each tool's list has those too.
+func ownOpenPr(tool hostTool, out, prBranch string) string {
+	switch tool {
+	case toolGlab:
+		mr, _ := readGlabMR(out, true)
+		return mr.IID
+	case toolTea:
+		// tea lists every open PR, a fork's head as owner:branch, and a branch name can't hold a colon.
 		for _, record := range parseTeaTable(out) {
-			if headBranchName(record["head"]) == prBranch {
+			if record["head"] == prBranch {
 				return record["index"]
 			}
 		}
 		return ""
 	}
-	return runOut("gh", "pr", "list", "--head", prBranch, "--state", "open", "--json", "number", "--jq", ".[0].number // empty")
+	return readGhOwnPr(out)
 }
 
 // readPr asks the git host which branch a PR proposes, which one it goes into,

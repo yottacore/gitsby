@@ -3978,7 +3978,11 @@ case "$1 $2" in
 	               esac ;;
 	"config get")  ## The host's 'user' is gh's active login, read from its config with no token involved.
 	               if [[ " $* " == *" user "* ]]; then echo "${FAKE_GH_LOGIN:-ghuser}"; else echo "${FAKE_GH_PROTO:-https}"; fi ;;
-	"pr list")     echo "${FAKE_GH_EXISTING:-}" ;;  ## an already-open PR number for this branch, or nothing
+	"pr list")     ## The open PRs from a branch of this name, as gh's JSON: origin's FAKE_GH_EXISTING, after a fork's FAKE_GH_FORKPR, since --head matches a fork's branch of that name too.
+	               prs=()
+	               [[ -n "${FAKE_GH_FORKPR:-}" ]] && prs+=("{\"number\":${FAKE_GH_FORKPR},\"isCrossRepository\":true}")
+	               [[ -n "${FAKE_GH_EXISTING:-}" ]] && prs+=("{\"number\":${FAKE_GH_EXISTING},\"isCrossRepository\":false}")
+	               (IFS=,; echo "[${prs[*]}]") ;;
 	"pr create")   echo "https://github.com/me/proj/pull/${FAKE_GH_NEWPR:-1}" ;;
 	"pr review")   : ;;  ## gitsby treats approval as best-effort; nothing to fake
 	"pr view")     ## A number gh can't resolve fails, like the real thing - it does not answer with
@@ -4292,6 +4296,12 @@ GHEOF
 	)
 	fAssert "[dg5kr] with log.showSignature, pr create titles the PR with the commit subject alone" \
 		bash -c "cd '${pnc}' && PATH='${ghp}' FAKE_GH_LOG='${gh}/prsig.log' GIT_CONFIG_GLOBAL='${gh}/prsig.gitconfig' '${gitsby}' -q pr create && grep -q -- '--title Signed subject' '${gh}/prsig.log' && ! grep -q 'No signature' '${gh}/prsig.log'"
+	## gh's --head matches a fork's branch of the same name too, and that PR isn't this branch's.
+	( cd "${pnc}" && git checkout --quiet -b pnfork dev && echo fk > fk.txt && git add --all && git commit --quiet -m "Fork namesake" )
+	fAssertOut "[dg68a] pr create passes over a fork's open PR from a branch of the same name"  'PR #99 is already open' \
+		bash -c "cd '${pnc}' && PATH='${ghp}' FAKE_GH_FORKPR=98 FAKE_GH_EXISTING=99 '${gitsby}' -q pr create 2>&1 || true"
+	fAssert    "[dg68b] and with only the fork's open, opens its own" \
+		bash -c "cd '${pnc}' && PATH='${ghp}' FAKE_GH_FORKPR=98 FAKE_GH_LOG='${gh}/prfork.log' '${gitsby}' -q pr create && grep -q '^pr create ' '${gh}/prfork.log'"
 	## A hotfix merges into the default branch, so its PR is based there, not on dev.
 	( cd "${pnc}" && git checkout --quiet -b hotfix/prfix main && echo fix > fix.txt && git add --all && git commit --quiet -m "Fix it" )
 	fAssert "[dd5ch] pr create from a hotfix bases the PR on the default branch" \
@@ -10883,7 +10893,8 @@ case "$1 $2" in
 "logins list") [[ -n "${FAKE_TEA_FAIL:-}" ]] && { echo "${FAKE_TEA_FAIL}" >&2; exit 1; }
                printf '"Name"\t"URL"\t"SSHHost"\t"User"\t"Default"\n' ;
                printf '"work"\t"%s"\t""\t"%s"\t"true"\n' "${FAKE_TEA_URL:-https://git.example.test}" "${FAKE_TEA_USER:-giteauser}" ;;
-"pulls list")  printf '"index"\t"head"\n' ; [[ -n "${FAKE_TEA_EXISTING:-}" ]] && printf '"%s"\t"%s"\n' "${FAKE_TEA_EXISTING}" "${FAKE_TEA_HEAD:-feat}" ;;
+"pulls list")  printf '"index"\t"head"\n' ; [[ -n "${FAKE_TEA_FORKPR:-}" ]] && printf '"%s"\t"someone:%s"\n' "${FAKE_TEA_FORKPR}" "${FAKE_TEA_HEAD:-feat}"
+               [[ -n "${FAKE_TEA_EXISTING:-}" ]] && printf '"%s"\t"%s"\n' "${FAKE_TEA_EXISTING}" "${FAKE_TEA_HEAD:-feat}" ;;
 "pulls "[0-9]*) printf '"index"\t"head"\t"base"\t"state"\n"%s"\t"%s"\t"%s"\t"open"\n' "$2" "${FAKE_TEA_HEAD:-feat}" "${FAKE_TEA_BASE:-dev}" ;;
 *)             [[ -n "${FAKE_TEA_ENV:-}" ]] && echo "url=${GITEA_INSTANCE_URL:-} token=${GITEA_TOKEN:-}" ;;
 esac
@@ -11033,7 +11044,11 @@ GHEOF
 [[ -n "${FAKE_GLAB_LOG:-}" ]] && echo "$* api=${GITLAB_API_HOST:-} host=${GITLAB_HOST:-} token=${GITLAB_TOKEN:-}" >> "${FAKE_GLAB_LOG}"
 case "$1 $2" in
 "mr view")  if [[ -n "${FAKE_GLAB_VIEW:-}" ]]; then printf '%s\n' "${FAKE_GLAB_VIEW}"; else echo "{\"iid\":7,\"state\":\"${FAKE_GLAB_STATE:-opened}\",\"source_branch\":\"glfeat\",\"target_branch\":\"main\"}"; fi ;;
-"mr list")  if [[ -n "${FAKE_GLAB_EXISTING:-}" ]]; then echo "[{\"iid\":${FAKE_GLAB_EXISTING}}]"; else echo "[]"; fi ;;
+"mr list")  ## glab's --source-branch matches a fork's branch of that name too, which FAKE_GLAB_FORKMR lists first.
+            mrs=()
+            [[ -n "${FAKE_GLAB_FORKMR:-}" ]] && mrs+=("{\"iid\":${FAKE_GLAB_FORKMR},\"source_project_id\":41,\"target_project_id\":7}")
+            [[ -n "${FAKE_GLAB_EXISTING:-}" ]] && mrs+=("{\"iid\":${FAKE_GLAB_EXISTING}}")
+            (IFS=,; echo "[${mrs[*]}]") ;;
 esac
 exit 0
 GLEOF
@@ -11091,6 +11106,12 @@ GLEOF
 		bash -c "cd '${fgUn}/gl' && PATH='${fgGlPath}' FAKE_GLAB_EXISTING=3 '${gitsby}' -q -NoFetch pr create 2>&1 || true"
 	fAssertOut "[dfjgc] and through tea it refuses up front"  "^gitsby: 'glown' shares no history with 'main', so git\\.example\\.test won't open a pull request for it\\." \
 		bash -c "cd '${fgUn}/tea' && PATH='${fgPath}' FAKE_TEA_EXISTING=5 FAKE_TEA_HEAD=glown '${gitsby}' -q -NoFetch pr create 2>&1 || true"
+	## A fork's pull request from a branch of the same name isn't this branch's, through glab or tea.
+	fAssertOut "[dg68c] pr create through glab passes over a fork's open merge request from a branch of the same name"  'PR #3 is already open' \
+		bash -c "cd '${fgUn}/gl' && PATH='${fgGlPath}' FAKE_GLAB_FORKMR=2 FAKE_GLAB_EXISTING=3 '${gitsby}' -q -NoFetch pr create 2>&1 || true"
+	( cd "${fgUn}/tea" || exit 1; git switch --quiet -c teafeat main; echo t > t.txt; git add t.txt; git commit --quiet -m teafeat )
+	fAssertOut "[dg68d] and through tea"  'PR #5 is already open' \
+		bash -c "cd '${fgUn}/tea' && PATH='${fgPath}' FAKE_TEA_FORKPR=4 FAKE_TEA_EXISTING=5 FAKE_TEA_HEAD=teafeat '${gitsby}' -q -NoFetch pr create 2>&1 || true"
 	fAssertOut "[dea1a] pr ok reads glab's 'merged' as not open" 'PR #7 is merged, not open' \
 		bash -c "cd '${fgGl}' && PATH='${fgGlPath}' FAKE_GLAB_STATE=merged '${gitsby}' -q -NoFetch pr ok 7 2>&1 || true"
 	## glab's JSON is read by hand. The author's own state comes first and must not count, and the

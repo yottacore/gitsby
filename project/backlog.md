@@ -172,7 +172,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261203 item 15: pr create refuses when a fork's pull request from a branch of the same name is open
 	- ID: 2026120313540098
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261203-135400
@@ -182,8 +182,18 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Steps to reproduce [Bug]: An open pull request from a fork's `feat`. Run `gitsby pr create` from your own `feat`.
 	- Incorrect behavior [Bug]: It refuses as if your branch had an open pull request. Nothing moves.
 	- Expected behavior [Bug]: A fork's pull request doesn't count as yours.
-	- Reproduced [Bug]: No. Read only, from gh's, glab's and tea's list filters. Plausible.
+	- Reproduced [Bug]: 2026-12-04 on b23 with a stand-in gh whose list held a fork's pull request 98 from feat, and gh's --jq applied through jq. pr create from feat refused with 'PR #98 is already open', and with origin's 99 open too it still named 98. gh's --head is a GraphQL headRefName filter, read in gh's lister.go, which matches a fork's branch. By reading for glab's --source-branch and tea's list. Confirmed for gh.
 	- Origin: Missed twin of 2026112309121204 (nov23), which taught readPr about forks but not openPrForBranch.
+	- Actual cause [Bug]: openPrForBranch took the first pull request each tool listed for the branch's name. gh's --head and glab's --source-branch match a fork's branch of that name too, and tea's head lost the fork's owner through headBranchName.
+	- Actual fix [Bug]: openPrForBranch passes over a fork's pull request. gh's list gives isCrossRepository and gitsby reads its JSON, glab's takes the first merge request whose source_project_id is its target_project_id, and tea's head has to be the branch name alone. design.md and the changelog say so.
+	- Branch: dec04b-2026120313540098
+	- Test case: Go TestOwnOpenPr [dg689], and TestReadGlabMR [df04m] with 2 fork cases; test.bash [dg68a] to [dg68d].
+	- Swept: every list of pull requests by branch name: openPrForBranch is the only one. readPr already reads the fork for each tool. The create calls of gh, glab and tea name the head and list nothing. A bare pr passes the tool's own list through, which is the listing asked for.
+	- Decisions: gitsby reads gh's JSON itself rather than through --jq, so the stand-in gh in test.bash, with no jq in the image, gives what the real one does. A pull request whose fork flag can't be read counts as none open, since gh's create then gives its own answer. A glab merge request with no project IDs still reads as from origin, per 2026112309121204.
+	- Acceptance signoff: Self-closed: reproduced with a stand-in, its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed reason: Done
+	- Verified: TestOwnOpenPr [dg689] fails 7 cases with the first listed pull request taken, as before the fix, and TestReadGlabMR's 2 new cases fail too. Both pass with the fix. The stand-in gh run above opened the pull request on the fixed build, and named origin's 99 when both were open. [dg68a] and [dg68b] fail on the build before the fix, which asked for one number rather than the list test.bash's gh now gives, and pass with it. [dg68c] and [dg68d] pass with the fix and were not run on the build before it. The quick gate passed with every area: test.bash 2526/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
+	- Closed: 20261204-124857
 
 - Code Review 20261203 item 16: raw says "acting as" an account whose host isn't origin's, or that has no token
 	- ID: 2026120313540119
