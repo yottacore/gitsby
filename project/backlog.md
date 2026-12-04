@@ -55,6 +55,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Note: not run on vmDebARM64 or as windows/arm64, which b23 can't run. The change has no arch-dependent code, and that box's Wine run at the next full run's stage 7 should list both as SKIP.
 	- Acceptance signoff: Self-closed: reproduced under Wine, failed before the fix and skips after.
 	- Closed: 20261204-000309
+	- Commit: 0da4a6b
 
 - test.bash [dg534] fails on vmKt6m and vmFreeBSD: a flat file with a byte that isn't UTF-8
 	- ID: 2026120323403914
