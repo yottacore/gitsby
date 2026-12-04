@@ -163,6 +163,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: every read and write of the name: grantEnv, grantHelper, and tokenEnvVar's fallback for gh off GitHub. fuzz.bash [dbg6e] reads only the username, and the fragment helper reads no gitsby variable.
 	- Acceptance signoff: Self-closed: reproduced, its test failed before the fix and passes after.
 	- Closed: 20261204-133112
+	- Commit: 95bac93
 
 - Code Review 20261203 follow-up: gh may pass an unscoped credential helper on fetch, pull and push, read after gitsby's reset
 	- ID: 2026120317325583
@@ -180,6 +181,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Test case: None in the suites, since the leak is in gh. private/claude_simple/tools/realtool-ghfetch-rig.bash shows it against real gh.
 	- Note: Upstream draft, issue text and patch sketch, not filed: private/claude_simple/upstream/2026120317325583/.
 	- Note: gitsby's own `gh repo create --push` (repo.go) goes through gh's Push too. Read only, not run.
+	- Commit: 95bac93
 
 - Code Review 20261203 follow-up: a credential helper in GIT_CONFIG_PARAMETERS survives the reset gitsby gives gh, glab and tea
 	- ID: 2026120317325559
@@ -201,6 +203,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: both places gitsby sets its helper, selectAccount through setGrantHelper, and helperOnlyOurs. gitConfigEnv's other keys, user.name and user.email, were left alone: a -c user.name above gitsby is the caller's own choice. The fragment helper account apply writes is in the config files, read before both.
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
 	- Closed: 20261204-133103
+	- Commit: 95bac93
 
 - Code Review 20261203 item 15: pr create refuses when a fork's pull request from a branch of the same name is open
 	- ID: 2026120313540098
