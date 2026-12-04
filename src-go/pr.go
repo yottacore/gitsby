@@ -513,7 +513,9 @@ func (a *app) prPreflight() error {
 
 // headSubject is HEAD's commit subject, or "" before the first commit. git log put a signature check ahead of it under log.showSignature, and the pr went out titled with both (2026120313540034).
 func headSubject() string {
-	return runOut("git", pinnedRead("rev-list", "-1", "--no-commit-header", "--format=%s", "HEAD")...)
+	// rev-list puts a "commit <hash>" line ahead of the subject. --no-commit-header drops it, but only from git 2.33, and an older git refused the read, which said there were no commits.
+	_, subject, _ := strings.Cut(runOut("git", pinnedRead("rev-list", "-1", "--format=%s", "HEAD")...), "\n")
+	return subject
 }
 
 // refuseUnrelatedPr: GitHub and Gitea won't open a pull request from a branch that

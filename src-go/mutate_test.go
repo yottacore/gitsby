@@ -1236,7 +1236,7 @@ func TestReadPinsHold(t *testing.T) { // [dg5kq]
 	}{
 		"log.showSignature":      {"true", []string{"log", "-1", "--format=%s"}},
 		"column.ui":              {"always", []string{"tag", "--list"}},
-		"i18n.logOutputEncoding": {"ISO-8859-1", []string{"rev-list", "-1", "--no-commit-header", "--format=%s", "HEAD"}},
+		"i18n.logOutputEncoding": {"ISO-8859-1", []string{"rev-list", "-1", "--format=%s", "HEAD"}},
 	}
 	for _, pin := range readPins {
 		if key, _, _ := strings.Cut(pin, "="); hostile[key].probe == nil {
@@ -1277,6 +1277,21 @@ func TestReadPinsHold(t *testing.T) { // [dg5kq]
 	}
 	if got := newApp(newPrinter()).currentBranch(); got != "main" {
 		t.Errorf("currentBranch() = %q", got)
+	}
+}
+
+// git before 2.33 refuses rev-list's --no-commit-header, and pr create read the failed read as no commits. A stand-in git refuses it the way 2.32 does.
+func TestHeadSubjectOldGit(t *testing.T) { // [dg5qs]
+	_, clone := gittest.Repo(t)
+	t.Chdir(clone)
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("no git")
+	}
+	want := strings.TrimSpace(gittest.Git(t, clone, "log", "-1", "--format=%s"))
+	logCalls(t, "git", `for a in "$@"; do [ "$a" = --no-commit-header ] && { echo "fatal: unrecognized argument: --no-commit-header" >&2; exit 128; }; done; exec '`+gitPath+`' "$@"`)
+	if got := headSubject(); got != want || want == "" {
+		t.Errorf("headSubject() = %q, want %q", got, want)
 	}
 }
 
