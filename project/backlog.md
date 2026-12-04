@@ -33,6 +33,23 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- account unset's plan leaves out a line that repeats an earlier value
+	- ID: 2026120402331271
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261204-023312
+	- Opened by:
+	- Related IDs: 2026120313535905
+	- Target OS: All
+	- Steps to reproduce [Bug]: An account with `email: a@x`, `email: b@x`, `email: a@x`. Run `gitsby account unset <name> email`.
+	- Incorrect behavior [Bug]: The plan lists 2 lines to remove, and the save removes all 3. With `email: a@x` twice, `account set` writes the new value and drops the second line, and its plan doesn't name it.
+	- Expected behavior [Bug]: The plan names every line the save removes.
+	- Reproduced [Bug]: 2026-12-04 on b23. Confirmed.
+	- Possible cause [Bug]: shcl folds a line into an earlier one with the same value, so the file can't be saved line for line. The plan of a rewrite compares canonical text, which has no folded line.
+	- Origin: The plan's rewrite branch, read on 2026120313535905. Not seen by a round.
+
 - With log.showSignature set, release.bash warns that every changed script lacks a history entry
 	- ID: 2026120401294679
 	- Type: Bug
@@ -125,7 +142,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261203 item 6: A single-valued key given A, then B, then A reads B
 	- ID: 2026120313535905
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
 	- Opened: 20261203-135359
@@ -136,6 +153,18 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: accounts.md says the last line is read, for flat files too.
 	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
 	- Origin: 86758ed (2026-09-30). shcl merges a repeat with the same value into the first one. New ground.
+	- Closed reason: Done
+	- Related IDs: 2026093013034093, 2026120402331271
+	- Actual cause [Bug]: shcl folds a line into an earlier line with the same value and reports only the earlier line. So A, B, A came back as A on the first line and B on the second, and the last line read was B's. account set's refusal counted the same way, as 2 times. A flat file with such a key was kept flat, with a Fix naming a line that was fine, since its converted reading differed.
+	- Actual fix [Bug]: `everyBinding` in shcl.go finds the folded lines with the module itself. Where a key's values differ, it swaps out each line found and reads the text again, until no line gives the key. loadDoc reads the last of those for every single-valued account key and `protocol`, and account set's refusal counts them. Such a flat file now converts.
+	- Decisions: The module is run again on the text rather than gitsby scanning lines by its rules. It only runs where a key's values differ, which the ignored list already reports.
+	- Branch: dec04-2026120313535905
+	- Test case: Go [dg5nd] TestRepeatedKeyValueComesBack, [dg5nf] TestAccountSetCountsAFoldedRepeat.
+	- Verified: [dg5nd] fails with `everyBinding` giving back what the module gave, and passes with it. [dg5nf] fails on the accountcmd.go before the fix, with 2 times, and passes after. Quick gate, every area: test.bash 2502/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
+	- Swept: loadDoc's account keys and `protocol`, and account set's count, read every line now. account unset lists instances only for a plan it uses when the save's text can't be compared, filed as 2026120402331271. `readingNow` compares the 2.x module's reading with the current one's, which fold alike, and is left alone. `path` and `pathcontains` read every value, so a folded one changes nothing.
+	- Note: shcl friction. `account: w` with `email: A`, `email: B`, `email: A` under it gives Count 2 and Lines [2 3] for account.email, so the third line is gone from the reading. shcl's own doc for Lines says a repeated field gives every binding's line. A reader that wants the last line gets a wrong answer without a word: the only trace is hint H002, and it isn't given where the kept line is the newest kept sibling, as in A, B, B and the last line of A, B, A, B. Same on shcl dev at 7fbb5668 and on v3.0.0-beta1.
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261204-023333
 
 - Code Review 20261203 item 7: A 2.x name, email or file key with a comma converts to a list
 	- ID: 2026120313535925

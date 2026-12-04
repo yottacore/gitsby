@@ -483,7 +483,7 @@ func flatReadingDiffers(text, converted string) int {
 	was, now := &config{values: map[string]string{}}, &config{values: map[string]string{}}
 	was.loadFlat(text)
 	doc, _ := shcl.ParseKeepLines(converted, shcl.Standard)
-	now.loadDoc(doc)
+	now.loadDoc(converted, doc)
 	rules := func(c *config, acct string) []string {
 		var out []string
 		for _, r := range append(slices.Clone(c.paths), c.segments...) {

@@ -1269,3 +1269,39 @@ func TestRepeatedAccountKeys(t *testing.T) { // [ddav1]
 		}
 	}
 }
+
+// A value given again after another one read the other one, since the module folds a line into an earlier one with the same value. The last line is read, in either layout, and the ignored list names the real lines.
+func TestRepeatedKeyValueComesBack(t *testing.T) { // [dg5nd]
+	const read = " gives it again, and that one is read)"
+	for _, tc := range []struct {
+		label, body, email string
+		ignored            []string
+	}{
+		{"A, B, A", "account: tt\n\temail: a@x\n\temail: b@y\n\temail: a@x\n",
+			"a@x", []string{"account[tt].email: b@y (line 3; line 4" + read}},
+		{"A, B, A, B", "account: tt\n\temail: a@x\n\temail: b@y\n\temail: a@x\n\temail: b@y\n",
+			"b@y", []string{"account[tt].email: a@x (line 2; line 5" + read, "account[tt].email: a@x (line 4; line 5" + read}},
+		{"A, B, B", "account: tt\n\temail: a@x\n\temail: b@y\n\temail: b@y\n",
+			"b@y", []string{"account[tt].email: a@x (line 2; line 4" + read}},
+		{"across blocks and a dotted line", "account: tt\n\temail: a@x\naccount: other\n\temail: o@x\naccount: tt\n\temail: b@y\naccount.tt.email: a@x\n",
+			"a@x", []string{"account[tt].email: b@y (line 6; line 7" + read}},
+		{"a key indented under one", "account: tt\n\temail: a@x\n\t\thost: h\n\temail: b@y\n\temail: a@x\n\t\thost: h\n",
+			"a@x", []string{"account[tt].email.host (indented under email)", "account[tt].email: b@y (line 4; line 5" + read}},
+		{"2.x flat lines", "account.tt.email = a@x\naccount.tt.email = b@y\naccount.tt.email = a@x\n",
+			"a@x", []string{"account[tt].email: b@y (line 3; line 4" + read}},
+	} {
+		cfg := writeConfig(t, tc.body)
+		if got := cfg.value("tt", "email"); got != tc.email {
+			t.Errorf("%s: email = %q, want %q", tc.label, got, tc.email)
+		}
+		if !slices.Equal(cfg.unknown, tc.ignored) {
+			t.Errorf("%s: ignored = %q, want %q", tc.label, cfg.unknown, tc.ignored)
+		}
+	}
+	for _, body := range []string{"protocol: ssh\nprotocol: https\nprotocol: ssh\n", "protocol = ssh\nprotocol = https\nprotocol = ssh\n"} {
+		cfg := writeConfig(t, body)
+		if got, want := cfg.unknown, []string{"protocol: https (line 2; line 3" + read}; cfg.values["protocol"] != "ssh" || !slices.Equal(got, want) {
+			t.Errorf("%q: protocol = %q, ignored = %q, want ssh and %q", body, cfg.values["protocol"], got, want)
+		}
+	}
+}
