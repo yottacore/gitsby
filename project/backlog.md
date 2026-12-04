@@ -36,7 +36,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - release's resume header says the release stopped when dev was only left behind a tagged main some other way
 	- ID: 2026120409435947
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261204-094359
@@ -44,6 +44,16 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Related IDs: 2026120313540077
 	- Decisions: Keep the fast-forward and the plan. Word the header to fit a stopped release and a dev left behind some other way alike, such as "'dev' is behind release v1.0.0; bringing it up." The leftDevPush header stays as it is.
 	- Origin: 2026120313540077's call, answered 2026-12-04. Shown on fa076dc: a repo released with plain git, dev never brought up, then a bare release printed 'Release v1.0.0 stopped before 'dev' was brought up to it; finishing it.'
+	- Closed reason: Done
+	- Actual cause [Bug]: releasePreflight gave the leftDev case a header that said the release had stopped, but leftDev only reads that dev, here and on origin, is behind a tagged default branch level with origin's. A release cut with plain git reads the same.
+	- Actual fix [Bug]: That case now prints "'dev' is behind release vX; bringing it up." Its refusal for uncommitted changes on the default branch starts the same way. The other two resume headers are as they were. design.md and the changelog don't quote it.
+	- Test case: test.bash [dg5mf].
+		- 20261204: [dg5mf]'s pattern changed from 'Release v1.1.0 stopped before 'dev' was brought up to it; finishing it.' to "'dev' is behind release v1.1.0; bringing it up." Its setup and [dg5mg] are as they were.
+	- Verified: [dg5mf]'s new pattern misses the build before the fix and matches with it, on its own setup run by hand. The quick gate passed with every area: test.bash 2522/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
+	- Swept: every place that prints or matches the header, by grep for 'stopped before' and 'finishing it' in src-go, cicd, design.md and the changelog. Only releasePreflight builds it, and only [dg5mf] matches it.
+	- Branch: fix2
+	- Acceptance signoff: Self-closed: the wording is the one the Decisions row gives, and its test failed before and passes after.
+	- Closed: 20261204-100710
 
 - Go test [dg5h9] TestOld2xLineKindsConvert fails on Windows, in its subtest for lines of only Unicode spaces
 	- ID: 2026120408570526
