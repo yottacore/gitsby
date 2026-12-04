@@ -383,7 +383,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261203 item 24: On Windows, repo clone into a rooted folder whose first name is one letter takes the account of that drive letter
 	- ID: 2026120313540293
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on automated testing
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261203-135402
@@ -395,6 +395,14 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: 2026112214033583 says the account comes from the folder the clone goes into, as git resolves it.
 	- Reproduced [Bug]: 2026-12-03 on vm925w and b29w. Confirmed.
 	- Origin: absDir folds `/j/...` as an MSYS drive before filepath.Abs (8da8951, f4d53c3). cbb7e56 (nov22, 2026112214033583) added Abs after the fold. Its test folder starts with `\Users`, so it never met a one-letter name.
+	- Needs external testing: Go [dfnff] in the Windows Go tests on vm925w. There too, from cmd, `gitsby repo clone <url> ~\x` should plan and clone into `.\~\x`, since only Linux git was checked for `~`.
+	- Actual cause [Bug]: absDir folded the typed path the way a config rule is spelled before filepath.Abs. A rooted path whose first name is one letter became that drive, as MSYS spells it, and a leading `~`, `${HOME}` or `%USERPROFILE%` became the home folder. git does neither, so the account came from another folder than the clone.
+	- Actual fix [Bug]: absDir and the clone's File line both take the folder from typedAbs, which is filepath.Abs of the path as typed. absDir folds it for the rules only after that.
+	- Decisions: The home forms go with the one-letter case, since they are the same fold and git expands none of them. A quoted `~/x` clones into `./~/x` with git on Linux. A shell that expands `~` first still hands gitsby the expanded path, as before.
+	- Test case: Go [dfnff] TestAbsDirFollowsChdir, with new cases for `\j\x`, `/j/x` and `\j`, and for a leading `~`, `${HOME}` and `%USERPROFILE%`.
+	- Verified: [dfnff] in the Windows test build under wine failed 6 cases before the fix and passes after: the 3 one-letter paths went to drive J, and the 3 home forms to HOME. On Linux its `~` and `${HOME}` cases failed before and pass after. Quick run of every area passed: test.bash 2537/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
+	- Swept: absDir's one caller, repo clone's account in settleAccount. The clone's File line, cloneDirShown, now reads typedAbs too. raw's -C moves for real in enterToolRepo, so the account follows where git goes. The other canonPath and expandHome sites fold config values or paths git printed, where the fold is meant.
+	- Branch: dec04b-2026120313540293
 
 - Code Review 20261203 item 25: 2 paste lines quote a path for sh, so PowerShell can't parse them when the path has an apostrophe
 	- ID: 2026120313540314
