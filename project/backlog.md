@@ -293,6 +293,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: [dfhfc] fails with the 2 lines put back to shellQuote and passes after. Before, pwsh ran hostname from a folder named with a curly quote, and couldn't parse others. It passed under pwsh 7.6, pwsh Legacy, sh and zsh. The quick gate with every area passed, as on enhancement 3.
 	- Swept: enhancement 3's walk covers every paste line.
 	- Branch: dec04b-2026120313540462
+	- Commit: 10e7039
 
 - Code Review 20261203 enhancement 3: One helper builds every pasted command line, and a source test fails on shellQuote outside the Unix-only fixes
 	- ID: 2026120313540462
@@ -320,6 +321,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Branch: dec04b-2026120313540462
 	- Acceptance signoff: Self-closed: its test failed before and passes after, and the walk answers the sweep.
 	- Closed: 20261204-122012
+	- Commit: 10e7039
 
 - Code Review 20261203 enhancement 5: Drop net/url from the URL host read, which adds 98 KB to the release binary
 	- ID: 2026120313540504
