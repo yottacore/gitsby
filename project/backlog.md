@@ -33,6 +33,22 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- account set says to run it again when an old accounts file on a read-only mount can't be converted
+	- ID: 2026120414334415
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261204-143344
+	- Opened by:
+	- Related IDs: 2026120313540250
+	- Target OS: Linux, BSD, macOS
+	- Steps to reproduce [Bug]: A 2.x accounts file on a read-only mount. Run gitsby account set.
+	- Incorrect behavior [Bug]: The lock fails with a read-only file system error, which isn't a permissions error, so the conversion gets no Fix and account set says to run it again, which fails the same way.
+	- Expected behavior [Bug]: The Fix names the read-only mount, or the folder.
+	- Reproduced [Bug]: No. Read from cfgformat.go, where only fs.ErrPermission gets the folder Fix.
+	- Origin: Found while fixing 2026120313540250. Plausible.
+
 - An ssh:// origin with a '?@' or '#@' in its authority shows one host while git's ssh connects to another
 	- ID: 2026120414055627
 	- Type: Bug
@@ -339,7 +355,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261203 item 22: account set says "Run this again" when the 2.x conversion fails on a folder that can't be written
 	- ID: 2026120313540250
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261203-135402
@@ -351,6 +367,17 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: The Fix names making the folder writable.
 	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
 	- Origin: Twin of Code Review 20261120 item 35 (2026112017135370), whose fix covered the rename only.
+	- Closed reason: Done
+	- Actual cause [Bug]: replaceOldFormat set only the Why when the lock beside the file couldn't be made for lack of permission, so account set fell back to saying to run it again. The same went for the old copy. Only the rename over the file had a Fix.
+	- Actual fix [Bug]: A permissions error on the lock or the old copy sets the conversion's Fix to make the folder writable, the text the lock in account set's own save gives. The notice and account set's refusal both show it. This covers 2.x, flat and earlier SHCL 3 files, which all convert through replaceOldFormat.
+	- Decisions: The lock and the old copy get the plain folder Fix, not the held-file one, since both are new files and replace nothing. A lock or copy refused for another reason, such as a full disk, keeps its Why with no Fix.
+	- Against: 2026112017135370's Decisions row, which left the lock and the old copy with no Fix. Its reason, that they replace nothing, still holds for the held-file text, which they still don't get.
+	- Test case: Go [dg6c7] TestOldFormatUnwritableFolderFix: a 2.x, a flat and an earlier SHCL 3 file in a folder of mode 0500 each give the folder Fix in the notice and in account set's refusal, never the run-again one, and the file is left as it was.
+	- Verified: [dg6c7] fails on the build before for all 3 kinds, with no Fix in the notice and the run-again Fix in the refusal, and passes after, with [ddf02], [df067] and [dfg4b]. gosec gives 34, as on dev, none on a changed line.
+	- Swept: every Why set in replaceOldFormat. The lock and the old copy now have the Fix on a permissions error, and the rename had it already. Another run's lock and a file changed meanwhile are right to say run it again. The read again, the Stat and the copy's time follow a read and a create that just worked in the same folder, so they are left alone. config.go's 2 line checks set their own Fix.
+	- Acceptance signoff: Self-closed: reproduced, and its test fails before the fix and passes after.
+	- Closed: 20261204-143334
+	- Branch: dec04b-2026120313540250
 
 - Code Review 20261203 item 24: On Windows, repo clone into a rooted folder whose first name is one letter takes the account of that drive letter
 	- ID: 2026120313540293

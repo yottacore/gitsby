@@ -689,6 +689,45 @@ func TestOldPinUnwritableNamesTheFolder(t *testing.T) { // [dfg4b]
 	}
 }
 
+// In a folder that can't be written, every kind of old file gets a Fix naming the folder, in the notice and in account set's refusal, not one to run it again, which fails the same way.
+func TestOldFormatUnwritableFolderFix(t *testing.T) { // [dg6c7]
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a folder this user can't write")
+	}
+	const want = "Make the folder it is in writable, then run this again."
+	for _, c := range []struct {
+		name, body string
+		old        bool
+	}{{"2.x", shcl2Body, false}, {"flat", flatBody, false}, {"old pin", oldPinBody, true}} {
+		t.Run(c.name, func(t *testing.T) {
+			dir, file := writeOldPin(t, c.body, c.old)
+			if err := os.Chmod(dir, 0o500); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+			var stderr bytes.Buffer
+			p := newPrinter()
+			p.out, p.err = &bytes.Buffer{}, &stderr
+			a := newApp(p)
+			a.opt.configFile, a.opt.configGiven, a.opt.quiet = file, true, true
+			if err := a.resolveAccount(dir, ""); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(stderr.String(), want) {
+				t.Errorf("notice: %q", stderr.String())
+			}
+			a.cmd = command{name: "account-set", arg: "w", arg2: "name", arg3: "Bob", mutating: true}
+			err := a.cmdAccountSet()
+			if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "next run") {
+				t.Errorf("set: %v", err)
+			}
+			if readBack(t, file) != c.body {
+				t.Error("set wrote the file")
+			}
+		})
+	}
+}
+
 // Hand-typed 2.x values where a quote mid-value opened a run, so a '#' or ',' after
 // it was text. The converted file reads each the way the real 2.x module did, and
 // keeps the comments 2.x saw.
