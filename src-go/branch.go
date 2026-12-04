@@ -18,7 +18,14 @@ import (
 )
 
 func (a *app) currentBranch() string {
-	return a.git.currentBranch.get(func() string { return runOut("git", "branch", "--show-current") })
+	return a.git.currentBranch.get(func() string {
+		// Plumbing, as pinnedRead asks. Detached, or HEAD outside refs/heads, is no branch, as branch --show-current had it.
+		branch, ok := strings.CutPrefix(runOut("git", "symbolic-ref", "-q", "HEAD"), "refs/heads/")
+		if !ok {
+			return ""
+		}
+		return branch
+	})
 }
 
 // upstreamRef is a branch's upstream two ways. The full ref says whose it is; the

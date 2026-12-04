@@ -2477,6 +2477,14 @@ fRunSuite(){
 	fAssert     "[dcnqn] a typed version is tagged as typed"  bash -c "cd '${bt}/c' && '${gitsby}' -q -NoFetch release 2.0.0 && git rev-parse -q --verify refs/tags/2.0.0 >/dev/null && ! git rev-parse -q --verify refs/tags/v2.0.0 >/dev/null"
 	( cd "${bt}/c" && echo e > e.txt )
 	fAssert     "[dfgx4] with no dev, a release from main: the plan's last checkout is where it ends"  fPlanEnds "${bt}/c"  bash -c "cd '${bt}/c' && '${gitsby}' -q -NoFetch release 2.0.1 && [[ \"\$(git branch --show-current)\" == main ]]"
+	## column.ui=always put every tag on one line, which release read as one tag, so it took the next version from nothing and refused it as already tagged.
+	local ct="${work}/$1-coltag"
+	git init --quiet --bare -b main "${ct}/origin.git"
+	git clone --quiet "${ct}/origin.git" "${ct}/c" 2>/dev/null
+	printf '[column]\n\tui = always\n' > "${ct}/gitconfig"
+	( cd "${ct}/c" || exit 1; echo a > a.txt && git add --all && git commit --quiet -m init && git tag v1.0.0 && echo b > b.txt && git add --all && git commit --quiet -m second && git tag v1.4.0 && git push --quiet -u origin main --tags && echo c > c.txt )
+	fAssert     "[dg5ks] with column.ui=always, a bare release counts on from the newest tag" \
+		bash -c "cd '${ct}/c' && GIT_CONFIG_GLOBAL='${ct}/gitconfig' '${gitsby}' -q -NoFetch release && git rev-parse -q --verify refs/tags/v1.4.1 >/dev/null"
 	## git's tag sort put v3.0.0.rc1 above v3.0.0, so the next version came out as v3.0.0 again and
 	## the run stopped on a tag that exists. A failed push was finished on the candidate's tag.
 	local dt="${work}/$1-dottag"
@@ -4195,6 +4203,16 @@ GHEOF
 		git checkout --quiet -b pnfeat2 && echo more > more.txt && git add --all && git commit --quiet -m "Commit subject"
 	)
 	fAssert "[dadsx] pr create takes an explicit title"  bash -c "cd '${pnc}' && PATH='${ghp}' FAKE_GH_LOG='${gh}/prnew2.log' '${gitsby}' -q pr create 'Explicit title' && grep -q -- '--title Explicit title' '${gh}/prnew2.log'"
+	## log.showSignature put git's signature check ahead of the subject, and both went out as the title. A gpgsig header git can't check still prints "No signature".
+	printf '[log]\n\tshowSignature = true\n' > "${gh}/prsig.gitconfig"
+	(
+		cd "${pnc}" || exit 1
+		git checkout --quiet -b pnsig dev && echo sig > sig.txt && git add --all && git commit --quiet -m "Signed subject"
+		git cat-file commit HEAD | awk '{ print } /^committer / { print "gpgsig -----BEGIN SSH SIGNATURE-----"; print " U1NIU0lH"; print " -----END SSH SIGNATURE-----" }' > "${gh}/prsig.commit"
+		git update-ref HEAD "$(git hash-object -t commit -w "${gh}/prsig.commit")"
+	)
+	fAssert "[dg5kr] with log.showSignature, pr create titles the PR with the commit subject alone" \
+		bash -c "cd '${pnc}' && PATH='${ghp}' FAKE_GH_LOG='${gh}/prsig.log' GIT_CONFIG_GLOBAL='${gh}/prsig.gitconfig' '${gitsby}' -q pr create && grep -q -- '--title Signed subject' '${gh}/prsig.log' && ! grep -q 'No signature' '${gh}/prsig.log'"
 	## A hotfix merges into the default branch, so its PR is based there, not on dev.
 	( cd "${pnc}" && git checkout --quiet -b hotfix/prfix main && echo fix > fix.txt && git add --all && git commit --quiet -m "Fix it" )
 	fAssert "[dd5ch] pr create from a hotfix bases the PR on the default branch" \

@@ -33,6 +33,23 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- With log.showSignature set, release.bash warns that every changed script lacks a history entry
+	- ID: 2026120401294679
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261204-012946
+	- Opened by:
+	- Related IDs: 2026120313540441
+	- Target OS: All
+	- Steps to reproduce [Bug]: Sign the last release's commit, set log.showSignature=true, change a pipeline script with a dated history footer, and run cicd/release.bash to its footer check.
+	- Incorrect behavior [Bug]: The tag's date is read with git log, which puts the signature check ahead of the date, so the date compare at release.bash:376 fails and the warning names every changed script.
+	- Expected behavior [Bug]: Only a script with no entry since the last tag is named.
+	- Reproduced [Bug]: No. Read only, Plausible. git log -1 printing the check under the setting was confirmed 2026-12-04 on b23.
+	- Possible cause [Bug]: release.bash:368 runs git log -1 --format=%cd; git show -s --no-show-signature or rev-list's --no-commit-header --format reads past it.
+	- Origin: Found in the sweep for 2026120313540441, which covers src-go only. Same class.
+
 - Go tests [dg4zs] and [dg4zt] fail under Wine on vmDebARM64: every credential helper answers empty
 	- ID: 2026120323403936
 	- Type: Bug
@@ -228,7 +245,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261203 item 12: With log.showSignature set, pr create sends the signature check as the PR title
 	- ID: 2026120313540034
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
 	- Opened: 20261203-135400
@@ -241,6 +258,15 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Reproduced [Bug]: 2026-12-03 on b23 with a stand-in gh, on both 576d891 and dev. Confirmed by 2 readers.
 	- Origin: 089776d (2026-08-18). New ground, in the class of user config changing what gitsby reads (Code Review 20261120 enhancement 3).
 	- Decisions: Answered 2026-12-03: fixed through enhancement 2 (2026120313540441) as one change.
+	- Closed reason: Done
+	- Actual cause [Bug]: The title came from git log -1 --pretty=%s, and git log puts the signature check ahead of the subject when log.showSignature is set. gitsby took both lines as the subject.
+	- Actual fix [Bug]: The subject comes from rev-list through pinnedRead (headSubject in pr.go), per enhancement 2 (2026120313540441). The changelog says so.
+	- Branch: dec04-2026120313540441
+	- Test case: test.bash [dg5kr]. Go [dg5kq] TestReadPinsHold checks headSubject under the setting, and [dg5kp] fails on a git log read outside pinnedRead.
+	- Verified: [dg5kr] fails on the build before the fix and passes with it. [dg5kq] fails with the git log read put back, with the signature line in the subject, and passes with the fix. The quick gate passed with every area: test.bash 2490/0, fuzz 310/0, parity 32/0.
+	- Swept: every git log, show and rev-list read in src-go, through [dg5kp]. The PR title was the only commit text gitsby read.
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261204-013508
 
 - Code Review 20261203 item 13: test.bash [dae5g] and [db607] never look at origin, so they pass whatever is pushed
 	- ID: 2026120313540055
@@ -270,7 +296,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261203 enhancement 2: Pin the git config gitsby's own porcelain reads depend on, in one place
 	- ID: 2026120313540441
 	- Type: Enhancement
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
 	- Opened: 20261203-135404
@@ -279,6 +305,20 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Requirements [Feature]: log.showSignature (item 12) and column.ui (item 23) are the fifth and sixth user settings that changed what gitsby reads, after the 4 that enhancement 3 of Code Review 20261120 counted. One list of settings passed to every read through one helper ends the class, with a test that walks the list.
 	- Origin: Repeat class.
 	- Decisions: Answered 2026-12-03: taken with items 12 and 23 as one change though defects are still open. A read that has a plumbing form uses it, as enhancement 3 of Code Review 20261120 did. The rest go through one helper that pins the list. design.md gets the list as a table, and a test fails on a git read of log, tag or branch output made outside the helper.
+		- Plumbing where git has it, and pinnedRead on top of it for commit text. rev-list follows i18n.logOutputEncoding, as git log did, so a subject with accents went out in the user's encoding. That pin is new ground found here.
+		- Every read of tag or branch text uses plumbing, so pinnedRead has one caller today. Its pins for log.showSignature and column.ui hold for a log, tag or branch read added later, which [dg5kp] sends through it.
+		- The current branch moved from branch --show-current to symbolic-ref, though no setting is known to change it, so [dg5kp] can refuse every branch read outside pinnedRead. Detached, or HEAD outside refs/heads, is still no branch.
+		- color.ui isn't pinned. The reads ask for formats with no color, and a command's own color setting, such as color.branch, outranks color.ui, so the pin couldn't hold. column.ui=never does hold over column.tag, since -c is read last.
+		- A list gitsby only shows, br list's git branch -a -vv, follows the user's settings. [dg5kp] lets a site handed to inherit through.
+		- gitSites in mutate_test.go now also finds a list that starts with global options, such as releaseTags' -c, and names the function a list is handed to.
+	- Closed reason: Done
+	- Done: Reads of git's commit and ref text use plumbing: the PR title's subject from rev-list, tags from for-each-ref, the current branch from symbolic-ref. pinnedRead in mutate.go sets log.showSignature=false, column.ui=never and i18n.logOutputEncoding=UTF-8 ahead of a read, and the subject read goes through it, since rev-list still re-encodes. design.md has the table of settings under Direction decisions, and the changelog says so.
+	- Branch: dec04-2026120313540441
+	- Test case: Go [dg5kp] TestPorcelainReadsPinned and [dg5kq] TestReadPinsHold, which walks readPins. test.bash [dg5kr] and [dg5ks] for items 12 and 23.
+	- Verified: [dg5kp] fails with the old reads put back, naming pr.go's git log, release.go's git tag reads and branch.go's git branch, and passes after. [dg5kq] fails with each pin taken out, and with the old reads. [dg5kr] and [dg5ks] fail on the build before the change, the only 2 of test.bash's 2489 that do. gosec reports 34, as dev does. The quick gate passed with every area: test.bash 2490/0, fuzz 310/0, parity 32/0.
+	- Swept: every git log, show, whatchanged, shortlog, reflog, tag, branch and rev-list call in src-go, which [dg5kp] walks. Left as they are: the writes (tag -a, branch -d and -D), br list's git branch -a -vv, which is shown as git prints it, and rev-list's counts and ids. release.go's describe prints one tag name, which no setting changes. cicd/release.bash:368 reads a date with git log, filed as 2026120401294679.
+	- Acceptance signoff: Self-closed: its tests failed before the change and pass after.
+	- Closed: 20261204-013523
 
 - FuzzOldFlatWholeFile checks the converted file with the same comparison flatReadingDiffers makes, so it can't catch a wrong conversion
 	- ID: 2026120317325635
@@ -486,7 +526,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261203 item 23: With column.ui=always, a bare release refuses with "Tag already exists"
 	- ID: 2026120313540271
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261203-135402
@@ -500,6 +540,15 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Sweep: release.go:80 and :233, branchcmd.go:575.
 	- Related IDs: 2026120313540441
 	- Decisions: Answered 2026-12-03: fixed through enhancement 2 (2026120313540441) as one change.
+	- Closed reason: Done
+	- Actual cause [Bug]: release read its tags with git tag --list, which follows column.ui. Under always, every tag came back on one line, which no version matched, so the next version came from no tag and was refused as taken.
+	- Actual fix [Bug]: Tags come from for-each-ref through releaseTags in release.go, per enhancement 2 (2026120313540441). The typed-version check reads exact names the same way. The changelog says so.
+	- Branch: dec04-2026120313540441
+	- Test case: test.bash [dg5ks]. Go [dg5kq] TestReadPinsHold checks releaseTags under column.ui, column.tag and tag.sort, and [dg5kp] fails on a git tag read outside pinnedRead.
+	- Verified: [dg5ks] fails on the build before the fix and passes with it. [dg5kq] fails with the git tag read put back, with both tags as one, and passes with the fix. The quick gate passed with every area: test.bash 2490/0, fuzz 310/0, parity 32/0.
+	- Swept: release.go:80 (resolveRelease), :159 (the typed version's tag check), :233 (unpushedRelease), and branchcmd.go:583 (warnHotfixTouchedCode). release.go:190's describe prints one tag name, which no setting changes. [dg5kp] fails on any other git tag read.
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261204-013515
 
 - Code Review 20261203 item 24: On Windows, repo clone into a rooted folder whose first name is one letter takes the account of that drive letter
 	- ID: 2026120313540293

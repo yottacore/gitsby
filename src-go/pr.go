@@ -494,7 +494,7 @@ func (a *app) prPreflight() error {
 	a.pr.headBranch = head
 	// No title given: the last commit subject is what the work is called already.
 	if a.pr.title == "" {
-		a.pr.title = runOut("git", "log", "-1", "--pretty=%s")
+		a.pr.title = headSubject()
 	}
 	if a.pr.title == "" {
 		return usagef("No commits on '%s' yet; nothing to propose.", prBranch)
@@ -508,6 +508,11 @@ func (a *app) prPreflight() error {
 		return usagef("PR #%s is already open for '%s'. View it: %s pr %s", existing, head, meName, existing)
 	}
 	return nil
+}
+
+// headSubject is HEAD's commit subject, or "" before the first commit. git log put a signature check ahead of it under log.showSignature, and the pr went out titled with both (2026120313540034).
+func headSubject() string {
+	return runOut("git", pinnedRead("rev-list", "-1", "--no-commit-header", "--format=%s", "HEAD")...)
 }
 
 // refuseUnrelatedPr: GitHub and Gitea won't open a pull request from a branch that

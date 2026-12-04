@@ -76,10 +76,14 @@ func (a *app) resolveRelease() error {
 		a.rel.tag = a.cmd.arg
 		return nil
 	}
-	// newestReleaseTag weighs every tag itself; git's order only breaks its ties.
-	tags := runLines("git", "-c", "versionsort.suffix=-", "tag", "--list", "v[0-9]*", "[0-9]*", "--sort=-v:refname")
-	a.rel.tag, a.rel.bumped = nextReleaseTag(newestReleaseTag(tags))
+	a.rel.tag, a.rel.bumped = nextReleaseTag(newestReleaseTag(releaseTags()))
 	return nil
+}
+
+// releaseTags are the tags spelled like a version, git's version sort first, which newestReleaseTag weighs only to break its ties. for-each-ref, since git tag's list follows column.ui and tag.sort: under column.ui=always every tag came back as one, and release refused the version it took from it (2026120313540271).
+func releaseTags(args ...string) []string {
+	args = append([]string{"-c", "versionsort.suffix=-", "for-each-ref", "--format=%(refname:lstrip=2)", "--sort=-v:refname"}, args...)
+	return runLines("git", append(args, "refs/tags/v[0-9]*", "refs/tags/[0-9]*")...)
 }
 
 // nextReleaseTag is the tag after latest, spelled the same way, so a repo tagged
@@ -156,8 +160,11 @@ func (a *app) releasePreflight() error {
 	}
 	// Either spelling, or 'release 1.2.3' in a repo tagged v1.2.3 cuts a second tag
 	// for the same version.
-	if have := runLines("git", "tag", "--list", "v"+ver, ver); len(have) > 0 {
-		return usagef("Tag '%s' already exists.", have[0])
+	// A pattern matches the refs under it too, so only the exact name counts.
+	for _, have := range runLines("git", "for-each-ref", "--format=%(refname:lstrip=2)", "refs/tags/v"+ver, "refs/tags/"+ver) {
+		if have == "v"+ver || have == ver {
+			return usagef("Tag '%s' already exists.", have)
+		}
 	}
 	// An invented version on a target that gains nothing cuts a tag for no release, and
 	// a re-run cuts another. Fails open.
@@ -230,7 +237,7 @@ func (a *app) unpushedRelease() (tag string, devOnly bool) {
 		}
 	}
 	var tags []string
-	for _, t := range runLines("git", "-c", "versionsort.suffix=-", "tag", "--list", "--points-at", local, "v[0-9]*", "[0-9]*", "--sort=-v:refname") {
+	for _, t := range releaseTags("--points-at", local) {
 		if releaseVersionOK(strings.TrimPrefix(t, "v")) {
 			tags = append(tags, t)
 		}

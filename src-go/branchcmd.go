@@ -580,7 +580,7 @@ func (a *app) backMergeToDev() error {
 // It used to watch this project's own source folder, which no other repo has.
 func (a *app) warnHotfixTouchedCode(workBranch, targetBranch string) {
 	// A repo that never tagged a release has none to fall out of step with.
-	if newestReleaseTag(runLines("git", "tag", "--list", "v[0-9]*", "[0-9]*")) == "" {
+	if newestReleaseTag(releaseTags()) == "" {
 		return
 	}
 	// Full refs, since a tag of the same name wins over the branch.
