@@ -202,6 +202,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Closed reason: Done
 	- Closed: 20261204-150437
 	- Acceptance signoff: Self-closed: the fuzz fails on an injected parse fault it passed before, and the gate is green.
+	- Commit: 400653f
 
 - Code Review 20261203 follow-up: an older gitsby run nested inside this build swaps the token but not GITSBY_TOKEN_HOST
 	- ID: 2026120317325610
