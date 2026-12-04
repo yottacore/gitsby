@@ -265,6 +265,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Branch: dec04-2026120313540055
 	- Acceptance signoff: Self-closed: both checks fail on the planted fault and pass on the real build, and the sweep is answered.
 	- Closed: 20261204-010712
+	- Commit: a55f9c3
 
 - Code Review 20261203 enhancement 2: Pin the git config gitsby's own porcelain reads depend on, in one place
 	- ID: 2026120313540441
@@ -556,6 +557,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Branch: dec04-2026120313540055
 	- Acceptance signoff: Self-closed: both checks fail when go list does and pass on the real tree, and the sweep is answered.
 	- Closed: 20261204-010723
+	- Commit: a55f9c3
 
 - Code Review 20261203 item 27: test.bash [dd83s] never reads the exit status it names
 	- ID: 2026120313540356
@@ -580,6 +582,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Branch: dec04-2026120313540055
 	- Acceptance signoff: Self-closed: the check fails on the planted fault and passes on the real build, and the sweep is answered.
 	- Closed: 20261204-010723
+	- Commit: a55f9c3
 
 - Code Review 20261203 item 28: test.bash stops the whole suite when the submodule.recurse pull regresses, so its checks never report
 	- ID: 2026120313540377
@@ -606,6 +609,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Branch: dec04-2026120313540055
 	- Acceptance signoff: Self-closed: its checks fail on the planted fault with the suite running on, and pass on the real build.
 	- Closed: 20261204-010733
+	- Commit: a55f9c3
 
 - Code Review 20261203 enhancement 3: One helper builds every pasted command line, and a source test fails on shellQuote outside the Unix-only fixes
 	- ID: 2026120313540462
