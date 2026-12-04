@@ -33,6 +33,42 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- Go tests [dg4zs] and [dg4zt] fail under Wine on vmDebARM64: every credential helper answers empty
+	- ID: 2026120323403936
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261203-234039
+	- Opened by:
+	- Progress log:
+		- TestHostCLIGitGetsOnlyOurHelper and TestNestedRunHelperKeepsItsHost get an empty answer for every host. Other tests there skip for no git or no sh, and these 2 don't.
+	- Origin: Full run 2026-12-03 on dev 98a201e, stage 7, log /mnt/ext/wip2/wip/tmp/gitsby/20261203-201823_006/run.log. stage 7's windows/arm64 run under Wine. Added in round dec03 for Code Review 20261203 enhancement 1 with items 3 and 4. Passed natively on b29w (windows/amd64).
+
+- test.bash [dg534] fails on vmKt6m and vmFreeBSD: a flat file with a byte that isn't UTF-8
+	- ID: 2026120323403914
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261203-234039
+	- Opened by:
+	- Progress log:
+		- Unverified guess: BSD grep refuses the check's $'Jos\\xe9' pattern in a UTF-8 locale, so the check fails and not gitsby.
+	- Origin: Full run 2026-12-03 on dev 98a201e, stage 7, log /mnt/ext/wip2/wip/tmp/gitsby/20261203-201823_006/run.log. Added in round dec03 for Code Review 20261203 item 5. Passed on b23 and b26.
+
+- test.bash [dg51x] fails on vmKt6m and vmFreeBSD: a repo made in the tree by hand isn't committed as 2 gitlinks
+	- ID: 2026120323403890
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261203-234038
+	- Opened by:
+	- Progress log:
+		- The log shows only the FAIL line. Not yet run by hand on either box, so whether gitsby or the check is wrong is unknown.
+	- Origin: Full run 2026-12-03 on dev 98a201e, stage 7, log /mnt/ext/wip2/wip/tmp/gitsby/20261203-201823_006/run.log. Added in round dec03 for Code Review 20261203 item 2. Passed on b23 and b26.
+
 - Code Review 20261203 item 6: A single-valued key given A, then B, then A reads B
 	- ID: 2026120313535905
 	- Type: Bug
