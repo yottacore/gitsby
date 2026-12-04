@@ -33,6 +33,42 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- FuzzOldFlatWholeFile checks the converted file with the same comparison flatReadingDiffers makes, so it can't catch a wrong conversion
+	- ID: 2026120317325635
+	- Type: Bug
+	- Status: Queued
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-173256
+	- Opened by:
+	- Origin: dec03 diff pass, read only. FuzzOld2xWholeFile compares against the real module; the flat one needs an independent reading of the old flat file to compare against.
+
+- Code Review 20261203 follow-up: an older gitsby run nested inside this build swaps the token but not GITSBY_TOKEN_HOST
+	- ID: 2026120317325610
+	- Type: Bug
+	- Status: Queued
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-173256
+	- Opened by:
+	- Origin: dec03 diff pass, read only, twin of 2026120313535864. grantHelper checks the inherited host but prints whatever GITSBY_HOST_TOKEN holds, so an older inner build's token goes to the outer host. A host-keyed token variable would close it.
+
+- Code Review 20261203 follow-up: gh may pass an unscoped credential helper on fetch, pull and push, read after gitsby's reset
+	- ID: 2026120317325583
+	- Type: Bug
+	- Status: Queued
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-173255
+	- Opened by:
+	- Origin: dec03 diff pass, read only, twin of 2026120313540420. Clone scopes gh's helper to the host; fetch, pull and push may not. Reproduce with real gh against a stand-in API first, or close as Could not reproduce.
+
+- Code Review 20261203 follow-up: a credential helper in GIT_CONFIG_PARAMETERS survives the reset gitsby gives gh, glab and tea
+	- ID: 2026120317325559
+	- Type: Bug
+	- Status: Queued
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-173255
+	- Opened by:
+	- Origin: dec03 diff pass, twin of 2026120313540420. git reads GIT_CONFIG_PARAMETERS after the GIT_CONFIG_COUNT keys, so an inherited git -c credential.helper still answers any host. Shown on git 2.51 with credential fill.
+
 - Code Review 20261203 item 1: br merge and release push to another remote, then br merge deletes origin's branch
 	- ID: 2026120313535800
 	- Type: Bug
@@ -69,7 +105,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261203 item 2: pullcom, sync and br switch commit back a submodule origin removed, and push it
 	- ID: 2026120313535821
 	- Type: Bug
-	- Status: Closed
+	- Status: Re-opened
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: High
 	- Opened: 20261203-135358
@@ -89,10 +125,9 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Decisions: Only a folder whose git dir git keeps for this repo's submodules is left out. A repo made in the tree by hand, with its git dir in the folder or apart, is still committed, as before, since git warns about that itself and the choice is the user's. The folder stays untracked, as plain git leaves it, and every run that would have staged it warns, rather than deleting it, since it may hold work. The warning names git submodule add, which writes the .gitmodules entry, so the next run commits it ([dg51w]). The git dir is compared by file identity rather than by text, so a symlink or a Windows short name doesn't hide it. One reset step unstages both kinds.
 	- Branch: dec03-2026120313535821
 	- Commit: 07c9df3
-	- Closed reason: Done
-	- Closed: 20261203-172710
 	- Verified: [dg51q], [dg51r], [dg51s], [dg51t] and [dg51v] fail on the build before the fix and pass with it. [dg51w] and [dg51x] pass on both, as guards. [dg51w] fails with the .gitmodules check dropped, [dg51x] with the modules folder check dropped, and [dg51s] with treeDirty's skip dropped. [dg51y] fails with the modules folder check dropped, or with that folder read from the common git dir, which misses a linked worktree's. [dg51y] passed on vm925w from a Windows test build of dec03 at 4c96046, and failed there with the git dir compared to the modules folder by text.
 	- Acceptance signoff: Self-closed: [dg51y] passed on vm925w, and the test.bash checks passed on b23.
+	- 20261203: the round's diff pass found its fix misses a run from a subfolder: goneSubmodules paths are top-relative (diffArgs --no-relative), but git reset -- <paths> runs in the user's folder, so from d/ the pathspec sub means d/sub, matches nothing, and sync commits and pushes the gitlink back at exit 0 after printing the warning. behindGitlinks goes through the same reset. Also treeDirty calls the tree dirty when status lists the dropped submodule's parent folder (? libs/) rather than libs/sub/, so br switch and sync refuse a clean tree.
 
 - Code Review 20261203 item 3: A git that raw glab or raw gh starts sends the tool's token to any host through glab's or gh's credential helper
 	- ID: 2026120313535843
