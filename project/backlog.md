@@ -33,6 +33,46 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- fStashPopIndex's read-tree clears skip-worktree bits in a sparse checkout, so files outside it show as deleted
+	- ID: 2026120403354222
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261204-033542
+	- Opened by:
+	- Origin: dec04 diff pass on 98a201e..461b51c, after the merge. From 2026120313535991, cicd/utility/include/stash-pop.bash:32. Ran: git ls-files -t lists them as H, not S, until git sparse-checkout reapply.
+
+- The back-merge's plan line says git merge --no-ff origin/main, and the step it runs announces git merge origin/main
+	- ID: 2026120403354205
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261204-033542
+	- Opened by:
+	- Origin: dec04 diff pass on 98a201e..461b51c, after the merge. From 2026120313540162, src-go/branchcmd.go:555 against src-go/preview.go:247.
+
+- pr create's title read uses rev-list --no-commit-header, which git before 2.33 lacks, so it says there are no commits
+	- ID: 2026120403354187
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261204-033541
+	- Opened by:
+	- Origin: dec04 diff pass on 98a201e..461b51c, after the merge. From 2026120313540441, src-go/pr.go:516 headSubject. Read only, not run on an older git.
+
+- A hotfix br merge whose back-merge into dev conflicts now ends at exit 1 on git branch -d, where it warned and exited 0
+	- ID: 2026120403354172
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261204-033541
+	- Opened by:
+	- Origin: dec04 diff pass on 98a201e..461b51c, after the merge. Regression from 2026120313535969: origin's branch is deleted first, so the local delete checks against dev. Ran on 98a201e (exit 0) and 461b51c (exit 1). src-go/branchcmd.go:394 and :410.
+
 - account unset's plan leaves out a line that repeats an earlier value
 	- ID: 2026120402331271
 	- Type: Bug
