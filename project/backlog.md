@@ -33,6 +33,49 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- pr create from a fork whose gh default repo is the upstream skips its own open pull request as a fork's, and gh refuses in place of gitsby
+	- ID: 2026120415311055
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261204-153110
+	- Opened by:
+	- Origin: dec04b diff pass on c8dd3ec..dec04b, read only. From 2026120313540098: openPrForBranch (src-go/pr.go:637) passes no -R, so gh lists the base repo it resolves. With origin a fork and gh's default the upstream, the branch's own pull request has isCrossRepository true and is skipped. Nothing is lost: gh refuses with its own already-exists error. Plausible: only if gitsby supports that setup.
+
+- whoami on an aliased ssh remote with an account sshKey runs ssh -G twice, since the cache key now has the ssh command's words
+	- ID: 2026120415311038
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261204-153110
+	- Opened by:
+	- Reproduced [Bug]: 2026-12-04 on b23 by the diff pass, with a logging fake ssh: 2 ssh -G calls on dec04b, 1 on c8dd3ec.
+	- Origin: dec04b diff pass on c8dd3ec..dec04b. From 2026120313540184: the account is picked before selectAccount sets the sshKey GIT_SSH_COMMAND, so originRef or the SSH line reads again with -i and -o IdentitiesOnly=yes. src-go/githost.go:161, src-go/account.go:76. The spawn baselines don't cover this case.
+
+- Under a git -c caller, an older gitsby nested inside this build gets the outer account's token for the same host
+	- ID: 2026120415311022
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261204-153110
+	- Opened by:
+	- Reproduced [Bug]: 2026-12-04 on b23 by the diff pass, with git 2.51 credential fill in the environment setGrantHelper writes, then an inner run's pairs: tok_outer on dec04b, tok_inner on c8dd3ec. A nested run of this build isn't affected.
+	- Origin: dec04b diff pass on c8dd3ec..dec04b, before the merge. Regression from 2026120317325559, and it undoes part of 2026120317325610: setGrantHelper (src-go/account.go:355-366) puts the outer run's reset and helper in GIT_CONFIG_PARAMETERS when the caller set it, and git reads that after every GIT_CONFIG_COUNT key. v3.0.0-beta.1 and older set theirs only through GIT_CONFIG_COUNT, so a nested older run on the same host can't override the outer helper.
+
+- The ssh -G read takes the ssh command's words without a shell, so a -F path written with a leading ~/ isn't found and an aliased remote reads as the wrong host
+	- ID: 2026120415311005
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261204-153110
+	- Opened by:
+	- Reproduced [Bug]: 2026-12-04 on b23 by the diff pass, with a test build and ssh -F ~/.ssh/work_config: the alias stayed unresolved, and the same file given by absolute path resolved to github.com.
+	- Origin: dec04b diff pass on c8dd3ec..dec04b, before the merge. Regression from 2026120313540184: sshConfigArgs (src-go/remote.go:193-202) passes the words of core.sshCommand or GIT_SSH_COMMAND to ssh -G, and ssh doesn't expand ~ in -F. git's shell does, so git connects to github.com while gitsby reads the alias as unresolved: the Git host line goes to tea, remoteOwner is empty, and the SSH line is gone. Plain ssh -G resolved it on c8dd3ec when -F named the default file.
+
 - Code Review 20261203 follow-up: gh may pass an unscoped credential helper on fetch, pull and push, read after gitsby's reset
 	- ID: 2026120317325583
 	- Type: Bug
