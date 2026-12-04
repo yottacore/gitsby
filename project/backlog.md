@@ -278,6 +278,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Branch: dec04-2026120313535991
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
 	- Closed: 20261204-030200
+	- Commit: 75f4690
 
 - Code Review 20261203 item 11: install.ps1 can install a different release than install.bash once there are more than 16 releases
 	- ID: 2026120313540013
