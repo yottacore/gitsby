@@ -66,6 +66,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Branch: fix2
 	- Acceptance signoff: Self-closed: reproduced, and the test passes on Windows and Linux after the change.
 	- Closed: 20261204-095534
+	- Commit: 4ae806a
 
 - fStashPopIndex's read-tree clears skip-worktree bits in a sparse checkout, so files outside it show as deleted
 	- ID: 2026120403354222
