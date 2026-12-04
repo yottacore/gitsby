@@ -283,7 +283,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261203 item 11: install.ps1 can install a different release than install.bash once there are more than 16 releases
 	- ID: 2026120313540013
 	- Type: Bug
-	- Status: Waiting on automated testing
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
 	- Opened: 20261203-135400
@@ -300,10 +300,12 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Decisions: A loop rather than Sort-Object -Stable, since Windows PowerShell 5.1 has no -Stable. The loop has the same shape as install.bash's fPickTag.
 	- Branch: dec04-2026120313540013
 	- Test case: test.bash [dg5py] -Release dev, [dg5pz] the stable fallback to a pre-release, and [dg5q0] the newest full release, each over 21 releases with the tied pair at entry 12. [dg5pv] to [dg5px] put the same lists to install.bash.
-	- Verified: [dg5py] to [dg5q0] fail on the previous install.ps1 and pass after. [dg5pv] to [dg5px] pass on both. Quick run of every area passed: test.bash 2519/0, fuzz 310/0, parity 32/0, lint clean. Ran in pwsh 7.6.10 on Linux with stubbed downloads. Windows PowerShell 5.1 didn't run; the loop uses only foreach, -split, -match and String.CompareOrdinal.
+	- Verified: [dg5py] to [dg5q0] fail on the previous install.ps1 and pass after. [dg5pv] to [dg5px] pass on both. Quick run of every area passed: test.bash 2519/0, fuzz 310/0, parity 32/0, lint clean. Ran in pwsh 7.6.10 on Linux with stubbed downloads. 2026-12-04 on vm925w as wintest, at dec04 7c019c3, in Windows PowerShell 5.1.26100 and pwsh 7.6.10: the 3 cases, with test.bash's own stubs and release lists and only the downloads stood in, picked v3.0.0-rc.2, v3.0.0-rc.2 and v3.0.0.2, installed and ran gitsby.exe. The install.ps1 before 5a026be picked v3.0.0-rc.1, v3.0.0-rc.1 and v3.0.0.1 in both. The user PATH was left as found.
 	- Swept: every Sort-Object in tracked .ps1 files outside legacy/. run-latest.ps1 sorts file names, which can't tie. install.bash's fPickTag already kept the first. Go's newestReleaseTag and config.bash's fReleaseTags rank tags for release, not install, and were left alone.
 	- Commit: 5a026be
-	- Needs external testing: vm925w, Windows PowerShell 5.1 and pwsh 7: install.ps1's tie checks [dg5py], [dg5pz] and [dg5q0], which ran only under pwsh 7 on Linux.
+	- Closed reason: Done
+	- Closed: 20261204-032623
+	- Acceptance signoff: Self-closed: [dg5py], [dg5pz] and [dg5q0] passed on vm925w in Windows PowerShell 5.1 and pwsh 7, and failed there on the previous install.ps1.
 
 - Code Review 20261203 item 12: With log.showSignature set, pr create sends the signature check as the PR title
 	- ID: 2026120313540034
