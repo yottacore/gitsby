@@ -334,6 +334,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Note: Examined and left alone: an ssh:// authority with '?@' or '#@', where splitRemoteURL and git's ssh disagree. Filed as 2026120414055627.
 	- Acceptance signoff: Self-closed: reproduced against real git, its tests failed before the fix and pass after, and the sweep is answered.
 	- Closed: 20261204-142611
+	- Commit: 552c025
 
 - Code Review 20261203 item 22: account set says "Run this again" when the 2.x conversion fails on a folder that can't be written
 	- ID: 2026120313540250
@@ -6867,6 +6868,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Note: Examined and left alone: an ssh:// URL with a bracketed IPv6 host, which sshTarget cuts at its first colon. Filed as 2026112111542213.
 	- Acceptance signoff: Self-closed: reproduced with a stand-in, its tests failed before the fix and pass after, and the sweep is answered.
 	- Closed: 20261121-115347
+	- 2026-12-04: a bracketed scp-like remote, such as [git@host:2222]:o/r.git, does give a port, as git reads it. See 2026120313540184.
 
 - Code Review 20261120 item 46: A submodule whose remote is gone makes pullcom skip the pull as if origin were unreachable
 	- ID: 2026112017151559
