@@ -33,6 +33,22 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- The flat accounts file reader keeps a form feed or vertical tab that v2.1.0 trimmed
+	- ID: 2026120415050301
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261204-150503
+	- Opened by:
+	- Related IDs: 2026120317325635
+	- Target OS: All
+	- Steps to reproduce [Bug]: A flat accounts file with 'account.w.sshkey=/k' and a form feed after the value, or a form feed before ' # note'. Run gitsby whoami.
+	- Incorrect behavior [Bug]: The value keeps the form feed, and with the comment case the comment too. The converted file keeps them as well.
+	- Expected behavior [Bug]: Both v2.1.0 builds trimmed a form feed and a vertical tab as spaces, around the key and the value and before a '#' comment. loadFlat says it is the reader they had.
+	- Origin: flatLines and splitFlatValue trim only spaces and tabs. Found by FuzzOldFlatWholeFile [dg533] against v2.1.0's bash reader, on 'ACCount.0.sshkeY=/' and a form feed. PowerShell's TrimEnd and its \s# split checked by hand. Confirmed.
+	- Note: [dg533] leaves out any file with a vertical tab or form feed (v210Split in oldreading_test.go). The fix takes those 2 out of that list.
+
 - account set says to run it again when an old accounts file on a read-only mount can't be converted
 	- ID: 2026120414334415
 	- Type: Bug
@@ -169,11 +185,23 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - FuzzOldFlatWholeFile checks the converted file with the same comparison flatReadingDiffers makes, so it can't catch a wrong conversion
 	- ID: 2026120317325635
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261203-173256
 	- Opened by:
 	- Origin: dec03 diff pass, read only. FuzzOld2xWholeFile compares against the real module; the flat one needs an independent reading of the old flat file to compare against.
+	- Target version: v3.0.0-rc.1
+	- Reproduced [Bug]: 2026-12-04 on b23. With splitFlatValue taking any '#' as a comment, the conversion and the load's reading agree, so the fuzz's comparison passes on a file whose name and folder rule lost their '#2' and '#b'. Confirmed.
+	- Actual cause [Bug]: The fuzz held the converted file to loadFlat, which is the same reading flatReadingDiffers checks it against before a file converts. A converted file always passed, and a parse fault shared by the load and flatToSHCL was invisible to both.
+	- Actual fix [Bug]: The fuzz also runs v2.1.0's own fpLoadConfig, taken from legacy/bin/gitsby, under bash in the C locale, and compares every value and folder rule the converted file reads with it. The load's own value rules apply to both sides, so only the parsing is compared.
+	- Decisions: The real v2.1.0 reader, not a Go copy of it, since legacy/ is frozen and bash is on every box the fuzz runs long on. Left out where v2.1.0's bash and PowerShell builds read a file differently: a stray CR, a NUL byte, and a key with non-ASCII letters. Also left out for now, a vertical tab or form feed, which both builds trimmed and the load keeps (Bug 2026120415050301). A byte-order mark is taken off first, as the load does. host and user came after v2.1.0, so those are compared with the load's reading. Skipped, with a log line, on Windows and where there is no bash 4 or no legacy/.
+	- Test case: Go [dg533] FuzzOldFlatWholeFile, with a new seed of a '#' inside a name and a folder rule.
+	- Verified: [dg533] fails on the new seed with the injected splitFlatValue fault and passes with the fault taken out, and the load half alone passes with the fault in. A first fuzz run found a trailing form feed that v2.1.0 trims and the load keeps, filed as 2026120415050301. After that was left out, 3 minutes and 160,000 runs were clean. Quick gate, every area: test.bash 2537/0, fuzz 310/0, parity 32/0.
+	- Swept: FuzzOld2xWholeFile already compares with the real 2.x module. No other test compares a flat file with an independent reading.
+	- Branch: dec04b-2026120317325635
+	- Closed reason: Done
+	- Closed: 20261204-150437
+	- Acceptance signoff: Self-closed: the fuzz fails on an injected parse fault it passed before, and the gate is green.
 
 - Code Review 20261203 follow-up: an older gitsby run nested inside this build swaps the token but not GITSBY_TOKEN_HOST
 	- ID: 2026120317325610

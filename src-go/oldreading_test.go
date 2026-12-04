@@ -11,11 +11,15 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"unicode/utf8"
 
 	shcl2 "github.com/jim-collier/shcl/source/go/v2"
 )
@@ -275,7 +279,7 @@ func FuzzOld2xWholeFile(f *testing.F) { // [dg532]
 	})
 }
 
-// Whole v2.1.0 files. A converted one reads, on the next run, what v2.1.0's reader made of it; otherwise it is kept flat and read as it is.
+// Whole v2.1.0 files. A converted one reads, on the next run, what v2.1.0's own reader made of it; otherwise it is kept flat and read as it is.
 func FuzzOldFlatWholeFile(f *testing.F) { // [dg533]
 	for _, seed := range []string{
 		"# mine\nprotocol = ssh\naccount.w.name = O'Brien # x\naccount.w.email = \"C:\\new\"\naccount.w.path = /srv/w\naccount.w.pathcontains = dev\n",
@@ -283,6 +287,7 @@ func FuzzOldFlatWholeFile(f *testing.F) { // [dg533]
 		"account.w.name = a\naccount.v.name = b\naccount.w.name = c\naccount.w.user = 'u' # c\n",
 		"account.w.name = \"#\"\naccount.w.host = h#x\naccount.w.sshkey = ~/.ssh/k\n",
 		"account.work.path = /a\naccount.work.path = /b\naccount.v.pathcontains = x\n",
+		"account.w.name = Ann#2\t# x\naccount.w.pathcontains = a#b\n",
 	} {
 		f.Add(seed)
 	}
@@ -300,8 +305,151 @@ func FuzzOldFlatWholeFile(f *testing.F) { // [dg533]
 			return
 		}
 		now := writeConfig(t, readBack(t, cfg.file))
+		// The load's own flat reading is the one the conversion is checked against, so this half only shows the check ran. The v2.1.0 half below is what can catch a wrong conversion.
 		if !maps.Equal(was.values, now.values) || !slices.Equal(was.paths, now.paths) || !slices.Equal(was.segments, now.segments) {
-			t.Errorf("v2.1.0 read\n%+v %v %v %v\nfrom %q, and the converted file reads\n%+v %v %v %v\n%q", was.values, was.order, was.paths, was.segments, body, now.values, now.order, now.paths, now.segments, readBack(t, cfg.file))
+			t.Errorf("the load read\n%+v %v %v\nfrom %q, and the converted file reads\n%+v %v %v\n%q", was.values, was.paths, was.segments, body, now.values, now.paths, now.segments, readBack(t, cfg.file))
+		}
+		if v210Split(body) {
+			return
+		}
+		// v2.1.0's bash build read a mark as part of line 1's key, so it is given the file without one, as the load is.
+		old, ok := v210Reading(t, strings.TrimPrefix(body, utf8BOM))
+		if !ok {
+			return
+		}
+		want := v210Model(old, was)
+		if !maps.Equal(want.values, now.values) || !slices.Equal(want.paths, now.paths) || !slices.Equal(want.segments, now.segments) {
+			t.Errorf("v2.1.0 read\n%+v %v %v\nfrom %q, and the converted file reads\n%+v %v %v\n%q", want.values, want.paths, want.segments, body, now.values, now.paths, now.segments, readBack(t, cfg.file))
 		}
 	})
+}
+
+// flatRead210 is what v2.1.0's fpLoadConfig kept from a flat file: each value by its lower-case key, and each folder rule, as typed, with its account.
+type flatRead210 struct {
+	values              map[string]string
+	paths, pathsContain [][2]string
+}
+
+var v210Script = sync.OnceValues(func() (string, string) {
+	if runtime.GOOS == "windows" {
+		return "", "the bash on PATH here may be WSL's, which reads another file system"
+	}
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		return "", "no bash"
+	}
+	out, err := exec.Command(bash, "-c", "echo ${BASH_VERSINFO[0]}").Output()
+	if major, _ := strconv.Atoi(strings.TrimSpace(string(out))); err != nil || major < 4 {
+		return "", "no bash 4 or later, which v2.1.0 needs"
+	}
+	src, err := os.ReadFile(filepath.Join("..", "legacy", "bin", "gitsby"))
+	if err != nil {
+		return "", "no legacy/bin/gitsby"
+	}
+	from := strings.Index(string(src), "\nfpLoadConfig(){\n")
+	if from < 0 {
+		return "", "legacy/bin/gitsby has no fpLoadConfig"
+	}
+	body, _, found := strings.Cut(string(src[from+1:]), "\n:;}\n")
+	if !found {
+		return "", "legacy/bin/gitsby's fpLoadConfig has no end"
+	}
+	// The canon functions are left out, so each folder rule comes back as typed and the load's own canon applies to both sides.
+	return bash + "\x00" + `declare -A gitsbyConfig=(); gitsbyConfigPaths=(); gitsbyConfigSegments=(); gitsbyConfigUnknown=(); gitsbyConfigLoaded=0
+fpConfigFile(){ printf '%s\n' "${1:-${cfgFile}}"; }
+fpCanonPath(){ printf '%s' "${1:-}"; }
+fpCanonSegment(){ printf '%s' "${1:-}"; }
+` + body + "\n:;}\n" + `cfgFile="$1"; fpLoadConfig
+for k in "${!gitsbyConfig[@]}"; do printf 'v\0%s\0%s\0' "${k}" "${gitsbyConfig[${k}]}"; done
+for e in "${gitsbyConfigPaths[@]}"; do printf 'p\0%s\0' "${e}"; done
+for e in "${gitsbyConfigSegments[@]}"; do printf 's\0%s\0' "${e}"; done
+`, ""
+})
+
+// v210Reading runs v2.1.0's own reader, fpLoadConfig in legacy/bin/gitsby, over text. ok is false where it can't run here: no bash 4, no legacy/, or Windows.
+func v210Reading(t *testing.T, text string) (flatRead210, bool) {
+	t.Helper()
+	script, why := v210Script()
+	if script == "" {
+		t.Logf("v2.1.0's reader isn't compared: %s", why)
+		return flatRead210{}, false
+	}
+	bash, script, _ := strings.Cut(script, "\x00")
+	file := filepath.Join(t.TempDir(), "flat.shcl")
+	if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The C locale, so a space and a case fold are ASCII ones and the reading doesn't move with the box's locale.
+	cmd := exec.Command(bash, "--norc", "--noprofile", "-c", script, "_", file)
+	cmd.Env = []string{"LC_ALL=C", "PATH=" + os.Getenv("PATH")}
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("v2.1.0's reader: %v", err)
+	}
+	r := flatRead210{values: map[string]string{}}
+	fields := strings.Split(string(out), "\x00")
+	for i := 0; i+1 < len(fields); i++ {
+		switch fields[i] {
+		case "v":
+			r.values[fields[i+1]] = fields[i+2]
+			i += 2
+		case "p", "s":
+			value, acct, _ := cutLast(fields[i+1], "\t")
+			if fields[i] == "p" {
+				r.paths = append(r.paths, [2]string{acct, value})
+			} else {
+				r.pathsContain = append(r.pathsContain, [2]string{acct, value})
+			}
+			i++
+		default:
+			t.Fatalf("v2.1.0's reader wrote %q", out)
+		}
+	}
+	return r, true
+}
+
+// v210Split is a file this fuzz can't hold to v2.1.0. Its 2 builds read a stray CR (bash a space, PowerShell a line end), a NUL byte (bash drops it) and a key outside ASCII (case folded by locale or by invariant culture) differently. Both trimmed a vertical tab and a form feed as spaces where the load doesn't, which is Bug 2026120415050301.
+func v210Split(text string) bool {
+	text = strings.ReplaceAll(strings.TrimSuffix(text, "\r"), "\r\n", "\n")
+	if strings.ContainsAny(text, "\v\f\r\x00") {
+		return true
+	}
+	for _, line := range flatLines(text) {
+		if line.setting && strings.ContainsFunc(line.key, func(r rune) bool { return r >= utf8.RuneSelf }) {
+			return true
+		}
+	}
+	return false
+}
+
+func cutLast(s, sep string) (before, after string, found bool) {
+	if i := strings.LastIndex(s, sep); i >= 0 {
+		return s[:i], s[i+len(sep):], true
+	}
+	return s, "", false
+}
+
+// v210Model is what the load makes of v2.1.0's reading, through the same rules a flat file's values go through. host and user came after v2.1.0, which ignored them, so those two are the load's flat reading.
+func v210Model(r flatRead210, flat *config) *config {
+	c := &config{values: map[string]string{}}
+	for key, value := range r.values {
+		if key == "protocol" {
+			c.values[key] = c.protocolValue(key, value)
+			continue
+		}
+		acct, field, _ := splitAccountKey(key)
+		c.absorb(acct, field, value, key)
+	}
+	for _, p := range r.paths {
+		c.absorb(p[0], "path", p[1], "account."+p[0]+".path")
+	}
+	for _, p := range r.pathsContain {
+		c.absorb(p[0], "pathcontains", p[1], "account."+p[0]+".pathcontains")
+	}
+	for key, value := range flat.values {
+		if _, field, ok := splitAccountKey(key); ok && (field == "host" || field == "user") {
+			c.values[key] = value
+		}
+	}
+	return c
 }
