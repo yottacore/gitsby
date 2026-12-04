@@ -329,6 +329,7 @@ The rule for where each push may go. A remote other than origin is one that `bra
 			- Asking is part of the push, so `--no-fetch` still sends it. If origin does not answer, nothing is deleted there, the same as when the fetch finds origin unreachable. The local branches still go, and another prune could not find those copies, so prune prints the leased delete for each one. Decided 2026-09-15.
 			- `br merge` deletes origin's copy of the branch it merged the same way, leased on the tip it merged. A copy with commits the merge doesn't have is left alone.
 				- Where the target pushes to its own name on origin, the merge push and that delete are 1 atomic push, and origin isn't asked first. Both land or neither does, so the merge still reaches origin before the branch goes. A refused push falls back to pushing the merge alone, then asking. (2026-11-07)
+				- Not for a hotfix, whose branch has to outlast the back-merge. Origin's copy goes before the local one, so a run stopped between the two leaves the branch to run it again from (2026-12-04).
 	- It takes no arguments at all. Choosing branches by name is what raw git is for, and an argument slot would invite exactly the "delete this one specific thing" use that the ancestry gate cannot vouch for.
 
 - The pre-2.0 command names were dropped outright rather than kept as hidden aliases. Version 2 is a deliberate break, the tool is invoked by a different name than it was, and not all of the old commands worked. Carrying dead spellings forward would have been the worst of both.
@@ -650,6 +651,9 @@ Gitsby follows GitFlow, with the stabilization branches left out.
 - The `hotfix/` prefix marks a branch that targets `main` rather than `dev`. The prefix lives in the ref name, so it survives a clone and shows up in a branch listing. It is also the name the model already uses, so it reads correctly to anyone who knows GitFlow.
 
 - Landing one merges to `main`, then merges `main` back into `dev`. The back-merge is not optional. Without it the next release either conflicts on the same file or quietly reinstates the superseded text.
+	- The back-merge comes before the branch is deleted, so a run stopped part way is run again from the branch, and each step finds its work done (2026-12-04). From `main`, `br merge` names `git merge origin/main` on `dev` when origin's `dev` lacks it. `pr ok` of a pull request into `main` that is already merged finishes the back-merge when origin's `dev` lacks it.
+	- It makes a merge commit whatever `merge.ff` says. A merge git refuses before it starts is reported as that, not as a conflict.
+	- A command of several steps, the hotfix merge and `release` so far, works out what is left from the refs when run again. Its check stops the run after each step that writes, runs it again, and compares the result with a run that wasn't stopped (test.bash `[dg5md]`, `[dg5me]`). `release` stopped before `dev` came up to the release pushes the tag again and moves `dev`, since only asking origin would say whether the tag went.
 
 - A hotfix that changes only documentation needs no version bump, because nothing released changed. Documentation is not versioned with the binary - the README describes the release, and it is served from `main`, not from the tag.
 

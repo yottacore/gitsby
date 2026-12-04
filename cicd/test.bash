@@ -172,6 +172,64 @@ fStubShim(){ ((isWindows)) && printf '@echo off\r\nbash "%s" %%*\r\n' "$1" > "$1
 ## Write a stub from stdin, runnable by both builds.
 fStub(){ cat > "$1"; chmod +x "$1"; fStubShim "$1" ;}
 
+## A command of several steps, stopped after any one of them and run again, ends where a run never
+## stopped does. fStopEach <dir> <fixture fn> <rerun prep fn> <gitsby args...> builds a fixture per
+## stop, stops the run with SIGKILL just after its Nth git step that writes, runs the prep and the
+## command again, and prints each stop whose refs, tree or merge state differ. The fixture fn takes
+## a folder and makes origin.git and the clone c in it.
+fStopState(){ local d="$1"
+	git -C "${d}/origin.git" for-each-ref --format='origin %(refname) %(tree) %(*tree)' refs/heads refs/tags
+	git -C "${d}/origin.git" merge-base --is-ancestor refs/heads/main refs/heads/dev && echo "origin dev has main"
+	git -C "${d}/c" for-each-ref --format='local %(refname) %(tree)' refs/heads refs/tags
+	git -C "${d}/c" status --porcelain
+	git -C "${d}/c" rev-parse -q --verify MERGE_HEAD > /dev/null && echo mid-merge
+	return 0
+}
+## origin with main tagged v1.0.0 and dev a commit ahead, both pushed. fStopHotfix adds a pushed
+## hotfix branch, checked out.
+fStopRepo(){
+	git init --quiet --bare -b main "$1/origin.git"
+	git clone --quiet "$1/origin.git" "$1/c" 2> /dev/null
+	(
+		cd "$1/c" || exit 1
+		echo v1 > README.md && echo a > a.txt && git add --all && git commit --quiet -m init && git push --quiet -u origin main
+		git tag -a v1.0.0 -m v1.0.0 && git push --quiet origin v1.0.0
+		git checkout --quiet -b dev && echo d > d.txt && git add d.txt && git commit --quiet -m d && git push --quiet -u origin dev
+	)
+}
+fStopHotfix(){ fStopRepo "$1"; ( cd "$1/c" || exit 1; git checkout --quiet -b hotfix/fx main && echo fixed > a.txt && git commit --quiet -am fx && git push --quiet -u origin hotfix/fx ) ;}
+fStopToHotfix(){ ! git rev-parse -q --verify refs/heads/hotfix/fx > /dev/null || git checkout --quiet hotfix/fx ;}
+fStopEach(){ local top="$1" mk="$2" prep="$3" n=1 d="" stops=0; shift 3
+	local shim="${top}/shim"
+	mkdir -p "${shim}"
+	fStub "${shim}/git" <<-EOF
+		#!/usr/bin/env bash
+		'$(command -v git)' "\$@"; rc=\$?
+		sub=""; for a in "\$@"; do case "\${a}" in -*) ;; *) sub="\${a}"; break ;; esac; done
+		case "\${sub}" in
+			merge|push|checkout|switch|branch|tag|pull|commit|reset|fetch)
+				n=\$(( \$(cat "\${STOP_COUNT}" 2> /dev/null || echo 0) + 1 )); echo "\${n}" > "\${STOP_COUNT}"
+				if (( n == STOP_AT )); then kill -KILL "\${PPID}"; fi ;;
+		esac
+		exit "\${rc}"
+	EOF
+	"${mk}" "${top}/whole"
+	( cd "${top}/whole/c" || exit 1; "${gitsby}" -q "$@" > /dev/null 2>&1 ) || { echo "the run never stopped failed"; return 0; }
+	fStopState "${top}/whole" > "${top}/whole.state"
+	while ((n < 60)); do
+		d="${top}/stop${n}"
+		"${mk}" "${d}"
+		## Its own stderr, or the shell reports each kill.
+		if ( cd "${d}/c" || exit 1; env PATH="${shim}:${PATH}" STOP_AT="${n}" STOP_COUNT="${d}/count" "${gitsby}" -q "$@" > /dev/null 2>&1 ) 2> /dev/null; then break; fi
+		stops=$((stops+1))
+		( cd "${d}/c" || exit 1; "${prep}"; "${gitsby}" -q "$@" > /dev/null 2>&1 ) || true
+		fStopState "${d}" > "${d}/state"
+		diff -q "${top}/whole.state" "${d}/state" > /dev/null || echo "stopped after step ${n}, the rerun ends elsewhere"
+		n=$((n+1))
+	done
+	((stops > 3)) || echo "only ${stops} stops"
+}
+
 ## The gh of every check that brings none of its own: logged in nowhere, and it notes each call.
 ## The box's gh reads the real ~/.config/gh and keyring, prints a stored token for a login it
 ## holds, and writes its device id there. A check's own gh goes ahead of it on PATH.
@@ -3942,7 +4000,8 @@ case "$1 $2" in
 	               git push --quiet origin --delete "${prBranch}"
 	               git update-ref "refs/remotes/origin/${prBranch}" "${prKeep}"
 	               [[ "${prBranch}" != "$(git branch --show-current)" ]] && git branch -D "${prBranch}" >/dev/null
-	               : ;;
+	               ## Real gh exits 1 after a merge that went through when its local delete fails.
+	               exit "${FAKE_GH_MERGEEXIT:-0}" ;;
 	"repo create") git init --quiet --bare -b main "${FAKE_GH_REMOTE}"
 	               git remote add origin "${FAKE_GH_REMOTE}"
 	               git push --quiet -u origin HEAD ;;
@@ -4149,6 +4208,17 @@ GHEOF
 	fAssertFail "[dbfgk] pr ok refuses a PR that is no longer open"  bash -c "cd '${prx}' && ${prxEnv} FAKE_GH_STATE=MERGED '${gitsby}' -q pr ok 7"
 	fAssertOut  "[dbfgm] and says which state it is in"  'is merged, not open' \
 		bash -c "cd '${prx}' && ${prxEnv} FAKE_GH_STATE=MERGED '${gitsby}' -q pr ok 7 2>&1"
+	## gh's merge of a PR into main went through and then exited 1, so the run stopped before dev's
+	## back-merge, and a rerun said only that the PR was merged.
+	local pbm="${work}/$1-prbackmerge" pbmEnv="PATH='${ghp}' FAKE_GH_BASE=main FAKE_GH_HEAD=hotfix/fx"
+	fStopHotfix "${pbm}"
+	( cd "${pbm}/c" || exit 1; env PATH="${ghp}" FAKE_GH_BASE=main FAKE_GH_HEAD=hotfix/fx FAKE_GH_MERGEEXIT=1 "${gitsby}" -q pr ok 7 > /dev/null 2>&1 ) || true
+	fAssertOut  "[dg5mn] pr ok of a PR into main that is merged, with dev lacking it, merges it back"  "PR #7 is merged, but 'dev' doesn't have it yet; merging it back\." \
+		bash -c "cd '${pbm}/c' && ${pbmEnv} FAKE_GH_STATE=MERGED '${gitsby}' -q pr ok 7 2>&1"
+	fAssert     "[dg5mp] and origin's dev has it" \
+		bash -c "git -C '${pbm}/origin.git' merge-base --is-ancestor refs/heads/main refs/heads/dev && [[ \"\$(git -C '${pbm}/origin.git' show refs/heads/dev:a.txt)\" == fixed ]]"
+	fAssertOut  "[dg5mq] once it has, a merged PR is refused as before"  'is merged, not open' \
+		bash -c "cd '${pbm}/c' && ${pbmEnv} FAKE_GH_STATE=MERGED '${gitsby}' -q pr ok 7 2>&1"
 	fAssert     "[dd5cg] pr <n> shows the PR and then its diff" \
 		bash -c "cd '${prx}' && ${prxEnv} FAKE_GH_LOG='${gh}/prview.log' '${gitsby}' -q -NoFetch pr 7 >/dev/null 2>&1 && awk '/^pr view 7 \[/ { v = NR } /^pr diff 7 \[/ { d = NR } END { exit !(v && d > v) }' '${gh}/prview.log'"
 
@@ -4553,6 +4623,47 @@ GHEOF
 	fAssertOut "[ddf4c] and fails rather than ending in Done"  '^rc=1$'  cat "${abortShim}/back.out"
 	fAssertOut "[ddf81] but says the hotfix itself is in"  "^  Kept: The hotfix is in 'main' - that part is done\." cat "${abortShim}/back.out"
 	( cd "${hfc}" || exit 1; git merge --abort 2>/dev/null || true )
+	## A run stopped part way is finished by running it again. A hotfix's back-merge comes before its
+	## branch goes, so a stopped one runs again from the branch. A release stopped after its main push
+	## said there was nothing new, and dev stayed behind. The stub's parent on Windows is cmd.
+	if ((! isWindows)); then
+		local stopOut=""
+		stopOut="$(fStopEach "${work}/$1-stopmerge" fStopHotfix fStopToHotfix br merge Fix)"
+		if [[ -z "${stopOut}" ]]; then fOk "[dg5md] a hotfix br merge stopped after any step, run again from its branch, ends where one never stopped does"; else fFail "[dg5md] a hotfix br merge stopped after any step, run again from its branch, ends where one never stopped does: ${stopOut%%$'\n'*}"; fi
+		stopOut="$(fStopEach "${work}/$1-stoprelease" fStopRepo true release v1.1.0)"
+		if [[ -z "${stopOut}" ]]; then fOk "[dg5me] a release stopped after any step, run again, ends where one never stopped does"; else fFail "[dg5me] a release stopped after any step, run again, ends where one never stopped does: ${stopOut%%$'\n'*}"; fi
+	else
+		fSkipBlock "stopping a run after each step (the stub's parent is cmd)"
+	fi
+	local rs="${work}/$1-relstop"
+	fStopRepo "${rs}"
+	( cd "${rs}/c" || exit 1; git checkout --quiet main && git merge --quiet --no-ff dev -m "Release v1.1.0" && git tag -a v1.1.0 -m v1.1.0 && git push --quiet origin main && git checkout --quiet dev )
+	fAssertOut "[dg5mf] a release stopped after its main push is finished by a bare rerun"  "Release v1\.1\.0 stopped before 'dev' was brought up to it; finishing it\." \
+		bash -c "cd '${rs}/c' && '${gitsby}' -q release 2>&1"
+	fAssert    "[dg5mg] which pushes its tag and brings dev up to it" \
+		bash -c "cd '${rs}/origin.git' && [[ \"\$(git rev-parse refs/heads/dev)\" == \"\$(git rev-parse refs/heads/main)\" && \"\$(git rev-parse 'refs/tags/v1.1.0^{commit}')\" == \"\$(git rev-parse refs/heads/main)\" ]]"
+	## merge.ff=only refused the back-merge, which then read as a conflict and a merge left open.
+	local ffo="${work}/$1-ffonly"
+	fStopHotfix "${ffo}"
+	fAssert    "[dg5mh] under merge.ff=only a hotfix's back-merge still merges" \
+		bash -c "cd '${ffo}/c' && git config merge.ff only && '${gitsby}' -q br merge Fix && git -C '${ffo}/origin.git' merge-base --is-ancestor refs/heads/main refs/heads/dev && [[ \"\$(git -C '${ffo}/origin.git' show refs/heads/dev:d.txt)\" == d ]]"
+	local bmShim="${work}/$1-bmshim" bmr="${work}/$1-bmrefused"
+	mkdir -p "${bmShim}"
+	fStub "${bmShim}/git" <<-EOF
+		#!/usr/bin/env bash
+		if [[ "\${1:-} \${2:-} \${3:-}" == "merge --no-ff refs/remotes/origin/main" ]]; then echo "fatal: merge refused for this check" >&2; exit 128; fi
+		exec '$(command -v git)' "\$@"
+	EOF
+	fStopHotfix "${bmr}"
+	( cd "${bmr}/c" || exit 1; rc=0; env PATH="${bmShim}:${PATH}" "${gitsby}" -q br merge Fix > "${bmShim}/out" 2>&1 || rc=$?; echo "rc=${rc}" >> "${bmShim}/out" )
+	fAssert       "[dg5mj] a back-merge git refuses before it starts says it didn't merge, and fails" \
+		bash -c "grep -qF \"'main' didn't merge into 'dev'.\" '${bmShim}/out' && grep -qx 'rc=1' '${bmShim}/out'"
+	fAssertNotOut "[dg5mk] not that dev is mid-merge"  'mid-merge'  cat "${bmShim}/out"
+	( cd "${bmr}/c" || exit 1; git checkout --quiet main && git pull --quiet --ff-only )
+	fAssertOut    "[dg5mr] br merge from main, with origin's dev lacking it, names the merge into dev"  '^  git merge origin/main$' \
+		bash -c "cd '${bmr}/c' && '${gitsby}' -q br merge 2>&1"
+	fAssert       "[dg5mm] and the hotfix branch stays, here and on origin, to run it again from" \
+		bash -c "cd '${bmr}/c' && git rev-parse -q --verify refs/heads/hotfix/fx && git -C '${bmr}/origin.git' rev-parse -q --verify refs/heads/hotfix/fx"
 	## The forward merge left the tree in conflict and the merge open, on a bare step failure.
 	local fm="${work}/$1-mergeclash"
 	git init --quiet --bare -b main "${fm}/origin.git"
@@ -4869,7 +4980,7 @@ GHEOF
 		echo "readme v2" > README.md && git commit --quiet -am "Fix wording" && git push --quiet -u origin hotfix/api
 		git checkout --quiet dev
 	)
-	fAssertPlan "[daepn] pr ok plans the back-merge for a hotfix PR accepted from dev"  'git merge origin/main' \
+	fAssertPlan "[daepn] pr ok plans the back-merge for a hotfix PR accepted from dev"  'git merge --no-ff origin/main' \
 		bash -c "cd '${pkc}' && PATH='${ghp}' FAKE_GH_HEAD=hotfix/api FAKE_GH_BASE=main '${gitsby}' -q pr ok 7 2>&1"
 	fAssert    "[daepp] and the hotfix reached the default branch"  bash -c "cd '${pkc}' && [[ \"\$(git show origin/main:README.md)\" == 'readme v2' ]]"
 	fAssert    "[daepq] and was merged back to dev"               bash -c "cd '${pkc}' && [[ \"\$(git show origin/dev:README.md)\" == 'readme v2' ]]"
@@ -4880,7 +4991,7 @@ GHEOF
 		git add --all && git commit --quiet -m feat && git push --quiet -u origin pkfeat
 		git checkout --quiet -b hotfix/standing && git push --quiet -u origin hotfix/standing
 	)
-	fAssertNotPlan "[daepr] a feature PR accepted from a hotfix branch plans no back-merge"  'git merge origin/main' \
+	fAssertNotPlan "[daepr] a feature PR accepted from a hotfix branch plans no back-merge"  'git merge --no-ff origin/main' \
 		bash -c "cd '${pkc}' && PATH='${ghp}' FAKE_GH_HEAD=pkfeat FAKE_GH_BASE=dev '${gitsby}' -q pr ok 8 2>&1"
 	## The prune fetch after the merge is a round trip like any other: in the plan, announced when
 	## it runs, and declined by --no-fetch along with the pull it feeds.
@@ -4906,9 +5017,9 @@ GHEOF
 	fAssert        "[dfnbj] pr ok of a hotfix PR opened against dev runs"  bash -c "cd '${pbc}' && PATH='${ghp}' FAKE_GH_HEAD=hotfix/pbx FAKE_GH_BASE=dev '${gitsby}' -q pr ok 7 > '${gh}/prbase1.log' 2>&1"
 	fAssertNotPlan "[dfnbk] and checks out dev, where it went, not main"  'git checkout main'  cat "${gh}/prbase1.log"
 	fAssert        "[dfq5b] and names the PR's branch and its base above the plan"  bash -c "grep -qE '^Pull request \\.+: #7 from hotfix/pbx into dev\$' <<< \"\$(awk '/Going to do/{exit} 1' '${gh}/prbase1.log')\""
-	fAssertNotPlan "[dfnbm] and plans no back-merge, since main never got it"  'git merge origin/main'  cat "${gh}/prbase1.log"
+	fAssertNotPlan "[dfnbm] and plans no back-merge, since main never got it"  'git merge --no-ff origin/main'  cat "${gh}/prbase1.log"
 	fAssert        "[dfnbn] and ends on dev, with the fix in dev and not in main"  bash -c "cd '${pbc}' && [[ \"\$(git branch --show-current)\" == dev ]] && git cat-file -e origin/dev:fix.txt && ! git cat-file -e origin/main:fix.txt 2>/dev/null"
-	fAssertPlan    "[dfnbp] pr ok of a plain PR opened against main plans the back-merge"  'git merge origin/main' \
+	fAssertPlan    "[dfnbp] pr ok of a plain PR opened against main plans the back-merge"  'git merge --no-ff origin/main' \
 		bash -c "cd '${pbc}' && git checkout --quiet pbplain && PATH='${ghp}' FAKE_GH_HEAD=pbplain FAKE_GH_BASE=main '${gitsby}' -q pr ok 8 2>&1"
 	fAssert        "[dfnbq] and dev gets the work through it"  bash -c "cd '${pbc}' && git cat-file -e origin/main:plain.txt && git cat-file -e origin/dev:plain.txt"
 	(

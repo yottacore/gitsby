@@ -196,7 +196,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261203 item 9: A hotfix stopped after its merge into main leaves dev without it, and no rerun can finish it
 	- ID: 2026120313535969
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
 	- Opened: 20261203-135359
@@ -208,6 +208,18 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Reproduced [Bug]: 2026-12-03 on b23 with an interrupt wrapper and a stand-in gh. Confirmed for gitsby. That real gh exits 1 when its local delete fails is from reading.
 	- Origin: The order is from the port (86ca0b1, 4918b5b). New ground.
 	- Decisions: Answered 2026-12-03: all 3 of the ways the item names, in this order. The merge back into dev comes before the branch is deleted, so a stopped run can be run again from the branch. pr ok goes on to the merge back when the pull request is already merged. Where neither can finish it, the refusal names 'git merge origin/main' on dev. A rerun that finishes the work is what release already does after a refused push.
+		- A hotfix's br merge doesn't use the atomic push, since its branch has to outlast the back-merge. Its delete asks origin first, which is 1 more ls-remote. Origin's copy goes before the one here, as the atomic push does it, so a run stopped between the two leaves the branch to run again from.
+		- The hint for dev rides on br merge's protected-branch refusal, which is what br merge from main meets first.
+		- pr ok reads origin's copies, as fetched, for whether dev lacks the merge. A dirty tree is refused first, naming sync.
+	- Closed reason: Done
+	- Actual cause [Bug]: br merge deleted a hotfix's branch, here and on origin, before the merge back into dev, so a run stopped between the two had no branch to run again from. pr ok refused every pull request that wasn't open, so one whose merge went through before the run failed left dev without it.
+	- Actual fix [Bug]: br merge of a hotfix pushes main alone, merges back into dev, and only then deletes origin's copy of the branch and then the one here. Run again from the branch, each step finds its work done. pr ok of a pull request into the default branch that is already merged, with origin's dev lacking it, does the back-merge alone. br merge from the default branch, with origin's dev lacking it, names 'git merge origin/main' on dev. design.md and the changelog say so.
+	- Test case: test.bash [dg5md], [dg5mm], [dg5mn] to [dg5mr].
+	- Verified: [dg5md], [dg5mm], [dg5mn], [dg5mp] and [dg5mr] fail on dec04 before the fix and pass with it. [dg5mq] passes on both, as a guard. [dg5md] stops the hotfix's br merge after each of its 12 git steps that write, runs it again from the branch, and compares refs, tree and merge state with a run never stopped: 5 stops ended elsewhere on dec04. The quick gate passed with every area: test.bash 2502/0, fuzz 310/0, parity 32/0. gosec 34, as on dev, none in the changed files.
+	- Swept: the commands with several steps that a stop can split: br merge of a hotfix and release, each through the stop check ([dg5md], [dg5me]). pr ok's merge is the git host's, so its stop is the merged pull request, [dg5mn]. br create, br hotfix and br switch pull and then branch or switch, which a rerun does again. Not run through the stop check: br merge offline, and a plain br merge, whose atomic push sends the merge and the delete as one.
+	- Branch: dec04-2026120313535969
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed: 20261204-021056
 
 - Code Review 20261203 item 10: Stage 0 and the publisher stop with a false clash when a staged edit sits near an incoming change
 	- ID: 2026120313535991
@@ -361,7 +373,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261203 item 14: A release whose tag push was interrupted isn't resumed, and dev stays behind main
 	- ID: 2026120313540077
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261203-135400
@@ -373,6 +385,16 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: A rerun finishes the release, as it does after a failed main or dev push.
 	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
 	- Origin: Missed twin of Code Review 20261120 item 5 (a1873db, nov20c), whose resume needs dev on main's tip.
+	- Closed reason: Done
+	- Actual cause [Bug]: A release resumed only while main was ahead of origin's, or level with dev on it and origin's dev behind. Stopped between main's push and dev's fast-forward, neither held, so the nothing-new check found the tag on main and stopped there.
+	- Actual fix [Bug]: That state, main level with origin's and tagged, with both copies of dev behind it, resumes too, as 'Release vX stopped before 'dev' was brought up to it; finishing it.' It pushes the tag again, since only asking origin would say whether it went, then fast-forwards dev and pushes it. design.md and the changelog say so.
+	- Test case: test.bash [dg5me], [dg5mf], [dg5mg].
+	- Verified: [dg5me], [dg5mf] and [dg5mg] fail on dec04 before the fix and pass with it. [dg5me] stops 'release v1.1.0' after each of its 11 git steps that write, runs it again, and compares with a run never stopped: 3 stops ended elsewhere on the build before. The quick gate passed with every area.
+	- Swept: every step of release, through [dg5me]. In a repo with no dev, a release stopped before its tag push still says nothing is new and names the tag push, since only origin could say whether it went.
+	- Decisions: A dev behind a tagged main for another reason, such as one never moved since an older release, is brought up the same way by a bare release, since a release always ends with dev on it. A typed version that differs still cuts its own.
+	- Branch: dec04-2026120313535969
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed: 20261204-021056
 
 - Code Review 20261203 item 15: pr create refuses when a fork's pull request from a branch of the same name is open
 	- ID: 2026120313540098
@@ -425,7 +447,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261203 item 18: Under merge.ff=only, the hotfix back-merge reports a conflict and a merge in progress that don't exist
 	- ID: 2026120313540162
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261203-135401
@@ -436,6 +458,16 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: The back-merge makes a merge commit whatever merge.ff says.
 	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
 	- Origin: 4918b5b, df38db0, ef2b917. New ground. pr ok's back-merge shares the code.
+	- Closed reason: Done
+	- Actual cause [Bug]: The back-merge ran a plain git merge, which merge.ff=only refuses when dev has commits of its own. The failure path then ran git merge --abort with no merge started, which failed, so the refusal said dev was mid-merge.
+	- Actual fix [Bug]: The back-merge runs with --no-ff, as the forward merge does. A merge git refuses before it starts is told by MERGE_HEAD, as backOutMerge does, and the refusal says main didn't merge into dev and names the merge on dev. The plan's line reads 'git merge --no-ff origin/main'. The changelog says so.
+	- Test case: test.bash [dg5mh], [dg5mj], [dg5mk].
+	- Verified: [dg5mh] and [dg5mj] fail on dec04 before the fix and pass with it. With the MERGE_HEAD check taken out, [dg5mj]'s and [dg5mk]'s fixture, run by hand, names no refusal and says dev is mid-merge. The quick gate passed with every area.
+	- Swept: every git merge in src-go. cmdMerge's and cutRelease's run --no-ff already, release's move of dev runs --ff-only, and the pulls run merge --ff-only. backMergeToDev was the one plain merge, and pr ok shares it. backOutMerge already reads MERGE_HEAD.
+	- Branch: dec04-2026120313535969
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed: 20261204-021056
+	- Decisions: 20261204: test.bash [daepn], [daepr], [dfnbm] and [dfnbp] match 'git merge --no-ff origin/main' in the plan, where they matched 'git merge origin/main'. The rest of each check is as it was.
 
 - Code Review 20261203 item 19: Bracketed scp-like remotes are misread, and the ssh -G read ignores the ssh command's -F and -o
 	- ID: 2026120313540184
