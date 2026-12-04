@@ -145,29 +145,62 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261203 follow-up: an older gitsby run nested inside this build swaps the token but not GITSBY_TOKEN_HOST
 	- ID: 2026120317325610
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261203-173256
 	- Opened by:
 	- Origin: dec03 diff pass, read only, twin of 2026120313535864. grantHelper checks the inherited host but prints whatever GITSBY_HOST_TOKEN holds, so an older inner build's token goes to the outer host. A host-keyed token variable would close it.
+	- Closed reason: Done
+	- Target version: v3.0.0-rc.1
+	- Reproduced [Bug]: 2026-12-04 on b23, made-up tokens, with v3.0.0-beta.1's helper text. Go [dg6a0] fails on the unfixed build both ways round. Confirmed.
+	- Actual cause [Bug]: Builds before 2026120313535864 put the token in GITSBY_HOST_TOKEN with no host beside it, and this build's helper read the same name. Nested under this run, such a build swapped the token while this run's host stayed in GITSBY_TOKEN_HOST. Above this run, its helper line read this run's token.
+	- Actual fix [Bug]: The token goes in GITSBY_GRANT_TOKEN, which only builds that also set GITSBY_TOKEN_HOST write (hostTokenVar in account.go). The comment there says a change to what the helper reads or checks takes a new name. design.md says so under the credentials decision.
+	- Decisions: A new name rather than one per host. A name per host needs the helper to build a variable name from what git sends, with eval in sh and an encoding that can't map 2 hosts to one name. The new name already keeps older builds' variables apart. The username stays in GITSBY_HOST_USER: an older nested build can still swap it, which sends the wrong name with the right token to the right host.
+	- Branch: dec04b-2026120317325559
+	- Test case: Go [dg6a0].
+		- 20261204: assert values changed for the new name, GITSBY_HOST_TOKEN to GITSBY_GRANT_TOKEN: Go [dfgvm]'s 2 off-GitHub rows, the fake gh's line in [dfjxc], and test.bash [ddk68].
+	- Verified: [dg6a0] fails with the old name (this run's host got the nested build's token, and the beta.1 helper line above got this run's token) and passes after. Quick gate passed, all areas: test.bash 2532/0, fuzz 310/0, parity 32/0.
+	- Swept: every read and write of the name: grantEnv, grantHelper, and tokenEnvVar's fallback for gh off GitHub. fuzz.bash [dbg6e] reads only the username, and the fragment helper reads no gitsby variable.
+	- Acceptance signoff: Self-closed: reproduced, its test failed before the fix and passes after.
+	- Closed: 20261204-133112
 
 - Code Review 20261203 follow-up: gh may pass an unscoped credential helper on fetch, pull and push, read after gitsby's reset
 	- ID: 2026120317325583
 	- Type: Bug
-	- Status: Queued
+	- Status: Stalled
+		- Held for gh scoping its helper on fetch, pull and push, per the upstream draft.
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261203-173255
 	- Opened by:
 	- Origin: dec03 diff pass, read only, twin of 2026120313540420. Clone scopes gh's helper to the host; fetch, pull and push may not. Reproduce with real gh against a stand-in API first, or close as Could not reproduce.
+	- Target version: v3.0.0-rc.1
+	- Reproduced [Bug]: 2026-12-04 on b23, real gh 2.96 against a local stand-in API, made-up tokens. gh repo sync and gh pr checkout pass -c credential.helper= and then gh's helper with no host to their fetch, and that helper answered another host with GH_ENTERPRISE_TOKEN. Under raw gh repo sync in an Enterprise account's folder it answered with the account's token. Confirmed.
+	- Actual cause [Bug]: gh's Fetch, Pull and Push (git/client.go) use AllMatchingCredentialsPattern, so its helper names no host. Only Clone was scoped in 2.63. gitsby can't put anything after a -c pair the tool passes.
+	- Decisions: No workaround in gitsby. A gh config folder of gitsby's own, with only the account's host, would scope gh's helper but drop the user's gh config. Turning off submodule recursion for gh's git changes what gh's commands do and covers only one way to reach another host. design.md's token table and accounts.md say so. Check: entry in questions.md.
+	- Test case: None in the suites, since the leak is in gh. private/claude_simple/tools/realtool-ghfetch-rig.bash shows it against real gh.
+	- Note: Upstream draft, issue text and patch sketch, not filed: private/claude_simple/upstream/2026120317325583/.
+	- Note: gitsby's own `gh repo create --push` (repo.go) goes through gh's Push too. Read only, not run.
 
 - Code Review 20261203 follow-up: a credential helper in GIT_CONFIG_PARAMETERS survives the reset gitsby gives gh, glab and tea
 	- ID: 2026120317325559
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261203-173255
 	- Opened by:
 	- Origin: dec03 diff pass, twin of 2026120313540420. git reads GIT_CONFIG_PARAMETERS after the GIT_CONFIG_COUNT keys, so an inherited git -c credential.helper still answers any host. Shown on git 2.51 with credential fill.
+	- Closed reason: Done
+	- Target version: v3.0.0-rc.1
+	- Reproduced [Bug]: 2026-12-04 on b23, made-up tokens. Go [dg69z] and a token walk case fail on the unfixed build. Confirmed.
+	- Actual cause [Bug]: git reads GIT_CONFIG_PARAMETERS, where a git above gitsby leaves its -c pairs, after every GIT_CONFIG_COUNT key. A helper there outlasted both of gitsby's clears. Under gh, glab and tea it answered any host, and every git asked it to store the grant's token.
+	- Actual fix [Bug]: When the caller passed -c pairs, gitsby adds its clear and its helper to the end of GIT_CONFIG_PARAMETERS too, quoted as git quotes them (configParamsAfter, setGrantHelper and helperOnlyOurs in account.go). design.md's token table has a row for it.
+	- Decisions: Only when GIT_CONFIG_PARAMETERS is already set, since its format is git's own rather than a documented interface. GIT_CONFIG_COUNT stays the way gitsby adds keys otherwise. The caller's pairs are kept, ahead of gitsby's. Written in the 'key=value' form every git reads, since a git before 2.31 dies on the newer 'key'='value' form. The newer form only for a key holding '='.
+	- Branch: dec04b-2026120317325559
+	- Test case: Go [dg69z]. test.bash [dfh5s] 'a git raw gh repo clone starts, under a git alias given -c credential.helper with gh's helper', and its [dfh5t] twin for the Enterprise host.
+	- Verified: [dg69z] fails with configParamsAfter emptied (gh, glab and tea answer another host from the caller's helper, which is also asked to store the grant's token), and with only selectAccount's half taken out (the store). Its read-back through real git fails with a quote left unescaped, and with a key holding '=' in the older form. The walk case fails on the unfixed build (walk alone 47/1) and passes after (48/0). gosec on src-go: 34, as on dev. Quick gate passed, all areas: test.bash 2532/0, fuzz 310/0, parity 32/0.
+	- Swept: both places gitsby sets its helper, selectAccount through setGrantHelper, and helperOnlyOurs. gitConfigEnv's other keys, user.name and user.email, were left alone: a -c user.name above gitsby is the caller's own choice. The fragment helper account apply writes is in the config files, read before both.
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261204-133103
 
 - Code Review 20261203 item 15: pr create refuses when a fork's pull request from a branch of the same name is open
 	- ID: 2026120313540098

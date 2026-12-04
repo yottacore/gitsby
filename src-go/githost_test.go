@@ -190,8 +190,8 @@ func TestTokenEnvVarFollowsGhHost(t *testing.T) { // [dfgvm]
 		{"GHE.Example.Test", "ghe.example.test", "GH_ENTERPRISE_TOKEN"},
 		{"acme.ghe.com", "acme.ghe.com", "GH_TOKEN"},
 		{"github.localhost", "github.localhost", "GH_TOKEN"},
-		{"ghe.example.test", "git.example.test", "GITSBY_HOST_TOKEN"},
-		{"", "ghe.example.test", "GITSBY_HOST_TOKEN"},
+		{"ghe.example.test", "git.example.test", "GITSBY_GRANT_TOKEN"},
+		{"", "ghe.example.test", "GITSBY_GRANT_TOKEN"},
 	} {
 		t.Setenv("GH_HOST", tc.ghHost)
 		if got := tokenEnvVar(tc.host); got != tc.want {
@@ -908,7 +908,7 @@ func TestGrantGoesOnlyToItsTool(t *testing.T) { // [dfjxb]
 // The spawn sites, run: git gets the helper's variable and none of gh's or glab's,
 // also under remoteEnv, and gh gets its own.
 func TestGrantReachesChildren(t *testing.T) { // [dfjxc]
-	show := `echo "ghe=${GH_ENTERPRISE_TOKEN:-} gl=${GITLAB_TOKEN:-} host=${GITSBY_HOST_TOKEN:-}"`
+	show := `echo "ghe=${GH_ENTERPRISE_TOKEN:-} gl=${GITLAB_TOKEN:-} host=${GITSBY_GRANT_TOKEN:-}"`
 	fakeTool(t, "git", show)
 	fakeTool(t, "gh", show)
 	testGrant(t, "ghe.example.test", "tok_grant")
@@ -1028,6 +1028,110 @@ func TestNestedRunHelperKeepsItsHost(t *testing.T) { // [dg4zt]
 	setGrant("", "")
 	if got := credFill(t, os.Environ(), "outer.example.test"); got != "password=tok_outer" {
 		t.Errorf("with no grant of its own, the outer run's helper gave %q, want the outer token", got)
+	}
+}
+
+// paramsFromGit is GIT_CONFIG_PARAMETERS as real git writes it for these -c pairs, as a git alias or hook above gitsby would leave it.
+func paramsFromGit(t *testing.T, pairs ...string) string {
+	t.Helper()
+	args := []string{"-c", "alias.penv=!printenv GIT_CONFIG_PARAMETERS"}
+	for _, p := range pairs {
+		args = append(args, "-c", p)
+	}
+	out, err := toolCmd("git", append(args, "penv")...).Output()
+	if err != nil {
+		t.Fatalf("git alias didn't run: %v", err)
+	}
+	return strings.TrimSuffix(string(out), "\n")
+}
+
+// credApprove runs real git credential approve for host in env, as git does after a login works, so every helper in the list is asked to store it.
+func credApprove(t *testing.T, env []string, host, password string) {
+	t.Helper()
+	cmd := toolCmd("git", "credential", "approve")
+	cmd.Env = append(env, "GIT_TERMINAL_PROMPT=0")
+	cmd.Stdin = strings.NewReader("protocol=https\nhost=" + host + "\nusername=acct\npassword=" + password + "\n\n")
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("git credential approve: %v", err)
+	}
+}
+
+// A git above gitsby that was given -c credential.helper, such as one running an alias or a hook, leaves it in GIT_CONFIG_PARAMETERS. git reads that after every GIT_CONFIG_COUNT key, so the helper outlasted both clears: it answered any host for a git gh, glab or tea starts, and was asked to store the grant's token (2026120317325559).
+func TestCallerParamsHelperCleared(t *testing.T) { // [dg69z]
+	credFixture(t)
+	stored := filepath.Join(t.TempDir(), "stored")
+	// A quote and a '!' in the value, which git closes out of the quoting.
+	// A key with no value, which git writes with no '=', ahead of the helper.
+	params := paramsFromGit(t, "advice.detachedHead", "core.abbrev=12", `credential.helper=!f(){ case $1 in get) echo username=u; echo password=tok_params ;; store) cat >> "`+stored+`" ;; esac; echo "'" > /dev/null; }; f`)
+	t.Setenv("GIT_CONFIG_PARAMETERS", params)
+	for _, k := range []string{"GIT_CONFIG_KEY_3", "GIT_CONFIG_VALUE_3", "GIT_CONFIG_KEY_4", "GIT_CONFIG_VALUE_4"} {
+		t.Setenv(k, "")
+	}
+	if err := setGrantHelper("ghe.example.test"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(os.Getenv("GIT_CONFIG_PARAMETERS"), params+" ") {
+		t.Errorf("the caller's -c pairs weren't kept first: %q", os.Getenv("GIT_CONFIG_PARAMETERS"))
+	}
+	ghOwn := []string{helperKey("ghe.example.test") + "=", helperKey("ghe.example.test") + "=!f(){ echo username=u; echo password=tok_ghown; }; f"}
+	for _, tool := range []string{"gh", "glab", "tea"} {
+		env := toolEnv(tool)
+		if got := credFill(t, env, "third.example.test"); got != "" {
+			t.Errorf("a git %s starts, asked for another host: %s", tool, got)
+		}
+		if got := credFill(t, env, "ghe.example.test"); got != "password=tok_grant" {
+			t.Errorf("a git %s starts, asked for the grant's host: %q", tool, got)
+		}
+		if got := credFill(t, env, "ghe.example.test", ghOwn...); got != "password=tok_ghown" {
+			t.Errorf("a git %s starts with its own -c helper: %q, want that helper's", tool, got)
+		}
+		credApprove(t, env, "ghe.example.test", "tok_grant")
+	}
+	for _, tool := range []string{"git", "tig", "lazygit"} {
+		env := toolEnv(tool)
+		if got := credFill(t, env, "third.example.test"); got != "password=tok_params" {
+			t.Errorf("%s asked for another host: %q, want the caller's -c helper", tool, got)
+		}
+		if got := credFill(t, env, "ghe.example.test"); got != "password=tok_grant" {
+			t.Errorf("%s asked for the grant's host: %q", tool, got)
+		}
+		credApprove(t, env, "ghe.example.test", "tok_grant")
+	}
+	if b, err := os.ReadFile(stored); err == nil {
+		t.Errorf("the caller's -c helper was asked to store the grant's token: %q", b)
+	}
+	// Both quoting forms read back through real git: a key holding '=' takes the newer one.
+	odd := "credential.https://a=b.example.test.helper"
+	t.Setenv("GIT_CONFIG_PARAMETERS", configParamsAfter(odd, `x'!y`, "core.abbrev", `9'!`))
+	for key, want := range map[string]string{odd: `x'!y`, "core.abbrev": `9'!`} {
+		if got, err := toolCmd("git", "config", "--get", key).Output(); err != nil || strings.TrimSpace(string(got)) != want {
+			t.Errorf("git read %s back as %q (%v), want %q", key, got, err, want)
+		}
+	}
+}
+
+// A build from before 2026120313535864 sets GITSBY_HOST_TOKEN with no host beside it. Nested under this run, it left this run's host check standing and swapped the token under it. Above this run, its helper line read this run's token (2026120317325610).
+func TestOlderBuildNestedKeepsTokens(t *testing.T) { // [dg6a0]
+	credFixture(t)
+	// v3.0.0-beta.1's helper, as it put it under its host's key.
+	older := `!f(){ test "$1" = get && { echo "username=${GITSBY_HOST_USER}"; echo "password=${GITSBY_HOST_TOKEN}"; }; }; f`
+	inner := append(toolEnv("git"), "GITSBY_HOST_TOKEN=tok_older",
+		"GIT_CONFIG_KEY_3="+helperKey("older.example.test"), "GIT_CONFIG_VALUE_3=",
+		"GIT_CONFIG_KEY_4="+helperKey("older.example.test"), "GIT_CONFIG_VALUE_4="+older, "GIT_CONFIG_COUNT=5")
+	if got := credFill(t, inner, "ghe.example.test"); got != "password=tok_grant" {
+		t.Errorf("an older build nested in this run, asked for this run's host: %q, want this run's token", got)
+	}
+	if got := credFill(t, inner, "older.example.test"); got != "password=tok_older" {
+		t.Errorf("an older build nested in this run, asked for its own host: %q", got)
+	}
+	t.Setenv("GITSBY_HOST_TOKEN", "tok_outer")
+	t.Setenv("GIT_CONFIG_KEY_0", helperKey("outer.example.test"))
+	t.Setenv("GIT_CONFIG_VALUE_0", older)
+	// gh's and glab's gits get no helper but gitsby's, so nothing there.
+	for _, tool := range []string{"git", "gh", "glab"} {
+		if got := credFill(t, toolEnv(tool), "outer.example.test"); got == "password=tok_grant" || (tool == "git" && got != "password=tok_outer") {
+			t.Errorf("%s under an older build's run, asked for that run's host: %q, want its own token", tool, got)
+		}
 	}
 }
 

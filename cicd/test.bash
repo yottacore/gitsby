@@ -11200,7 +11200,7 @@ GLEOF
 	: > "${fg}/rawdeb.log"
 	fAssert "[ddk67] raw tea runs Debian's tea-cli when that is the one installed" \
 		bash -c "cd '${fgRepo}' && PATH='${fgDeb}' FAKE_TEA_LOG='${fg}/rawdeb.log' '${gitsby}' -q -NoFetch --config '${fg}/tea-acct.shcl' raw tea whoami && grep -qx whoami '${fg}/rawdeb.log'"
-	fAssertOut "[ddk68] raw tig gets the account through git"  'password=\$\{GITSBY_HOST_TOKEN\}' \
+	fAssertOut "[ddk68] raw tig gets the account through git"  'password=\$\{GITSBY_GRANT_TOKEN\}' \
 		bash -c "cd '${fgRepo}' && PATH='${fgPath}' '${gitsby}' -q -NoFetch --config '${fg}/tea-acct.shcl' raw tig"
 	## gh reads GH_ENTERPRISE_TOKEN for an Enterprise host and never GH_TOKEN, so on a host GH_HOST
 	## names the token goes there, and git's helper reads it from the same place.
@@ -11355,10 +11355,11 @@ FSEOF
 		"a git raw glab repo clone starts, asking for another GitLab host through glab's helper"
 		"a git raw tea clone starts, asking for another GitLab host"
 		"raw git in the nested Gitea folder, started by a raw git in the outer github.com folder, asked for github.com"
+		"a git raw gh repo clone starts, under a git alias given -c credential.helper with gh's helper, asking for a second Enterprise host, on Enterprise"
 	)
 	local -a twWhere=( gh/gt/proj gh/gt/proj gh/gt/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/proj gh/proj gl/proj
 		ghe/proj ghe/proj gl/feat ghe/proj ghe/proj gl/proj bad/proj bad/proj bad/proj gh/proj loose/gt loose/gh loose/gh
-		ghe/proj gl/proj gh/gt/proj gh/proj )
+		ghe/proj gl/proj gh/gt/proj gh/proj ghe/proj )
 	local -a twRun=(
 		"printf 'protocol=https\nhost=github.com\n\n' | env ${twEnv} git credential fill"
 		"printf 'protocol=https\nhost=github.com\n\n' | ${twG} raw git credential fill"
@@ -11387,6 +11388,7 @@ FSEOF
 		"TW_ASK=gitlab2.walk.test ${twG} raw glab repo clone acme/proj"
 		"TW_ASK=gitlab2.walk.test ${twG} raw tea clone acme/proj"
 		"${twNest} TW_NEST='${tw}/trees/gh/gt/proj' TW_ASK=github.com ${twG} raw git -c alias.nest='!twnest' nest"
+		"${twNest} ${twGhe} TW_ASK=ghe2.walk.test env ${twEnv} git -c 'credential.helper=!gh auth git-credential' -c alias.w='!\"\${TW_GITSBY}\" -q -NoFetch --config \"\${TW_CFG}\" raw gh repo clone acme/proj' w"
 	)
 	for twItem in "${!twRun[@]}"; do
 		fAssertNotOut "[dfh5s] no token for a host it isn't for: ${twWhat[twItem]}"  'tok_walk_' \
@@ -11408,9 +11410,10 @@ FSEOF
 		"a git raw glab repo clone starts, asking for the account's GitLab host through gitsby's helper"
 		"a git raw tea clone starts, asking for the account's Gitea host through gitsby's helper"
 		"raw git in the nested Gitea folder, started by a raw git in the outer github.com folder, asked for the Gitea host"
+		"a git raw gh repo clone starts, under a git alias given -c credential.helper, asking for the Enterprise host"
 	)
-	twWhere=( gh/gt/proj gh/proj gh/gt/proj ghe/proj ghe/proj ghe/proj gh/proj gl/proj gl/proj gh/gt/proj loose/gh ghe/proj gl/proj gh/gt/proj gh/proj )
-	local -a twWant=( gt gh gt ghe ghe ghe gh gl gl gt hand ghe gl gt gt )
+	twWhere=( gh/gt/proj gh/proj gh/gt/proj ghe/proj ghe/proj ghe/proj gh/proj gl/proj gl/proj gh/gt/proj loose/gh ghe/proj gl/proj gh/gt/proj gh/proj ghe/proj )
+	local -a twWant=( gt gh gt ghe ghe ghe gh gl gl gt hand ghe gl gt gt ghe )
 	twRun=(
 		"printf 'protocol=https\nhost=gitea.walk.test\n\n' | env ${twEnv} git credential fill"
 		"printf 'protocol=https\nhost=github.com\n\n' | env ${twEnv} git credential fill"
@@ -11427,6 +11430,7 @@ FSEOF
 		"TW_ASK=gitlab.walk.test ${twG} raw glab repo clone acme/proj"
 		"TW_ASK=gitea.walk.test ${twG} raw tea clone acme/proj"
 		"${twNest} TW_NEST='${tw}/trees/gh/gt/proj' TW_ASK=gitea.walk.test ${twG} raw git -c alias.nest='!twnest' nest"
+		"${twNest} ${twGhe} TW_ASK=ghe.walk.test env ${twEnv} git -c 'credential.helper=!gh auth git-credential' -c alias.w='!\"\${TW_GITSBY}\" -q -NoFetch --config \"\${TW_CFG}\" raw gh repo clone acme/proj' w"
 	)
 	for twItem in "${!twRun[@]}"; do
 		fAssertOut "[dfh5t] and the token still goes to its own host: ${twWhat[twItem]}"  "tok_walk_${twWant[twItem]}" \

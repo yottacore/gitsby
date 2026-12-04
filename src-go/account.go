@@ -269,7 +269,8 @@ func (a *app) authHost() string {
 
 // hostTokenVar is where the credential helper reads the token, on every host. Ours,
 // so git gets the token whether or not gh may have it.
-const hostTokenVar = "GITSBY_HOST_TOKEN"
+// Never GITSBY_HOST_TOKEN again: builds before 2026120313535864 set that one without grantHostVar, so nested under this run they swapped the token but not the host. A helper line from another build reads its own names, so a change to what the helper checks takes a new name here. Backlog 2026120317325610.
+const hostTokenVar = "GITSBY_GRANT_TOKEN"
 
 // grantHostVar is the host the token in hostTokenVar is for, the grant's. The helper checks it.
 const grantHostVar = "GITSBY_TOKEN_HOST"
@@ -334,7 +335,7 @@ func grantEnv(tool string) []string {
 	return append(env, runGrant.g.tools[tool]...)
 }
 
-// helperOnlyOurs numbers 2 more config keys on from this process's GIT_CONFIG_COUNT: an empty credential.helper, which empties git's list of every helper before it, then gitsby's own again. A helper the tool passes with -c is read after both, and gh's names its host. Backlog 2026120313540420.
+// helperOnlyOurs numbers 2 more config keys on from this process's GIT_CONFIG_COUNT: an empty credential.helper, which empties git's list of every helper before it, then gitsby's own again, and the same 2 after the caller's -c pairs (configParamsAfter). A helper the tool passes with -c is read after all of them, and gh's names its host on a clone. Backlog 2026120313540420.
 func helperOnlyOurs(host string) []string {
 	n, err := strconv.Atoi(os.Getenv("GIT_CONFIG_COUNT"))
 	if err != nil || n < 0 {
@@ -342,11 +343,48 @@ func helperOnlyOurs(host string) []string {
 		n = 0
 	}
 	i, j := strconv.Itoa(n), strconv.Itoa(n+1)
-	return []string{
+	env := []string{
 		"GIT_CONFIG_KEY_" + i + "=credential.helper", "GIT_CONFIG_VALUE_" + i + "=",
 		"GIT_CONFIG_KEY_" + j + "=" + helperKey(host), "GIT_CONFIG_VALUE_" + j + "=" + grantHelper,
 		"GIT_CONFIG_COUNT=" + strconv.Itoa(n+2),
 	}
+	if p := configParamsAfter("credential.helper", "", helperKey(host), grantHelper); p != "" {
+		env = append(env, "GIT_CONFIG_PARAMETERS="+p)
+	}
+	return env
+}
+
+// setGrantHelper puts gitsby's helper for host in this run's environment, after an empty one that clears every helper before it for that host. Again after the caller's -c pairs when it passed any, as selectAccount's twin of helperOnlyOurs.
+func setGrantHelper(host string) error {
+	if err := gitConfigEnv(helperKey(host), ""); err != nil {
+		return err
+	}
+	if err := gitConfigEnv(helperKey(host), grantHelper); err != nil {
+		return err
+	}
+	if p := configParamsAfter(helperKey(host), "", helperKey(host), grantHelper); p != "" {
+		return setEnv("GIT_CONFIG_PARAMETERS", p)
+	}
+	return nil
+}
+
+// configParamsAfter is the caller's GIT_CONFIG_PARAMETERS with these key, value pairs on the end, or "" when it has none. That's where a git above this run, such as one running an alias or a hook, left its -c pairs, and git reads it after every GIT_CONFIG_COUNT key, so a helper in it outlasted the empty one there. Only when it's set, since its format is git's own: each pair in single quotes, a quote or '!' closed out as git's sq_quote_buf does. The 'key=value' form every git reads, since a git before 2.31 dies on the 'key'='value' one later gits write; that one only for a key holding '=', which the older form would split there. Backlog 2026120317325559.
+func configParamsAfter(kv ...string) string {
+	params := os.Getenv("GIT_CONFIG_PARAMETERS")
+	if strings.TrimSpace(params) == "" {
+		return ""
+	}
+	sq := func(s string) string {
+		return "'" + strings.NewReplacer("'", `'\''`, "!", `'\!'`).Replace(s) + "'"
+	}
+	for i := 0; i+1 < len(kv); i += 2 {
+		if strings.Contains(kv[i], "=") {
+			params += " " + sq(kv[i]) + "=" + sq(kv[i+1])
+		} else {
+			params += " " + sq(kv[i]+"="+kv[i+1])
+		}
+	}
+	return params
 }
 
 // helperKey is the config key gitsby's helper goes under, so git asks it about host alone.
@@ -630,10 +668,7 @@ func (a *app) selectAccount(skipGhProbe bool) error {
 		if err := setEnv(userEnvVar, a.accountLogin()); err != nil {
 			return err
 		}
-		if err := gitConfigEnv(helperKey(credHost), ""); err != nil {
-			return err
-		}
-		if err := gitConfigEnv(helperKey(credHost), grantHelper); err != nil {
+		if err := setGrantHelper(credHost); err != nil {
 			return err
 		}
 		a.acct.usedHTTPSAuth = true
