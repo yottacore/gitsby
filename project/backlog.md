@@ -172,6 +172,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: [dg52z] and [dg533]'s seed fail with the check taken out and pass with it, and so does [dg52z]'s account set case without the check in `loadForEdit`. A build without the check writes the steps' file with an empty name. With it, account list names line 1 and leaves the file alone. Quick gate, every area: test.bash 2475/0, fuzz 310/0, parity 32/0.
 	- Swept: `flatToSHCL` has 2 callers, load and account set's `loadForEdit`, and both check now. The second was a twin, found here: a partly flat file with such a value, which load never converts.
 	- Branch: dec03-2026120313540483
+	- Commit: 9eb1c44
 
 - Code Review 20261203 enhancement 1: Clear every credential helper in the environment of gh, glab and tea, so a git they start gets only what gitsby allows
 	- ID: 2026120313540420
@@ -375,6 +376,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: [dg530], 3 of [dg532]'s seeds and one of [dg533]'s fail with the whole-reading checks taken out, and pass with them. [dg531] passes. FuzzOld2xWholeFile found one fault in the copy's list spelling, fixed, then nothing in 5.5 more minutes (260,000 runs). FuzzOldFlatWholeFile found nothing in 2.5 minutes (200,000). Quick gate, every area: test.bash 2475/0, fuzz 310/0, parity 32/0, and lint, unit and fuzz again after the last change.
 	- Swept: `convert2x` is the one 2.x conversion. `flatToSHCL` has 2 callers, load and account set's `loadForEdit`, and both check now. The earlier SHCL 3 re-spelling, `oldPinRespelled`, is a third layout outside this rule and was left alone.
 	- Branch: dec03-2026120313540483
+	- Commit: 9eb1c44
 
 - Code Review 20261203 item 14: A release whose tag push was interrupted isn't resumed, and dev stays behind main
 	- ID: 2026120313540077
