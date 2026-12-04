@@ -284,6 +284,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: [dg6av], [dg6ax], [dg6ay] and [dg6az] fail on the build before the fix and pass with it. [dg6aw] passes on both, as a guard, and fails with gitlinkBehind never reporting behind. [dg6b0] fails with otherGit keeping the environment, and with GIT_DIR and GIT_WORK_TREE taken off the list. The quick gate with every area passed: test.bash 2537/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
 	- Closed: 20261204-135807
+	- Commit: 966da1e
 
 - Code Review 20261203 item 19: Bracketed scp-like remotes are misread, and the ssh -G read ignores the ssh command's -F and -o
 	- ID: 2026120313540184
