@@ -33,6 +33,18 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- Go test [dg5h9] TestOld2xLineKindsConvert fails on Windows, in its subtest for lines of only Unicode spaces
+	- ID: 2026120408570526
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261204-085705
+	- Opened by:
+	- Progress log:
+		- The log shows only the subtest's FAIL line, so the cause isn't known yet. Line endings are the first guess, since the fix keeps a line's CR.
+	- Origin: Full run 2026-12-04 on dev fa076dc, stage 7: failed natively on b29w (windows/amd64) and under Wine on vmDebARM64, passed on b26, vmKt6m and vmFreeBSD. Log /mnt/ext/wip2/wip/tmp/gitsby/20261204-035218_007/run.log, lines 3931 and 13523. From 2026120313540205 (round dec04).
+
 - fStashPopIndex's read-tree clears skip-worktree bits in a sparse checkout, so files outside it show as deleted
 	- ID: 2026120403354222
 	- Type: Bug
