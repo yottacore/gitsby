@@ -93,7 +93,7 @@ func (a *app) preview(what string) {
 		a.previewRelease()
 	case "repo-clone":
 		a.out.clean(planPad + "git clone -- " + maskURL(a.tgt.cloneURL) + " " + a.tgt.cloneDir)
-		a.out.clean(planPad + "git " + strings.Join(cloneDevArgs(a.tgt.cloneDir), " ") + " *")
+		a.out.clean(planPad + "git " + strings.Join(append([]string{"-C", a.tgt.cloneDir}, cloneDevArgs...), " ") + " *")
 	case "repo-url":
 		a.out.clean(planPad + "git remote set-url origin " + a.respelledURL(a.cmd.arg))
 	case "account-set", "account-unset":

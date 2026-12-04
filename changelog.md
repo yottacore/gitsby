@@ -247,6 +247,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `raw` says it isn't acting as the folder's account when no token of the account's was used, because the account is for another host than the repo's or has no token, and names what of the account still applied. It used to say it was acting as that account.
 
+- With `GIT_DIR` exported, as a git hook does, `pullcom` and the other commands that commit now treat submodules the same as without it. A submodule moved forward read as behind and was left out of the commit, and the folder of a submodule origin dropped was committed back. `repo connect` refused an empty bare repo as checked out, and `repo clone` didn't check out dev. Gitsby's git calls on another repo read this one, since `-C` doesn't override `GIT_DIR`.
+
 ## v3.0.0-beta.1 - 2026-11-08
 
 ### Notes

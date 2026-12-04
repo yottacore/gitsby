@@ -6199,6 +6199,50 @@ GHEOF
 	fAssert     "[dfm0a] -q sync on dev with only that submodule isn't a direct push, and pushes no move back"  bash -c "cd '${smb}/mine' && git checkout --quiet dev && '${gitsby}' -q sync 'smb' >/dev/null 2>&1 && [[ \"\$(git -C '${smb}/origin.git' rev-parse dev:child)\" == \"\$(git rev-parse HEAD:child)\" && \"\$(git -C child rev-parse HEAD)\" != \"\$(git rev-parse HEAD:child)\" ]]"
 	fAssert     "[dfm0b] a submodule moved sideways still counts as work on dev"  bash -c "cd '${smb}/mine' && ( cd child && git checkout --quiet -b side && git commit --quiet --allow-empty -m side ) && ! '${gitsby}' -q br switch smbfeat >/dev/null 2>&1; rc=\$?; git -C child checkout --quiet --detach HEAD~1; exit \${rc}"
 
+	## With GIT_DIR exported, as a hook does, git -C on a submodule or another repo still read this one, so a forward bump read as behind and was left out, a dropped submodule's folder was committed, repo connect refused an empty bare target, and repo clone didn't check out dev. Each run below exports it.
+	local sgd="${work}/$1-submodulegitdir"
+	mkdir -p "${sgd}"
+	git init --quiet --bare -b main "${sgd}/child.git"
+	git clone --quiet "${sgd}/child.git" "${sgd}/childwork" 2>/dev/null
+	git init --quiet --bare -b main "${sgd}/origin.git"
+	git clone --quiet "${sgd}/origin.git" "${sgd}/theirs" 2>/dev/null
+	git init --quiet --bare -b main "${sgd}/target.git"
+	(
+		cd "${sgd}/childwork" || exit 1
+		echo c > c.txt && git add --all && git commit --quiet -m child && git push --quiet origin main
+		cd "${sgd}/theirs" || exit 1
+		echo a > a.txt && git add --all
+		git -c protocol.file.allow=always submodule --quiet add "${sgd}/child.git" child
+		git -c protocol.file.allow=always submodule --quiet add "${sgd}/child.git" gone
+		git commit --quiet -m init && git push --quiet -u origin main
+		git checkout --quiet -b dev && git push --quiet -u origin dev
+		for clone in fwd behind drop; do
+			git -c protocol.file.allow=always clone --quiet --recurse-submodules -b dev "${sgd}/origin.git" "${sgd}/${clone}" 2>/dev/null
+			git -C "${sgd}/${clone}" config protocol.file.allow always
+		done
+		cd "${sgd}/childwork" && echo d >> c.txt && git commit --quiet -am more && git push --quiet origin main
+		cd "${sgd}/fwd/child" && git pull --quiet origin main
+		cd "${sgd}/fwd" || exit 1
+		rc=0; GIT_DIR="${sgd}/fwd/.git" GIT_WORK_TREE="${sgd}/fwd" "${gitsby}" -q pullcom 'fwd' > "${sgd}/fwd.out" 2>&1 || rc=$?
+		echo "${rc}" > "${sgd}/fwd.rc"
+		cd "${sgd}/theirs/child" && git pull --quiet origin main
+		cd "${sgd}/theirs" && git add child && git commit --quiet -m bump && git push --quiet origin dev
+		cd "${sgd}/behind" || exit 1
+		GIT_DIR="${sgd}/behind/.git" GIT_WORK_TREE="${sgd}/behind" "${gitsby}" -q pullcom 'behind' > "${sgd}/behind.out" 2>&1
+		cd "${sgd}/theirs" && git rm --quiet gone && git commit --quiet -m drop && git push --quiet origin dev
+		cd "${sgd}/drop" && git pull --quiet 2>/dev/null
+		GIT_DIR="${sgd}/drop/.git" GIT_WORK_TREE="${sgd}/drop" "${gitsby}" -q pullcom 'drop' > "${sgd}/drop.out" 2>&1
+		git init --quiet -b main "${sgd}/conn" && cd "${sgd}/conn" && echo x > x.txt && git add x.txt && git commit --quiet -m x
+		GIT_DIR="${sgd}/conn/.git" GIT_WORK_TREE="${sgd}/conn" "${gitsby}" -q repo connect "${sgd}/target.git" > "${sgd}/conn.out" 2>&1
+		## Only GIT_DIR, since git clone itself refuses an exported GIT_WORK_TREE.
+		GIT_DIR="${sgd}/conn/.git" "${gitsby}" -q repo clone "${sgd}/origin.git" "${sgd}/cloned" > "${sgd}/clone.out" 2>&1
+	)
+	fAssert     "[dg6av] pullcom with GIT_DIR exported commits a submodule moved forward"  bash -c "cd '${sgd}/fwd' && [[ \"\$(cat ../fwd.rc)\" == 0 && \"\$(git rev-parse HEAD:child)\" == \"\$(git -C child rev-parse HEAD)\" ]] && git log -1 --pretty=%s | grep -qx fwd"
+	fAssert     "[dg6aw] and still leaves out one a pull left behind"  bash -c "cd '${sgd}/behind' && [[ \"\$(git rev-parse HEAD:child)\" == \"\$(git -C '${sgd}/origin.git' rev-parse dev~1:child)\" && \"\$(git -C child rev-parse HEAD)\" != \"\$(git rev-parse HEAD:child)\" ]] && grep -qF 'WARNING: A submodule is checked out behind' ../behind.out"
+	fAssert     "[dg6ax] and leaves out the folder of a submodule origin dropped"  bash -c "cd '${sgd}/drop' && [[ -e gone/.git && -z \"\$(git ls-tree HEAD gone)\" ]] && grep -qF \"WARNING: A folder holds a submodule this branch doesn't have\" ../drop.out"
+	fAssert     "[dg6ay] repo connect with GIT_DIR exported pushes to an empty bare target"  bash -c "[[ \"\$(git -C '${sgd}/target.git' rev-parse -q --verify main)\" == \"\$(git -C '${sgd}/conn' rev-parse HEAD)\" ]]"
+	fAssert     "[dg6az] repo clone with GIT_DIR exported checks out dev in the clone"  bash -c "[[ \"\$(git -C '${sgd}/cloned' branch --show-current)\" == dev && -z \"\$(git -C '${sgd}/conn' branch --list dev)\" ]]"
+
 	## A pull or switch that drops a submodule leaves its folder, since git won't delete a repository. 'git add --all' staged it as an embedded repo, so the commit put the submodule back with no .gitmodules entry and sync pushed it, and a move left origin with both folders. Every case asserts one thing: a tree with no edits commits nothing. Each has its own clone, so one doesn't start from what another committed.
 	local smo="${work}/$1-submoduledropped"
 	mkdir -p "${smo}"
@@ -12150,4 +12194,5 @@ fEcho_Clean "passed: ${pass}, failed: ${fail}, skipped: ${skips}"
 ##		- 20261204 JC: A 2.x name with a comma, an item with a quote before a "#", a line of only a no-break space and a mark before line 1 read as 2.x read them after the conversion, [dg5ha].
 ##		- 20261204 JC: Checks that passed on a probe that couldn't run now fail: [dae5g] and [db607] read the bare origin, [df025] and [df04r] fail when go list does, [dd83s] and 6 more read the run's exit status, and 13 more read ls-remote and negated greps by their status. The submodule.recurse fixture stops with [dg5je] and the suite goes on, and a suite stopped between checks says where, [dg5jf]. [dg5jg] lists any that come back.
 ##		- 20261204 JC: Staged edits near what the publisher's pull and stage 0 bring in come back staged, and a git before 2.40 stops as before, [dg5p1], [dg5nz], [dg5p0], [dg5p2] to [dg5p4].
+##		- 20261204 JC: With GIT_DIR exported, pullcom commits a submodule moved forward and leaves out a dropped one's folder, repo connect takes an empty bare target, and repo clone checks out dev, [dg6av] to [dg6az].
 ##		- 20261204 JC: raw in a repo on another host than the account's, or with no token for it, says it isn't acting as the account, [dg693] to [dg696].

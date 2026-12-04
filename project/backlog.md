@@ -261,7 +261,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261203 item 17: With GIT_DIR exported, a forward submodule bump reads as behind and is left out
 	- ID: 2026120313540140
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261203-135401
@@ -274,6 +274,16 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
 	- Origin: nov21 (2026112112175066). The probes run git -C on the submodule with the inherited GIT_DIR. Regression.
 	- Sweep: every git -C on another repo, refuseCheckedOutTarget included.
+	- Actual cause [Bug]: git reads an exported GIT_DIR ahead of -C, so every git call gitsby made on another repo read this one. The submodule probes looked for the submodule's commits here, found none, and took that as a submodule lacking the recorded commit, so a forward move read as behind. goneSubmodules got this repo's git dir, so a dropped submodule's folder was committed. repo connect's checked-out check and repo clone's origin and dev checks read this repo too.
+	- Actual fix [Bug]: otherGit in exec.go runs git -C on another repo without the variables that tie git to one repo, as git rev-parse --local-env-vars lists them, less the -c settings, as git does for a submodule. gitlinkBehind, goneSubmodules, refuseCheckedOutTarget and repo clone's checks and dev checkout go through it. design.md and the changelog say so.
+	- Test case: test.bash [dg6av] to [dg6az], Go [dg6b0] TestOtherGitLeavesThisRepo.
+	- Swept: every git -C in src-go outside tests, by grep. Through otherGit: gitlinkBehind's 2 calls, goneSubmodules, refuseCheckedOutTarget's 3, repo clone's origin read, its 2 show-refs and the dev checkout. showFilesToPublish's probe sets its own GIT_DIR and GIT_WORK_TREE and now drops the rest, such as a hook's GIT_INDEX_FILE, pinned only through withoutRepoEnv's case in [dg6b0]. Left alone: the unstage and goneFolder's status run -C on this repo's top, where GIT_DIR is right. valueOutsideFragments keeps only global and system values from files outside the fragments folder, so this repo's GIT_DIR changes nothing it keeps. raw sets GIT_DIR on purpose (2026111016332367).
+	- Decisions: The list is fixed in the code rather than asked of git each run, which would cost a spawn. [dg6b0] fails when git lists a variable it lacks. GIT_CONFIG_PARAMETERS and GIT_CONFIG_COUNT stay, as git keeps them for a submodule, so -c settings and the account's helper still apply. repo clone's own git clone runs as before, under the caller's environment, and git refuses an exported GIT_WORK_TREE there itself. The dev checkout's step line still shows git -C <clone> checkout.
+	- Branch: dec04b-2026120313540140
+	- Closed reason: Done
+	- Verified: [dg6av], [dg6ax], [dg6ay] and [dg6az] fail on the build before the fix and pass with it. [dg6aw] passes on both, as a guard, and fails with gitlinkBehind never reporting behind. [dg6b0] fails with otherGit keeping the environment, and with GIT_DIR and GIT_WORK_TREE taken off the list. The quick gate with every area passed: test.bash 2537/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed: 20261204-135807
 
 - Code Review 20261203 item 19: Bracketed scp-like remotes are misread, and the ssh -G read ignores the ssh command's -F and -o
 	- ID: 2026120313540184

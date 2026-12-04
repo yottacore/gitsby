@@ -433,8 +433,8 @@ func (a *app) goneFolder(path string) bool {
 // of recorded, or doesn't have recorded at all. See behindGitlinks.
 func (a *app) gitlinkBehind(path, checkedOut, recorded string) bool {
 	dir := filepath.Join(a.workTop, path)
-	rc := exitCode(toolCmd("git", "-C", dir, "merge-base", "--is-ancestor", checkedOut, recorded).Run())
-	return rc == 0 || (rc == 128 && !runOK("git", "-C", dir, "cat-file", "-e", recorded+"^{commit}"))
+	rc := exitCode(otherGit(dir, "merge-base", "--is-ancestor", checkedOut, recorded).Run())
+	return rc == 0 || (rc == 128 && otherGit(dir, "cat-file", "-e", recorded+"^{commit}").Run() != nil)
 }
 
 // diffArgs is 'git diff' over args, read the same whatever the user's diff config.
@@ -523,7 +523,7 @@ func (a *app) goneSubmodules(paths []string) []string {
 		if fi, err := os.Lstat(filepath.Join(dir, ".git")); err != nil || !fi.Mode().IsRegular() {
 			continue
 		}
-		if gitDir, ok := runOutOK("git", "-C", dir, "rev-parse", "--absolute-git-dir"); ok && dirWithin(gitDir, modules) {
+		if gitDir, ok := otherOutOK(dir, "rev-parse", "--absolute-git-dir"); ok && dirWithin(gitDir, modules) {
 			gone = append(gone, path)
 		}
 	}

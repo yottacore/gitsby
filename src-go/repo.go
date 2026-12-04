@@ -254,7 +254,7 @@ func (a *app) settleRepoClone() (bool, error) {
 		return false, usagef("Can't derive a directory name from '%s'; give one explicitly.", maskURL(a.tgt.cloneURL))
 	}
 	if pathExists(a.tgt.cloneDir) {
-		existingURL := runOut("git", "-C", a.tgt.cloneDir, "remote", "get-url", "origin")
+		existingURL := otherOut(a.tgt.cloneDir, "remote", "get-url", "origin")
 		if pathExists(a.tgt.cloneDir+"/.git") && sameRemote(existingURL, a.tgt.cloneURL) {
 			a.out.statusNotes("Already a clone of that URL; nothing to do.", noteLines("File", a.cloneDirShown()))
 			a.out.clean("")
@@ -341,18 +341,18 @@ func (a *app) refuseShallowPublish() error {
 // Asked only of a target with no branches yet, so that branch is the unborn one its
 // 'git init' named, and the push goes to the branch of the same name here.
 func (a *app) refuseCheckedOutTarget(dir string) error {
-	if runOut("git", "-C", dir, "rev-parse", "--is-bare-repository") != "false" {
+	if otherOut(dir, "rev-parse", "--is-bare-repository") != "false" {
 		return nil
 	}
 	branch := "main" // what cmdConnect's 'git init' names
 	if a.inRepo {
 		branch = a.currentBranch()
 	}
-	if head := runOut("git", "-C", dir, "symbolic-ref", "-q", "HEAD"); head != "refs/heads/"+branch {
+	if head := otherOut(dir, "symbolic-ref", "-q", "HEAD"); head != "refs/heads/"+branch {
 		return nil
 	}
 	// git reads it as a bool or a word, in any case, and refuses when it's unset.
-	switch strings.ToLower(runOut("git", "-C", dir, "config", "--get", "receive.denyCurrentBranch")) {
+	switch strings.ToLower(otherOut(dir, "config", "--get", "receive.denyCurrentBranch")) {
 	case "ignore", "warn", "updateinstead", "false", "no", "off", "0":
 		return nil
 	}
@@ -438,18 +438,16 @@ func (a *app) cmdClone() error {
 	}
 	// Opinionated: if the repo works dev-first, start there. A local dev means it's
 	// the default branch and already checked out.
-	if runOK("git", "-C", a.tgt.cloneDir, "show-ref", "--verify", "--quiet", "refs/remotes/origin/dev") &&
-		!runOK("git", "-C", a.tgt.cloneDir, "show-ref", "--verify", "--quiet", "refs/heads/dev") {
-		return a.step("git", cloneDevArgs(a.tgt.cloneDir)...)
+	if otherGit(a.tgt.cloneDir, "show-ref", "--verify", "--quiet", "refs/remotes/origin/dev").Run() == nil &&
+		otherGit(a.tgt.cloneDir, "show-ref", "--verify", "--quiet", "refs/heads/dev").Run() != nil {
+		return a.stepOther(a.tgt.cloneDir, cloneDevArgs...)
 	}
 	return nil
 }
 
 // cloneDevArgs names the branch in full, since a plain 'checkout dev' takes a tag
 // named dev over origin's branch and leaves HEAD detached.
-func cloneDevArgs(dir string) []string {
-	return []string{"-C", dir, "checkout", "-b", "dev", "--track", "refs/remotes/origin/dev"}
-}
+var cloneDevArgs = []string{"checkout", "-b", "dev", "--track", "refs/remotes/origin/dev"}
 
 // cmdConnect serves both 'repo create' and 'repo connect'; connectMode is what
 // they disagree about.
@@ -543,7 +541,7 @@ func (a *app) showFilesToPublish() {
 	// A cwd nothing can name makes the probe list nothing; the confirm then shows an
 	// empty list instead of dying, on a machine already in deeper trouble.
 	wd, _ := os.Getwd()
-	env := append(toolEnv("git"), "GIT_DIR="+probeDir, "GIT_WORK_TREE="+wd)
+	env := append(withoutRepoEnv(toolEnv("git")), "GIT_DIR="+probeDir, "GIT_WORK_TREE="+wd)
 	initCmd := toolCmd("git", "init", "--quiet")
 	initCmd.Env = env
 	_ = initCmd.Run()
