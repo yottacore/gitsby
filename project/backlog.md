@@ -267,6 +267,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: every git log, show and rev-list read in src-go, through [dg5kp]. The PR title was the only commit text gitsby read.
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
 	- Closed: 20261204-013508
+	- Commit: 50ceca5
 
 - Code Review 20261203 item 13: test.bash [dae5g] and [db607] never look at origin, so they pass whatever is pushed
 	- ID: 2026120313540055
@@ -319,6 +320,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: every git log, show, whatchanged, shortlog, reflog, tag, branch and rev-list call in src-go, which [dg5kp] walks. Left as they are: the writes (tag -a, branch -d and -D), br list's git branch -a -vv, which is shown as git prints it, and rev-list's counts and ids. release.go's describe prints one tag name, which no setting changes. cicd/release.bash:368 reads a date with git log, filed as 2026120401294679.
 	- Acceptance signoff: Self-closed: its tests failed before the change and pass after.
 	- Closed: 20261204-013523
+	- Commit: 50ceca5
 
 - FuzzOldFlatWholeFile checks the converted file with the same comparison flatReadingDiffers makes, so it can't catch a wrong conversion
 	- ID: 2026120317325635
@@ -549,6 +551,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: release.go:80 (resolveRelease), :159 (the typed version's tag check), :233 (unpushedRelease), and branchcmd.go:583 (warnHotfixTouchedCode). release.go:190's describe prints one tag name, which no setting changes. [dg5kp] fails on any other git tag read.
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
 	- Closed: 20261204-013515
+	- Commit: 50ceca5
 
 - Code Review 20261203 item 24: On Windows, repo clone into a rooted folder whose first name is one letter takes the account of that drive letter
 	- ID: 2026120313540293
