@@ -63,6 +63,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - The PowerShell installer picks the same release as the Bash one when a tag has a suffix after a dot or a fourth number, as in `v3.1.0.rc1` or `v3.0.0.1`. It used to pass over `v3.1.0.rc1`, and take `v3.0.0.1` over `v3.0.0`.
 
+- The PowerShell installer picks the same release as the Bash one when two releases share a version, as `v3.0.0-rc.2` and `v3.0.0-rc.1` do. Both take the one listed first, which is the newer. Once more than 16 releases were listed, the PowerShell one could take the older.
+
 - The Bash installer no longer says its folder isn't on PATH when PATH names it with a trailing slash.
 
 - `raw glab` and `pr` no longer send the account's GitLab token to some other host. glab sends its token to whatever host it's pointed at, so `raw glab api --hostname gitlab.com user` in a gitlab.gnome.org folder sent the GNOME token to gitlab.com. A run that names another host, with `--hostname`, `-R` or a URL, now gets no token and runs as plain glab would, and says so.
@@ -155,6 +157,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - With `diff.ignoreSubmodules=all` set, a submodule moved to another commit is committed, as it is without the setting, on git 2.39 too. It used to be left out of the commit. A `git status` that fails, as git 2.39's does over `status.showUntrackedFiles=false`, no longer reads as a clean tree. The plan says the status failed and gives git's reason, and `repo connect` with no commits goes on to the commit, which shows git's error, rather than saying there's nothing to publish.
 
+- With `log.showSignature` set, `pr create` with no title names the pull request after the last commit's subject. It used to send the signature check ahead of the subject, as one title. With `column.ui=always` set, a bare `release` counts on from the newest tag. It used to read every tag as one, and refuse with "Tag already exists". With `i18n.logOutputEncoding` set to another encoding, a title with accents is sent as UTF-8.
+
 - `pullcom`, `sync`, `br switch`, `br merge`, `br create`, `br hotfix`, `br prune`, `pr create`, `pr ok`, `release`, `repo create` and `repo connect` refuse while a merge, `git am`, cherry-pick, revert, rebase or bisect is stopped partway, and name the commands that finish it and drop it. They used to commit the half-done work under their own message, or switch branches and leave the rest of a cherry-pick range or patch series to apply onto the next branch. A stopped rebase was refused only as a detached HEAD.
 
 - In a sparse checkout, a command that commits the whole tree refuses before its plan when a new or edited file sits outside the checkout, and names the file. `git add --all` used to stage the rest and then fail over a new file, after the pull, with the index left half staged. An edited one was left out without a word, and the command said Done.
@@ -180,6 +184,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Converting an SHCL 2.x accounts file keeps a value where a quote comes before a `#` or a `,`, such as `name: O"Brien#2`. It used to cut the value at the `#` and say the lines were re-spelled to keep their values. A line that can't be kept that way leaves the file as it is, and the notice names the line.
 
 - Converting an SHCL 2.x accounts file keeps a value holding a byte that isn't UTF-8 the way 2.x read it, as the replacement character U+FFFD. It used to keep the byte, so the value read differently after the conversion, with no word about it.
+
+- Converting an SHCL 2.x accounts file keeps what 2.x read from a name, email or key file with a comma, such as `name: Doe, Jane`, from a `* item` with a quote before a `#` or a `,`, from a line holding only a no-break space or a form feed, and from a first line after a byte-order mark. It used to read the name as a list, cut the item at the `#`, end the account's block at the blank line, and cut line 1's value at a `#` after a quote.
 
 - In a clone that fetches only some of origin's branches, as `git clone --depth 1` and `--single-branch` make, `br create`, `br hotfix`, `br switch`, `br merge`, `br prune`, `pr create`, `pr ok` and `release` refuse while origin's `dev` can't be seen, and name `git remote set-branches origin '*'`. `br merge` used to go into `main` there and push it, passing over origin's `dev`. `br create`, `br hotfix` and `br switch` also refuse a branch the fetch doesn't bring in. `pullcom` and `sync` work as before.
 
@@ -222,6 +228,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - For a branch held by a locked worktree whose folder is gone, the refusal names mounting the folder again, or `git worktree unlock` and then `git worktree prune`. It used to name prune alone, which passes over a locked worktree, so the next run refused the same way.
 
 - `repo connect` and `repo create` refuse before anything runs in a shallow clone, naming `git fetch --unshallow`, since git refuses to push its cut-off history to a new repo. `repo connect` also refuses a local repo with a working tree that has the branch it would push checked out. Both used to commit and add the remote, and then the push failed, on every rerun too.
+
+- A hotfix's `br merge` merges `main` back into `dev` before it deletes the branch, so a run stopped part way can be run again from the branch, and finishes. It used to delete the branch first, and a run stopped after that left `dev` without the hotfix. From `main`, `br merge` names `git merge origin/main` on `dev` when `dev` lacks it.
+
+- `pr ok` of a pull request into `main` that is already merged finishes the merge back into `dev` when `dev` doesn't have it, as after a run whose `gh pr merge` failed after merging. It used to say only that the pull request was merged.
+
+- `release` run again after it stopped between its push of `main` and bringing `dev` up to the release, finishes it: it pushes the tag and moves `dev`. It used to say there was nothing new to release, and `dev` stayed behind `main`.
+
+- The merge back into `dev` after a hotfix makes a merge commit under `merge.ff=only`. It used to be refused, and the run said `dev` was still mid-merge when no merge had started.
 
 ## v3.0.0-beta.1 - 2026-11-08
 

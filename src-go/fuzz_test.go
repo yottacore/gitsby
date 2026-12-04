@@ -283,13 +283,14 @@ func FuzzOld2xHandTyped(f *testing.F) { // [dfg4d]
 			}
 			return
 		}
-		if len(list) > 1 {
-			// A list, held to its pieces: name takes one value, but the conversion splits it where 2.x did.
-			got, _ := shcl.Parse(readBack(t, cfg.file)).GetStringArray("account(0).name")
-			if strings.Join(got, "\x00") != strings.Join(list, "\x00") {
-				t.Errorf("2.x read %q from\n%s\nand after the conversion it reads %q:\n%s", list, text, got, readBack(t, cfg.file))
-			}
-		} else if got := cfg.value("w", "name"); got != was {
+		// 20261204: a list under name was held to its pieces, since the conversion split it where 2.x did. 2.x's string read is what it showed, so a name with a comma now goes in quotes whole and is held to that string (2026120313535925), as for one value.
+		// if len(list) > 1 {
+		// 	got, _ := shcl.Parse(readBack(t, cfg.file)).GetStringArray("account(0).name")
+		// 	if strings.Join(got, "\x00") != strings.Join(list, "\x00") {
+		// 		t.Errorf("2.x read %q from\n%s\nand after the conversion it reads %q:\n%s", list, text, got, readBack(t, cfg.file))
+		// 	}
+		// } else
+		if got := cfg.value("w", "name"); got != was {
 			t.Errorf("2.x read %q from\n%s\nand after the conversion it reads %q:\n%s", was, text, got, readBack(t, cfg.file))
 		}
 	})

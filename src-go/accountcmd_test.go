@@ -704,6 +704,24 @@ func TestAccountSetRefusesADuplicatedKey(t *testing.T) { // [dbhg7]
 	}
 }
 
+// A, B, A was refused as there 2 times, since the module folds the third line into the first. The count is of lines, in both layouts.
+func TestAccountSetCountsAFoldedRepeat(t *testing.T) { // [dg5nf]
+	for _, tc := range []struct{ body, field string }{
+		{"account: work\n\temail: a@x\n\temail: b@x\n\temail: a@x\n", "email"},
+		{"account: work\n\tpath: /a\n\tpath: /b\n\tpath: /a\n", "path"},
+		{"account.work.email = a@x\naccount.work.email = b@x\naccount.work.email = a@x\n", "email"},
+	} {
+		a, file := setApp(t, tc.body, "work", tc.field, "/c")
+		before := readBack(t, file)
+		if err := a.cmdAccountSet(); err == nil || !strings.Contains(err.Error(), "is in the accounts file 3 times.") {
+			t.Errorf("%q: want the refusal to count 3 lines, got %v", tc.body, err)
+		}
+		if got := readBack(t, file); got != before {
+			t.Errorf("file changed:\n%s", got)
+		}
+	}
+}
+
 // A key the loader ignores, written past this command, ends up in the file and is
 // dropped on every read: the file says one thing and every command does another.
 // Checked by its text, since shcl refuses the empty key it would become.

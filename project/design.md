@@ -35,6 +35,7 @@ This is a decision log, not a specification. Each entry says what was decided an
 	- [UI](#ui)
 		- [Output sweep](#output-sweep)
 	- [Testing](#testing)
+		- [Edits carried over the pipeline's pull](#edits-carried-over-the-pipelines-pull)
 	- [Demo](#demo)
 	- [Release policy](#release-policy)
 	- [Automating a release](#automating-a-release)
@@ -199,6 +200,20 @@ The rule for every path that hands out a token. The token goes only to the host 
 	- What counts as work to commit is what `git add --all` takes. A submodule's own edits and untracked files show in `git status`, but belong to the submodule, so they don't count as work, nor stop a command, nor make a push direct (2026-11-18). A submodule moved to another commit does count, unless it's checked out behind the commit the branch records, or lacks that commit. That is what a pull or switch leaves, since git moves the gitlink but not the checkout, so the commit leaves it out, warns, and names `git submodule update`, and the checks made before staging don't count it as work either (2026-11-21). A submodule moved back on purpose looks the same once a run has ended, so it's left out too, and the warning also names `git add <folder>` and then the same command with `--staged`, which commits it (2026-11-22). The folder of a submodule the branch doesn't have, which a pull or switch that drops it leaves, isn't work either. Its git dir is one git keeps for this repo's submodules and the index's `.gitmodules` doesn't list it, so the commit leaves it out, warns, and names `git submodule add`, and the checks made before staging skip it, and a folder holding nothing else, which `git status` lists in its place. Both hold from a subfolder too. A repo made in the tree by hand keeps its git dir elsewhere, and is still committed (2026-12-03). Untracked files count, and the plan lists them, even with `status.showUntrackedFiles=no`, which hides them from `git status` but not from `git add --all` (2026-11-19). A `git status` that fails counts as work, as a failed index read does. git 2.39 stops every status over `status.showUntrackedFiles=false`, a value it doesn't take (2026-12-02). The plan's Local changes block then says the status failed, with git's reason, rather than that the tree is clean, and `repo connect` with no commits takes it as work too (2026-12-02).
 	- Diff settings don't change what gitsby sees either. Every `git diff` it reads passes `--no-relative`, `--no-textconv`, `--no-ext-diff` and `--ignore-submodules=none`, so from a subfolder under `diff.relative`, or with a textconv driver or `diff.ignoreSubmodules=all`, a conflict or a staged edit is still seen (2026-11-20). `TestDiffReadsUseDiffArgs` fails on any other `git diff` call. The commit itself runs with `-c diff.ignoreSubmodules=none`, since git 2.39's commit said there was nothing to commit when only a submodule move was staged under `all`. The plan and the step line still show plain `git commit` (2026-12-02).
 
+- Your git settings don't change what gitsby reads from git (2026-12-04). Each setting below changed what a read saw, and each was fixed at one site, until the reads were made one class.
+	- A read uses a plumbing command where git has one, and flags where it doesn't. A read of commit or ref text also goes through `pinnedRead`, which sets each pinned setting below with `-c`, so a read added later gets them all. `TestPorcelainReadsPinned` fails on a `git log`, `show`, `tag` or `branch` read made outside it, and on a `rev-list` that prints commit text. `TestReadPinsHold` sets each pinned setting the way it bit, and fails when the read moves.
+	- A list gitsby only shows you, such as `br list`'s `git branch -a -vv`, follows your settings.
+
+| Setting | What it did | How gitsby reads past it
+| :-- | :-- | :--
+| `status.showUntrackedFiles` | hid untracked files that `git add --all` takes | every `git status` passes `--untracked-files`
+| `diff.relative`, a textconv driver, an external diff, `diff.ignoreSubmodules` | hid a conflict or a staged edit | every `git diff` goes through `diffArgs`
+| Your language | changed the words gitsby reads from `git add` and `git fetch` | those run under `LC_ALL=C`
+| `log.showSignature` | put the signature check ahead of the subject `pr create` sends as the title | the subject comes from `rev-list`, and `pinnedRead` pins it to false
+| `column.ui`, `column.tag` | put every tag on one line, which `release` took as one tag | tags come from `for-each-ref`, and `pinnedRead` pins `column.ui` to never
+| `tag.sort` | changed the order of `git tag`'s list | tags come from `for-each-ref`, which sorts as asked
+| `i18n.logOutputEncoding` | re-encoded the subject, so a title with accents went out garbled | `pinnedRead` pins it to UTF-8
+
 - A command that commits, pulls, switches or merges refuses before its plan while git has an operation stopped partway: a merge, `git am`, cherry-pick, revert, rebase or bisect (2026-11-19). The refusal names the operation and its `--continue` and `--abort`, or `git bisect reset`. Finishing or dropping one is raw-git territory. Run over one, a commit took the half-done work under Gitsby's message, and a switch left the rest of a range for its `--continue` to apply onto the next branch.
 	- `status`, `whoami` and `br list` still run, since they are how you see what to do. So do `repo clone`, `repo url` and the `account` commands, which never commit, pull or switch in this work tree. Any other mutating command refuses, a new one included. `repo create` and `repo connect` commit the tree before they push it, so they refuse too (2026-11-20).
 	- A rebase or a merge it stopped on is named as the rebase, since that is what has to be finished. A range of picks or reverts still counts once its stopped commit was committed by hand, since git keeps the rest queued.
@@ -315,6 +330,7 @@ The rule for where each push may go. A remote other than origin is one that `bra
 			- Asking is part of the push, so `--no-fetch` still sends it. If origin does not answer, nothing is deleted there, the same as when the fetch finds origin unreachable. The local branches still go, and another prune could not find those copies, so prune prints the leased delete for each one. Decided 2026-09-15.
 			- `br merge` deletes origin's copy of the branch it merged the same way, leased on the tip it merged. A copy with commits the merge doesn't have is left alone.
 				- Where the target pushes to its own name on origin, the merge push and that delete are 1 atomic push, and origin isn't asked first. Both land or neither does, so the merge still reaches origin before the branch goes. A refused push falls back to pushing the merge alone, then asking. (2026-11-07)
+				- Not for a hotfix, whose branch has to outlast the back-merge. Origin's copy goes before the local one, so a run stopped between the two leaves the branch to run it again from (2026-12-04).
 	- It takes no arguments at all. Choosing branches by name is what raw git is for, and an argument slot would invite exactly the "delete this one specific thing" use that the ancestry gate cannot vouch for.
 
 - The pre-2.0 command names were dropped outright rather than kept as hidden aliases. Version 2 is a deliberate break, the tool is invoked by a different name than it was, and not all of the old commands worked. Carrying dead spellings forward would have been the worst of both.
@@ -576,12 +592,12 @@ This is the rule for converting an older accounts file, with one answer per kind
 | Layout | Line                                                                          | How the old reader read it                     | Answer
 | :---   | :---                                                                          | :---                                           | :---
 | 2.x    | Blank, or a comment                                                           | Nothing                                        | Converted as it is.
-| 2.x    | Only Unicode spaces, such as a no-break space or a form feed                  | A blank line                                   | Converted when every value reads the same. Inside a block it doesn't, since the new format reads text there and ends the block, so the file is kept.
-| 2.x    | A byte-order mark before line 1                                               | Taken off                                      | Converted when line 1 reads the same; otherwise kept.
+| 2.x    | Only Unicode spaces, such as a no-break space or a form feed                  | A blank line                                   | Written blank, as 2.x read it, since the new format would read text there and end the block.
+| 2.x    | A byte-order mark before line 1                                               | Taken off                                      | Line 1 gets what every other line gets, and the mark stays.
 | 2.x    | `key: value`, with bare names, dotted or not                                  | The value, trimmed of every Unicode space      | Re-spelled where that keeps the value, then converted when it reads the same; otherwise kept.
-| 2.x    | A comma under a key gitsby reads as one value, such as `name: Doe, Jane`      | One string, in the list's own spelling         | Kept, since the new format reads a list.
+| 2.x    | A comma under a key gitsby reads as one value, such as `name: Doe, Jane`      | One string, in the list's own spelling         | Written in quotes as that string, since the new format reads a list. Kept where no quote fits, such as a string with a backslash or both quotes.
 | 2.x    | A comma under `path` or `pathcontains`                                        | A list                                         | Converted when every piece reads the same; otherwise kept.
-| 2.x    | A `* item` under a key                                                        | One list item                                  | Converted when the whole list reads the same; otherwise kept.
+| 2.x    | A `* item` under a key                                                        | One list item                                  | Re-spelled as a `key: value` value is, then converted when the whole list reads the same; otherwise kept. A byte that isn't UTF-8 is kept, as 2.x kept it.
 | 2.x    | A `*` with no space after it, an empty item, or an item with a bare comma     | Nothing                                        | Converted when the new file reads nothing there too; otherwise kept.
 | 2.x    | A line with no name, or an indent that matches no open block                  | Nothing                                        | Converted when the new file reads nothing there too; otherwise kept.
 | 2.x    | A selector, as in `name[x]` or `key: [a, b]`, a quoted name, or a fence       | By rules the copy doesn't follow               | Kept.
@@ -636,6 +652,9 @@ Gitsby follows GitFlow, with the stabilization branches left out.
 - The `hotfix/` prefix marks a branch that targets `main` rather than `dev`. The prefix lives in the ref name, so it survives a clone and shows up in a branch listing. It is also the name the model already uses, so it reads correctly to anyone who knows GitFlow.
 
 - Landing one merges to `main`, then merges `main` back into `dev`. The back-merge is not optional. Without it the next release either conflicts on the same file or quietly reinstates the superseded text.
+	- The back-merge comes before the branch is deleted, so a run stopped part way is run again from the branch, and each step finds its work done (2026-12-04). From `main`, `br merge` names `git merge origin/main` on `dev` when origin's `dev` lacks it. `pr ok` of a pull request into `main` that is already merged finishes the back-merge when origin's `dev` lacks it.
+	- It makes a merge commit whatever `merge.ff` says. A merge git refuses before it starts is reported as that, not as a conflict.
+	- A command of several steps, the hotfix merge and `release` so far, works out what is left from the refs when run again. Its check stops the run after each step that writes, runs it again, and compares the result with a run that wasn't stopped (test.bash `[dg5md]`, `[dg5me]`). `release` stopped before `dev` came up to the release pushes the tag again and moves `dev`, since only asking origin would say whether the tag went.
 
 - A hotfix that changes only documentation needs no version bump, because nothing released changed. Documentation is not versioned with the binary - the README describes the release, and it is served from `main`, not from the tag.
 
@@ -725,6 +744,18 @@ The first 4 of these output rules came back after 2 sweeps, each time at sites t
 	- The fuzz suite deliberately does not, and skips the affected checks with a printed reason. A `.cmd` goes through `cmd.exe`, which re-parses an unquoted `&` or `>` in an argument - so a vector this suite hands gitsby would partly run for real, and be reported as an injection that gitsby never had. Its glob vectors break the same way. A named skip is worth more than a green that means nothing.
 	- Checks that reach a confirmation need it to refuse rather than wait, which `setsid` does where it exists. The Bash installer falls back to `/dev/tty`, so its checks additionally require that open to fail.
 	- Every check that measures the *fix* for a defect is run against the build that preceded it before it is kept. A check that passes both ways is a regression guard, and is labeled as one rather than counted as coverage.
+
+#### Edits carried over the pipeline's pull
+
+The rule for putting uncommitted edits back after stage 0's merge from origin and the publisher's pull. Both go through one function, `fStashPopIndex` in `cicd/utility/include/stash-pop.bash`. A new case gets a row here and a check in test.bash.
+
+| Edit | Answer
+| :-- | :--
+| Staged, in a file the pull didn't change | Back, still staged.
+| Staged, away from the lines the pull changed, near or far | Merged back, still staged, on git 2.40 or later. An older git can only patch it in, which refuses within 3 lines of a change, so the run stops as for a clash.
+| Staged, on the lines the pull changed | The run stops. Stage 0 backs its merge out and puts the edits back. The publisher keeps them in the stash. Nothing is committed.
+| Unstaged, clashing with the pull | The run stops. Stage 0 backs its merge out, puts the edits back and names the files. The publisher leaves the conflicts in the tree and keeps the stash.
+| Untracked, where the pull adds a file of that name | The publisher stops, naming the file, and keeps it in the stash.
 
 ### Demo
 

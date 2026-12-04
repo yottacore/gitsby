@@ -95,7 +95,7 @@ func acctBlocks(doc *shcl.Document) (blocks []acctBlock, stray []string) {
 // place - a malformed line, a key nothing reads, a key indented under another
 // key, an account named in a way that could climb out of the include directory -
 // goes on the ignored list, never quietly by.
-func (c *config) loadDoc(doc *shcl.Document) {
+func (c *config) loadDoc(text string, doc *shcl.Document) {
 	c.doc = doc
 	for _, d := range doc.Diagnostics() {
 		if d.Severity == shcl.SeverityError {
@@ -105,7 +105,8 @@ func (c *config) loadDoc(doc *shcl.Document) {
 	for _, name := range dedupe(doc.Children("")) {
 		switch name {
 		case "protocol":
-			c.values[name] = c.protocolValue(name, c.lastBinding(bindings(doc, name, name)).value)
+			top := func(d *shcl.Document) []binding { return bindings(d, name, name) }
+			c.values[name] = c.protocolValue(name, c.lastBinding(everyBinding(text, top(doc), top)).value)
 			c.listNested(doc, name, name, name)
 		case "account":
 		default:
@@ -152,10 +153,49 @@ func (c *config) loadDoc(doc *shcl.Document) {
 		}
 	}
 	for _, key := range keys {
-		last := c.lastBinding(given[key])
+		last := c.lastBinding(everyBinding(text, given[key], key.bindings))
 		c.absorb(key.acct, key.field, last.value, last.disp)
 	}
 }
+
+// bindings finds the key in every block of the account, the way loadDoc does.
+func (k acctKey) bindings(doc *shcl.Document) []binding {
+	var out []binding
+	blocks, _ := acctBlocks(doc)
+	for _, b := range blocks {
+		if b.name == k.acct {
+			out = append(out, bindings(doc, b.path+"."+shcl.QuoteSegment(k.field), b.disp+"."+k.field)...)
+		}
+	}
+	return out
+}
+
+// everyBinding adds the lines the module folded into found: a line with the same value as an earlier one is merged into it and only the earlier line is kept, so A, B, A came back as A then B. Swapping out each line found and reading the text again brings out the next, until none are left. Only done where values differ, since with one value it doesn't matter which line is read.
+func everyBinding(text string, found []binding, find func(*shcl.Document) []binding) []binding {
+	if !slices.ContainsFunc(found, func(b binding) bool { return b.value != found[0].value }) {
+		return found
+	}
+	out := slices.Clone(found)
+	lines := strings.Split(text, "\n")
+	for len(found) > 0 {
+		for _, b := range found {
+			// A swapped line can't give the key, so a parse that says it does is off the rails.
+			if b.line < 1 || b.line > len(lines) || strings.HasSuffix(lines[b.line-1], foldProbe) {
+				return out
+			}
+			// The indent stays, so what sat under the line still does.
+			at := lines[b.line-1]
+			lines[b.line-1] = at[:len(at)-len(strings.TrimLeft(at, "\ufeff \t"))] + foldProbe
+		}
+		probe, _ := shcl.ParseKeepLines(strings.Join(lines, "\n"), shcl.Standard)
+		found = find(probe)
+		out = append(out, found...)
+	}
+	return out
+}
+
+// foldProbe goes in place of a line everyBinding has counted. No account key or top-level setting has its name.
+const foldProbe = "gitsby-counted:"
 
 // binding is one line giving a single-valued key.
 type binding struct {

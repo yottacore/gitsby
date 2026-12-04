@@ -1102,6 +1102,7 @@ type accountSetTarget struct {
 	converts bool   // the file is in the old flat layout, and comes out in the current one
 	reshapes bool   // the save changes more of the file than the key: spacing, key case, line ends
 	read     string // the file as the plan read it; the save refuses once it has anything else
+	src      string // the text doc was parsed from, which for a flat file is the converted one
 	unset    bool   // 'account unset': the key comes out rather than going in
 	gone     []goneLine
 	added    []goneLine // lines the unset's save writes that the file doesn't have, such as the blocks of a dotted key line
@@ -1513,6 +1514,9 @@ func (a *app) accountSetPlan() (accountSetTarget, error) {
 	// in there twice by accident. Replacing the first and leaving the rest would
 	// look like it worked and change nothing, so say so rather than guess.
 	if n > 1 {
+		// By line, since the module folds a repeat of an earlier value into it and A, B, A would count 2.
+		key := acctKey{name, t.field}
+		n = len(everyBinding(t.src, key.bindings(t.doc), key.bindings))
 		return t, refusalBlock(fmt.Sprintf("'%s' is in the accounts file %d times.", printable(t.disp+"."+t.field), n), [][]string{
 			noteLines("File", nativePath(t.file)),
 			noteLines("Fix", "Edit it by hand - there is no telling which one you meant."),
@@ -1587,9 +1591,9 @@ func (a *app) loadForEdit(t *accountSetTarget) error {
 				noteLines("Fix", fmt.Sprintf("Retype the value on line %d, then run this again.", bad)),
 			}, nil)
 		}
-		t.doc = shcl.Parse(converted)
+		t.doc, t.src = shcl.Parse(converted), converted
 	} else {
-		t.file, t.doc, t.read = a.cfg.file, a.cfg.doc, a.cfg.raw
+		t.file, t.doc, t.read, t.src = a.cfg.file, a.cfg.doc, a.cfg.raw, a.cfg.raw
 	}
 	if a.cfg.newer > 0 {
 		return newerFormatRefusal(t.file, a.cfg.newer)

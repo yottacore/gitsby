@@ -374,7 +374,8 @@ func (a *app) cmdMerge() error {
 	default:
 		// Where origin has the branch and the target pushes to its own name, one atomic
 		// push sends the merge and the leased delete: both go through or neither does.
-		if tracked && a.atomicMergeFits(targetBranch) {
+		// Not for a hotfix, whose branch has to outlast the back-merge.
+		if tracked && !wasHotfix && a.atomicMergeFits(targetBranch) {
 			remoteGone = a.atomicMergePush(targetBranch, remoteBranch, mergedTip)
 		}
 		if !remoteGone {
@@ -386,6 +387,14 @@ func (a *app) cmdMerge() error {
 		}
 		mergePublished = true
 	}
+	// The hotfix now has to reach dev too, or the next release undoes it. Before the
+	// branch goes, so a run stopped short of the back-merge can be run again from the
+	// branch: the merge and the pushes it repeats find their work done.
+	if wasHotfix {
+		if err := a.backMergeToDev(); err != nil {
+			return err
+		}
+	}
 	if tracked && !mergePublished {
 		// The same rule as above, from the other side: with the merge still
 		// unpublished, origin's copy of the branch is its only ref to those commits.
@@ -393,21 +402,20 @@ func (a *app) cmdMerge() error {
 		// local branches.
 		a.out.status("Leaving origin's '" + remoteBranch + "' alone until the merge is pushed, and the branch here with it; '" + meName + " br prune' deletes both after that.")
 	} else {
-		if err := a.step("git", "branch", "-d", workBranch); err != nil {
-			return err
-		}
+		// Origin's copy first, as the atomic push does it: a run stopped between the
+		// two leaves the branch here to run it again from.
 		if tracked && !remoteGone {
 			a.mergeDeleteRemote(remoteBranch, mergedTip, landed, merge)
 		}
+		if err := a.step("git", "branch", "-d", workBranch); err != nil {
+			return err
+		}
 	}
-	if err := a.pullIfOnline(); err != nil {
-		return err
+	// The back-merge pulled dev, where a hotfix ends.
+	if wasHotfix && a.currentBranch() != targetBranch {
+		return nil
 	}
-	// The hotfix now has to reach dev too, or the next release undoes it.
-	if wasHotfix {
-		return a.backMergeToDev()
-	}
-	return nil
+	return a.pullIfOnline()
 }
 
 // atomicMergeFits: whether br merge's push can be named in full, the target to
@@ -550,9 +558,18 @@ func (a *app) backMergeToDev() error {
 	if remote, ok := strings.CutPrefix(mergeRef, "origin/"); ok {
 		fullRef = "refs/remotes/origin/" + remote
 	}
-	if a.inheritOK("git", "merge", fullRef, "-m", "Merge "+mainBranch) {
+	// --no-ff, since merge.ff=only would refuse the merge, and the forward merge makes one too.
+	if a.inheritOK("git", "merge", "--no-ff", fullRef, "-m", "Merge "+mainBranch) {
 		a.out.resetBlank()
 		return a.pushIfOnline()
+	}
+	// No merge started, so nothing to abort: git refused it up front, and said why.
+	if !runOK("git", "rev-parse", "-q", "--verify", "MERGE_HEAD") {
+		a.out.resetBlank()
+		return refusalBlock("'"+mainBranch+"' didn't merge into '"+devBranch+"'.", [][]string{
+			noteLines("Kept", "The hotfix is in '"+mainBranch+"' - that part is done. Nothing was committed to '"+devBranch+"'."),
+			noteLines("Fix", "Clear what git named, then merge it on '"+devBranch+"':", "  git merge "+typedArg(mergeRef, runtime.GOOS)),
+		}, nil)
 	}
 	// A failed abort leaves the tree mid-merge, which no later command should
 	// stumble on unwarned, so the run fails even though the hotfix itself is done.
@@ -580,7 +597,7 @@ func (a *app) backMergeToDev() error {
 // It used to watch this project's own source folder, which no other repo has.
 func (a *app) warnHotfixTouchedCode(workBranch, targetBranch string) {
 	// A repo that never tagged a release has none to fall out of step with.
-	if newestReleaseTag(runLines("git", "tag", "--list", "v[0-9]*", "[0-9]*")) == "" {
+	if newestReleaseTag(releaseTags()) == "" {
 		return
 	}
 	// Full refs, since a tag of the same name wins over the branch.

@@ -14,6 +14,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -893,12 +894,10 @@ func TestTreeDirtyStatusFails(t *testing.T) { // [dg3k4]
 type gitSite struct {
 	at   string
 	args []string
+	in   string
 }
 
-// gitSites finds every argument list in src-go that runs git's sub, by parsing
-// rather than by line, so global options ahead of it, -c and -C with their values,
-// and a call split over lines all count. A list that starts with sub counts too,
-// such as the one diffArgs builds. A list made at runtime isn't seen.
+// gitSites finds every argument list in src-go that runs git's sub, by parsing rather than by line, so global options ahead of it, -c and -C with their values, and a call split over lines all count. A list that starts with sub, or with global options and then sub, counts too, such as the ones diffArgs and releaseTags build. A list made at runtime isn't seen. in names the function a call hands the list to.
 func gitSites(t *testing.T, sub string) []gitSite {
 	t.Helper()
 	lit := func(e ast.Expr) (string, bool) {
@@ -920,9 +919,16 @@ func gitSites(t *testing.T, sub string) []gitSite {
 		}
 		ast.Inspect(f, func(n ast.Node) bool {
 			var list []ast.Expr
+			in := ""
 			switch n := n.(type) {
 			case *ast.CallExpr:
 				list = n.Args
+				switch fn := n.Fun.(type) {
+				case *ast.Ident:
+					in = fn.Name
+				case *ast.SelectorExpr:
+					in = fn.Sel.Name
+				}
 			case *ast.CompositeLit:
 				list = n.Elts
 			default:
@@ -933,14 +939,15 @@ func gitSites(t *testing.T, sub string) []gitSite {
 			}
 			i := 0
 			if first, _ := lit(list[0]); first == "git" {
-				for i = 1; i < len(list); i++ {
-					word, ok := lit(list[i])
-					if !ok || !strings.HasPrefix(word, "-") {
-						break
-					}
-					if valued[word] {
-						i++
-					}
+				i = 1
+			}
+			for ; i < len(list); i++ {
+				word, ok := lit(list[i])
+				if !ok || !strings.HasPrefix(word, "-") {
+					break
+				}
+				if valued[word] {
+					i++
 				}
 			}
 			if i >= len(list) {
@@ -949,7 +956,7 @@ func gitSites(t *testing.T, sub string) []gitSite {
 			if word, _ := lit(list[i]); word != sub {
 				return true
 			}
-			site := gitSite{at: fset.Position(list[i].Pos()).String()}
+			site := gitSite{at: fset.Position(list[i].Pos()).String(), in: in}
 			for _, e := range list[i+1:] {
 				word, _ := lit(e)
 				site.args = append(site.args, word)
@@ -1176,6 +1183,100 @@ func TestDiffReadsUseDiffArgs(t *testing.T) { // [dfjwg]
 	}
 	if found < 5 {
 		t.Errorf("found %d diffArgs calls, want at least 5; the pattern no longer matches the source", found)
+	}
+}
+
+// log.showSignature and column.ui changed what git's log and tag print, and gitsby took the change as its answer: a signature check as a pull request title, every tag as one. A read of commit or ref text goes through pinnedRead. Only a write, or a list shown to the user as git prints it, runs these bare. rev-list counts only where it prints commit text.
+func TestPorcelainReadsPinned(t *testing.T) { // [dg5kp]
+	writes := map[string][]string{
+		"tag":    {"-a", "-s", "-u", "-d", "-f", "-m", "-F", "--annotate", "--sign", "--delete", "--force"},
+		"branch": {"-d", "-D", "-m", "-M", "-c", "-C", "-f", "-u", "--delete", "--move", "--copy", "--force", "--set-upstream-to", "--unset-upstream", "--edit-description"},
+	}
+	formats := func(arg string) bool {
+		return arg == "--oneline" || strings.HasPrefix(arg, "--format") || strings.HasPrefix(arg, "--pretty")
+	}
+	pinned := 0
+	for _, sub := range []string{"log", "show", "whatchanged", "shortlog", "reflog", "tag", "branch", "rev-list"} {
+		for _, site := range gitSites(t, sub) {
+			switch {
+			case site.in == "pinnedRead":
+				pinned++
+				continue
+			case site.in == "inherit", len(site.args) > 0 && slices.Contains(writes[sub], site.args[0]):
+				continue
+			case sub == "rev-list" && !slices.ContainsFunc(site.args, formats):
+				continue
+			}
+			t.Errorf("%s reads git %s without pinnedRead: %q", site.at, sub, site.args)
+		}
+	}
+	if pinned < 1 {
+		t.Errorf("found %d pinnedRead calls, want at least 1; the search no longer finds them", pinned)
+	}
+}
+
+// Each of readPins is set the way it bit, in the global config. The read through pinnedRead comes back as it does without it, and the same read run bare doesn't, so a pin git stops honoring fails here. Then gitsby's own reads of the subject, the tags and the branch, under all of them at once. A pin with no case fails too.
+func TestReadPinsHold(t *testing.T) { // [dg5kq]
+	_, clone := gittest.Repo(t)
+	t.Chdir(clone)
+	gittest.Git(t, clone, "tag", "v1.0.0")
+	gittest.Git(t, clone, "tag", "v1.4.0")
+	// A gpgsig header git can't check still prints "No signature" ahead of the subject.
+	tree := strings.TrimSpace(gittest.Git(t, clone, "rev-parse", "HEAD^{tree}"))
+	parent := strings.TrimSpace(gittest.Git(t, clone, "rev-parse", "HEAD"))
+	body := "tree " + tree + "\nparent " + parent + "\nauthor Ada <ada@example.test> 1764800000 +0000\ncommitter Ada <ada@example.test> 1764800000 +0000\ngpgsig -----BEGIN SSH SIGNATURE-----\n U1NIU0lH\n -----END SSH SIGNATURE-----\n\nCaf\u00e9 sign\u00e9\n"
+	object := filepath.Join(t.TempDir(), "commit")
+	if err := os.WriteFile(object, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Git(t, clone, "update-ref", "HEAD", strings.TrimSpace(gittest.Git(t, clone, "hash-object", "-t", "commit", "-w", object)))
+	hostile := map[string]struct {
+		value string
+		probe []string
+	}{
+		"log.showSignature":      {"true", []string{"log", "-1", "--format=%s"}},
+		"column.ui":              {"always", []string{"tag", "--list"}},
+		"i18n.logOutputEncoding": {"ISO-8859-1", []string{"rev-list", "-1", "--no-commit-header", "--format=%s", "HEAD"}},
+	}
+	for _, pin := range readPins {
+		if key, _, _ := strings.Cut(pin, "="); hostile[key].probe == nil {
+			t.Errorf("readPins has %s, with no case here", key)
+		}
+	}
+	global := filepath.Join(t.TempDir(), "gitconfig")
+	all := ""
+	for _, key := range slices.Sorted(maps.Keys(hostile)) {
+		c := hostile[key]
+		section, name, _ := strings.Cut(key, ".")
+		line := "[" + section + "]\n\t" + name + " = " + c.value + "\n"
+		all += line
+		t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+		want := gittest.Git(t, clone, c.probe...)
+		if err := os.WriteFile(global, []byte(line), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("GIT_CONFIG_GLOBAL", global)
+		if bare := gittest.Git(t, clone, c.probe...); bare == want {
+			t.Errorf("%s=%s didn't change git %q, so the case no longer shows the pin doing anything", key, c.value, c.probe)
+		}
+		if got := gittest.Git(t, clone, pinnedRead(c.probe...)...); got != want {
+			t.Errorf("under %s=%s, git %q through pinnedRead gave %q, want %q", key, c.value, c.probe, got, want)
+		}
+	}
+	// tag.sort and column.tag reach git tag's list too.
+	all += "[tag]\n\tsort = refname\n[column]\n\ttag = always\n"
+	if err := os.WriteFile(global, []byte(all), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", global)
+	if got := headSubject(); got != "Caf\u00e9 sign\u00e9" {
+		t.Errorf("headSubject() = %q", got)
+	}
+	if got := releaseTags(); !slices.Equal(got, []string{"v1.4.0", "v1.0.0"}) {
+		t.Errorf("releaseTags() = %q", got)
+	}
+	if got := newApp(newPrinter()).currentBranch(); got != "main" {
+		t.Errorf("currentBranch() = %q", got)
 	}
 }
 

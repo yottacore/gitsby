@@ -446,6 +446,18 @@ func diffArgs(args ...string) []string {
 	return append([]string{"diff", "--no-relative", "--no-textconv", "--no-ext-diff", "--ignore-submodules=none"}, args...)
 }
 
+// readPins are user settings that changed what gitsby read out of git's log, tag and branch text: a signature check ahead of the subject pr create sent as the title, every tag on one line, a subject in another encoding. design.md has the table, and TestReadPinsHold [dg5kq] a case for each.
+var readPins = []string{"log.showSignature=false", "column.ui=never", "i18n.logOutputEncoding=UTF-8"}
+
+// pinnedRead is git's args with readPins set ahead of them. Every read of commit or ref text goes through here, on top of plumbing where git has it, since rev-list still re-encodes a subject. TestPorcelainReadsPinned [dg5kp] fails on a log, show, tag or branch read, or a rev-list that prints commit text, made without it.
+func pinnedRead(args ...string) []string {
+	pinned := make([]string, 0, 2*len(readPins)+len(args))
+	for _, pin := range readPins {
+		pinned = append(pinned, "-c", pin)
+	}
+	return append(pinned, args...)
+}
+
 // stagedRaw is what the index holds that HEAD doesn't, as 'git diff --cached --raw
 // -z' gives it, and whether there is any. It costs the same one spawn as
 // indexDiffers, which a commit asks right after its add anyway. A failed read

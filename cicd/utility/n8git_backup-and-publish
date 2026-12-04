@@ -491,12 +491,12 @@ fStashLeftBehind(){
 }
 
 ## 'git stash pop' that keeps staged edits staged. A plain pop brings them back unstaged,
-## and drops an edit that is only staged. --index refuses, with the tree and the stash left
-## as they were, when the pull changed a staged file in the same place. A stash with nothing
-## staged that fails with the tree untouched is an untracked file in the way, which
-## fStashPopFailed names. $1 says what failed.
+## and drops an edit that is only staged. fStashPopIndex refuses, with the tree and the stash
+## left as they were, when the pull changed the same lines as a staged edit. Plain --index, its
+## fallback, refuses within 3 lines of one. A stash with nothing staged that fails with the tree
+## untouched is an untracked file in the way, which fStashPopFailed names. $1 says what failed.
 fStashPop(){
-	git stash pop --index && return 0
+	if declare -F fStashPopIndex >/dev/null; then fStashPopIndex && return 0; else git stash pop --index && return 0; fi
 	if ! git diff --quiet 'stash@{0}^' 'stash@{0}^2' && git diff --quiet && git diff --cached --quiet && [[ -z "$(git ls-files --unmerged)" ]]; then
 		fThrowError "${1}: staged edits clash with what the pull brought in, so nothing was put back. It's all still in 'stash@{0}' (auto-stash), and 'git diff stash@{0}^ stash@{0}^2' shows the staged part. Put the edits back, then 'git stash drop', and re-run. Nothing was committed or pushed."
 		return 1
@@ -770,6 +770,9 @@ declare -i isSourced; { (return 0 2>/dev/null) && isSourced=1; } || isSourced=0
 # Tolerate its absence: rotation is optional housekeeping, publishing is not.
 # shellcheck source=/dev/null
 [[ -f "${meDir}/include/gfs-rotate.bash" ]] && source "${meDir}/include/gfs-rotate.bash"
+## The stash restore stage 0 of cicd.bash uses too. Without it, git's own pop --index.
+# shellcheck source=/dev/null
+[[ -f "${meDir}/include/stash-pop.bash" ]] && source "${meDir}/include/stash-pop.bash"
 
 ## Invoke main
 fMain  "${@}"
@@ -851,3 +854,6 @@ fMain  "${@}"
 ##		  names, so a cicd run leaves other edits in the tree alone.
 ##		- 20261121: The stash comes back with --index, so other staged edits stay
 ##		  staged. A staged edit the pull clashes with stops the run, stash kept.
+##		- 20261204: The staged part of the stash is merged back rather than patched,
+##		  through include/stash-pop.bash, so only a staged edit on the lines the
+##		  pull changed stops the run.

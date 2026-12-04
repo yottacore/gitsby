@@ -558,7 +558,7 @@ func (c *config) load(o options) error {
 				c.raw = converted
 				// Only Strict can fail: Standard skips and diagnoses a bad line, keeping the rest.
 				doc, _ := shcl.ParseKeepLines(converted, shcl.Standard)
-				c.loadDoc(doc)
+				c.loadDoc(converted, doc)
 				return nil
 			}
 		}
@@ -602,7 +602,7 @@ func (c *config) load(o options) error {
 	// keeps the text, so 'account set' writes back every line it didn't edit.
 	// Only Strict can fail: Standard skips and diagnoses a bad line, keeping the rest.
 	doc, _ := shcl.ParseKeepLines(string(data), shcl.Standard)
-	c.loadDoc(doc)
+	c.loadDoc(string(data), doc)
 	return nil
 }
 

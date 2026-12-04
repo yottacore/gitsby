@@ -112,6 +112,12 @@ func migrateText(text string) (string, shcl.Migration) {
 // or split is put in quotes first. bad is the first line that still reads
 // differently, which keeps the file as it is; 0 when none does.
 func convert2x(text string) (converted string, m shcl.Migration, bad int) {
+	// 2.x took the mark off before line 1, and the line checks would read it as part of the key. It goes back on after, as the module keeps it.
+	bom := ""
+	if strings.HasPrefix(text, utf8BOM) {
+		bom, text = utf8BOM, text[len(utf8BOM):]
+	}
+	defer func() { converted, m.Text = bom+converted, bom+m.Text }()
 	trimmed, bad := trim2xEdges(broken2xBytes(text))
 	quoted, unquotable := quote2xRuns(trimmed)
 	if bad == 0 || (unquotable != 0 && unquotable < bad) {
@@ -159,6 +165,16 @@ func line2x(body string, tok *shcl.Tokens) (value string, region [2]int, hash in
 	if body == "" || body[0] == '#' {
 		return "", region, -1, false
 	}
+	// A '* item' is a value with no key, and the module reads it as one.
+	if star2x(body) {
+		shcl.TokenizeValue(body, 1, shcl.RulesV2, tok)
+		hash = scan2x(body, '#')
+		region = [2]int{1, len(body)}
+		if hash >= 0 {
+			region[1] = hash
+		}
+		return strings.TrimSpace(body[region[0]:region[1]]), region, hash, true
+	}
 	shcl.Tokenize(body, ':', false, shcl.RulesV2, tok)
 	hash = scan2x(body, '#')
 	if tok.Sep < 0 || (hash >= 0 && hash < tok.Sep) {
@@ -169,6 +185,23 @@ func line2x(body string, tok *shcl.Tokens) (value string, region [2]int, hash in
 		region[1] = hash
 	}
 	return strings.TrimSpace(body[region[0]:region[1]]), region, hash, true
+}
+
+// star2x is a 2.x list item line: a '*' and a space or tab.
+func star2x(body string) bool {
+	return len(body) > 1 && body[0] == '*' && (body[1] == ' ' || body[1] == '\t')
+}
+
+// key2x is the last name of the key line line2x took apart into tok, lower case as 2.x matched it; empty for an item, or a quoted name the 2.x reading here doesn't follow.
+func key2x(body string, tok *shcl.Tokens) string {
+	if star2x(body) || len(tok.Segments) == 0 {
+		return ""
+	}
+	name := tok.Segments[len(tok.Segments)-1].Name
+	if name.Quote != shcl.QuoteNone {
+		return ""
+	}
+	return asciiLower(body[name.Start:name.End])
 }
 
 // broken2xBytes spells each byte of a value that isn't UTF-8 as U+FFFD. 2.x did that
@@ -185,7 +218,8 @@ func broken2xBytes(text string) string {
 		body := strings.TrimLeft(line, " \t")
 		_, region, _, ok := line2x(body, &tok)
 		at := len(line) - len(body)
-		if !ok || utf8.ValidString(body[region[0]:region[1]]) {
+		// 2.x kept an item's bytes as they were.
+		if !ok || star2x(body) || utf8.ValidString(body[region[0]:region[1]]) {
 			continue
 		}
 		var b strings.Builder
@@ -206,8 +240,17 @@ func trim2xEdges(text string) (string, int) {
 		cr := strings.HasSuffix(line, "\r")
 		line = strings.TrimSuffix(line, "\r")
 		body := strings.TrimLeft(line, " \t")
-		_, region, _, ok := line2x(body, &tok)
-		if !ok {
+		// 2.x read a line of only spaces, a no-break one or a form feed too, as blank, where the new format reads text and ends the block.
+		if body != "" && strings.TrimSpace(body) == "" {
+			lines[i] = ""
+			if cr {
+				lines[i] = "\r"
+			}
+			continue
+		}
+		value, region, _, ok := line2x(body, &tok)
+		// An item with a bare comma read as nothing in 2.x.
+		if !ok || (star2x(body) && scan2x(value, ',') >= 0) {
 			continue
 		}
 		was := body[region[0]:region[1]]
@@ -257,9 +300,10 @@ func edges2x(piece string) string {
 // quote2xRuns puts in quotes each value the module would end at a '#', or split at
 // a ',', that 2.x read as text, since a quote before it opened a run. Upstream,
 // shcl's 2.x reading doesn't run a quote mid-value to its end. Quotes holding no
-// backslash read the same in 2.x, and the module carries them over. bad is the
-// first such line no quote fits: a list, or text holding a backslash or both
-// quotes.
+// backslash read the same in 2.x, and the module carries them over. A '* item' is
+// held to the same, and so is a list under a key gitsby reads as one value, which
+// goes in quotes as the one string 2.x read. bad is the first such line no quote
+// fits: a list, or text holding a backslash or both quotes.
 func quote2xRuns(text string) (string, int) {
 	lines := strings.Split(text, "\n")
 	bad := 0
@@ -270,13 +314,22 @@ func quote2xRuns(text string) (string, int) {
 		body := strings.TrimLeft(line, " \t")
 		value, region, hash, ok := line2x(body, &tok)
 		single := scan2x(value, ',') < 0
-		// A list the module splits at a comma 2.x read inside a quoted run, as in x, O"Brien, c, falls through to be refused.
-		if !ok || (hash == tok.Comment && ((!single && pieces2x(value) == len(tok.Elements)) || len(tok.Elements) <= 1)) {
+		// 2.x read a list under a key gitsby takes as one value as one string, in the list's own spelling, so that string goes in quotes whole.
+		whole := false
+		if ok && !single {
+			if name := key2x(body, &tok); name != "" && oneValued(name) {
+				if s, fine := string2x(cell2x(value)); fine {
+					value, single, whole = s, true, true
+				}
+			}
+		}
+		// A list the module splits at a comma 2.x read inside a quoted run, as in x, O"Brien, c, falls through to be refused. An empty item, or one with a bare comma, read as nothing in 2.x.
+		if !ok || (star2x(body) && (value == "" || !single)) || (!whole && hash == tok.Comment && ((!single && pieces2x(value) == len(tok.Elements)) || len(tok.Elements) <= 1)) {
 			continue
 		}
 		var q string
 		switch {
-		case value == "" || !single || strings.Contains(value, "\\"):
+		case (value == "" && !whole) || !single || strings.Contains(value, "\\"):
 		case !strings.Contains(value, "'"):
 			q = "'"
 		case !strings.Contains(value, `"`):
@@ -325,12 +378,26 @@ func readings2xDiffer(before, after string) int {
 		if body == "" || body[0] == '#' {
 			continue
 		}
-		shcl.Tokenize(body, ':', false, shcl.RulesCurrent, &cur)
-		if cur.Sep < 0 {
-			continue
-		}
 		oldBody := strings.TrimLeft(was[i], " \t")
 		value, _, hash, ok := line2x(oldBody, &old)
+		list := scan2x(value, ',') >= 0
+		switch {
+		case star2x(oldBody):
+			// An empty item, or one with a bare comma, read as nothing in 2.x, and the whole reading has the last word on it.
+			if list || value == "" || len(body) < 2 || body[0] != '-' {
+				continue
+			}
+			shcl.TokenizeValue(body, 1, shcl.RulesCurrent, &cur)
+		default:
+			shcl.Tokenize(body, ':', false, shcl.RulesCurrent, &cur)
+			if cur.Sep < 0 {
+				continue
+			}
+			// One string in 2.x, so its new spelling is held to it by the whole reading, not by being a list.
+			if name := key2x(oldBody, &old); ok && name != "" && oneValued(name) {
+				list = cur.Array >= 0
+			}
+		}
 		oldNote, curNote := "", ""
 		if hash >= 0 {
 			oldNote = oldBody[hash:]
@@ -338,7 +405,7 @@ func readings2xDiffer(before, after string) int {
 		if cur.Comment >= 0 {
 			curNote = body[cur.Comment:]
 		}
-		if !ok || oldNote != curNote || (scan2x(value, ',') >= 0) != (cur.Array >= 0) {
+		if !ok || oldNote != curNote || list != (cur.Array >= 0) {
 			return i + 1
 		}
 	}

@@ -68,18 +68,22 @@ func (a *app) preview(what string) {
 		a.out.clean(planPad + a.checkoutDisp(a.branchTarget("")))
 		a.planPull(a.branchTarget(""))
 		a.out.clean(planPad + "git merge --no-ff " + a.currentBranch())
-		if a.atomicMergeFits(a.branchTarget("")) {
+		// A hotfix owes dev the same change, or the next release undoes it, and its
+		// branch stays until dev has it, as cmdMerge does.
+		hotfix := a.isHotfixBranch("")
+		if !hotfix && a.atomicMergeFits(a.branchTarget("")) {
 			a.out.clean(planPad + "git push --atomic (the merge, and the leased delete of origin's '" + a.mergeHead() + "') *")
 			a.out.clean(planPad + "git branch -d " + a.currentBranch() + " *")
 		} else {
 			a.out.clean(planPad + a.pushLine("merge", a.branchTarget("")))
-			a.out.clean(planPad + "git branch -d " + a.currentBranch() + " *")
+			if hotfix && a.mergeTarget() != a.defaultBranch() {
+				a.previewBackMerge()
+			}
 			a.out.clean(planPad + "git push --force-with-lease origin --delete " + a.mergeHead() + " *")
+			a.out.clean(planPad + "git branch -d " + a.currentBranch() + " *")
 		}
-		a.planPull(a.branchTarget(""))
-		// A hotfix owes dev the same change, or the next release undoes it.
-		if a.isHotfixBranch("") {
-			a.previewBackMerge()
+		if !hotfix || a.mergeTarget() == a.defaultBranch() {
+			a.planPull(a.branchTarget(""))
 		}
 	case "br-prune":
 		a.prunePreview()
@@ -240,7 +244,7 @@ func (a *app) planPull(branch string, extra ...string) {
 // was merged into the default branch.
 func (a *app) previewBackMerge() {
 	a.out.clean(planPad + a.checkoutDisp(a.mergeTarget()))
-	a.out.clean(planPad + "git merge " + a.backMergeRef())
+	a.out.clean(planPad + "git merge --no-ff " + a.backMergeRef())
 	a.out.clean(planPad + a.pushLine("back-merge", a.mergeTarget()))
 }
 
@@ -251,6 +255,10 @@ func (a *app) previewPr() {
 	if a.pr.sub == "create" {
 		a.preview("sync")
 		a.out.clean(planPad + a.prCreateDisp())
+		return
+	}
+	if a.pr.backOnly {
+		a.previewBackMerge()
 		return
 	}
 	a.out.clean(planPad + a.prDisp(a.prApproveArgs()) + " *")

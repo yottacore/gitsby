@@ -482,6 +482,10 @@ func (a *app) preflightBranch() error {
 		// here for the same reason br prune never lists one - and up front, not after a
 		// destructive plan was shown.
 		if a.isProtectedBranch("") {
+			// On the default branch, with origin's dev lacking it, as after a hotfix run that stopped short of its back-merge, the merge the other way is what's owed.
+			if cur, dev := a.currentBranch(), a.mergeTarget(); cur == a.defaultBranch() && cur != dev && a.branchExistsRemote(cur) && a.branchExistsRemote(dev) && !runOK("git", "merge-base", "--is-ancestor", "refs/remotes/origin/"+cur, "refs/remotes/origin/"+dev) {
+				return usagef("'%s' is a protected branch; landing it would delete it. But '%s' doesn't have all of it, as after a hotfix that never merged back. Merge it there:\n  git checkout %s\n  git merge %s", cur, dev, typedArg(dev, runtime.GOOS), typedArg("origin/"+cur, runtime.GOOS))
+			}
 			return usagef("'%s' is a protected branch; landing it would delete it. Run this from a work branch instead.", a.currentBranch())
 		}
 		if err := a.refuseUnrelatedMerge(); err != nil {

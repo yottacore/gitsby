@@ -27,6 +27,7 @@ type prRequest struct {
 	headBranch string   // the PR's branch: read from the host for ok, from the push for create
 	baseBranch string   // what the PR merges into, as the git host has it: ok only
 	fork       bool     // headBranch is on another repo, such as a fork, not origin: ok only
+	backOnly   bool     // the PR is merged already, and only dev's back-merge is left: ok only
 	tool       hostTool // which CLI answers for this repo's host
 	cli        string   // that tool as this machine spells it
 }
@@ -494,7 +495,7 @@ func (a *app) prPreflight() error {
 	a.pr.headBranch = head
 	// No title given: the last commit subject is what the work is called already.
 	if a.pr.title == "" {
-		a.pr.title = runOut("git", "log", "-1", "--pretty=%s")
+		a.pr.title = headSubject()
 	}
 	if a.pr.title == "" {
 		return usagef("No commits on '%s' yet; nothing to propose.", prBranch)
@@ -508,6 +509,11 @@ func (a *app) prPreflight() error {
 		return usagef("PR #%s is already open for '%s'. View it: %s pr %s", existing, head, meName, existing)
 	}
 	return nil
+}
+
+// headSubject is HEAD's commit subject, or "" before the first commit. git log put a signature check ahead of it under log.showSignature, and the pr went out titled with both (2026120313540034).
+func headSubject() string {
+	return runOut("git", pinnedRead("rev-list", "-1", "--no-commit-header", "--format=%s", "HEAD")...)
 }
 
 // refuseUnrelatedPr: GitHub and Gitea won't open a pull request from a branch that
@@ -552,6 +558,16 @@ func (a *app) prTarget() string {
 // name, for the reason prTarget gives.
 func (a *app) prOkBackMerges() bool {
 	return a.pr.sub == "ok" && a.pr.baseBranch == a.defaultBranch() && a.mergeTarget() != a.pr.baseBranch
+}
+
+// prBackMergeLeft: a PR into the default branch whose merge origin's dev doesn't
+// have. Read off origin's copies, as fetched, since the back-merge merges origin's.
+func (a *app) prBackMergeLeft() bool {
+	dev := a.mergeTarget()
+	if !a.prOkBackMerges() || !a.branchExistsRemote(a.pr.baseBranch) || !a.branchExistsRemote(dev) {
+		return false
+	}
+	return !runOK("git", "merge-base", "--is-ancestor", "refs/remotes/origin/"+a.pr.baseBranch, "refs/remotes/origin/"+dev)
 }
 
 // prCreateHead is the branch on origin the park push sends the work to, which the
@@ -639,6 +655,16 @@ func (a *app) prAcceptPreflight(prBranch string) error {
 		return usagef("Can't read PR #%s; check the number, and that %s can see this repo.", a.pr.num, a.pr.cli)
 	}
 	a.pr.headBranch, a.pr.baseBranch, a.pr.fork = head, base, fork
+	// A merge that went through on the git host, in a run that stopped or failed after
+	// it, still owes dev the back-merge, and a rerun finishes it.
+	if strings.EqualFold(state, "merged") && a.prBackMergeLeft() {
+		if a.treeDirty() {
+			return usagef("PR #%s is merged, but '%s' doesn't have it yet, and this tree has changes the merge into '%s' would carry. Park them first: %s sync", a.pr.num, a.mergeTarget(), a.mergeTarget(), meName)
+		}
+		a.pr.backOnly = true
+		a.out.status("PR #" + a.pr.num + " is merged, but '" + a.mergeTarget() + "' doesn't have it yet; merging it back.")
+		return nil
+	}
 	// Case-insensitively: gh answers 'OPEN' and tea answers 'open', and comparing
 	// against one spelling makes every PR on the other git host read as already closed.
 	if !strings.EqualFold(state, "open") {
@@ -766,6 +792,9 @@ func (a *app) prOkMoves() bool {
 }
 
 func (a *app) cmdPrAccept() error {
+	if a.pr.backOnly {
+		return a.backMergeToDev()
+	}
 	// Resolve both before gh deletes the branch out from under us, and off the PR's
 	// own head branch (resolved up front) rather than the current one - they need not
 	// be the same.

@@ -76,10 +76,14 @@ func (a *app) resolveRelease() error {
 		a.rel.tag = a.cmd.arg
 		return nil
 	}
-	// newestReleaseTag weighs every tag itself; git's order only breaks its ties.
-	tags := runLines("git", "-c", "versionsort.suffix=-", "tag", "--list", "v[0-9]*", "[0-9]*", "--sort=-v:refname")
-	a.rel.tag, a.rel.bumped = nextReleaseTag(newestReleaseTag(tags))
+	a.rel.tag, a.rel.bumped = nextReleaseTag(newestReleaseTag(releaseTags()))
 	return nil
+}
+
+// releaseTags are the tags spelled like a version, git's version sort first, which newestReleaseTag weighs only to break its ties. for-each-ref, since git tag's list follows column.ui and tag.sort: under column.ui=always every tag came back as one, and release refused the version it took from it (2026120313540271).
+func releaseTags(args ...string) []string {
+	args = append([]string{"-c", "versionsort.suffix=-", "for-each-ref", "--format=%(refname:lstrip=2)", "--sort=-v:refname"}, args...)
+	return runLines("git", append(args, "refs/tags/v[0-9]*", "refs/tags/[0-9]*")...)
 }
 
 // nextReleaseTag is the tag after latest, spelled the same way, so a repo tagged
@@ -136,10 +140,13 @@ func (a *app) releasePreflight() error {
 	// it, and the first tag would never go. A different version typed out is
 	// deliberate, so it still cuts its own.
 	typed := strings.TrimPrefix(a.cmd.arg, "v") != ""
-	if pending, devOnly := a.unpushedRelease(); pending != "" && (!typed || strings.TrimPrefix(pending, "v") == ver) {
+	if pending, left := a.unpushedRelease(); pending != "" && (!typed || strings.TrimPrefix(pending, "v") == ver) {
 		head := "Release " + pending + " is tagged here but never reached origin"
-		if devOnly {
+		switch left {
+		case leftDevPush:
 			head = "Release " + pending + " is out, but 'dev' never reached origin"
+		case leftDev:
+			head = "Release " + pending + " stopped before 'dev' was brought up to it"
 		}
 		// cmdRelease parks the current branch before the pushes. On the default
 		// branch that commits past the tag and pushes it, then dev fast-forwards onto
@@ -156,8 +163,11 @@ func (a *app) releasePreflight() error {
 	}
 	// Either spelling, or 'release 1.2.3' in a repo tagged v1.2.3 cuts a second tag
 	// for the same version.
-	if have := runLines("git", "tag", "--list", "v"+ver, ver); len(have) > 0 {
-		return usagef("Tag '%s' already exists.", have[0])
+	// A pattern matches the refs under it too, so only the exact name counts.
+	for _, have := range runLines("git", "for-each-ref", "--format=%(refname:lstrip=2)", "refs/tags/v"+ver, "refs/tags/"+ver) {
+		if have == "v"+ver || have == ver {
+			return usagef("Tag '%s' already exists.", have)
+		}
 	}
 	// An invented version on a target that gains nothing cuts a tag for no release, and
 	// a re-run cuts another. Fails open.
@@ -208,49 +218,73 @@ func (a *app) parksIntoRelease() bool {
 	return a.commitPending() || isAhead()
 }
 
+// What a release cut here left undone, past its tag.
+const (
+	leftNone    = iota // no release stopped part way
+	leftMain           // the default branch's push, and all after it
+	leftDev            // the tag's push maybe, and dev's fast-forward and push
+	leftDevPush        // dev's push alone
+)
+
 // unpushedRelease is the release tag on the tip of the local default branch while
-// origin's copy is behind it or missing, or while it is level and only dev's push,
-// the release's last, never went: a release cut here whose push failed. A default
+// origin's copy is behind it or missing, or while it is level and only the steps
+// after its push are left: a release cut here that stopped part way. A default
 // branch that went its own way from origin's isn't one, since its push would be
-// refused anyway. devOnly is the level case.
-func (a *app) unpushedRelease() (tag string, devOnly bool) {
+// refused anyway. left says which steps.
+func (a *app) unpushedRelease() (tag string, left int) {
 	relMain := a.defaultBranch()
 	if !a.branchExistsLocal(relMain) {
-		return "", false
+		return "", leftNone
 	}
+	left = leftMain
 	local := "refs/heads/" + relMain
 	if a.branchExistsRemote(relMain) {
 		// "<behind> <ahead>" of origin's copy.
 		counts := strings.Fields(runOut("git", "rev-list", "--left-right", "--count", "refs/remotes/origin/"+relMain+"..."+local))
 		if len(counts) != 2 || counts[0] != "0" {
-			return "", false
+			return "", leftNone
 		}
-		if devOnly = counts[1] == "0"; devOnly && !a.devPushPending(local) {
-			return "", false
+		if counts[1] == "0" {
+			if left = a.devLeft(local); left == leftNone {
+				return "", leftNone
+			}
 		}
 	}
 	var tags []string
-	for _, t := range runLines("git", "-c", "versionsort.suffix=-", "tag", "--list", "--points-at", local, "v[0-9]*", "[0-9]*", "--sort=-v:refname") {
+	for _, t := range releaseTags("--points-at", local) {
 		if releaseVersionOK(strings.TrimPrefix(t, "v")) {
 			tags = append(tags, t)
 		}
 	}
-	return newestReleaseTag(tags), devOnly
+	return newestReleaseTag(tags), left
 }
 
-// devPushPending: dev here sits on the release, fast-forwarded to it, and origin's
-// dev is behind it, so the release's last push failed. Read as work, dev's lead made
-// a bare release cut a second tag on the same commit. A dev that moved on since, or
-// one origin's went past, isn't one.
-func (a *app) devPushPending(mainRef string) bool {
+// devLeft is what a release whose default branch reached origin left for dev. dev
+// here sits on the release, fast-forwarded to it, and origin's dev is behind it, so
+// the release's last push failed: leftDevPush. Read as work, dev's lead made a bare
+// release cut a second tag on the same commit. Or both copies of dev are still
+// behind the release, so it stopped before the fast-forward, maybe before the tag's
+// push: leftDev. The tag's push is sent again either way, since only asking
+// origin would tell. A dev that moved on since, or one origin's went past, is
+// neither: leftNone.
+func (a *app) devLeft(mainRef string) int {
 	if a.mergeTarget() != "dev" || !a.branchExistsLocal("dev") || !a.branchExistsRemote("dev") {
-		return false
+		return leftNone
 	}
 	revs := runLines("git", "rev-parse", "refs/heads/dev", mainRef, "refs/remotes/origin/dev")
-	if len(revs) != 3 || revs[0] != revs[1] || revs[2] == revs[0] {
-		return false
+	if len(revs) != 3 || revs[2] == revs[1] {
+		return leftNone
 	}
-	return runOK("git", "merge-base", "--is-ancestor", "refs/remotes/origin/dev", "refs/heads/dev")
+	if revs[0] == revs[1] {
+		if runOK("git", "merge-base", "--is-ancestor", "refs/remotes/origin/dev", "refs/heads/dev") {
+			return leftDevPush
+		}
+		return leftNone
+	}
+	if runOK("git", "merge-base", "--is-ancestor", "refs/heads/dev", mainRef) && runOK("git", "merge-base", "--is-ancestor", "refs/remotes/origin/dev", mainRef) {
+		return leftDev
+	}
+	return leftNone
 }
 
 // cmdRelease merges dev into main/master --no-ff (if the repo has a dev), tags,

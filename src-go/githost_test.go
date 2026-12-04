@@ -12,6 +12,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -907,7 +908,12 @@ func credFill(t *testing.T, env []string, host string, cfg ...string) string {
 	cmd := toolCmd("git", append(args, "credential", "fill")...)
 	cmd.Env = append(env, "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS=")
 	cmd.Stdin = strings.NewReader("protocol=https\nhost=" + host + "\n\n")
-	out, _ := cmd.Output()
+	out, err := cmd.Output()
+	// No helper answering is a plain exit 128. A git that never started would read as that and pass every "gets nothing" case.
+	var exit *exec.ExitError
+	if err != nil && !errors.As(err, &exit) {
+		t.Fatalf("git credential fill didn't run: %v", err)
+	}
 	for _, line := range strings.Split(string(out), "\n") {
 		if strings.HasPrefix(line, "password=") {
 			return strings.TrimSpace(line)
@@ -919,6 +925,9 @@ func credFill(t *testing.T, env []string, host string, cfg ...string) string {
 // credFixture sets up what a run with a grant for ghe.example.test leaves: a helper for another host in the global config and one in the caller's GIT_CONFIG_*, then gitsby's own pair, numbered on.
 func credFixture(t *testing.T) {
 	t.Helper()
+	if _, err := toolPath("git"); err != nil {
+		t.Skip("no git")
+	}
 	global := filepath.Join(t.TempDir(), "global")
 	if err := os.WriteFile(global, []byte("[credential \"https://other.example.test\"]\n\thelper = \"!f(){ echo username=u; echo password=tok_global; }; f\"\n"), 0o600); err != nil {
 		t.Fatal(err)
