@@ -67,326 +67,6 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Possible cause [Bug]: release.bash:368 runs git log -1 --format=%cd; git show -s --no-show-signature or rev-list's --no-commit-header --format reads past it.
 	- Origin: Found in the sweep for 2026120313540441, which covers src-go only. Same class.
 
-- Go tests [dg4zs] and [dg4zt] fail under Wine on vmDebARM64: every credential helper answers empty
-	- ID: 2026120323403936
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
-	- Opened: 20261203-234039
-	- Opened by:
-	- Progress log:
-		- TestHostCLIGitGetsOnlyOurHelper and TestNestedRunHelperKeepsItsHost get an empty answer for every host. Other tests there skip for no git or no sh, and these 2 don't.
-	- Origin: Full run 2026-12-03 on dev 98a201e, stage 7, log /mnt/ext/wip2/wip/tmp/gitsby/20261203-201823_006/run.log. stage 7's windows/arm64 run under Wine. Added in round dec03 for Code Review 20261203 enhancement 1 with items 3 and 4. Passed natively on b29w (windows/amd64).
-	- Closed reason: Done
-	- Actual cause [Bug]: Wine on vmDebARM64 has no git on its PATH. credFill threw away the error from a git that never started and read it as no answer, so both tests failed where their neighbors skip for no git. gitsby's helper isn't involved: the git it would run under is missing.
-	- Actual fix [Bug]: credFixture, which both tests call, skips with 'no git' when toolPath finds none. credFill now fails the test on any error but a git exit, so a git that can't start no longer passes the cases that want nothing back.
-	- Decisions: Skip, as the neighbors do, rather than change the helper, since no git ran. The check uses toolPath, the same look credFill's toolCmd makes, rather than exec.LookPath.
-	- Branch: dec04-2026120323403936
-	- Test case: Go [dg4zs] and [dg4zt] themselves, which now skip with no git and fail when git can't start.
-	- Verified: on b23 under Wine with a windows/amd64 test build, both tests fail before the fix with the same lines as the full run, and skip after. With the skip taken out, both fail on 'git credential fill didn't run: Not found in path: git'. Natively on Linux both pass. Quick gate passed, all areas: test.bash 2484/0, fuzz 310/0, parity 32/0. gosec on src-go: 34, as before.
-	- Swept: credFill and credFixture have no other callers. The one other ignored Output in githost_test.go, in [dfjxc], runs a fake tool, and fakeTool skips on Windows.
-	- Note: not run on vmDebARM64 or as windows/arm64, which b23 can't run. The change has no arch-dependent code, and that box's Wine run at the next full run's stage 7 should list both as SKIP.
-	- Acceptance signoff: Self-closed: reproduced under Wine, failed before the fix and skips after.
-	- Closed: 20261204-000309
-	- Commit: 0da4a6b
-
-- test.bash [dg534] fails on vmKt6m and vmFreeBSD: a flat file with a byte that isn't UTF-8
-	- ID: 2026120323403914
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
-	- Opened: 20261203-234039
-	- Opened by:
-	- Progress log:
-		- Unverified guess: BSD grep refuses the check's $'Jos\\xe9' pattern in a UTF-8 locale, so the check fails and not gitsby.
-		- Run by hand on both boxes: the guess held, and gitsby is right.
-	- Origin: Full run 2026-12-03 on dev 98a201e, stage 7, log /mnt/ext/wip2/wip/tmp/gitsby/20261203-201823_006/run.log. Added in round dec03 for Code Review 20261203 item 5. Passed on b23 and b26.
-	- Closed reason: Done
-	- Reproduced [Bug]: 2026-12-03 on vmFreeBSD and vmKt6m, through the host lock's wrap. gitsby kept the file and printed the byte, and the check's grep exited 2 with 'illegal byte sequence'. Confirmed.
-	- Actual cause [Bug]: The check, not gitsby. BSD grep in a UTF-8 locale refuses a pattern byte that isn't UTF-8. b26 passed since its PATH has GNU grep first. The guess in the progress log held.
-	- Actual fix [Bug]: The grep runs under LC_ALL=C. [dg5gg] fails on a grep for a byte past ASCII outside the C locale, and on the wc padding of 2026120323403890.
-	- Verified: [dg534] as written in test.bash, on the same fixture, failed before the fix and passed after on vmFreeBSD and vmKt6m, and passed both ways on b23. [dg5gg] flagged the old line. The quick gate passed.
-	- Swept: Every grep with a byte past ASCII in its pattern in tracked bash. [dfg5c]'s grep got LC_ALL=C too. Its pattern is valid UTF-8, so it passed on BSD, but [dg5gg] can't tell the two apart.
-	- Branch: dec04-2026120323403890
-	- Test case: [dg534], and [dg5gg] for the class.
-	- Acceptance signoff: Self-closed: the check was wrong, and the fixed one passes on both boxes.
-	- Closed: 20261203-235315
-	- Commit: d8eb5bd
-
-- test.bash [dg51x] fails on vmKt6m and vmFreeBSD: a repo made in the tree by hand isn't committed as 2 gitlinks
-	- ID: 2026120323403890
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
-	- Opened: 20261203-234038
-	- Opened by:
-	- Progress log:
-		- The log shows only the FAIL line. Not yet run by hand on either box, so whether gitsby or the check is wrong is unknown.
-		- Run by hand on both boxes: gitsby is right and the check is wrong.
-	- Origin: Full run 2026-12-03 on dev 98a201e, stage 7, log /mnt/ext/wip2/wip/tmp/gitsby/20261203-201823_006/run.log. Added in round dec03 for Code Review 20261203 item 2. Passed on b23 and b26.
-	- Closed reason: Done
-	- Reproduced [Bug]: 2026-12-03 on vmFreeBSD and vmKt6m, through the host lock's wrap. gitsby committed both gitlinks, and the check still failed. Confirmed.
-	- Actual cause [Bug]: The check, not gitsby. BSD wc pads its count with spaces, so the check compared '       2' with '2'. b26 passed since its PATH has GNU coreutils first.
-	- Actual fix [Bug]: The count goes through tr -d ' ', as the suite's other wc counts do. New check [dg5gg] fails on any tracked bash that compares a wc count as text, or greps for a byte past ASCII outside the C locale.
-	- Verified: [dg51x] as written in test.bash, on the same fixture, failed before the fix and passed after on vmFreeBSD and vmKt6m, and passed both ways on b23. [dg5gg] flagged the old line. The quick gate passed.
-	- Swept: Every wc in tracked bash. The rest strip the padding with tr, compare 2 counts with each other, or do arithmetic. The status count in [dcmbn]'s hook log is padded too, but that check runs on Linux only.
-	- Branch: dec04-2026120323403890
-	- Test case: [dg51x], and [dg5gg] for the class.
-	- Acceptance signoff: Self-closed: the check was wrong, and the fixed one passes on both boxes.
-	- Closed: 20261203-235315
-	- Commit: d8eb5bd
-
-- Code Review 20261203 item 6: A single-valued key given A, then B, then A reads B
-	- ID: 2026120313535905
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
-	- Opened: 20261203-135359
-	- Opened by:
-	- Target OS: All
-	- Steps to reproduce [Bug]: An account with `email: work@x`, then `home@x`, then `work@x`, in a flat or a v3 file. Run `gitsby whoami`.
-	- Incorrect behavior [Bug]: Author is home@x, and the Ignored keys line names the wrong line as the one read.
-	- Expected behavior [Bug]: accounts.md says the last line is read, for flat files too.
-	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
-	- Origin: 86758ed (2026-09-30). shcl merges a repeat with the same value into the first one. New ground.
-	- Closed reason: Done
-	- Related IDs: 2026093013034093, 2026120402331271
-	- Actual cause [Bug]: shcl folds a line into an earlier line with the same value and reports only the earlier line. So A, B, A came back as A on the first line and B on the second, and the last line read was B's. account set's refusal counted the same way, as 2 times. A flat file with such a key was kept flat, with a Fix naming a line that was fine, since its converted reading differed.
-	- Actual fix [Bug]: `everyBinding` in shcl.go finds the folded lines with the module itself. Where a key's values differ, it swaps out each line found and reads the text again, until no line gives the key. loadDoc reads the last of those for every single-valued account key and `protocol`, and account set's refusal counts them. Such a flat file now converts.
-	- Decisions: The module is run again on the text rather than gitsby scanning lines by its rules. It only runs where a key's values differ, which the ignored list already reports.
-	- Branch: dec04-2026120313535905
-	- Test case: Go [dg5nd] TestRepeatedKeyValueComesBack, [dg5nf] TestAccountSetCountsAFoldedRepeat.
-	- Verified: [dg5nd] fails with `everyBinding` giving back what the module gave, and passes with it. [dg5nf] fails on the accountcmd.go before the fix, with 2 times, and passes after. Quick gate, every area: test.bash 2502/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
-	- Swept: loadDoc's account keys and `protocol`, and account set's count, read every line now. account unset lists instances only for a plan it uses when the save's text can't be compared, filed as 2026120402331271. `readingNow` compares the 2.x module's reading with the current one's, which fold alike, and is left alone. `path` and `pathcontains` read every value, so a folded one changes nothing.
-	- Note: shcl friction. `account: w` with `email: A`, `email: B`, `email: A` under it gives Count 2 and Lines [2 3] for account.email, so the third line is gone from the reading. shcl's own doc for Lines says a repeated field gives every binding's line. A reader that wants the last line gets a wrong answer without a word: the only trace is hint H002, and it isn't given where the kept line is the newest kept sibling, as in A, B, B and the last line of A, B, A, B. Same on shcl dev at 7fbb5668 and on v3.0.0-beta1.
-	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
-	- Closed: 20261204-023333
-	- Commit: f10f079
-
-- Code Review 20261203 item 7: A 2.x name, email or file key with a comma converts to a list
-	- ID: 2026120313535925
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
-	- Opened: 20261203-135359
-	- Opened by:
-	- Related IDs: 2026120307124700, 2026111016332218
-	- Target OS: All
-	- Steps to reproduce [Bug]: A 2.x file with `name: Doe, Jane`. Run `gitsby whoami`.
-	- Incorrect behavior [Bug]: Author is `[Doe, Jane]`, and the notice says lines were re-spelled to keep their values. A tokenfile or sshkey with a comma is then dropped as not absolute.
-	- Expected behavior [Bug]: 2.x read `Doe, Jane`. The converted file reads the same, or the conversion is refused.
-	- Reproduced [Bug]: 2026-12-03 on b23 against the 2.x reader. Confirmed.
-	- Origin: ca74ed4 (nov18, 2026111016332218). FuzzOld2xHandTyped compares single-valued keys as lists since fuzz-list (2026120307124700), so it can't see this. Missed twin of fuzz-list.
-	- Decisions: Answered 2026-12-03: fixed with enhancement 4 (2026120313540483), under its rule. A name, email or file value with a comma is quoted whole.
-		- 20261204: [dfg4d] FuzzOld2xHandTyped held a list under name to its pieces, from 2026120307124700. That branch is commented out, and the list is held to 2.x's string read, as this item's Decisions row asks. 2026120307124700's own call, refusing a list rather than quoting it piece by piece, still holds for path and pathcontains.
-	- Closed reason: Done
-	- Actual cause [Bug]: 2.x read a comma list under any key as one string in the list's own spelling, and the module writes it as a list. The line checks asked only whether both read a list, so before dec03's whole-reading check the file converted wrong, and after it the file was kept.
-	- Actual fix [Bug]: Before the module runs, `quote2xRuns` in cfgformat.go writes a list under any key but path and pathcontains as the one string 2.x read, in quotes. Where no quote fits, such as a string with a backslash or both quotes, the file is still kept. design.md row: "A comma under a key gitsby reads as one value".
-	- Test case: Go [dg5h9] TestOld2xLineKindsConvert, [dfg4d] FuzzOld2xHandTyped, test.bash [dg5ha].
-	- Verified: [dg5h9] fails on the cfgformat.go before the fix, with the file kept, and passes after. [dg5ha] fails on a binary built before the fix and passes on one built after. FuzzOld2xWholeFile [dg532] 10 minutes after the fix, about 510,000 runs, and FuzzOld2xHandTyped [dfg4d] 1 minute, found nothing. Quick gate, every area: test.bash 2485/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
-	- Swept: `quote2xRuns` and `readings2xDiffer` tell a key read as one value by `oneValued`, which the whole reading's `heldText` uses too. A `* item` list under such a key, which 2.x also read as one string, isn't re-spelled, and the whole-reading check keeps that file.
-	- Branch: dec04-2026120313535925
-	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
-	- Closed: 20261204-003706
-	- Commit: 3a89b5f
-
-- Code Review 20261203 item 8: Star list items in a 2.x file skip every conversion check, so a quote before # or a comma is cut or dropped
-	- ID: 2026120313535946
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
-	- Opened: 20261203-135359
-	- Opened by:
-	- Related IDs: 2026120306543200, 2026120307124700
-	- Target OS: All
-	- Steps to reproduce [Bug]: A 2.x file with `pathcontains:` and the items `* dev/O'Brien#2` and `* other`. Run `gitsby whoami` in `dev/O'Brien#2`.
-	- Incorrect behavior [Bug]: The rule now reads `dev/O'Brien`, so the account applies to the wrong folder, exit 0. `* O'Brien, x` drops the item.
-	- Expected behavior [Bug]: The converted file reads what 2.x read, or the conversion is refused.
-	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
-	- Origin: ca74ed4 (nov18). The checks look only at lines with a key and a colon, and the fuzzer only types values after `name:` and a space. Missed twin of 2026120306543200 and 2026120307124700, fourth in the class.
-	- Decisions: Answered 2026-12-03: fixed with enhancement 4 (2026120313540483), under its rule. A star item gets the checks a key line gets.
-		- 20261204: `broken2xBytes` leaves an item's bytes alone, since 2.x kept them as they were, unlike a key line's.
-	- Closed reason: Done
-	- Actual cause [Bug]: The line checks took apart only lines with a key and a colon, so a `* item` reached the module as it was. The module's 2.x reading doesn't run a quote opened mid-item to the end of the line, so it cut the item at a `#` and split it at a `,`.
-	- Actual fix [Bug]: `line2x` in cfgformat.go takes a `* item` apart as a value, so `trim2xEdges`, `quote2xRuns` and `readings2xDiffer` hold it to what 2.x read, as they do a key line. An empty item, or one with a bare comma, read as nothing in 2.x and is left to the whole-reading check. design.md row: "A `* item` under a key".
-	- Test case: Go [dg5h9] TestOld2xLineKindsConvert, test.bash [dg5ha].
-	- Verified: [dg5h9] fails on the cfgformat.go before the fix, with the file kept, and passes after. [dg5ha] fails on a binary built before the fix and passes on one built after. FuzzOld2xWholeFile [dg532] 10 minutes after the fix, about 510,000 runs, found nothing. Quick gate, every area: test.bash 2485/0, fuzz 310/0, parity 32/0.
-	- Swept: every caller of `line2x`: `broken2xBytes`, `trim2xEdges`, `quote2xRuns` and `readings2xDiffer`.
-	- Branch: dec04-2026120313535925
-	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
-	- Closed: 20261204-003706
-	- Commit: 3a89b5f
-
-- Code Review 20261203 item 9: A hotfix stopped after its merge into main leaves dev without it, and no rerun can finish it
-	- ID: 2026120313535969
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
-	- Opened: 20261203-135359
-	- Opened by:
-	- Target OS: All
-	- Steps to reproduce [Bug]: br merge of a hotfix branch, interrupted after the branch is deleted, or with the pull before the back-merge failing. Or pr ok of a hotfix PR whose gh merge succeeds and then exits 1, as when the PR head is checked out in another worktree.
-	- Incorrect behavior [Bug]: main has the hotfix and origin's hotfix branch is gone, dev doesn't have it. A rerun refuses on main as protected, and pr ok says the PR is merged, with no word about dev.
-	- Expected behavior [Bug]: The comment at branchcmd.go:518 says a missing back-merge makes the next release conflict or undo the hotfix. The back-merge happens, or a rerun finishes it, or the refusal names it.
-	- Reproduced [Bug]: 2026-12-03 on b23 with an interrupt wrapper and a stand-in gh. Confirmed for gitsby. That real gh exits 1 when its local delete fails is from reading.
-	- Origin: The order is from the port (86ca0b1, 4918b5b). New ground.
-	- Decisions: Answered 2026-12-03: all 3 of the ways the item names, in this order. The merge back into dev comes before the branch is deleted, so a stopped run can be run again from the branch. pr ok goes on to the merge back when the pull request is already merged. Where neither can finish it, the refusal names 'git merge origin/main' on dev. A rerun that finishes the work is what release already does after a refused push.
-		- A hotfix's br merge doesn't use the atomic push, since its branch has to outlast the back-merge. Its delete asks origin first, which is 1 more ls-remote. Origin's copy goes before the one here, as the atomic push does it, so a run stopped between the two leaves the branch to run again from.
-		- The hint for dev rides on br merge's protected-branch refusal, which is what br merge from main meets first.
-		- pr ok reads origin's copies, as fetched, for whether dev lacks the merge. A dirty tree is refused first, naming sync.
-	- Closed reason: Done
-	- Actual cause [Bug]: br merge deleted a hotfix's branch, here and on origin, before the merge back into dev, so a run stopped between the two had no branch to run again from. pr ok refused every pull request that wasn't open, so one whose merge went through before the run failed left dev without it.
-	- Actual fix [Bug]: br merge of a hotfix pushes main alone, merges back into dev, and only then deletes origin's copy of the branch and then the one here. Run again from the branch, each step finds its work done. pr ok of a pull request into the default branch that is already merged, with origin's dev lacking it, does the back-merge alone. br merge from the default branch, with origin's dev lacking it, names 'git merge origin/main' on dev. design.md and the changelog say so.
-	- Test case: test.bash [dg5md], [dg5mm], [dg5mn] to [dg5mr].
-	- Verified: [dg5md], [dg5mm], [dg5mn], [dg5mp] and [dg5mr] fail on dec04 before the fix and pass with it. [dg5mq] passes on both, as a guard. [dg5md] stops the hotfix's br merge after each of its 12 git steps that write, runs it again from the branch, and compares refs, tree and merge state with a run never stopped: 5 stops ended elsewhere on dec04. The quick gate passed with every area: test.bash 2502/0, fuzz 310/0, parity 32/0. gosec 34, as on dev, none in the changed files.
-	- Swept: the commands with several steps that a stop can split: br merge of a hotfix and release, each through the stop check ([dg5md], [dg5me]). pr ok's merge is the git host's, so its stop is the merged pull request, [dg5mn]. br create, br hotfix and br switch pull and then branch or switch, which a rerun does again. Not run through the stop check: br merge offline, and a plain br merge, whose atomic push sends the merge and the delete as one.
-	- Branch: dec04-2026120313535969
-	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
-	- Closed: 20261204-021056
-	- Commit: b2582c2
-
-- Code Review 20261203 item 10: Stage 0 and the publisher stop with a false clash when a staged edit sits near an incoming change
-	- ID: 2026120313535991
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
-	- Opened: 20261203-135359
-	- Opened by:
-	- Related IDs: 2026112110520434, 2026112017135488
-	- Target OS: Linux
-	- Steps to reproduce [Bug]: Origin changes line 10 of README.md. Stage a change to line 12 locally. Run cicd.bash with stage 0 on, or the publisher.
-	- Incorrect behavior [Bug]: `stash pop --index` applies the staged part as a plain patch, so it refuses on 3 lines of context. Stage 0 stops with "Uncommitted edits clash with origin". The publisher stops at the end of a long run and leaves every uncommitted and untracked file in the stash, none in the tree.
-	- Expected behavior [Bug]: Only a real clash stops the run. The publisher's own comment says --index refuses only on the same place.
-	- Reproduced [Bug]: 2026-12-03 on b23 with the real scripts and a local origin. Confirmed.
-	- Origin: Stage 0 c84692f and the publisher 604246a, both nov21, from 2026112110520434 and Code Review 20261120 item 27. Regression from both.
-	- Sweep: stage 0 and the publisher.
-	- Closed reason: Done
-	- Actual cause [Bug]: `git stash pop --index` puts the staged part back as a patch with 3 lines of context, so it refused a staged edit within 3 lines of a change the merge or pull brought in, not only one on the same lines. Stage 0 and the publisher both popped that way.
-	- Actual fix [Bug]: One function for both, fStashPopIndex in cicd/utility/include/stash-pop.bash. It merges the staged part 3 ways from the commit the stash was made on, and stops with nothing touched only when that merge clashes. Then git's own apply puts the tree back, and the index is set to the merge, as --index sets it to the patched copy. On a git before 2.40, which has no `merge-tree --merge-base`, it is git's own pop --index, so that git keeps the old stop.
-	- Decisions: A 3-way merge of the staged part rather than a plain pop when --index refuses, since a plain pop drops an edit that is only staged, per 2026112017135488's Decisions, which still hold. The tree goes back through git's own apply, so conflicts and untracked files go as before. When that apply fails, such as on an untracked file in the way, the index isn't set and the staged part is only in the kept stash, which the publisher's message already says to keep. The publisher falls back to git's own pop --index when the include is missing, as it does for gfs-rotate.bash. design.md has the table for this class, under Testing.
-	- Test case: test.bash [dg5p1], [dg5nz] and [dg5p0] for the publisher, [dg5p2], [dg5p3] and [dg5p4] for stage 0. [dfkvz], [dfkw0], [dfkw1], [dfkw5], [dfk07] to [dfk0a] and [dfkwk] to [dfkwp] still pass.
-	- Verified: With fStashPopIndex put back to a plain pop --index, [dg5nz], [dg5p2] and [dg5p3] fail, and [dg5p0] after them, while [dg5p1] and [dg5p4] pass, as guards. With its old-git fallback made a plain pop, [dg5p0] fails, and the suite stops before [dg5p4]. The quick gate with every area passed: test.bash 2513/0, fuzz 310/0, parity 32/0.
-	- Swept: every stash pop and apply in cicd/, src-go and the installers, by grep. Stage 0's pop after the merge and both of the publisher's pops, through fStashPop, now go through fStashPopIndex. Stage 0's 2 pops after a back-out run on the commit the stash was made on, where the patch always applies, so they stay plain --index. The Go pulls take no --autostash under --staged and pop nothing (2026112017135488).
-	- Branch: dec04-2026120313535991
-	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
-	- Closed: 20261204-030200
-	- Commit: 75f4690
-
-- Code Review 20261203 item 11: install.ps1 can install a different release than install.bash once there are more than 16 releases
-	- ID: 2026120313540013
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
-	- Opened: 20261203-135400
-	- Opened by:
-	- Related IDs: 2026112017135503
-	- Target OS: Windows
-	- Steps to reproduce [Bug]: A release list of 21 entries with v3.0.0-rc.2 listed above v3.0.0-rc.1. Run install.ps1 -Release dev and install.bash --release dev on the same list.
-	- Incorrect behavior [Bug]: install.ps1 takes rc.1, install.bash rc.2. Sort-Object without -Stable doesn't keep tied items in order past 16.
-	- Expected behavior [Bug]: Both installers pick the same release, and the comment at install.ps1:244 says ties keep the newer listed.
-	- Reproduced [Bug]: 2026-12-03 on b23 in pwsh 7.6.10 with stubbed release lists. Confirmed.
-	- Origin: The comment from 7c6a66a (release-dev), the sorts from 4ccd133. Missed twin of Code Review 20261120 item 26, whose Decisions row depends on the order being kept.
-	- Actual cause [Bug]: As read. install.ps1 picked each release with Sort-Object and took the first. Sort-Object isn't stable, so 2 releases of one version could swap once the list was long enough. On 21 entries it swapped with the pair at most places past the eleventh.
-	- Actual fix [Bug]: install.ps1 picks with one loop, Select-NewestRelease, that keeps the first of the highest key, as install.bash's fPickTag does. All 3 picks use it. changelog.md has a line under vNEXT Fixed.
-	- Decisions: A loop rather than Sort-Object -Stable, since Windows PowerShell 5.1 has no -Stable. The loop has the same shape as install.bash's fPickTag.
-	- Branch: dec04-2026120313540013
-	- Test case: test.bash [dg5py] -Release dev, [dg5pz] the stable fallback to a pre-release, and [dg5q0] the newest full release, each over 21 releases with the tied pair at entry 12. [dg5pv] to [dg5px] put the same lists to install.bash.
-	- Verified: [dg5py] to [dg5q0] fail on the previous install.ps1 and pass after. [dg5pv] to [dg5px] pass on both. Quick run of every area passed: test.bash 2519/0, fuzz 310/0, parity 32/0, lint clean. Ran in pwsh 7.6.10 on Linux with stubbed downloads. 2026-12-04 on vm925w as wintest, at dec04 7c019c3, in Windows PowerShell 5.1.26100 and pwsh 7.6.10: the 3 cases, with test.bash's own stubs and release lists and only the downloads stood in, picked v3.0.0-rc.2, v3.0.0-rc.2 and v3.0.0.2, installed and ran gitsby.exe. The install.ps1 before 5a026be picked v3.0.0-rc.1, v3.0.0-rc.1 and v3.0.0.1 in both. The user PATH was left as found.
-	- Swept: every Sort-Object in tracked .ps1 files outside legacy/. run-latest.ps1 sorts file names, which can't tie. install.bash's fPickTag already kept the first. Go's newestReleaseTag and config.bash's fReleaseTags rank tags for release, not install, and were left alone.
-	- Commit: 5a026be
-	- Closed reason: Done
-	- Closed: 20261204-032623
-	- Acceptance signoff: Self-closed: [dg5py], [dg5pz] and [dg5q0] passed on vm925w in Windows PowerShell 5.1 and pwsh 7, and failed there on the previous install.ps1.
-
-- Code Review 20261203 item 12: With log.showSignature set, pr create sends the signature check as the PR title
-	- ID: 2026120313540034
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
-	- Opened: 20261203-135400
-	- Opened by:
-	- Related IDs: 2026112017135182, 2026120313540441
-	- Target OS: All
-	- Steps to reproduce [Bug]: Signed commits and `log.showSignature=true`. Run `gitsby -q pr create`.
-	- Incorrect behavior [Bug]: The title starts with the "Good signature" line, then the subject, exit 0.
-	- Expected behavior [Bug]: The title is the commit subject.
-	- Reproduced [Bug]: 2026-12-03 on b23 with a stand-in gh, on both 576d891 and dev. Confirmed by 2 readers.
-	- Origin: 089776d (2026-08-18). New ground, in the class of user config changing what gitsby reads (Code Review 20261120 enhancement 3).
-	- Decisions: Answered 2026-12-03: fixed through enhancement 2 (2026120313540441) as one change.
-	- Closed reason: Done
-	- Actual cause [Bug]: The title came from git log -1 --pretty=%s, and git log puts the signature check ahead of the subject when log.showSignature is set. gitsby took both lines as the subject.
-	- Actual fix [Bug]: The subject comes from rev-list through pinnedRead (headSubject in pr.go), per enhancement 2 (2026120313540441). The changelog says so.
-	- Branch: dec04-2026120313540441
-	- Test case: test.bash [dg5kr]. Go [dg5kq] TestReadPinsHold checks headSubject under the setting, and [dg5kp] fails on a git log read outside pinnedRead.
-	- Verified: [dg5kr] fails on the build before the fix and passes with it. [dg5kq] fails with the git log read put back, with the signature line in the subject, and passes with the fix. The quick gate passed with every area: test.bash 2490/0, fuzz 310/0, parity 32/0.
-	- Swept: every git log, show and rev-list read in src-go, through [dg5kp]. The PR title was the only commit text gitsby read.
-	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
-	- Closed: 20261204-013508
-	- Commit: 50ceca5
-
-- Code Review 20261203 item 13: test.bash [dae5g] and [db607] never look at origin, so they pass whatever is pushed
-	- ID: 2026120313540055
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
-	- Opened: 20261203-135400
-	- Opened by:
-	- Target OS: All
-	- Steps to reproduce [Bug]: Read the ls-remote after the semicolon at test.bash:4627 and :4699. It runs without the stub ssh, so it can't reach the fake origin.
-	- Incorrect behavior [Bug]: The probe always fails, so both checks pass. They are the only checks that the identity refusal comes before the push.
-	- Expected behavior [Bug]: The checks fail when the branch reaches origin.
-	- Reproduced [Bug]: 2026-12-03 on b23 with a rig. Confirmed.
-	- Origin: 3e0351a (2026-07-26) and 8d108fd (2026-08-12). New ground.
-	- Closed reason: Done
-	- Actual cause [Bug]: Both probes ran ls-remote without the stub ssh, the only way to the scp-style origin, so they always failed, and each check read that failure as nothing pushed. By [db607], earlier checks had also pushed idfeat, so a probe that worked would still have passed.
-	- Actual fix [Bug]: Both read the bare origin straight, before and after the run, and pass only when idfeat didn't move. Each first gives the run something new to push, an empty commit for [dae5g] and an edit for [db607]. A read that fails fails the check.
-	- Test case: test.bash [dae5g] and [db607]. [dg5jg] fails on a new ls-remote read as absent, or an fAssertFail that ends on a probe.
-	- Verified: on a build with the 2 quiet identity refusals taken out, both fail and HEAD's forms pass. Both pass on the real build. [dg5jg] fails on the old [dae5g] and [db607] forms, a -z ls-remote and an != one. The quick gate with every area passed: test.bash 2488/0, fuzz 310/0.
-	- Swept: every ls-remote in test.bash, fuzz.bash and parity.bash. 12 more read a failed probe as absent and now want exit 2 from --exit-code: [ddj6r], [dfgxp], [dfh6x] to [dfh6z] through fGoneKept, [df51b], [dfndk], [dfjy6], [dfjya], [dacys], [dfjg9], [daene], [dfg1g] and [dfg1j]. The 2 other fAssertFail checks with a semicolon after the run, [da8t4] and [daggh], end on the run's own status.
-	- Branch: dec04-2026120313540055
-	- Acceptance signoff: Self-closed: both checks fail on the planted fault and pass on the real build, and the sweep is answered.
-	- Closed: 20261204-010712
-	- Commit: a55f9c3
-
-- Code Review 20261203 enhancement 2: Pin the git config gitsby's own porcelain reads depend on, in one place
-	- ID: 2026120313540441
-	- Type: Enhancement
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
-	- Opened: 20261203-135404
-	- Opened by:
-	- Related IDs: 2026112017135182
-	- Requirements [Feature]: log.showSignature (item 12) and column.ui (item 23) are the fifth and sixth user settings that changed what gitsby reads, after the 4 that enhancement 3 of Code Review 20261120 counted. One list of settings passed to every read through one helper ends the class, with a test that walks the list.
-	- Origin: Repeat class.
-	- Decisions: Answered 2026-12-03: taken with items 12 and 23 as one change though defects are still open. A read that has a plumbing form uses it, as enhancement 3 of Code Review 20261120 did. The rest go through one helper that pins the list. design.md gets the list as a table, and a test fails on a git read of log, tag or branch output made outside the helper.
-		- Plumbing where git has it, and pinnedRead on top of it for commit text. rev-list follows i18n.logOutputEncoding, as git log did, so a subject with accents went out in the user's encoding. That pin is new ground found here.
-		- Every read of tag or branch text uses plumbing, so pinnedRead has one caller today. Its pins for log.showSignature and column.ui hold for a log, tag or branch read added later, which [dg5kp] sends through it.
-		- The current branch moved from branch --show-current to symbolic-ref, though no setting is known to change it, so [dg5kp] can refuse every branch read outside pinnedRead. Detached, or HEAD outside refs/heads, is still no branch.
-		- color.ui isn't pinned. The reads ask for formats with no color, and a command's own color setting, such as color.branch, outranks color.ui, so the pin couldn't hold. column.ui=never does hold over column.tag, since -c is read last.
-		- A list gitsby only shows, br list's git branch -a -vv, follows the user's settings. [dg5kp] lets a site handed to inherit through.
-		- gitSites in mutate_test.go now also finds a list that starts with global options, such as releaseTags' -c, and names the function a list is handed to.
-	- Closed reason: Done
-	- Done: Reads of git's commit and ref text use plumbing: the PR title's subject from rev-list, tags from for-each-ref, the current branch from symbolic-ref. pinnedRead in mutate.go sets log.showSignature=false, column.ui=never and i18n.logOutputEncoding=UTF-8 ahead of a read, and the subject read goes through it, since rev-list still re-encodes. design.md has the table of settings under Direction decisions, and the changelog says so.
-	- Branch: dec04-2026120313540441
-	- Test case: Go [dg5kp] TestPorcelainReadsPinned and [dg5kq] TestReadPinsHold, which walks readPins. test.bash [dg5kr] and [dg5ks] for items 12 and 23.
-	- Verified: [dg5kp] fails with the old reads put back, naming pr.go's git log, release.go's git tag reads and branch.go's git branch, and passes after. [dg5kq] fails with each pin taken out, and with the old reads. [dg5kr] and [dg5ks] fail on the build before the change, the only 2 of test.bash's 2489 that do. gosec reports 34, as dev does. The quick gate passed with every area: test.bash 2490/0, fuzz 310/0, parity 32/0.
-	- Swept: every git log, show, whatchanged, shortlog, reflog, tag, branch and rev-list call in src-go, which [dg5kp] walks. Left as they are: the writes (tag -a, branch -d and -D), br list's git branch -a -vv, which is shown as git prints it, and rev-list's counts and ids. release.go's describe prints one tag name, which no setting changes. cicd/release.bash:368 reads a date with git log, filed as 2026120401294679.
-	- Acceptance signoff: Self-closed: its tests failed before the change and pass after.
-	- Closed: 20261204-013523
-	- Commit: 50ceca5
-
 - FuzzOldFlatWholeFile checks the converted file with the same comparison flatReadingDiffers makes, so it can't catch a wrong conversion
 	- ID: 2026120317325635
 	- Type: Bug
@@ -422,33 +102,6 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Opened: 20261203-173255
 	- Opened by:
 	- Origin: dec03 diff pass, twin of 2026120313540420. git reads GIT_CONFIG_PARAMETERS after the GIT_CONFIG_COUNT keys, so an inherited git -c credential.helper still answers any host. Shown on git 2.51 with credential fill.
-
-- Code Review 20261203 item 14: A release whose tag push was interrupted isn't resumed, and dev stays behind main
-	- ID: 2026120313540077
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261203-135400
-	- Opened by:
-	- Related IDs: 2026112017135822
-	- Target OS: All
-	- Steps to reproduce [Bug]: Interrupt `gitsby release` before its tag push. Run it again.
-	- Incorrect behavior [Bug]: The rerun says there is nothing new to release and names pushing the tag. dev is never fast-forwarded or pushed.
-	- Expected behavior [Bug]: A rerun finishes the release, as it does after a failed main or dev push.
-	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
-	- Origin: Missed twin of Code Review 20261120 item 5 (a1873db, nov20c), whose resume needs dev on main's tip.
-	- Closed reason: Done
-	- Actual cause [Bug]: A release resumed only while main was ahead of origin's, or level with dev on it and origin's dev behind. Stopped between main's push and dev's fast-forward, neither held, so the nothing-new check found the tag on main and stopped there.
-	- Actual fix [Bug]: That state, main level with origin's and tagged, with both copies of dev behind it, resumes too, as 'Release vX stopped before 'dev' was brought up to it; finishing it.' It pushes the tag again, since only asking origin would say whether it went, then fast-forwards dev and pushes it. design.md and the changelog say so.
-	- Test case: test.bash [dg5me], [dg5mf], [dg5mg].
-	- Verified: [dg5me], [dg5mf] and [dg5mg] fail on dec04 before the fix and pass with it. [dg5me] stops 'release v1.1.0' after each of its 11 git steps that write, runs it again, and compares with a run never stopped: 3 stops ended elsewhere on the build before. The quick gate passed with every area.
-	- Swept: every step of release, through [dg5me]. In a repo with no dev, a release stopped before its tag push still says nothing is new and names the tag push, since only origin could say whether it went.
-	- Decisions: A dev behind a tagged main for another reason, such as one never moved since an older release, is brought up the same way by a bare release, since a release always ends with dev on it. A typed version that differs still cuts its own.
-	- Branch: dec04-2026120313535969
-	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
-	- Closed: 20261204-021056
-	- Commit: b2582c2
 
 - Code Review 20261203 item 15: pr create refuses when a fork's pull request from a branch of the same name is open
 	- ID: 2026120313540098
@@ -498,32 +151,6 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Origin: nov21 (2026112112175066). The probes run git -C on the submodule with the inherited GIT_DIR. Regression.
 	- Sweep: every git -C on another repo, refuseCheckedOutTarget included.
 
-- Code Review 20261203 item 18: Under merge.ff=only, the hotfix back-merge reports a conflict and a merge in progress that don't exist
-	- ID: 2026120313540162
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261203-135401
-	- Opened by:
-	- Target OS: All
-	- Steps to reproduce [Bug]: dev a commit ahead of main, `merge.ff only` set, then `gitsby br merge -q` from a hotfix branch.
-	- Incorrect behavior [Bug]: It says main would not merge cleanly and dev is still mid-merge, exit 1. There is no merge in progress, and the Fix fails the same way.
-	- Expected behavior [Bug]: The back-merge makes a merge commit whatever merge.ff says.
-	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
-	- Origin: 4918b5b, df38db0, ef2b917. New ground. pr ok's back-merge shares the code.
-	- Closed reason: Done
-	- Actual cause [Bug]: The back-merge ran a plain git merge, which merge.ff=only refuses when dev has commits of its own. The failure path then ran git merge --abort with no merge started, which failed, so the refusal said dev was mid-merge.
-	- Actual fix [Bug]: The back-merge runs with --no-ff, as the forward merge does. A merge git refuses before it starts is told by MERGE_HEAD, as backOutMerge does, and the refusal says main didn't merge into dev and names the merge on dev. The plan's line reads 'git merge --no-ff origin/main'. The changelog says so.
-	- Test case: test.bash [dg5mh], [dg5mj], [dg5mk].
-	- Verified: [dg5mh] and [dg5mj] fail on dec04 before the fix and pass with it. With the MERGE_HEAD check taken out, [dg5mj]'s and [dg5mk]'s fixture, run by hand, names no refusal and says dev is mid-merge. The quick gate passed with every area.
-	- Swept: every git merge in src-go. cmdMerge's and cutRelease's run --no-ff already, release's move of dev runs --ff-only, and the pulls run merge --ff-only. backMergeToDev was the one plain merge, and pr ok shares it. backOutMerge already reads MERGE_HEAD.
-	- Branch: dec04-2026120313535969
-	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
-	- Closed: 20261204-021056
-	- Decisions: 20261204: test.bash [daepn], [daepr], [dfnbm] and [dfnbp] match 'git merge --no-ff origin/main' in the plan, where they matched 'git merge origin/main'. The rest of each check is as it was.
-	- Commit: b2582c2
-
 - Code Review 20261203 item 19: Bracketed scp-like remotes are misread, and the ssh -G read ignores the ssh command's -F and -o
 	- ID: 2026120313540184
 	- Type: Bug
@@ -543,59 +170,6 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Against: 2026112020462137, 'An scp-like URL has no port to give, as in git'.
 	- Decisions: Answered 2026-12-03: follow git. That line meant to match git, and git 2.51 passes -p for the bracketed form, so only its fact changes.
 
-- Code Review 20261203 item 20: A 2.x line holding only a form feed or a Unicode space breaks its account block after conversion
-	- ID: 2026120313540205
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261203-135402
-	- Opened by:
-	- Related IDs: 2026120306543200
-	- Target OS: All
-	- Steps to reproduce [Bug]: A 2.x file with a line holding only a no-break space between `email:` and `path:`. Run `gitsby whoami`.
-	- Incorrect behavior [Bug]: 2.x read the line as blank. After conversion no account applies, and the path is listed as ignored.
-	- Expected behavior [Bug]: The converted file reads what 2.x read.
-	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
-	- Origin: ca74ed4 (nov18). Missed twin of 2026120306543200, which fixed Unicode spaces at value edges only.
-	- Decisions: Answered 2026-12-03: fixed with enhancement 4 (2026120313540483), under its rule. The line is written blank, as 2.x read it.
-	- Closed reason: Done
-	- Actual cause [Bug]: 2.x trimmed every Unicode space from a line, so a line of only a no-break space or a form feed was blank. The new format reads it as text, which ends the account's block, and nothing re-spelled the line.
-	- Actual fix [Bug]: `trim2xEdges` in cfgformat.go writes such a line blank, keeping its CR. design.md row: "Only Unicode spaces".
-	- Test case: Go [dg5h9] TestOld2xLineKindsConvert, test.bash [dg5ha].
-	- Verified: [dg5h9] fails on the cfgformat.go before the fix, with the file kept, and passes after. [dg5ha] fails on a binary built before the fix and passes on one built after. FuzzOld2xWholeFile [dg532] 10 minutes after the fix, about 510,000 runs, found nothing. Quick gate, every area: test.bash 2485/0, fuzz 310/0, parity 32/0.
-	- Swept: a line with a key or an item gets its edge spaces made plain since 2026120306543200. A line of Unicode spaces before a comment isn't re-spelled, and is left to the whole-reading check.
-	- Branch: dec04-2026120313535925
-	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
-	- Closed: 20261204-003706
-	- Commit: 3a89b5f
-
-- Code Review 20261203 item 21: A BOM turns off the 2.x conversion checks on line 1
-	- ID: 2026120313540228
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261203-135402
-	- Opened by:
-	- Target OS: All
-	- Steps to reproduce [Bug]: A 2.x file starting with a BOM and `account.w.name: O"Brien#2`. Run `gitsby whoami`.
-	- Incorrect behavior [Bug]: The name reads `O"Brien`, and the notice says the line was re-spelled to keep its value.
-	- Expected behavior [Bug]: The converted file reads what 2.x read, as for every other line.
-	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
-	- Origin: ca74ed4 (nov18). New ground. load() strips the BOM for every other read.
-	- Decisions: Answered 2026-12-03: fixed with enhancement 4 (2026120313540483), under its rule.
-	- Closed reason: Done
-	- Actual cause [Bug]: The line checks read the mark as part of line 1's key, so they found no value there, and line 1 reached the module unchecked.
-	- Actual fix [Bug]: `convert2x` in cfgformat.go takes the mark off before the line checks and puts it back on the converted text, as the module keeps it. design.md row: "A byte-order mark before line 1".
-	- Test case: Go [dg5h9] TestOld2xLineKindsConvert, test.bash [dg5ha].
-	- Verified: [dg5h9] fails on the cfgformat.go before the fix, with the file kept, and passes after. [dg5ha] fails on a binary built before the fix and passes on one built after. FuzzOld2xWholeFile [dg532] 10 minutes after the fix, about 510,000 runs, found nothing. Quick gate, every area: test.bash 2485/0, fuzz 310/0, parity 32/0.
-	- Swept: `convert2x` is the one place the line checks run. `reading2x`, the load and the module each take the mark off themselves, and the flat branch of the load takes it off before `isFlatConfig`.
-	- Branch: dec04-2026120313535925
-	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
-	- Closed: 20261204-003706
-	- Commit: 3a89b5f
-
 - Code Review 20261203 item 22: account set says "Run this again" when the 2.x conversion fails on a folder that can't be written
 	- ID: 2026120313540250
 	- Type: Bug
@@ -611,34 +185,6 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: The Fix names making the folder writable.
 	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
 	- Origin: Twin of Code Review 20261120 item 35 (2026112017135370), whose fix covered the rename only.
-
-- Code Review 20261203 item 23: With column.ui=always, a bare release refuses with "Tag already exists"
-	- ID: 2026120313540271
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261203-135402
-	- Opened by:
-	- Target OS: All
-	- Steps to reproduce [Bug]: Tags v1.0.0 and v1.4.0, `column.ui always` in the global config. Run `gitsby release`.
-	- Incorrect behavior [Bug]: git tag --list prints both tags on one line, and gitsby takes it as one tag, so it refuses, exit 1.
-	- Expected behavior [Bug]: It plans v1.4.1, as without the setting.
-	- Reproduced [Bug]: 2026-12-03 on b23, on 576d891 and dev. Confirmed.
-	- Origin: 089776d. New ground, same class as item 12.
-	- Sweep: release.go:80 and :233, branchcmd.go:575.
-	- Related IDs: 2026120313540441
-	- Decisions: Answered 2026-12-03: fixed through enhancement 2 (2026120313540441) as one change.
-	- Closed reason: Done
-	- Actual cause [Bug]: release read its tags with git tag --list, which follows column.ui. Under always, every tag came back on one line, which no version matched, so the next version came from no tag and was refused as taken.
-	- Actual fix [Bug]: Tags come from for-each-ref through releaseTags in release.go, per enhancement 2 (2026120313540441). The typed-version check reads exact names the same way. The changelog says so.
-	- Branch: dec04-2026120313540441
-	- Test case: test.bash [dg5ks]. Go [dg5kq] TestReadPinsHold checks releaseTags under column.ui, column.tag and tag.sort, and [dg5kp] fails on a git tag read outside pinnedRead.
-	- Verified: [dg5ks] fails on the build before the fix and passes with it. [dg5kq] fails with the git tag read put back, with both tags as one, and passes with the fix. The quick gate passed with every area: test.bash 2490/0, fuzz 310/0, parity 32/0.
-	- Swept: release.go:80 (resolveRelease), :159 (the typed version's tag check), :233 (unpushedRelease), and branchcmd.go:583 (warnHotfixTouchedCode). release.go:190's describe prints one tag name, which no setting changes. [dg5kp] fails on any other git tag read.
-	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
-	- Closed: 20261204-013515
-	- Commit: 50ceca5
 
 - Code Review 20261203 item 24: On Windows, repo clone into a rooted folder whose first name is one letter takes the account of that drive letter
 	- ID: 2026120313540293
@@ -672,83 +218,6 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Reproduced [Bug]: 2026-12-03 on vm925w and b29w for the worktree line. Confirmed.
 	- Origin: branchcmd.go:111 from e8f30aa (nov21, item 24) and mutate.go:205 from 177f700 (nov22, 2026112118464455). Missed twins of item 34, whose sweep grep missed the indented form. Fourth time for this class.
 	- Decisions: Answered 2026-12-03: fixed through enhancement 3 (2026120313540462) as one change.
-
-- Code Review 20261203 item 26: test.bash [df025] and [df04r] pass when go list fails
-	- ID: 2026120313540336
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261203-135403
-	- Opened by:
-	- Target OS: All
-	- Steps to reproduce [Bug]: Run the two checks where `go list -deps .` exits 1, such as with the toolchain missing.
-	- Incorrect behavior [Bug]: An empty list reads as no crypto and no encoding/json, so both pass.
-	- Expected behavior [Bug]: Both fail when the list can't be read, as [df024] beside them does.
-	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
-	- Origin: 90da6bb and 8db4c5c (round-20261107b). New ground.
-	- Closed reason: Done
-	- Actual cause [Bug]: Both negated a grep over the output of go list -deps, whose exit status nothing read, so an empty list read as clean.
-	- Actual fix [Bug]: The list is kept only when go list exits 0 and the list names fmt, which every build imports. Only then is the negated grep read.
-	- Test case: test.bash [df025] and [df04r]. [dg5jg] fails on a new negated grep over a command's output.
-	- Verified: with GOFLAGS=-mod=bogus, go list exits 1. HEAD's forms of both checks pass there, and the new forms fail. Both pass on the real tree. The quick gate with every area passed: test.bash 2488/0, fuzz 310/0.
-	- Swept: every negated grep in the 3 suites. 8 more read a command's output without its status and now keep it first: [dab64], [da8n1], [daggs], [daf7y], [dfjwm], [dfhkm], [dbft1] and the plan in fAssertNotPlan. A grep over a file the check already found, or over a variable, is left alone: [deywr], [dedq2], [dea4b], [dd812] and the gate's rule lines. The 82 empty-output tests over a command were looked at and left, since only their ls-remote ones read something that can be out of reach, and item 13 covers those.
-	- Branch: dec04-2026120313540055
-	- Acceptance signoff: Self-closed: both checks fail when go list does and pass on the real tree, and the sweep is answered.
-	- Closed: 20261204-010723
-	- Commit: a55f9c3
-
-- Code Review 20261203 item 27: test.bash [dd83s] never reads the exit status it names
-	- ID: 2026120313540356
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261203-135403
-	- Opened by:
-	- Target OS: All
-	- Steps to reproduce [Bug]: Make account unset with nothing to do exit 3. Run [dd83s].
-	- Incorrect behavior [Bug]: The check pipes into grep with no pipefail, so it still passes. No Go test checks that status.
-	- Expected behavior [Bug]: The check fails when the exit is not 0.
-	- Reproduced [Bug]: 2026-12-03 on b23 with that mutation. Confirmed.
-	- Origin: 1ed0f3a (2026-09-28). New ground.
-	- Closed reason: Done
-	- Actual cause [Bug]: The run was piped into grep in a bash -c without pipefail, so only grep's status counted.
-	- Actual fix [Bug]: The output is kept in a variable, and grep reads it only when the run exited 0.
-	- Test case: test.bash [dd83s]. [dg5jg] fails on a gitsby run piped in fAssert without pipefail.
-	- Verified: on a build where account unset with nothing to do exits 3, [dd83s] fails and HEAD's form passes. It passes on the real build. The quick gate with every area passed: test.bash 2488/0, fuzz 310/0.
-	- Swept: every fAssert and fAssertFail that pipes a gitsby run. 6 more counted lines without the run's status and now run under pipefail, with the count in a variable: [dbshq], [df05h], [dbshr], [df05k], [dd5bx] and [dams3]. The fAssertOut family reads output whatever the status, by design. 2 fixture lines behind [dfkzx] and [dfkzz] wrote the exit code on the line after a run errexit would have stopped first, and now keep it with || rc=$?.
-	- Branch: dec04-2026120313540055
-	- Acceptance signoff: Self-closed: the check fails on the planted fault and passes on the real build, and the sweep is answered.
-	- Closed: 20261204-010723
-	- Commit: a55f9c3
-
-- Code Review 20261203 item 28: test.bash stops the whole suite when the submodule.recurse pull regresses, so its checks never report
-	- ID: 2026120313540377
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261203-135403
-	- Opened by:
-	- Related IDs: 2026112118463121
-	- Target OS: All
-	- Steps to reproduce [Bug]: Take out the submodule update after the pull (the fix for 2026112118463121). Run test.bash.
-	- Incorrect behavior [Bug]: The fixture's `checkout HEAD~1` fails, test.bash exits 128 with no FAIL line, and about 1,390 later checks never run.
-	- Expected behavior [Bug]: The checks the fix names go red, and the rest of the suite runs.
-	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
-	- Origin: 177f700 (nov22). The gate still fails, so the regression is caught, but unnamed.
-	- Closed reason: Done
-	- Actual cause [Bug]: The fixture ran in a subshell under the suite's errexit, with nothing reading its status. Without the fix, the checkout of HEAD~1 in the submodule fails, which ended the subshell and then the whole suite, with no FAIL line.
-	- Actual fix [Bug]: The fixture's steps are a function that fFixture runs in a subshell under errexit, printing PASS or FAIL for [dg5je]. A failed step ends only that fixture, its checks go red, and the suite goes on. Any other errexit stop between checks now prints a FAIL for [dg5jf] naming the last check before it.
-	- Decisions: fFixture goes only where a step leans on the change under test. Other fixtures stay plain subshells, and [dg5jf] names where one stopped. No lint for this class, since a step that leans on gitsby can be any command.
-	- Test case: test.bash [dg5je], [dg5jf], and [dfnaw] to [dfnb0].
-	- Verified: with the update after the merge taken out, [dg5je], [dfnaw], [dfnay], [dfnaz] and [dfnb0] fail and the suite runs to its total. [dfnax] reads the plan, which that fault leaves alone. A false planted after [dbshq] gives a FAIL for [dg5jf] naming dbshq, with -q too. All pass on the real build. The quick gate with every area passed: test.bash 2488/0, fuzz 310/0.
-	- Swept: fixture code that runs gitsby outside a check. The 2 pullcom runs behind [dfkzx] and [dfkzz] now keep their exit code (item 27). 4 setup runs whose failure would still stop the suite are left, now named by [dg5jf]: the release v1.0.0 and v1.3.0 runs before [dfjy3] and [dfjyd], the update after [dab6t], and the br hotfix before [dfnf1].
-	- Branch: dec04-2026120313540055
-	- Acceptance signoff: Self-closed: its checks fail on the planted fault with the suite running on, and pass on the real build.
-	- Closed: 20261204-010733
-	- Commit: a55f9c3
 
 - Code Review 20261203 enhancement 3: One helper builds every pasted command line, and a source test fails on shellQuote outside the Unix-only fixes
 	- ID: 2026120313540462
@@ -2650,6 +2119,298 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Acceptance signoff: 2026-10-05, all 3 choices answered.
 	- Closed: 2026-10-05
 
+- Go tests [dg4zs] and [dg4zt] fail under Wine on vmDebARM64: every credential helper answers empty
+	- ID: 2026120323403936
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261203-234039
+	- Opened by:
+	- Progress log:
+		- TestHostCLIGitGetsOnlyOurHelper and TestNestedRunHelperKeepsItsHost get an empty answer for every host. Other tests there skip for no git or no sh, and these 2 don't.
+	- Origin: Full run 2026-12-03 on dev 98a201e, stage 7, log /mnt/ext/wip2/wip/tmp/gitsby/20261203-201823_006/run.log. stage 7's windows/arm64 run under Wine. Added in round dec03 for Code Review 20261203 enhancement 1 with items 3 and 4. Passed natively on b29w (windows/amd64).
+	- Closed reason: Done
+	- Actual cause [Bug]: Wine on vmDebARM64 has no git on its PATH. credFill threw away the error from a git that never started and read it as no answer, so both tests failed where their neighbors skip for no git. gitsby's helper isn't involved: the git it would run under is missing.
+	- Actual fix [Bug]: credFixture, which both tests call, skips with 'no git' when toolPath finds none. credFill now fails the test on any error but a git exit, so a git that can't start no longer passes the cases that want nothing back.
+	- Decisions: Skip, as the neighbors do, rather than change the helper, since no git ran. The check uses toolPath, the same look credFill's toolCmd makes, rather than exec.LookPath.
+	- Branch: dec04-2026120323403936
+	- Test case: Go [dg4zs] and [dg4zt] themselves, which now skip with no git and fail when git can't start.
+	- Verified: on b23 under Wine with a windows/amd64 test build, both tests fail before the fix with the same lines as the full run, and skip after. With the skip taken out, both fail on 'git credential fill didn't run: Not found in path: git'. Natively on Linux both pass. Quick gate passed, all areas: test.bash 2484/0, fuzz 310/0, parity 32/0. gosec on src-go: 34, as before.
+	- Swept: credFill and credFixture have no other callers. The one other ignored Output in githost_test.go, in [dfjxc], runs a fake tool, and fakeTool skips on Windows.
+	- Note: not run on vmDebARM64 or as windows/arm64, which b23 can't run. The change has no arch-dependent code, and that box's Wine run at the next full run's stage 7 should list both as SKIP.
+	- Acceptance signoff: Self-closed: reproduced under Wine, failed before the fix and skips after.
+	- Closed: 20261204-000309
+	- Commit: 0da4a6b
+
+- test.bash [dg534] fails on vmKt6m and vmFreeBSD: a flat file with a byte that isn't UTF-8
+	- ID: 2026120323403914
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261203-234039
+	- Opened by:
+	- Progress log:
+		- Unverified guess: BSD grep refuses the check's $'Jos\\xe9' pattern in a UTF-8 locale, so the check fails and not gitsby.
+		- Run by hand on both boxes: the guess held, and gitsby is right.
+	- Origin: Full run 2026-12-03 on dev 98a201e, stage 7, log /mnt/ext/wip2/wip/tmp/gitsby/20261203-201823_006/run.log. Added in round dec03 for Code Review 20261203 item 5. Passed on b23 and b26.
+	- Closed reason: Done
+	- Reproduced [Bug]: 2026-12-03 on vmFreeBSD and vmKt6m, through the host lock's wrap. gitsby kept the file and printed the byte, and the check's grep exited 2 with 'illegal byte sequence'. Confirmed.
+	- Actual cause [Bug]: The check, not gitsby. BSD grep in a UTF-8 locale refuses a pattern byte that isn't UTF-8. b26 passed since its PATH has GNU grep first. The guess in the progress log held.
+	- Actual fix [Bug]: The grep runs under LC_ALL=C. [dg5gg] fails on a grep for a byte past ASCII outside the C locale, and on the wc padding of 2026120323403890.
+	- Verified: [dg534] as written in test.bash, on the same fixture, failed before the fix and passed after on vmFreeBSD and vmKt6m, and passed both ways on b23. [dg5gg] flagged the old line. The quick gate passed.
+	- Swept: Every grep with a byte past ASCII in its pattern in tracked bash. [dfg5c]'s grep got LC_ALL=C too. Its pattern is valid UTF-8, so it passed on BSD, but [dg5gg] can't tell the two apart.
+	- Branch: dec04-2026120323403890
+	- Test case: [dg534], and [dg5gg] for the class.
+	- Acceptance signoff: Self-closed: the check was wrong, and the fixed one passes on both boxes.
+	- Closed: 20261203-235315
+	- Commit: d8eb5bd
+
+- test.bash [dg51x] fails on vmKt6m and vmFreeBSD: a repo made in the tree by hand isn't committed as 2 gitlinks
+	- ID: 2026120323403890
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261203-234038
+	- Opened by:
+	- Progress log:
+		- The log shows only the FAIL line. Not yet run by hand on either box, so whether gitsby or the check is wrong is unknown.
+		- Run by hand on both boxes: gitsby is right and the check is wrong.
+	- Origin: Full run 2026-12-03 on dev 98a201e, stage 7, log /mnt/ext/wip2/wip/tmp/gitsby/20261203-201823_006/run.log. Added in round dec03 for Code Review 20261203 item 2. Passed on b23 and b26.
+	- Closed reason: Done
+	- Reproduced [Bug]: 2026-12-03 on vmFreeBSD and vmKt6m, through the host lock's wrap. gitsby committed both gitlinks, and the check still failed. Confirmed.
+	- Actual cause [Bug]: The check, not gitsby. BSD wc pads its count with spaces, so the check compared '       2' with '2'. b26 passed since its PATH has GNU coreutils first.
+	- Actual fix [Bug]: The count goes through tr -d ' ', as the suite's other wc counts do. New check [dg5gg] fails on any tracked bash that compares a wc count as text, or greps for a byte past ASCII outside the C locale.
+	- Verified: [dg51x] as written in test.bash, on the same fixture, failed before the fix and passed after on vmFreeBSD and vmKt6m, and passed both ways on b23. [dg5gg] flagged the old line. The quick gate passed.
+	- Swept: Every wc in tracked bash. The rest strip the padding with tr, compare 2 counts with each other, or do arithmetic. The status count in [dcmbn]'s hook log is padded too, but that check runs on Linux only.
+	- Branch: dec04-2026120323403890
+	- Test case: [dg51x], and [dg5gg] for the class.
+	- Acceptance signoff: Self-closed: the check was wrong, and the fixed one passes on both boxes.
+	- Closed: 20261203-235315
+	- Commit: d8eb5bd
+
+- Code Review 20261203 item 6: A single-valued key given A, then B, then A reads B
+	- ID: 2026120313535905
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261203-135359
+	- Opened by:
+	- Target OS: All
+	- Steps to reproduce [Bug]: An account with `email: work@x`, then `home@x`, then `work@x`, in a flat or a v3 file. Run `gitsby whoami`.
+	- Incorrect behavior [Bug]: Author is home@x, and the Ignored keys line names the wrong line as the one read.
+	- Expected behavior [Bug]: accounts.md says the last line is read, for flat files too.
+	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
+	- Origin: 86758ed (2026-09-30). shcl merges a repeat with the same value into the first one. New ground.
+	- Closed reason: Done
+	- Related IDs: 2026093013034093, 2026120402331271
+	- Actual cause [Bug]: shcl folds a line into an earlier line with the same value and reports only the earlier line. So A, B, A came back as A on the first line and B on the second, and the last line read was B's. account set's refusal counted the same way, as 2 times. A flat file with such a key was kept flat, with a Fix naming a line that was fine, since its converted reading differed.
+	- Actual fix [Bug]: `everyBinding` in shcl.go finds the folded lines with the module itself. Where a key's values differ, it swaps out each line found and reads the text again, until no line gives the key. loadDoc reads the last of those for every single-valued account key and `protocol`, and account set's refusal counts them. Such a flat file now converts.
+	- Decisions: The module is run again on the text rather than gitsby scanning lines by its rules. It only runs where a key's values differ, which the ignored list already reports.
+	- Branch: dec04-2026120313535905
+	- Test case: Go [dg5nd] TestRepeatedKeyValueComesBack, [dg5nf] TestAccountSetCountsAFoldedRepeat.
+	- Verified: [dg5nd] fails with `everyBinding` giving back what the module gave, and passes with it. [dg5nf] fails on the accountcmd.go before the fix, with 2 times, and passes after. Quick gate, every area: test.bash 2502/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
+	- Swept: loadDoc's account keys and `protocol`, and account set's count, read every line now. account unset lists instances only for a plan it uses when the save's text can't be compared, filed as 2026120402331271. `readingNow` compares the 2.x module's reading with the current one's, which fold alike, and is left alone. `path` and `pathcontains` read every value, so a folded one changes nothing.
+	- Note: shcl friction. `account: w` with `email: A`, `email: B`, `email: A` under it gives Count 2 and Lines [2 3] for account.email, so the third line is gone from the reading. shcl's own doc for Lines says a repeated field gives every binding's line. A reader that wants the last line gets a wrong answer without a word: the only trace is hint H002, and it isn't given where the kept line is the newest kept sibling, as in A, B, B and the last line of A, B, A, B. Same on shcl dev at 7fbb5668 and on v3.0.0-beta1.
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261204-023333
+	- Commit: f10f079
+
+- Code Review 20261203 item 7: A 2.x name, email or file key with a comma converts to a list
+	- ID: 2026120313535925
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261203-135359
+	- Opened by:
+	- Related IDs: 2026120307124700, 2026111016332218
+	- Target OS: All
+	- Steps to reproduce [Bug]: A 2.x file with `name: Doe, Jane`. Run `gitsby whoami`.
+	- Incorrect behavior [Bug]: Author is `[Doe, Jane]`, and the notice says lines were re-spelled to keep their values. A tokenfile or sshkey with a comma is then dropped as not absolute.
+	- Expected behavior [Bug]: 2.x read `Doe, Jane`. The converted file reads the same, or the conversion is refused.
+	- Reproduced [Bug]: 2026-12-03 on b23 against the 2.x reader. Confirmed.
+	- Origin: ca74ed4 (nov18, 2026111016332218). FuzzOld2xHandTyped compares single-valued keys as lists since fuzz-list (2026120307124700), so it can't see this. Missed twin of fuzz-list.
+	- Decisions: Answered 2026-12-03: fixed with enhancement 4 (2026120313540483), under its rule. A name, email or file value with a comma is quoted whole.
+		- 20261204: [dfg4d] FuzzOld2xHandTyped held a list under name to its pieces, from 2026120307124700. That branch is commented out, and the list is held to 2.x's string read, as this item's Decisions row asks. 2026120307124700's own call, refusing a list rather than quoting it piece by piece, still holds for path and pathcontains.
+	- Closed reason: Done
+	- Actual cause [Bug]: 2.x read a comma list under any key as one string in the list's own spelling, and the module writes it as a list. The line checks asked only whether both read a list, so before dec03's whole-reading check the file converted wrong, and after it the file was kept.
+	- Actual fix [Bug]: Before the module runs, `quote2xRuns` in cfgformat.go writes a list under any key but path and pathcontains as the one string 2.x read, in quotes. Where no quote fits, such as a string with a backslash or both quotes, the file is still kept. design.md row: "A comma under a key gitsby reads as one value".
+	- Test case: Go [dg5h9] TestOld2xLineKindsConvert, [dfg4d] FuzzOld2xHandTyped, test.bash [dg5ha].
+	- Verified: [dg5h9] fails on the cfgformat.go before the fix, with the file kept, and passes after. [dg5ha] fails on a binary built before the fix and passes on one built after. FuzzOld2xWholeFile [dg532] 10 minutes after the fix, about 510,000 runs, and FuzzOld2xHandTyped [dfg4d] 1 minute, found nothing. Quick gate, every area: test.bash 2485/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
+	- Swept: `quote2xRuns` and `readings2xDiffer` tell a key read as one value by `oneValued`, which the whole reading's `heldText` uses too. A `* item` list under such a key, which 2.x also read as one string, isn't re-spelled, and the whole-reading check keeps that file.
+	- Branch: dec04-2026120313535925
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261204-003706
+	- Commit: 3a89b5f
+
+- Code Review 20261203 item 8: Star list items in a 2.x file skip every conversion check, so a quote before # or a comma is cut or dropped
+	- ID: 2026120313535946
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261203-135359
+	- Opened by:
+	- Related IDs: 2026120306543200, 2026120307124700
+	- Target OS: All
+	- Steps to reproduce [Bug]: A 2.x file with `pathcontains:` and the items `* dev/O'Brien#2` and `* other`. Run `gitsby whoami` in `dev/O'Brien#2`.
+	- Incorrect behavior [Bug]: The rule now reads `dev/O'Brien`, so the account applies to the wrong folder, exit 0. `* O'Brien, x` drops the item.
+	- Expected behavior [Bug]: The converted file reads what 2.x read, or the conversion is refused.
+	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
+	- Origin: ca74ed4 (nov18). The checks look only at lines with a key and a colon, and the fuzzer only types values after `name:` and a space. Missed twin of 2026120306543200 and 2026120307124700, fourth in the class.
+	- Decisions: Answered 2026-12-03: fixed with enhancement 4 (2026120313540483), under its rule. A star item gets the checks a key line gets.
+		- 20261204: `broken2xBytes` leaves an item's bytes alone, since 2.x kept them as they were, unlike a key line's.
+	- Closed reason: Done
+	- Actual cause [Bug]: The line checks took apart only lines with a key and a colon, so a `* item` reached the module as it was. The module's 2.x reading doesn't run a quote opened mid-item to the end of the line, so it cut the item at a `#` and split it at a `,`.
+	- Actual fix [Bug]: `line2x` in cfgformat.go takes a `* item` apart as a value, so `trim2xEdges`, `quote2xRuns` and `readings2xDiffer` hold it to what 2.x read, as they do a key line. An empty item, or one with a bare comma, read as nothing in 2.x and is left to the whole-reading check. design.md row: "A `* item` under a key".
+	- Test case: Go [dg5h9] TestOld2xLineKindsConvert, test.bash [dg5ha].
+	- Verified: [dg5h9] fails on the cfgformat.go before the fix, with the file kept, and passes after. [dg5ha] fails on a binary built before the fix and passes on one built after. FuzzOld2xWholeFile [dg532] 10 minutes after the fix, about 510,000 runs, found nothing. Quick gate, every area: test.bash 2485/0, fuzz 310/0, parity 32/0.
+	- Swept: every caller of `line2x`: `broken2xBytes`, `trim2xEdges`, `quote2xRuns` and `readings2xDiffer`.
+	- Branch: dec04-2026120313535925
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261204-003706
+	- Commit: 3a89b5f
+
+- Code Review 20261203 item 9: A hotfix stopped after its merge into main leaves dev without it, and no rerun can finish it
+	- ID: 2026120313535969
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261203-135359
+	- Opened by:
+	- Target OS: All
+	- Steps to reproduce [Bug]: br merge of a hotfix branch, interrupted after the branch is deleted, or with the pull before the back-merge failing. Or pr ok of a hotfix PR whose gh merge succeeds and then exits 1, as when the PR head is checked out in another worktree.
+	- Incorrect behavior [Bug]: main has the hotfix and origin's hotfix branch is gone, dev doesn't have it. A rerun refuses on main as protected, and pr ok says the PR is merged, with no word about dev.
+	- Expected behavior [Bug]: The comment at branchcmd.go:518 says a missing back-merge makes the next release conflict or undo the hotfix. The back-merge happens, or a rerun finishes it, or the refusal names it.
+	- Reproduced [Bug]: 2026-12-03 on b23 with an interrupt wrapper and a stand-in gh. Confirmed for gitsby. That real gh exits 1 when its local delete fails is from reading.
+	- Origin: The order is from the port (86ca0b1, 4918b5b). New ground.
+	- Decisions: Answered 2026-12-03: all 3 of the ways the item names, in this order. The merge back into dev comes before the branch is deleted, so a stopped run can be run again from the branch. pr ok goes on to the merge back when the pull request is already merged. Where neither can finish it, the refusal names 'git merge origin/main' on dev. A rerun that finishes the work is what release already does after a refused push.
+		- A hotfix's br merge doesn't use the atomic push, since its branch has to outlast the back-merge. Its delete asks origin first, which is 1 more ls-remote. Origin's copy goes before the one here, as the atomic push does it, so a run stopped between the two leaves the branch to run again from.
+		- The hint for dev rides on br merge's protected-branch refusal, which is what br merge from main meets first.
+		- pr ok reads origin's copies, as fetched, for whether dev lacks the merge. A dirty tree is refused first, naming sync.
+	- Closed reason: Done
+	- Actual cause [Bug]: br merge deleted a hotfix's branch, here and on origin, before the merge back into dev, so a run stopped between the two had no branch to run again from. pr ok refused every pull request that wasn't open, so one whose merge went through before the run failed left dev without it.
+	- Actual fix [Bug]: br merge of a hotfix pushes main alone, merges back into dev, and only then deletes origin's copy of the branch and then the one here. Run again from the branch, each step finds its work done. pr ok of a pull request into the default branch that is already merged, with origin's dev lacking it, does the back-merge alone. br merge from the default branch, with origin's dev lacking it, names 'git merge origin/main' on dev. design.md and the changelog say so.
+	- Test case: test.bash [dg5md], [dg5mm], [dg5mn] to [dg5mr].
+	- Verified: [dg5md], [dg5mm], [dg5mn], [dg5mp] and [dg5mr] fail on dec04 before the fix and pass with it. [dg5mq] passes on both, as a guard. [dg5md] stops the hotfix's br merge after each of its 12 git steps that write, runs it again from the branch, and compares refs, tree and merge state with a run never stopped: 5 stops ended elsewhere on dec04. The quick gate passed with every area: test.bash 2502/0, fuzz 310/0, parity 32/0. gosec 34, as on dev, none in the changed files.
+	- Swept: the commands with several steps that a stop can split: br merge of a hotfix and release, each through the stop check ([dg5md], [dg5me]). pr ok's merge is the git host's, so its stop is the merged pull request, [dg5mn]. br create, br hotfix and br switch pull and then branch or switch, which a rerun does again. Not run through the stop check: br merge offline, and a plain br merge, whose atomic push sends the merge and the delete as one.
+	- Branch: dec04-2026120313535969
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed: 20261204-021056
+	- Commit: b2582c2
+
+- Code Review 20261203 item 10: Stage 0 and the publisher stop with a false clash when a staged edit sits near an incoming change
+	- ID: 2026120313535991
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261203-135359
+	- Opened by:
+	- Related IDs: 2026112110520434, 2026112017135488
+	- Target OS: Linux
+	- Steps to reproduce [Bug]: Origin changes line 10 of README.md. Stage a change to line 12 locally. Run cicd.bash with stage 0 on, or the publisher.
+	- Incorrect behavior [Bug]: `stash pop --index` applies the staged part as a plain patch, so it refuses on 3 lines of context. Stage 0 stops with "Uncommitted edits clash with origin". The publisher stops at the end of a long run and leaves every uncommitted and untracked file in the stash, none in the tree.
+	- Expected behavior [Bug]: Only a real clash stops the run. The publisher's own comment says --index refuses only on the same place.
+	- Reproduced [Bug]: 2026-12-03 on b23 with the real scripts and a local origin. Confirmed.
+	- Origin: Stage 0 c84692f and the publisher 604246a, both nov21, from 2026112110520434 and Code Review 20261120 item 27. Regression from both.
+	- Sweep: stage 0 and the publisher.
+	- Closed reason: Done
+	- Actual cause [Bug]: `git stash pop --index` puts the staged part back as a patch with 3 lines of context, so it refused a staged edit within 3 lines of a change the merge or pull brought in, not only one on the same lines. Stage 0 and the publisher both popped that way.
+	- Actual fix [Bug]: One function for both, fStashPopIndex in cicd/utility/include/stash-pop.bash. It merges the staged part 3 ways from the commit the stash was made on, and stops with nothing touched only when that merge clashes. Then git's own apply puts the tree back, and the index is set to the merge, as --index sets it to the patched copy. On a git before 2.40, which has no `merge-tree --merge-base`, it is git's own pop --index, so that git keeps the old stop.
+	- Decisions: A 3-way merge of the staged part rather than a plain pop when --index refuses, since a plain pop drops an edit that is only staged, per 2026112017135488's Decisions, which still hold. The tree goes back through git's own apply, so conflicts and untracked files go as before. When that apply fails, such as on an untracked file in the way, the index isn't set and the staged part is only in the kept stash, which the publisher's message already says to keep. The publisher falls back to git's own pop --index when the include is missing, as it does for gfs-rotate.bash. design.md has the table for this class, under Testing.
+	- Test case: test.bash [dg5p1], [dg5nz] and [dg5p0] for the publisher, [dg5p2], [dg5p3] and [dg5p4] for stage 0. [dfkvz], [dfkw0], [dfkw1], [dfkw5], [dfk07] to [dfk0a] and [dfkwk] to [dfkwp] still pass.
+	- Verified: With fStashPopIndex put back to a plain pop --index, [dg5nz], [dg5p2] and [dg5p3] fail, and [dg5p0] after them, while [dg5p1] and [dg5p4] pass, as guards. With its old-git fallback made a plain pop, [dg5p0] fails, and the suite stops before [dg5p4]. The quick gate with every area passed: test.bash 2513/0, fuzz 310/0, parity 32/0.
+	- Swept: every stash pop and apply in cicd/, src-go and the installers, by grep. Stage 0's pop after the merge and both of the publisher's pops, through fStashPop, now go through fStashPopIndex. Stage 0's 2 pops after a back-out run on the commit the stash was made on, where the patch always applies, so they stay plain --index. The Go pulls take no --autostash under --staged and pop nothing (2026112017135488).
+	- Branch: dec04-2026120313535991
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed: 20261204-030200
+	- Commit: 75f4690
+
+- Code Review 20261203 item 11: install.ps1 can install a different release than install.bash once there are more than 16 releases
+	- ID: 2026120313540013
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261203-135400
+	- Opened by:
+	- Related IDs: 2026112017135503
+	- Target OS: Windows
+	- Steps to reproduce [Bug]: A release list of 21 entries with v3.0.0-rc.2 listed above v3.0.0-rc.1. Run install.ps1 -Release dev and install.bash --release dev on the same list.
+	- Incorrect behavior [Bug]: install.ps1 takes rc.1, install.bash rc.2. Sort-Object without -Stable doesn't keep tied items in order past 16.
+	- Expected behavior [Bug]: Both installers pick the same release, and the comment at install.ps1:244 says ties keep the newer listed.
+	- Reproduced [Bug]: 2026-12-03 on b23 in pwsh 7.6.10 with stubbed release lists. Confirmed.
+	- Origin: The comment from 7c6a66a (release-dev), the sorts from 4ccd133. Missed twin of Code Review 20261120 item 26, whose Decisions row depends on the order being kept.
+	- Actual cause [Bug]: As read. install.ps1 picked each release with Sort-Object and took the first. Sort-Object isn't stable, so 2 releases of one version could swap once the list was long enough. On 21 entries it swapped with the pair at most places past the eleventh.
+	- Actual fix [Bug]: install.ps1 picks with one loop, Select-NewestRelease, that keeps the first of the highest key, as install.bash's fPickTag does. All 3 picks use it. changelog.md has a line under vNEXT Fixed.
+	- Decisions: A loop rather than Sort-Object -Stable, since Windows PowerShell 5.1 has no -Stable. The loop has the same shape as install.bash's fPickTag.
+	- Branch: dec04-2026120313540013
+	- Test case: test.bash [dg5py] -Release dev, [dg5pz] the stable fallback to a pre-release, and [dg5q0] the newest full release, each over 21 releases with the tied pair at entry 12. [dg5pv] to [dg5px] put the same lists to install.bash.
+	- Verified: [dg5py] to [dg5q0] fail on the previous install.ps1 and pass after. [dg5pv] to [dg5px] pass on both. Quick run of every area passed: test.bash 2519/0, fuzz 310/0, parity 32/0, lint clean. Ran in pwsh 7.6.10 on Linux with stubbed downloads. 2026-12-04 on vm925w as wintest, at dec04 7c019c3, in Windows PowerShell 5.1.26100 and pwsh 7.6.10: the 3 cases, with test.bash's own stubs and release lists and only the downloads stood in, picked v3.0.0-rc.2, v3.0.0-rc.2 and v3.0.0.2, installed and ran gitsby.exe. The install.ps1 before 5a026be picked v3.0.0-rc.1, v3.0.0-rc.1 and v3.0.0.1 in both. The user PATH was left as found.
+	- Swept: every Sort-Object in tracked .ps1 files outside legacy/. run-latest.ps1 sorts file names, which can't tie. install.bash's fPickTag already kept the first. Go's newestReleaseTag and config.bash's fReleaseTags rank tags for release, not install, and were left alone.
+	- Commit: 5a026be
+	- Closed reason: Done
+	- Closed: 20261204-032623
+	- Acceptance signoff: Self-closed: [dg5py], [dg5pz] and [dg5q0] passed on vm925w in Windows PowerShell 5.1 and pwsh 7, and failed there on the previous install.ps1.
+
+- Code Review 20261203 item 12: With log.showSignature set, pr create sends the signature check as the PR title
+	- ID: 2026120313540034
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261203-135400
+	- Opened by:
+	- Related IDs: 2026112017135182, 2026120313540441
+	- Target OS: All
+	- Steps to reproduce [Bug]: Signed commits and `log.showSignature=true`. Run `gitsby -q pr create`.
+	- Incorrect behavior [Bug]: The title starts with the "Good signature" line, then the subject, exit 0.
+	- Expected behavior [Bug]: The title is the commit subject.
+	- Reproduced [Bug]: 2026-12-03 on b23 with a stand-in gh, on both 576d891 and dev. Confirmed by 2 readers.
+	- Origin: 089776d (2026-08-18). New ground, in the class of user config changing what gitsby reads (Code Review 20261120 enhancement 3).
+	- Decisions: Answered 2026-12-03: fixed through enhancement 2 (2026120313540441) as one change.
+	- Closed reason: Done
+	- Actual cause [Bug]: The title came from git log -1 --pretty=%s, and git log puts the signature check ahead of the subject when log.showSignature is set. gitsby took both lines as the subject.
+	- Actual fix [Bug]: The subject comes from rev-list through pinnedRead (headSubject in pr.go), per enhancement 2 (2026120313540441). The changelog says so.
+	- Branch: dec04-2026120313540441
+	- Test case: test.bash [dg5kr]. Go [dg5kq] TestReadPinsHold checks headSubject under the setting, and [dg5kp] fails on a git log read outside pinnedRead.
+	- Verified: [dg5kr] fails on the build before the fix and passes with it. [dg5kq] fails with the git log read put back, with the signature line in the subject, and passes with the fix. The quick gate passed with every area: test.bash 2490/0, fuzz 310/0, parity 32/0.
+	- Swept: every git log, show and rev-list read in src-go, through [dg5kp]. The PR title was the only commit text gitsby read.
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261204-013508
+	- Commit: 50ceca5
+
+- Code Review 20261203 item 13: test.bash [dae5g] and [db607] never look at origin, so they pass whatever is pushed
+	- ID: 2026120313540055
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261203-135400
+	- Opened by:
+	- Target OS: All
+	- Steps to reproduce [Bug]: Read the ls-remote after the semicolon at test.bash:4627 and :4699. It runs without the stub ssh, so it can't reach the fake origin.
+	- Incorrect behavior [Bug]: The probe always fails, so both checks pass. They are the only checks that the identity refusal comes before the push.
+	- Expected behavior [Bug]: The checks fail when the branch reaches origin.
+	- Reproduced [Bug]: 2026-12-03 on b23 with a rig. Confirmed.
+	- Origin: 3e0351a (2026-07-26) and 8d108fd (2026-08-12). New ground.
+	- Closed reason: Done
+	- Actual cause [Bug]: Both probes ran ls-remote without the stub ssh, the only way to the scp-style origin, so they always failed, and each check read that failure as nothing pushed. By [db607], earlier checks had also pushed idfeat, so a probe that worked would still have passed.
+	- Actual fix [Bug]: Both read the bare origin straight, before and after the run, and pass only when idfeat didn't move. Each first gives the run something new to push, an empty commit for [dae5g] and an edit for [db607]. A read that fails fails the check.
+	- Test case: test.bash [dae5g] and [db607]. [dg5jg] fails on a new ls-remote read as absent, or an fAssertFail that ends on a probe.
+	- Verified: on a build with the 2 quiet identity refusals taken out, both fail and HEAD's forms pass. Both pass on the real build. [dg5jg] fails on the old [dae5g] and [db607] forms, a -z ls-remote and an != one. The quick gate with every area passed: test.bash 2488/0, fuzz 310/0.
+	- Swept: every ls-remote in test.bash, fuzz.bash and parity.bash. 12 more read a failed probe as absent and now want exit 2 from --exit-code: [ddj6r], [dfgxp], [dfh6x] to [dfh6z] through fGoneKept, [df51b], [dfndk], [dfjy6], [dfjya], [dacys], [dfjg9], [daene], [dfg1g] and [dfg1j]. The 2 other fAssertFail checks with a semicolon after the run, [da8t4] and [daggh], end on the run's own status.
+	- Branch: dec04-2026120313540055
+	- Acceptance signoff: Self-closed: both checks fail on the planted fault and pass on the real build, and the sweep is answered.
+	- Closed: 20261204-010712
+	- Commit: a55f9c3
+
 - A 2.x list with a quote mid-piece converts to more pieces than 2.x read
 	- ID: 2026120307124700
 	- Type: Bug
@@ -4425,6 +4186,34 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Acceptance signoff: Closed by hand, 2026-09-30, before the standing close rule was given.
 	- Closed: 2026-09-30
 
+- Code Review 20261203 enhancement 2: Pin the git config gitsby's own porcelain reads depend on, in one place
+	- ID: 2026120313540441
+	- Type: Enhancement
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261203-135404
+	- Opened by:
+	- Related IDs: 2026112017135182
+	- Requirements [Feature]: log.showSignature (item 12) and column.ui (item 23) are the fifth and sixth user settings that changed what gitsby reads, after the 4 that enhancement 3 of Code Review 20261120 counted. One list of settings passed to every read through one helper ends the class, with a test that walks the list.
+	- Origin: Repeat class.
+	- Decisions: Answered 2026-12-03: taken with items 12 and 23 as one change though defects are still open. A read that has a plumbing form uses it, as enhancement 3 of Code Review 20261120 did. The rest go through one helper that pins the list. design.md gets the list as a table, and a test fails on a git read of log, tag or branch output made outside the helper.
+		- Plumbing where git has it, and pinnedRead on top of it for commit text. rev-list follows i18n.logOutputEncoding, as git log did, so a subject with accents went out in the user's encoding. That pin is new ground found here.
+		- Every read of tag or branch text uses plumbing, so pinnedRead has one caller today. Its pins for log.showSignature and column.ui hold for a log, tag or branch read added later, which [dg5kp] sends through it.
+		- The current branch moved from branch --show-current to symbolic-ref, though no setting is known to change it, so [dg5kp] can refuse every branch read outside pinnedRead. Detached, or HEAD outside refs/heads, is still no branch.
+		- color.ui isn't pinned. The reads ask for formats with no color, and a command's own color setting, such as color.branch, outranks color.ui, so the pin couldn't hold. column.ui=never does hold over column.tag, since -c is read last.
+		- A list gitsby only shows, br list's git branch -a -vv, follows the user's settings. [dg5kp] lets a site handed to inherit through.
+		- gitSites in mutate_test.go now also finds a list that starts with global options, such as releaseTags' -c, and names the function a list is handed to.
+	- Closed reason: Done
+	- Done: Reads of git's commit and ref text use plumbing: the PR title's subject from rev-list, tags from for-each-ref, the current branch from symbolic-ref. pinnedRead in mutate.go sets log.showSignature=false, column.ui=never and i18n.logOutputEncoding=UTF-8 ahead of a read, and the subject read goes through it, since rev-list still re-encodes. design.md has the table of settings under Direction decisions, and the changelog says so.
+	- Branch: dec04-2026120313540441
+	- Test case: Go [dg5kp] TestPorcelainReadsPinned and [dg5kq] TestReadPinsHold, which walks readPins. test.bash [dg5kr] and [dg5ks] for items 12 and 23.
+	- Verified: [dg5kp] fails with the old reads put back, naming pr.go's git log, release.go's git tag reads and branch.go's git branch, and passes after. [dg5kq] fails with each pin taken out, and with the old reads. [dg5kr] and [dg5ks] fail on the build before the change, the only 2 of test.bash's 2489 that do. gosec reports 34, as dev does. The quick gate passed with every area: test.bash 2490/0, fuzz 310/0, parity 32/0.
+	- Swept: every git log, show, whatchanged, shortlog, reflog, tag, branch and rev-list call in src-go, which [dg5kp] walks. Left as they are: the writes (tag -a, branch -d and -D), br list's git branch -a -vv, which is shown as git prints it, and rev-list's counts and ids. release.go's describe prints one tag name, which no setting changes. cicd/release.bash:368 reads a date with git log, filed as 2026120401294679.
+	- Acceptance signoff: Self-closed: its tests failed before the change and pass after.
+	- Closed: 20261204-013523
+	- Commit: 50ceca5
+
 - Code Review 20261203 enhancement 4: A whole-file differential fuzz of the 2.x conversion against the 2.x reader
 	- ID: 2026120313540483
 	- Type: Enhancement
@@ -5494,6 +5283,217 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: stage 7's harness on gover after round 4, 2026-10-04. b26: Go tests pass, and test.bash against the universal build 1255/0. vmFreeBSD, vmDebARM64 and vm925w: Go tests pass. The Unix boxes ran Go tests only this time, since no Unix builds were passed. Their full test.bash ran earlier the same day and failed only `[db712]`, fixed since.
 	- Acceptance signoff: Self-closed: tested on every box, and its one question is answered.
 	- Closed: 20261004-190953
+
+- Code Review 20261203 item 14: A release whose tag push was interrupted isn't resumed, and dev stays behind main
+	- ID: 2026120313540077
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-135400
+	- Opened by:
+	- Related IDs: 2026112017135822
+	- Target OS: All
+	- Steps to reproduce [Bug]: Interrupt `gitsby release` before its tag push. Run it again.
+	- Incorrect behavior [Bug]: The rerun says there is nothing new to release and names pushing the tag. dev is never fast-forwarded or pushed.
+	- Expected behavior [Bug]: A rerun finishes the release, as it does after a failed main or dev push.
+	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
+	- Origin: Missed twin of Code Review 20261120 item 5 (a1873db, nov20c), whose resume needs dev on main's tip.
+	- Closed reason: Done
+	- Actual cause [Bug]: A release resumed only while main was ahead of origin's, or level with dev on it and origin's dev behind. Stopped between main's push and dev's fast-forward, neither held, so the nothing-new check found the tag on main and stopped there.
+	- Actual fix [Bug]: That state, main level with origin's and tagged, with both copies of dev behind it, resumes too, as 'Release vX stopped before 'dev' was brought up to it; finishing it.' It pushes the tag again, since only asking origin would say whether it went, then fast-forwards dev and pushes it. design.md and the changelog say so.
+	- Test case: test.bash [dg5me], [dg5mf], [dg5mg].
+	- Verified: [dg5me], [dg5mf] and [dg5mg] fail on dec04 before the fix and pass with it. [dg5me] stops 'release v1.1.0' after each of its 11 git steps that write, runs it again, and compares with a run never stopped: 3 stops ended elsewhere on the build before. The quick gate passed with every area.
+	- Swept: every step of release, through [dg5me]. In a repo with no dev, a release stopped before its tag push still says nothing is new and names the tag push, since only origin could say whether it went.
+	- Decisions: A dev behind a tagged main for another reason, such as one never moved since an older release, is brought up the same way by a bare release, since a release always ends with dev on it. A typed version that differs still cuts its own.
+	- Branch: dec04-2026120313535969
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed: 20261204-021056
+	- Commit: b2582c2
+
+- Code Review 20261203 item 18: Under merge.ff=only, the hotfix back-merge reports a conflict and a merge in progress that don't exist
+	- ID: 2026120313540162
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-135401
+	- Opened by:
+	- Target OS: All
+	- Steps to reproduce [Bug]: dev a commit ahead of main, `merge.ff only` set, then `gitsby br merge -q` from a hotfix branch.
+	- Incorrect behavior [Bug]: It says main would not merge cleanly and dev is still mid-merge, exit 1. There is no merge in progress, and the Fix fails the same way.
+	- Expected behavior [Bug]: The back-merge makes a merge commit whatever merge.ff says.
+	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
+	- Origin: 4918b5b, df38db0, ef2b917. New ground. pr ok's back-merge shares the code.
+	- Closed reason: Done
+	- Actual cause [Bug]: The back-merge ran a plain git merge, which merge.ff=only refuses when dev has commits of its own. The failure path then ran git merge --abort with no merge started, which failed, so the refusal said dev was mid-merge.
+	- Actual fix [Bug]: The back-merge runs with --no-ff, as the forward merge does. A merge git refuses before it starts is told by MERGE_HEAD, as backOutMerge does, and the refusal says main didn't merge into dev and names the merge on dev. The plan's line reads 'git merge --no-ff origin/main'. The changelog says so.
+	- Test case: test.bash [dg5mh], [dg5mj], [dg5mk].
+	- Verified: [dg5mh] and [dg5mj] fail on dec04 before the fix and pass with it. With the MERGE_HEAD check taken out, [dg5mj]'s and [dg5mk]'s fixture, run by hand, names no refusal and says dev is mid-merge. The quick gate passed with every area.
+	- Swept: every git merge in src-go. cmdMerge's and cutRelease's run --no-ff already, release's move of dev runs --ff-only, and the pulls run merge --ff-only. backMergeToDev was the one plain merge, and pr ok shares it. backOutMerge already reads MERGE_HEAD.
+	- Branch: dec04-2026120313535969
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed: 20261204-021056
+	- Decisions: 20261204: test.bash [daepn], [daepr], [dfnbm] and [dfnbp] match 'git merge --no-ff origin/main' in the plan, where they matched 'git merge origin/main'. The rest of each check is as it was.
+	- Commit: b2582c2
+
+- Code Review 20261203 item 20: A 2.x line holding only a form feed or a Unicode space breaks its account block after conversion
+	- ID: 2026120313540205
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-135402
+	- Opened by:
+	- Related IDs: 2026120306543200
+	- Target OS: All
+	- Steps to reproduce [Bug]: A 2.x file with a line holding only a no-break space between `email:` and `path:`. Run `gitsby whoami`.
+	- Incorrect behavior [Bug]: 2.x read the line as blank. After conversion no account applies, and the path is listed as ignored.
+	- Expected behavior [Bug]: The converted file reads what 2.x read.
+	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
+	- Origin: ca74ed4 (nov18). Missed twin of 2026120306543200, which fixed Unicode spaces at value edges only.
+	- Decisions: Answered 2026-12-03: fixed with enhancement 4 (2026120313540483), under its rule. The line is written blank, as 2.x read it.
+	- Closed reason: Done
+	- Actual cause [Bug]: 2.x trimmed every Unicode space from a line, so a line of only a no-break space or a form feed was blank. The new format reads it as text, which ends the account's block, and nothing re-spelled the line.
+	- Actual fix [Bug]: `trim2xEdges` in cfgformat.go writes such a line blank, keeping its CR. design.md row: "Only Unicode spaces".
+	- Test case: Go [dg5h9] TestOld2xLineKindsConvert, test.bash [dg5ha].
+	- Verified: [dg5h9] fails on the cfgformat.go before the fix, with the file kept, and passes after. [dg5ha] fails on a binary built before the fix and passes on one built after. FuzzOld2xWholeFile [dg532] 10 minutes after the fix, about 510,000 runs, found nothing. Quick gate, every area: test.bash 2485/0, fuzz 310/0, parity 32/0.
+	- Swept: a line with a key or an item gets its edge spaces made plain since 2026120306543200. A line of Unicode spaces before a comment isn't re-spelled, and is left to the whole-reading check.
+	- Branch: dec04-2026120313535925
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261204-003706
+	- Commit: 3a89b5f
+
+- Code Review 20261203 item 21: A BOM turns off the 2.x conversion checks on line 1
+	- ID: 2026120313540228
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-135402
+	- Opened by:
+	- Target OS: All
+	- Steps to reproduce [Bug]: A 2.x file starting with a BOM and `account.w.name: O"Brien#2`. Run `gitsby whoami`.
+	- Incorrect behavior [Bug]: The name reads `O"Brien`, and the notice says the line was re-spelled to keep its value.
+	- Expected behavior [Bug]: The converted file reads what 2.x read, as for every other line.
+	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
+	- Origin: ca74ed4 (nov18). New ground. load() strips the BOM for every other read.
+	- Decisions: Answered 2026-12-03: fixed with enhancement 4 (2026120313540483), under its rule.
+	- Closed reason: Done
+	- Actual cause [Bug]: The line checks read the mark as part of line 1's key, so they found no value there, and line 1 reached the module unchecked.
+	- Actual fix [Bug]: `convert2x` in cfgformat.go takes the mark off before the line checks and puts it back on the converted text, as the module keeps it. design.md row: "A byte-order mark before line 1".
+	- Test case: Go [dg5h9] TestOld2xLineKindsConvert, test.bash [dg5ha].
+	- Verified: [dg5h9] fails on the cfgformat.go before the fix, with the file kept, and passes after. [dg5ha] fails on a binary built before the fix and passes on one built after. FuzzOld2xWholeFile [dg532] 10 minutes after the fix, about 510,000 runs, found nothing. Quick gate, every area: test.bash 2485/0, fuzz 310/0, parity 32/0.
+	- Swept: `convert2x` is the one place the line checks run. `reading2x`, the load and the module each take the mark off themselves, and the flat branch of the load takes it off before `isFlatConfig`.
+	- Branch: dec04-2026120313535925
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261204-003706
+	- Commit: 3a89b5f
+
+- Code Review 20261203 item 23: With column.ui=always, a bare release refuses with "Tag already exists"
+	- ID: 2026120313540271
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-135402
+	- Opened by:
+	- Target OS: All
+	- Steps to reproduce [Bug]: Tags v1.0.0 and v1.4.0, `column.ui always` in the global config. Run `gitsby release`.
+	- Incorrect behavior [Bug]: git tag --list prints both tags on one line, and gitsby takes it as one tag, so it refuses, exit 1.
+	- Expected behavior [Bug]: It plans v1.4.1, as without the setting.
+	- Reproduced [Bug]: 2026-12-03 on b23, on 576d891 and dev. Confirmed.
+	- Origin: 089776d. New ground, same class as item 12.
+	- Sweep: release.go:80 and :233, branchcmd.go:575.
+	- Related IDs: 2026120313540441
+	- Decisions: Answered 2026-12-03: fixed through enhancement 2 (2026120313540441) as one change.
+	- Closed reason: Done
+	- Actual cause [Bug]: release read its tags with git tag --list, which follows column.ui. Under always, every tag came back on one line, which no version matched, so the next version came from no tag and was refused as taken.
+	- Actual fix [Bug]: Tags come from for-each-ref through releaseTags in release.go, per enhancement 2 (2026120313540441). The typed-version check reads exact names the same way. The changelog says so.
+	- Branch: dec04-2026120313540441
+	- Test case: test.bash [dg5ks]. Go [dg5kq] TestReadPinsHold checks releaseTags under column.ui, column.tag and tag.sort, and [dg5kp] fails on a git tag read outside pinnedRead.
+	- Verified: [dg5ks] fails on the build before the fix and passes with it. [dg5kq] fails with the git tag read put back, with both tags as one, and passes with the fix. The quick gate passed with every area: test.bash 2490/0, fuzz 310/0, parity 32/0.
+	- Swept: release.go:80 (resolveRelease), :159 (the typed version's tag check), :233 (unpushedRelease), and branchcmd.go:583 (warnHotfixTouchedCode). release.go:190's describe prints one tag name, which no setting changes. [dg5kp] fails on any other git tag read.
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261204-013515
+	- Commit: 50ceca5
+
+- Code Review 20261203 item 26: test.bash [df025] and [df04r] pass when go list fails
+	- ID: 2026120313540336
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-135403
+	- Opened by:
+	- Target OS: All
+	- Steps to reproduce [Bug]: Run the two checks where `go list -deps .` exits 1, such as with the toolchain missing.
+	- Incorrect behavior [Bug]: An empty list reads as no crypto and no encoding/json, so both pass.
+	- Expected behavior [Bug]: Both fail when the list can't be read, as [df024] beside them does.
+	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
+	- Origin: 90da6bb and 8db4c5c (round-20261107b). New ground.
+	- Closed reason: Done
+	- Actual cause [Bug]: Both negated a grep over the output of go list -deps, whose exit status nothing read, so an empty list read as clean.
+	- Actual fix [Bug]: The list is kept only when go list exits 0 and the list names fmt, which every build imports. Only then is the negated grep read.
+	- Test case: test.bash [df025] and [df04r]. [dg5jg] fails on a new negated grep over a command's output.
+	- Verified: with GOFLAGS=-mod=bogus, go list exits 1. HEAD's forms of both checks pass there, and the new forms fail. Both pass on the real tree. The quick gate with every area passed: test.bash 2488/0, fuzz 310/0.
+	- Swept: every negated grep in the 3 suites. 8 more read a command's output without its status and now keep it first: [dab64], [da8n1], [daggs], [daf7y], [dfjwm], [dfhkm], [dbft1] and the plan in fAssertNotPlan. A grep over a file the check already found, or over a variable, is left alone: [deywr], [dedq2], [dea4b], [dd812] and the gate's rule lines. The 82 empty-output tests over a command were looked at and left, since only their ls-remote ones read something that can be out of reach, and item 13 covers those.
+	- Branch: dec04-2026120313540055
+	- Acceptance signoff: Self-closed: both checks fail when go list does and pass on the real tree, and the sweep is answered.
+	- Closed: 20261204-010723
+	- Commit: a55f9c3
+
+- Code Review 20261203 item 27: test.bash [dd83s] never reads the exit status it names
+	- ID: 2026120313540356
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-135403
+	- Opened by:
+	- Target OS: All
+	- Steps to reproduce [Bug]: Make account unset with nothing to do exit 3. Run [dd83s].
+	- Incorrect behavior [Bug]: The check pipes into grep with no pipefail, so it still passes. No Go test checks that status.
+	- Expected behavior [Bug]: The check fails when the exit is not 0.
+	- Reproduced [Bug]: 2026-12-03 on b23 with that mutation. Confirmed.
+	- Origin: 1ed0f3a (2026-09-28). New ground.
+	- Closed reason: Done
+	- Actual cause [Bug]: The run was piped into grep in a bash -c without pipefail, so only grep's status counted.
+	- Actual fix [Bug]: The output is kept in a variable, and grep reads it only when the run exited 0.
+	- Test case: test.bash [dd83s]. [dg5jg] fails on a gitsby run piped in fAssert without pipefail.
+	- Verified: on a build where account unset with nothing to do exits 3, [dd83s] fails and HEAD's form passes. It passes on the real build. The quick gate with every area passed: test.bash 2488/0, fuzz 310/0.
+	- Swept: every fAssert and fAssertFail that pipes a gitsby run. 6 more counted lines without the run's status and now run under pipefail, with the count in a variable: [dbshq], [df05h], [dbshr], [df05k], [dd5bx] and [dams3]. The fAssertOut family reads output whatever the status, by design. 2 fixture lines behind [dfkzx] and [dfkzz] wrote the exit code on the line after a run errexit would have stopped first, and now keep it with || rc=$?.
+	- Branch: dec04-2026120313540055
+	- Acceptance signoff: Self-closed: the check fails on the planted fault and passes on the real build, and the sweep is answered.
+	- Closed: 20261204-010723
+	- Commit: a55f9c3
+
+- Code Review 20261203 item 28: test.bash stops the whole suite when the submodule.recurse pull regresses, so its checks never report
+	- ID: 2026120313540377
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-135403
+	- Opened by:
+	- Related IDs: 2026112118463121
+	- Target OS: All
+	- Steps to reproduce [Bug]: Take out the submodule update after the pull (the fix for 2026112118463121). Run test.bash.
+	- Incorrect behavior [Bug]: The fixture's `checkout HEAD~1` fails, test.bash exits 128 with no FAIL line, and about 1,390 later checks never run.
+	- Expected behavior [Bug]: The checks the fix names go red, and the rest of the suite runs.
+	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
+	- Origin: 177f700 (nov22). The gate still fails, so the regression is caught, but unnamed.
+	- Closed reason: Done
+	- Actual cause [Bug]: The fixture ran in a subshell under the suite's errexit, with nothing reading its status. Without the fix, the checkout of HEAD~1 in the submodule fails, which ended the subshell and then the whole suite, with no FAIL line.
+	- Actual fix [Bug]: The fixture's steps are a function that fFixture runs in a subshell under errexit, printing PASS or FAIL for [dg5je]. A failed step ends only that fixture, its checks go red, and the suite goes on. Any other errexit stop between checks now prints a FAIL for [dg5jf] naming the last check before it.
+	- Decisions: fFixture goes only where a step leans on the change under test. Other fixtures stay plain subshells, and [dg5jf] names where one stopped. No lint for this class, since a step that leans on gitsby can be any command.
+	- Test case: test.bash [dg5je], [dg5jf], and [dfnaw] to [dfnb0].
+	- Verified: with the update after the merge taken out, [dg5je], [dfnaw], [dfnay], [dfnaz] and [dfnb0] fail and the suite runs to its total. [dfnax] reads the plan, which that fault leaves alone. A false planted after [dbshq] gives a FAIL for [dg5jf] naming dbshq, with -q too. All pass on the real build. The quick gate with every area passed: test.bash 2488/0, fuzz 310/0.
+	- Swept: fixture code that runs gitsby outside a check. The 2 pullcom runs behind [dfkzx] and [dfkzz] now keep their exit code (item 27). 4 setup runs whose failure would still stop the suite are left, now named by [dg5jf]: the release v1.0.0 and v1.3.0 runs before [dfjy3] and [dfjyd], the update after [dab6t], and the br hotfix before [dfnf1].
+	- Branch: dec04-2026120313540055
+	- Acceptance signoff: Self-closed: its checks fail on the planted fault with the suite running on, and pass on the real build.
+	- Closed: 20261204-010733
+	- Commit: a55f9c3
 
 - Code Review 20261203 item 29: Commit rows from round-20261111 on name commits that aren't on dev
 	- ID: 2026120313540398
