@@ -41,7 +41,7 @@ func TestRemoteOwner(t *testing.T) { // [dbfrn]
 		{"github.com", ""},
 	}
 	for _, tc := range tests {
-		if got := remoteOwner(tc.url); got != tc.want {
+		if got := remoteOwner(tc.url, nil); got != tc.want {
 			t.Errorf("remoteOwner(%q) = %q, want %q", tc.url, got, tc.want)
 		}
 	}
@@ -146,10 +146,10 @@ esac
 exit 1`)
 	t.Setenv("GIT_SSH_COMMAND", "ssh")
 	url := "ssh://git@gitea-work:2222/acme/proj.git"
-	if got := parseRemote(url).host; got != "gitea.example.test" {
+	if got := parseRemote(url, nil).host; got != "gitea.example.test" {
 		t.Errorf("parseRemote(%q).host = %q, want the alias resolved", url, got)
 	}
-	if got := readSSHConfig(sshDest(url)); got.host != "gitea.example.test" {
+	if got := readSSHConfig(sshConfigArgs(nil, sshDest(url))); got.host != "gitea.example.test" {
 		t.Errorf("readSSHConfig = %+v, want gitea.example.test", got)
 	}
 	if n := callsTo(t, sshLog, "-G -p 2222 -- git@gitea-work"); n != 1 {
@@ -1002,4 +1002,95 @@ func hasEnv(env []string, want string) bool {
 		}
 	}
 	return false
+}
+
+// Where git's own ssh connects is the answer, read from what git hands a stand-in ssh, rather than a copy of git's rules: the port and the '[user@]host' sshDest gives every ssh gitsby runs about a remote. A bracketed scp-like host, or one with its port inside the brackets, went somewhere else (2026120313540184).
+func TestSSHDestGoesWhereGitGoes(t *testing.T) { // [dg6bb]
+	gittest.Isolate(t)
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in is a shell script")
+	}
+	dir := t.TempDir()
+	logFile, stub := filepath.Join(dir, "ssh.log"), filepath.Join(dir, "ssh")
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > '"+logFile+"'\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_SSH_COMMAND", stub)
+	t.Setenv("GIT_SSH_VARIANT", "ssh")
+	for _, url := range []string{
+		"[git@host:2222]:o/r.git", "[host:2222]:o/r.git", "git@[host:2222]:o/r.git",
+		"git@[::1]:o/r.git", "[::1]:o/r.git", "[git@host]:o/r.git", "git@[host]:o/r.git", "git@[1:2]:o/r.git",
+		"[git@host:99999]:o/r.git", "[git@host:22x]:o/r.git", "a@b@[host:2222]:o/r.git",
+		"ssh://[git@host:2222]/o/r.git", "ssh://git@[host:2222]/o/r.git", "ssh://[git@host:2222]:3333/o/r.git",
+		"ssh://git@[::1]:2222/o/r.git", "ssh://[::1]/o/r.git", "ssh://git@[::1]:/o/r.git",
+		"git@host:o/r.git", "host:o/r.git", "ssh://git@host:2222/o/r.git", "ssh://host/o/r.git",
+	} {
+		if err := os.Remove(logFile); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		_ = exec.Command("git", "ls-remote", url).Run()
+		data, err := os.ReadFile(logFile)
+		if err != nil {
+			t.Fatalf("%q: git ran no ssh: %v", url, err)
+		}
+		// git's words: '-o SendEnv=...', then '-p <port>' when it has one, the host, and the remote command last.
+		words := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+		var want []string
+		for i := 0; i < len(words)-1; i++ {
+			switch words[i] {
+			case "-o":
+				i++
+			case "-p":
+				want = append(want, "-p", words[i+1])
+				i++
+			default:
+				want = append(want, "--", words[i])
+			}
+		}
+		if got := sshDest(url); !slices.Equal(got, want) {
+			t.Errorf("sshDest(%q) = %q, git connects to %q", url, got, want)
+			continue
+		}
+		host := want[len(want)-1]
+		host = host[strings.LastIndexByte(host, '@')+1:]
+		if got := sshTarget(url); got != host {
+			t.Errorf("sshTarget(%q) = %q, git connects to %q", url, got, host)
+		}
+		if got, _, _ := splitRemoteURL(url); got != host {
+			t.Errorf("splitRemoteURL(%q) host = %q, git connects to %q", url, got, host)
+		}
+		if got := remoteTarget(url); got != "o/r" {
+			t.Errorf("remoteTarget(%q) = %q, want o/r", url, got)
+		}
+	}
+}
+
+// The ssh -G read takes the words of git's ssh command, so its -F and -o shape the answer as they shape git's connection. A -F naming a config that maps an alias to github.com read as the alias, a Gitea host (2026120313540184).
+func TestSSHConfigReadTakesTheSSHCommand(t *testing.T) { // [dg6bc]
+	sshLog := logCalls(t, "ssh", `case "$*" in
+	"-F /cfg/work -o User=bob -G -- git@gh-work") printf 'user bob\nhostname github.com\n' ;;
+	-G*) printf 'user git\nhostname gh-work\n' ;;
+esac
+exit 1`)
+	_, clone := gittest.Repo(t)
+	gittest.Git(t, clone, "remote", "set-url", "origin", "git@gh-work:acme/proj.git")
+	gittest.Git(t, clone, "config", "core.sshCommand", "ssh -F /cfg/work -o User=bob")
+	t.Chdir(clone)
+	a := newApp(newPrinter())
+	if got := a.originHost(); got != "github.com" {
+		t.Errorf("originHost() = %q, want github.com through the command's -F", got)
+	}
+	if got := readSSHConfig(sshConfigArgs(a.sshArgv(), sshDest(a.originURL()))); got.user != "bob" || got.host != "github.com" {
+		t.Errorf("readSSHConfig = %+v, want bob at github.com", got)
+	}
+	if n := callsTo(t, sshLog, "-G"); n != 1 {
+		t.Errorf("ssh -G was asked %d times, want 1 shared by the alias lookup and the SSH line", n)
+	}
+	// PuTTY's plink reads no ssh_config and takes no -G, so plain ssh answers. A program by path, such as GIT_SSH's, may not answer -G, so PATH's ssh reads its words.
+	if got := sshConfigArgs([]string{"plink", "-batch"}, []string{"--", "h"}); !slices.Equal(got, []string{"ssh", "-G", "--", "h"}) {
+		t.Errorf("sshConfigArgs for plink = %q, want plain ssh", got)
+	}
+	if got := sshConfigArgs([]string{"/opt/ssh-wrap", "-F", "c"}, []string{"--", "h"}); !slices.Equal(got, []string{"ssh", "-F", "c", "-G", "--", "h"}) {
+		t.Errorf("sshConfigArgs for a program by path = %q, want PATH's ssh with its words", got)
+	}
 }

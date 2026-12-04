@@ -48,7 +48,7 @@ func TestParseRemote(t *testing.T) { // [dbg5z]
 		{"", "", "", ""},
 	}
 	for _, tc := range tests {
-		got := parseRemote(tc.url)
+		got := parseRemote(tc.url, nil)
 		if got.host != tc.host || got.owner != tc.owner || got.name != tc.name {
 			t.Errorf("parseRemote(%q) = {%q %q %q}, want {%q %q %q}",
 				tc.url, got.host, got.owner, got.name, tc.host, tc.owner, tc.name)

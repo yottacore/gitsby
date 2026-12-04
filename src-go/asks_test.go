@@ -202,13 +202,13 @@ func TestSSHConfigAskedOnce(t *testing.T) { // [df053]
 	if n := callsTo(t, sshLog, "-G"); n != 0 {
 		t.Errorf("remoteTarget asked ssh -G %d times", n)
 	}
-	if got := parseRemote(url).host; got != "gitea.example.test" {
+	if got := parseRemote(url, nil).host; got != "gitea.example.test" {
 		t.Errorf("parseRemote(%q).host = %q, want the alias resolved", url, got)
 	}
-	if got := readSSHConfig(sshDest(url)); got.user != "git" || got.host != "gitea.example.test" {
+	if got := readSSHConfig(sshConfigArgs(nil, sshDest(url))); got.user != "git" || got.host != "gitea.example.test" {
 		t.Errorf("readSSHConfig = %+v, want git at gitea.example.test", got)
 	}
-	parseRemote(url)
+	parseRemote(url, nil)
 	if n := callsTo(t, sshLog, "-G"); n != 1 {
 		t.Errorf("ssh -G was asked %d times, want 1", n)
 	}

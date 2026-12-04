@@ -615,9 +615,9 @@ type sshConfig struct {
 // 'ssh -G' answers with the local login name - neither who we connect as nor the
 // account we act as, and on a personal box it looks plausible enough to be
 // believed. '--': an option-shaped host must not parse as an option.
-func readSSHConfig(dest []string) sshConfig {
+func readSSHConfig(args []string) sshConfig {
 	var cfg sshConfig
-	for _, line := range splitLines(sshConfigText(dest)) {
+	for _, line := range splitLines(sshConfigText(args)) {
 		key, value, found := strings.Cut(line, " ")
 		if !found || value == "" {
 			continue
@@ -642,24 +642,23 @@ func readSSHConfig(dest []string) sshConfig {
 	return cfg
 }
 
-// sshConfigCache keeps 'ssh -G' answers by target. PATH is in the key, since a
-// test may change it in one process. Locked, since look-ahead goroutines read
-// remotes too.
+// sshConfigCache keeps 'ssh -G' answers by the whole command line. PATH is in the key, since a test may change it in one process. Locked, since look-ahead goroutines read remotes too.
 var sshConfigCache = struct {
 	sync.Mutex
 	text map[[2]string]string
 }{text: map[[2]string]string{}}
 
-// sshConfigText is what 'ssh -G' says about dest, sshDest's port and target, asked
-// once per run. No ssh, or a target it refuses, reads as no config, so every field
-// stays unknown. '--': an option-shaped host must not parse as an option.
-func sshConfigText(dest []string) string {
-	key := [2]string{strings.Join(dest, "\x00"), os.Getenv("PATH")}
+// sshConfigText is what an 'ssh -G' command line from sshConfigArgs says, asked once per run. No ssh, or a target it refuses, reads as no config, so every field stays unknown. '--': an option-shaped host must not parse as an option.
+func sshConfigText(args []string) string {
+	if len(args) == 0 {
+		return ""
+	}
+	key := [2]string{strings.Join(args, "\x00"), os.Getenv("PATH")}
 	sshConfigCache.Lock()
 	defer sshConfigCache.Unlock()
 	text, asked := sshConfigCache.text[key]
 	if !asked {
-		out, _ := toolCmd("ssh", append([]string{"-G"}, dest...)...).Output()
+		out, _ := toolCmd(args[0], args[1:]...).Output()
 		text = string(out)
 		sshConfigCache.text[key] = text
 	}
@@ -691,7 +690,7 @@ func (a *app) showSSHLine(remoteURL string) {
 	if hostAlias == "" || !inPath("ssh") {
 		return
 	}
-	ssh := readSSHConfig(sshDest(remoteURL))
+	ssh := readSSHConfig(sshConfigArgs(a.sshArgv(), sshDest(remoteURL)))
 	// An '-i' in git's own ssh command outranks ssh -G's pick, since with IdentitiesOnly
 	// ssh_config's candidates never get a look in.
 	fields := a.sshArgv()

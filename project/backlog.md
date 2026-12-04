@@ -33,6 +33,23 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- An ssh:// origin with a '?@' or '#@' in its authority shows one host while git's ssh connects to another
+	- ID: 2026120414055627
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261204-140556
+	- Opened by:
+	- Related IDs: 2026112017135807, 2026120313540184
+	- Target OS: All
+	- Steps to reproduce [Bug]: Point origin at `ssh://git@host.test?@github.com/acme/proj.git`. Run gitsby status.
+	- Incorrect behavior [Bug]: splitRemoteURL reads the host as host.test, so status and the account checks treat it as a Gitea host. git hands ssh `git@host.test?@github.com`, and ssh takes the user up to the last '@', so it connects to github.com. The ssh probe and the -G read go to github.com too, through sshDest.
+	- Expected behavior [Bug]: For an ssh:// remote, the host gitsby shows and checks is the one git's ssh connects to.
+	- Reproduced [Bug]: 2026-12-04 on b23, git 2.51 with a logging stand-in for ssh. Confirmed.
+	- Origin: 58a3654 (2026112017135807), which made splitURLForm end the host at '?' and '#' for every scheme. git's connect.c ends an ssh:// host only at '/'. Found while working 2026120313540184.
+	- Against: 2026112017135807, 'The host ends at the first /, ? or #, as net/url and git read it'. [dfjxd] pins host.test for this URL.
+
 - Stage 7 can't be rerun on one box: a box another session held is skipped, and covering it means running every box again
 	- ID: 2026120411234977
 	- Type: Enhancement
@@ -289,7 +306,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261203 item 19: Bracketed scp-like remotes are misread, and the ssh -G read ignores the ssh command's -F and -o
 	- ID: 2026120313540184
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261203-135401
@@ -304,6 +321,19 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Sweep: sshTarget, sshConnectTarget, sshPort, splitRemoteURL, sshConfigText.
 	- Against: 2026112020462137, 'An scp-like URL has no port to give, as in git'.
 	- Decisions: Answered 2026-12-03: follow git. That line meant to match git, and git 2.51 passes -p for the bracketed form, so only its fact changes.
+		- The -G read runs PATH's ssh with the command's words, not the command's own program. A GIT_SSH program may not answer -G, and test.bash [dfg2j]'s stand-in doesn't, which dropped the SSH line.
+		- A port is digits under 65536, as git reads one. A port git can't use is left out, as before.
+		- An unbracketed ssh:// authority keeps its reading: the user up to the last '@', and the port after the next ':'. git differs only for a port it can't connect with, which [dfkxt] pins.
+	- Closed reason: Done
+	- Actual cause [Bug]: sshTarget, sshConnectTarget and splitRemoteURL cut an scp-like remote at its first ':' and read no brackets, so `[git@host:2222]:o/r.git` gave '[git@host' and `git@[::1]:o/r.git` gave '['. git also takes a port from inside the brackets when none follows them. The ssh -G read ran plain `ssh -G`, without the words of git's ssh command.
+	- Actual fix [Bug]: A new sshRemote in remote.go reads the user, host and port as git's connect.c does. The host part ends at the first ':' of an scp-like remote, or '/' of an ssh:// one, after any bracketed part. The brackets go, and a port inside them counts when none follows. sshTarget, sshConnectTarget, sshPort and splitRemoteURL take it. The ssh -G read, for the alias lookup and the SSH line alike, runs with the ssh command's own words ahead of -G (sshConfigArgs), and its cache is keyed on the whole command line.
+	- Branch: dec04b-2026120313540184
+	- Test case: Go [dg6bb] TestSSHDestGoesWhereGitGoes reads where real git's ssh connects for 21 remote spellings, and compares sshDest, sshTarget, splitRemoteURL and remoteTarget with it. Go [dg6bc] TestSSHConfigReadTakesTheSSHCommand covers the -F and -o case.
+	- Verified: [dg6bb] fails on HEAD's remote.go and githost.go for 14 of its 21 spellings, and passes after. [dg6bc] fails with the command's words left out of the -G read, and passes with them. Quick gate passed, all areas: test.bash 2537/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
+	- Swept: sshTarget, sshConnectTarget, sshPort and sshDest read through sshRemote. splitRemoteURL's scp-like case and splitURLForm's ssh:// case read brackets the same way. Every ssh -G goes through sshConfigText, from readSSHConfig (the SSH line) and resolveSSHHost (parseRemote, whose 4 callers pass the ssh command), both built by sshConfigArgs. isLocalPath in repo.go already reads a bracketed remote as not local, as git does. The login probe already took the command's words.
+	- Note: Examined and left alone: an ssh:// authority with '?@' or '#@', where splitRemoteURL and git's ssh disagree. Filed as 2026120414055627.
+	- Acceptance signoff: Self-closed: reproduced against real git, its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed: 20261204-142611
 
 - Code Review 20261203 item 22: account set says "Run this again" when the 2.x conversion fails on a folder that can't be written
 	- ID: 2026120313540250

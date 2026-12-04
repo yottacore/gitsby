@@ -73,7 +73,7 @@ func (a *app) resolveAccount(dir, url string) error {
 		a.acct.pickedBy = "its folder rule covers this directory"
 		return nil
 	}
-	if fromRemote := remoteOwner(url); fromRemote != "" {
+	if fromRemote := remoteOwner(url, a.sshArgv); fromRemote != "" {
 		a.acct.ghWho, a.acct.source = fromRemote, "the owner of this repo's remote"
 	}
 	return nil
@@ -100,8 +100,8 @@ func gitScopeText(scope string) string {
 
 // remoteOwner names the GitHub account a remote belongs to, or nothing. Only on a host
 // gh serves. Empty is "no opinion", so a remote we can't parse never refuses a run.
-func remoteOwner(url string) string {
-	ref := parseRemote(url)
+func remoteOwner(url string, sshCmd func() []string) string {
+	ref := parseRemote(url, sshCmd)
 	if !isGitHubHost(ref.host) || ref.name == "" {
 		return ""
 	}
@@ -114,18 +114,15 @@ func isDrivePath(p string) bool {
 	return len(p) >= 3 && isLetter(p[0]) && p[1] == ':' && (p[2] == '/' || p[2] == '\\')
 }
 
-// resolveSSHHost finds the real hostname behind an ssh_config alias
-// ('github_work' -> 'github.com'), so an aliased remote can still be recognized
-// as GitHub. The alias itself when ssh can't say. It asks about the connect
-// target and port, as the SSH line does, so both take the one 'ssh -G' read.
-func resolveSSHHost(alias string, dest []string) string {
+// resolveSSHHost finds the real hostname behind an ssh_config alias ('github_work' -> 'github.com'), so an aliased remote can still be recognized as GitHub. The alias itself when ssh can't say. It asks about the connect target and port through git's ssh command, as the SSH line does, so both take the one 'ssh -G' read.
+func resolveSSHHost(alias string, sshCmd, dest []string) string {
 	if alias == "" || !inPath("ssh") {
 		return alias
 	}
 	if len(dest) == 0 {
 		dest = []string{"--", alias}
 	}
-	for _, line := range splitLines(sshConfigText(dest)) {
+	for _, line := range splitLines(sshConfigText(sshConfigArgs(sshCmd, dest))) {
 		key, value, found := strings.Cut(line, " ")
 		if found && key == "hostname" && value != "" {
 			return value
@@ -250,7 +247,7 @@ func serviceHost(host string) string {
 // since the folder we stand in isn't what the command is about.
 func (a *app) authHost() string {
 	if a.cmd.name == "repo-clone" {
-		if host := parseRemote(a.cmd.arg).host; host != "" {
+		if host := parseRemote(a.cmd.arg, a.sshArgv).host; host != "" {
 			return serviceHost(host)
 		}
 		// 'owner/name' shorthand has no host in it, and only ever meant github.com.
