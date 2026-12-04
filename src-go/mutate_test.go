@@ -1103,6 +1103,54 @@ func TestGoneSubmodules(t *testing.T) { // [dg51y]
 	}
 }
 
+// A dropped submodule that was all its folder held shows in status as that folder, libs/ for libs/sub, and is no more work than the submodule's own folder, read from a subfolder too. Anything else in the folder is work (2026120313535821).
+func TestGoneFolder(t *testing.T) { // [dg557]
+	origin, clone := gittest.Repo(t)
+	child := filepath.Join(filepath.Dir(origin), "child")
+	gittest.Git(t, filepath.Dir(origin), "init", "-q", "-b", "main", child)
+	gittest.Git(t, child, "commit", "-q", "--allow-empty", "-m", "c1")
+	if err := os.MkdirAll(filepath.Join(clone, "d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(clone, "d", "f"), []byte("f\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Git(t, clone, "add", "d/f")
+	gittest.Git(t, clone, "commit", "-q", "-m", "d")
+	gittest.Git(t, clone, "branch", "nosub")
+	gittest.Git(t, clone, "-c", "protocol.file.allow=always", "submodule", "-q", "add", child, "libs/sub")
+	gittest.Git(t, clone, "commit", "-q", "-m", "add libs/sub")
+	gittest.Git(t, clone, "checkout", "-q", "nosub")
+	dirty := func(where string) bool {
+		t.Helper()
+		t.Chdir(filepath.Join(clone, where))
+		a := newApp(newPrinter())
+		if err := a.enterRepo(); err != nil {
+			t.Fatal(err)
+		}
+		return a.treeDirty()
+	}
+	for _, where := range []string{".", "d"} {
+		if dirty(where) {
+			t.Errorf("from %q: treeDirty with only the dropped libs/sub in libs/, want clean", where)
+		}
+	}
+	note := filepath.Join(clone, "libs", "note")
+	if err := os.WriteFile(note, []byte("n\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !dirty("d") {
+		t.Error("treeDirty with a file beside the dropped libs/sub, want dirty")
+	}
+	if err := os.Remove(note); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Git(t, clone, "init", "-q", filepath.Join(clone, "libs", "hand"))
+	if !dirty(".") {
+		t.Error("treeDirty with a repo made by hand beside the dropped libs/sub, want dirty")
+	}
+}
+
 // Every git diff read in src-go goes through diffArgs, so no new one can come back
 // blind to the conflict or the edit [dfjwf] makes.
 func TestDiffReadsUseDiffArgs(t *testing.T) { // [dfjwg]

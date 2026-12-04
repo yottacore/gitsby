@@ -43,8 +43,8 @@ func (a *app) cmdCommit() error {
 		staged, differs := stagedRaw()
 		behind, gone := a.behindGitlinks(staged), a.goneSubmodules(addedGitlinks(staged))
 		if len(behind)+len(gone) > 0 {
-			// Shown as a step, though the plan can't list it, since it changes the index.
-			if err := a.step("git", append(append([]string{"--literal-pathspecs", "reset", "-q", "--"}, behind...), gone...)...); err != nil {
+			// Shown as a step, though the plan can't list it, since it changes the index. The paths are from the top, and a pathspec is read from the folder git runs in, so from a subfolder it matched nothing and the commit took them (2026120313535821). -C rather than :(top), which GIT_LITERAL_PATHSPECS turns off.
+			if err := a.step("git", append(append([]string{"-C", a.workTop, "--literal-pathspecs", "reset", "-q", "--"}, behind...), gone...)...); err != nil {
 				return err
 			}
 			if len(behind) > 0 {
@@ -372,14 +372,7 @@ func (a *app) ownCommitsAhead() bool {
 	return a.hasUpstream() && runOut("git", "rev-list", "--first-parent", "--no-merges", "-n", "1", "@{u}..HEAD") != ""
 }
 
-// treeDirty: whether the commit has anything to take. A submodule's own edits and
-// untracked files show in status but aren't this repo's to commit, so they don't
-// count. A submodule moved to another commit still does, unless the commit would
-// leave it out as behind (behindGitlinks), which costs a spawn only when one has
-// moved. Neither does the folder of a submodule this branch doesn't have
-// (goneSubmodules), which costs a spawn only when an untracked folder has a .git
-// file. Untracked files are asked for by name, since status.showUntrackedFiles=no
-// hides them from status but not from add.
+// treeDirty: whether the commit has anything to take. A submodule's own edits and untracked files show in status but aren't this repo's to commit, so they don't count. A submodule moved to another commit still does, unless the commit would leave it out as behind (behindGitlinks), which costs a spawn only when one has moved. Neither does the folder of a submodule this branch doesn't have, or a folder holding only such (goneFolder), which costs a spawn only when a repo that has had a submodule has an untracked folder. Untracked files are asked for by name, since status.showUntrackedFiles=no hides them from status but not from add.
 func (a *app) treeDirty() bool {
 	// v2 paths follow status.relativePaths, unlike v1's, and gitlinkBehind wants them
 	// from the top.
@@ -399,13 +392,40 @@ func (a *app) treeDirty() bool {
 		if len(f) == 9 && f[0] == "1" && f[1] == ".M" && strings.HasPrefix(f[2], "SC") && f[5] == "160000" && a.gitlinkBehind(f[8], "HEAD", f[7]) {
 			continue
 		}
-		// "? <path>/": an untracked folder, which the commit leaves out when it holds a submodule this branch doesn't have.
-		if path, ok := strings.CutPrefix(entry, "? "); ok && strings.HasSuffix(path, "/") && len(a.goneSubmodules([]string{strings.TrimSuffix(path, "/")})) == 1 {
+		// "? <path>/": an untracked folder, which the commit leaves out when it holds only submodules this branch doesn't have.
+		if path, ok := strings.CutPrefix(entry, "? "); ok && strings.HasSuffix(path, "/") && a.goneFolder(strings.TrimSuffix(path, "/")) {
 			continue
 		}
 		return true
 	}
 	return false
+}
+
+// goneFolder: the untracked folder at path, from the top, is a submodule this branch doesn't have, or holds nothing else (goneSubmodules). Status shows libs/ when the dropped libs/sub was all it held, so the folders in it are asked for, which costs a spawn only in a repo that has had a submodule.
+func (a *app) goneFolder(path string) bool {
+	if len(a.goneSubmodules([]string{path})) == 1 {
+		return true
+	}
+	if _, err := os.Stat(a.modulesDir); err != nil {
+		return false
+	}
+	// -C, since path is from the top. --untracked-files=all still shows a nested repo as one folder.
+	out, ok := runOutOK("git", "-C", a.workTop, "--literal-pathspecs", "status", "--porcelain=v2", "-z", "--untracked-files=all", "--", path)
+	if !ok {
+		return false
+	}
+	var folders []string
+	for _, entry := range strings.Split(out, "\x00") {
+		if entry == "" {
+			continue
+		}
+		folder, ok := strings.CutPrefix(entry, "? ")
+		if !ok || !strings.HasSuffix(folder, "/") {
+			return false
+		}
+		folders = append(folders, strings.TrimSuffix(folder, "/"))
+	}
+	return len(folders) > 0 && len(a.goneSubmodules(folders)) == len(folders)
 }
 
 // gitlinkBehind: the submodule at path, from the top, is checked out on an ancestor
