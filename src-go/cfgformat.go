@@ -121,6 +121,10 @@ func convert2x(text string) (converted string, m shcl.Migration, bad int) {
 	if bad == 0 {
 		bad = readings2xDiffer(text, m.Text)
 	}
+	// Last, the whole file: every value, list items and the first line included. The module's text keeps the old line numbers; only the banner's comment lines differ from what is written.
+	if bad == 0 {
+		bad = wholeReading2xDiffers(text, m.Text)
+	}
 	return converted, m, bad
 }
 

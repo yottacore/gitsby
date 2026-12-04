@@ -39,7 +39,7 @@ account: github.com_my-personal-login
 
 The format is [SHCL](https://github.com/yottacore/shcl): `key: value`, blocks by indentation, tabs or spaces. Key names are case-insensitive and settle on lower case. A value holding a `#` goes in quotes, and so does one with a comma or a colon followed by a space. A backslash is just a character, quoted or not, so a Windows path is typed as it is (`path: C:\dev\work`). Gitsby reads either slash.
 
-A file written for the 2.x scripts - flat `account.work.path = ~/dev/work` lines - is converted to the layout above on the first run that reads it, comments included. The old file stays beside it as `config_backup_<date>-<time>_format-flat.shcl`, and the run says so on stderr. A file with a line the 2.x scripts couldn't read is read as it is instead, and the ignored list names that line. The first `account set` rewrites it.
+A file written for the 2.x scripts - flat `account.work.path = ~/dev/work` lines - is converted to the layout above on the first run that reads it, comments included. The old file stays beside it as `config_backup_<date>-<time>_format-flat.shcl`, and the run says so on stderr. A file with a line the 2.x scripts couldn't read is read as it is instead, and the ignored list names that line. The first `account set` rewrites it. A file with a value that would read differently once converted, such as a name holding a byte that isn't UTF-8, is read as it is too. The run names the line, and `account set` refuses until the value is retyped.
 
 Gitsby reads the first of these it can read, and `account set` creates the first one when none of them is there:
 

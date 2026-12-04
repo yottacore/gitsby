@@ -547,7 +547,13 @@ func (c *config) load(o options) error {
 		if wholeFlat(text) {
 			converted := flatToSHCL(text)
 			c.migration = &formatMigration{kind: oldFlat}
-			replaceOldFormat(file, string(data), converted, c.migration)
+			// Kept flat where any setting would read differently converted, such as a byte that isn't UTF-8.
+			if bad := flatReadingDiffers(text, converted); bad > 0 {
+				c.migration.why = fmt.Sprintf("line %d reads one way in the old format and another in the new", bad)
+				c.migration.fix = fmt.Sprintf("Retype the value on line %d, then run this again.", bad)
+			} else {
+				replaceOldFormat(file, string(data), converted, c.migration)
+			}
 			if c.migration.done {
 				c.raw = converted
 				// Only Strict can fail: Standard skips and diagnoses a bad line, keeping the rest.

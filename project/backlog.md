@@ -150,7 +150,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261203 item 5: Converting a v2.1.0 flat file empties any value that isn't UTF-8
 	- ID: 2026120313535885
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on automated testing
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: High
 	- Opened: 20261203-135358
@@ -163,6 +163,15 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
 	- Origin: flatToSHCL 8d3f857 (2026-08-26), converted on load since round-20261107b. New ground. Missed twin of 2026111819043675, fixed on the 2.x side only.
 	- Decisions: Answered 2026-12-03: such a file is kept flat and its line named, not converted. design.md converts only a file whose every line v2.1.0 could read whole, the writer has no spelling for the value, and a flat file is still read as it is, so nothing changes for it but the notice. Fixed with enhancement 4 (2026120313540483).
+		- The Fix says to retype the value, since that edit is what lets the line convert.
+		- account set refuses on such a file, where before it rewrote it. Its rewrite goes through the same writer and would empty the value, so this is more than the notice changing.
+	- Needs local test suite run?: The 30 minute FuzzOldFlatWholeFile run named on 2026120313540483.
+	- Actual cause [Bug]: `flatToSHCL` writes each value through the module's setter, which writes an empty value for one that isn't UTF-8, and nothing compared the new file with the flat reading. account set's rewrite of a partly flat file did the same, with the name emptied and exit 0.
+	- Actual fix [Bug]: `flatReadingDiffers` in oldreading.go reads the converted text as the load does and compares every setting with the flat reading. Where one differs, load keeps the file flat and reads it as before, and the notice names the line with a Fix to retype it. account set refuses the same way, on a file kept on load and on its own rewrite of a partly flat one.
+	- Test case: Go [dg52z] TestFlatKeptWhenAValueReadsDifferently, the load and both account set cases. [dg533] FuzzOldFlatWholeFile. test.bash [dg534] the steps' file through the binary, with account list.
+	- Verified: [dg52z] and [dg533]'s seed fail with the check taken out and pass with it, and so does [dg52z]'s account set case without the check in `loadForEdit`. A build without the check writes the steps' file with an empty name. With it, account list names line 1 and leaves the file alone. Quick gate, every area: test.bash 2475/0, fuzz 310/0, parity 32/0.
+	- Swept: `flatToSHCL` has 2 callers, load and account set's `loadForEdit`, and both check now. The second was a twin, found here: a partly flat file with such a value, which load never converts.
+	- Branch: dec03-2026120313540483
 
 - Code Review 20261203 enhancement 1: Clear every credential helper in the environment of gh, glab and tea, so a git they start gets only what gitsby allows
 	- ID: 2026120313540420
@@ -342,7 +351,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261203 enhancement 4: A whole-file differential fuzz of the 2.x conversion against the 2.x reader
 	- ID: 2026120313540483
 	- Type: Enhancement
-	- Status: Queued
+	- Status: Waiting on automated testing
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
 	- Opened: 20261203-135404
@@ -353,6 +362,19 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Decisions: Answered 2026-12-03: taken, and done first among the conversion items, with items 5, 7, 8, 20 and 21 as one change though defects are still open. One rule for every line: a file is converted only when every value of every account reads back from the new file as the old reader read it. Otherwise the old file is kept and its first such line is named. A value with a spelling that reads back the same is re-spelled, not refused.
 		- The check after a conversion compares whole readings, with list items and the first line included, not only lines with a key and a colon.
 		- design.md gets a table of the 2.x and flat line kinds, with one answer per row. This class has had 8 finds since 2026-12-01.
+		- The binary's 2.x reading is a copy of the module's reader for the line kinds in design.md's table. A line it can't follow, such as a selector, a quoted name or a fence, keeps the file. The module stays out of the binary, per design.md.
+		- A key gitsby reads as one value is compared by 2.x's string read, list spelling and all. path and pathcontains are compared by their pieces.
+		- A line the module drops now keeps the file, since a value 2.x read would be lost. Before, the file was converted and the notice counted the line.
+		- The line checks before it stay as they were, so what their quoting converted still converts. The whole-reading check runs after them.
+		- A flat file is compared by what the load makes of it: values and folder rules. Not the account order, since a block lists an account that has only folder rules and a flat file never did.
+		- 20261203: [dg4h1] TestOld2xEdgeSpaces moves its case of `a, \` and a form feed from k8 to pathcontains. Under a key read as one value, 2.x read it as one string, which the module's list doesn't read back, so that file is now kept. The rest of the test is as it was.
+		- A 2.x file the whole-reading check keeps gets the old Fix, to put the value on line N in quotes. That is wrong for a line of only spaces or a mark, which items 20 and 21 are to convert.
+	- Needs local test suite run?: 30 minutes clean of each new fuzz target, in src-go: `nice -n 19 ionice -c 3 go test -run '^$' -fuzz '^FuzzOld2xWholeFile$' -fuzztime 30m -parallel 8 .`, then the same with `FuzzOldFlatWholeFile`.
+	- Progress log: The whole-reading check is in. `readingNow`, `reading2x` and `flatReadingDiffers` in oldreading.go read a whole file the new way and the old way. `convert2x` runs the 2.x check last, and load's flat branch and account set's flat rewrite run the flat one. design.md has the table, under "Old accounts file lines".
+	- Test case: Go [dg530] TestOld2xWholeReading, [dg531] TestOld2xReadingCopy, [dg532] FuzzOld2xWholeFile, [dg533] FuzzOldFlatWholeFile, and the fuzz input kept under `testdata/fuzz/FuzzOld2xWholeFile/`.
+	- Verified: [dg530], 3 of [dg532]'s seeds and one of [dg533]'s fail with the whole-reading checks taken out, and pass with them. [dg531] passes. FuzzOld2xWholeFile found one fault in the copy's list spelling, fixed, then nothing in 5.5 more minutes (260,000 runs). FuzzOldFlatWholeFile found nothing in 2.5 minutes (200,000). Quick gate, every area: test.bash 2475/0, fuzz 310/0, parity 32/0, and lint, unit and fuzz again after the last change.
+	- Swept: `convert2x` is the one 2.x conversion. `flatToSHCL` has 2 callers, load and account set's `loadForEdit`, and both check now. The earlier SHCL 3 re-spelling, `oldPinRespelled`, is a third layout outside this rule and was left alone.
+	- Branch: dec03-2026120313540483
 
 - Code Review 20261203 item 14: A release whose tag push was interrupted isn't resumed, and dev stays behind main
 	- ID: 2026120313540077

@@ -11310,6 +11310,12 @@ FSEOF
 		bash -c "cd '${fl}' && env ${flEnv} '${gitsby}' --config '${fl}/part/config.shcl' account list </dev/null 2>&1"
 	fAssert "[df064] and is left alone" \
 		bash -c "set -- '${fl}/part'/*; [[ \$# == 1 ]] && cmp -s '${fl}/part/config.shcl' '${fl}/part.shcl'"
+	## A value that would read differently converted, here a byte that isn't UTF-8, keeps the file flat, and the notice names the line.
+	mkdir -p "${fl}/byte"
+	printf 'account.work.name = Jos\xe9\naccount.work.email = j@x\n' > "${fl}/byte/config.shcl"
+	cp "${fl}/byte/config.shcl" "${fl}/byte.shcl"
+	fAssert "[dg534] a flat file whose value would read differently converted is kept as it is, read the old way, and the line named" \
+		bash -c "cd '${fl}' && env ${flEnv} '${gitsby}' --config '${fl}/byte/config.shcl' account list </dev/null >'${fl}/byte.out' 2>'${fl}/byte.err'; grep -qF 'be converted' '${fl}/byte.err' && grep -qF 'line 1 reads one way' '${fl}/byte.err' && grep -qaF \$'Jos\\xe9 <j@x>' '${fl}/byte.out' && set -- '${fl}/byte'/*; [[ \$# == 1 ]] && cmp -s '${fl}/byte/config.shcl' '${fl}/byte.shcl'"
 	## A key the loader ignores, written past this command, goes in the file and is dropped on every
 	## read - so the file says one thing and every command does another. Refuse it at the door, and
 	## name the keys that ARE read while refusing.

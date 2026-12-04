@@ -21,6 +21,7 @@ This is a decision log, not a specification. Each entry says what was decided an
 	- [Logical code structure](#logical-code-structure)
 	- [Execution flow](#execution-flow)
 - [Direction decisions](#direction-decisions)
+	- [Old accounts file lines](#old-accounts-file-lines)
 - [Branching model](#branching-model)
 	- [How the common models compare](#how-the-common-models-compare)
 	- [Which model this is](#which-model-this-is)
@@ -374,6 +375,7 @@ The rule for where each push may go. A remote other than origin is one that `bra
 		- The flat `key = value` layout, hand parsed, was the right call while two script builds had to agree on every line of it. With one implementation, a real format buys blocks, comments that survive an edit, and a writer that cannot drift from the reader.
 		- The flat layout is still read as it is. The first `account set` on such a file rewrites it whole in the current layout, comments kept. The frozen 2.x scripts cannot read the result; that is the cost of moving, and they are frozen.
 			- Since 2026-11-07, a flat file is converted on the first run that reads it, the same way as an SHCL 2.x one, and kept as `config_backup_<date>-<time>_format-flat.shcl`. Only a file whose every line v2.1.0 could read: blank, a comment, or `key = value` with `protocol` or an `account.<name>.<key>` key, and no `Format` line or 2.x footer. Any other file is read as it is, and the first `account set` rewrites it.
+			- Since 2026-12-03, it's converted only when every setting reads the same from the new file, per [Old accounts file lines](#old-accounts-file-lines). Otherwise it's kept flat and read as it is, the notice names the line, and `account set` refuses until it's fixed, since its rewrite would read the value wrong too.
 		- A save goes through the module, which writes back every line the edit didn't touch as it was. A few edits can't keep the lines around them, such as a key added under a dotted line. Those save the whole file in the module's canonical shape, with tabs and lower-case keys, and the plan says so before the prompt. The keys are documented in lower case since that is how a new one is written.
 		- A file created from nothing gets a header naming the keys and the footer `shcl init` writes, naming the format and where its syntax lives.
 		- When a new SHCL major changes what some lines mean, a file from the old one is converted on the first run that reads it. The file as it was is renamed beside itself as `config_backup_<date>-<time>_format-v<N>.shcl`, and a new one is written in its place through the module's own migration, comments kept. The run says so on stderr, even under `-q`.
@@ -382,6 +384,7 @@ The rule for where each push may go. A remote other than origin is one that `bra
 			- The module is asked first, so a later one that converts a file itself leaves nothing for gitsby to do.
 			- In a 2.x value, a quote anywhere opened a run to the matching quote or the end of the line, so a `#` or `,` after it was text, as in `O"Brien#2`. The module ends such a value at the `#`, or splits it at the `,`. Since 2026-11-18, gitsby puts such a value in quotes before the module converts the file, and then checks each line's comment and list reading against 2.x's. A line that still differs keeps the file as it is, and the notice names the line.
 			- 2.x read each byte of a value that isn't UTF-8 as U+FFFD, and the module keeps the byte. Since 2026-11-18, gitsby writes U+FFFD in its place before the module converts the file, so the value reads as 2.x read it. A comment keeps its bytes.
+			- Since 2026-12-03, the whole converted file is read back and held to how 2.x read the old one, every value of every block, list items and line 1 included. Any value that reads differently keeps the file as it is. [Old accounts file lines](#old-accounts-file-lines) has each kind of line.
 			- Where the file can't be replaced, it is read converted for that run, and `account set` refuses. An edit would mix the two formats in one file.
 			- The tests use files the old format's own writer made. The last gitsby build on SHCL 2.x is compiled from its commit, writes a file, and the current build has to list every account the way it did. The 2.x module is in go.mod for the tests only and never reaches the binary.
 	- `gitsby.ghAccount` in git config still works and still wins, for a single repo that wants to answer for itself.
@@ -559,6 +562,34 @@ The rule for where each push may go. A remote other than origin is one that `bra
 	- A variable this machine does not set makes the rule ignored and listed, never an empty expansion. `path = ${NOPE}/dev` would otherwise become `/dev` and claim every repo on the disk.
 	- A drive letter is not mapped across platforms. `C:\Users\pat\dev` read on Linux would name `/Users/pat/dev`, which exists often enough on macOS to match the wrong tree in silence. A rule absolute only on another platform stays ignored and listed, as decided 2026-09-14.
 	- `account apply` still writes plain absolute paths into git's `includeIf` rules, since git knows none of these spellings. The synced file stays portable and the generated git rules stay per machine.
+
+### Old accounts file lines
+
+This is the rule for converting an older accounts file, with one answer per kind of line. A later item in this class names the row it changes.
+
+- A file is converted only when every value of every account reads back from the new file as the old reader read it. Otherwise the old file is kept, the notice names its first such line, and `account set` refuses. A value whose new spelling reads back the same is re-spelled, not refused.
+
+- The check reads the whole converted file through the module, the way every run reads it, and compares it with a reading of the old one. For a flat file the old reader is the one gitsby still has. For 2.x it's a copy of the 2.x module's reader, since the module stays out of the binary. 2.x is frozen, so the copy can't drift, and a whole-file fuzz compares it with the real module.
+
+- Where the copy can't follow a line, the file is kept. That is always safe, so a line kind no one has asked for doesn't need a converter.
+
+| Layout | Line                                                                          | How the old reader read it                     | Answer
+| :---   | :---                                                                          | :---                                           | :---
+| 2.x    | Blank, or a comment                                                           | Nothing                                        | Converted as it is.
+| 2.x    | Only Unicode spaces, such as a no-break space or a form feed                  | A blank line                                   | Converted when every value reads the same. Inside a block it doesn't, since the new format reads text there and ends the block, so the file is kept.
+| 2.x    | A byte-order mark before line 1                                               | Taken off                                      | Converted when line 1 reads the same; otherwise kept.
+| 2.x    | `key: value`, with bare names, dotted or not                                  | The value, trimmed of every Unicode space      | Re-spelled where that keeps the value, then converted when it reads the same; otherwise kept.
+| 2.x    | A comma under a key gitsby reads as one value, such as `name: Doe, Jane`      | One string, in the list's own spelling         | Kept, since the new format reads a list.
+| 2.x    | A comma under `path` or `pathcontains`                                        | A list                                         | Converted when every piece reads the same; otherwise kept.
+| 2.x    | A `* item` under a key                                                        | One list item                                  | Converted when the whole list reads the same; otherwise kept.
+| 2.x    | A `*` with no space after it, an empty item, or an item with a bare comma     | Nothing                                        | Converted when the new file reads nothing there too; otherwise kept.
+| 2.x    | A line with no name, or an indent that matches no open block                  | Nothing                                        | Converted when the new file reads nothing there too; otherwise kept.
+| 2.x    | A selector, as in `name[x]` or `key: [a, b]`, a quoted name, or a fence       | By rules the copy doesn't follow               | Kept.
+| 2.x    | A line the module drops, with no new spelling                                 | A value                                        | Kept.
+| 2.x    | 2 blocks with the same name and value, made so by their `*` items             | One block                                      | Kept.
+| Flat   | Blank, or a comment                                                           | Nothing                                        | Converted as it is.
+| Flat   | `key = value` with `protocol` or an `account.<name>.<key>` key                | The value, quotes and comment taken off        | Converted when the load reads every setting the same; otherwise kept flat. A byte that isn't UTF-8 is kept.
+| Flat   | Any other line                                                                | Listed as ignored                              | The file is read as it is, with no notice, and the ignored list names the line.
 
 ## Branching model
 
