@@ -146,6 +146,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Branch: dec04-2026120313535925
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
 	- Closed: 20261204-003706
+	- Commit: 3a89b5f
 
 - Code Review 20261203 item 8: Star list items in a 2.x file skip every conversion check, so a quote before # or a comma is cut or dropped
 	- ID: 2026120313535946
@@ -173,6 +174,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Branch: dec04-2026120313535925
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
 	- Closed: 20261204-003706
+	- Commit: 3a89b5f
 
 - Code Review 20261203 item 9: A hotfix stopped after its merge into main leaves dev without it, and no rerun can finish it
 	- ID: 2026120313535969
@@ -427,6 +429,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Branch: dec04-2026120313535925
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
 	- Closed: 20261204-003706
+	- Commit: 3a89b5f
 
 - Code Review 20261203 item 21: A BOM turns off the 2.x conversion checks on line 1
 	- ID: 2026120313540228
@@ -452,6 +455,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Branch: dec04-2026120313535925
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
 	- Closed: 20261204-003706
+	- Commit: 3a89b5f
 
 - Code Review 20261203 item 22: account set says "Run this again" when the 2.x conversion fails on a folder that can't be written
 	- ID: 2026120313540250
