@@ -63,6 +63,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - The PowerShell installer picks the same release as the Bash one when a tag has a suffix after a dot or a fourth number, as in `v3.1.0.rc1` or `v3.0.0.1`. It used to pass over `v3.1.0.rc1`, and take `v3.0.0.1` over `v3.0.0`.
 
+- The PowerShell installer picks the same release as the Bash one when two releases share a version, as `v3.0.0-rc.2` and `v3.0.0-rc.1` do. Both take the one listed first, which is the newer. Once more than 16 releases were listed, the PowerShell one could take the older.
+
 - The Bash installer no longer says its folder isn't on PATH when PATH names it with a trailing slash.
 
 - `raw glab` and `pr` no longer send the account's GitLab token to some other host. glab sends its token to whatever host it's pointed at, so `raw glab api --hostname gitlab.com user` in a gitlab.gnome.org folder sent the GNOME token to gitlab.com. A run that names another host, with `--hostname`, `-R` or a URL, now gets no token and runs as plain glab would, and says so.

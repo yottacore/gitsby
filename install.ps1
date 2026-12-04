@@ -240,24 +240,29 @@ function Install-Gitsby {
             # so @() around the call made a list of one, and every tag name came out as one tag.
             $releases = @($releaseList)
             $withBinary = @($releases | Where-Object { @($_.assets | Where-Object { [string]$_.name -like 'gitsby-*' }).Count -gt 0 })
-            # Highest version wins, not newest listed, so a backported fix isn't taken.
-            # Sort-Object is stable, so a tie keeps the newer listed. Only dev weighs a full release
-            # against a pre-release, and puts it above pre-releases of its own version.
-            # The version is the first 3 numbers split at . _ or -, as install.bash's vkey reads it,
-            # so v3.1.0.rc1 is a 3.1.0 candidate and v3.0.0.1 doesn't outrank v3.0.0. [version]
-            # read the first as nothing and the second as newer. Padded, so it sorts as text.
-            $tagVersion = {
-                $parts = @(($_.tag_name -replace '^[vV]', '') -split '[._-]')
-                $key = ''
-                foreach ($i in 0..2) {
-                    $n = if ($i -lt $parts.Count -and $parts[$i] -match '^0*(\d+)') { $Matches[1] } else { '0' }
-                    $key += $n.PadLeft(20, '0')
+            # Highest version wins, not newest listed, so a backported fix isn't taken. A tie keeps the newer listed, which is the first, so only a higher key replaces the best. Not Sort-Object: it isn't stable past 16 items, and 5.1 has no -Stable.
+            # Only dev ('any') weighs a full release against a pre-release, and puts it above pre-releases of its own version.
+            # The version is the first 3 numbers split at . _ or -, as install.bash's vkey reads it, so v3.1.0.rc1 is a 3.1.0 candidate and v3.0.0.1 doesn't outrank v3.0.0. [version] read the first as nothing and the second as newer. Padded, so it compares as text.
+            function Select-NewestRelease([object[]]$list, [string]$kind) {
+                $best = $null
+                $bestKey = ''
+                foreach ($release in $list) {
+                    $isPre = [bool]$release.prerelease
+                    if (($kind -eq 'full' -and $isPre) -or ($kind -eq 'pre' -and -not $isPre)) { continue }
+                    $parts = @(([string]$release.tag_name -replace '^[vV]', '') -split '[._-]')
+                    $key = ''
+                    foreach ($i in 0..2) {
+                        $n = if ($i -lt $parts.Count -and $parts[$i] -match '^0*(\d+)') { $Matches[1] } else { '0' }
+                        $key += $n.PadLeft(20, '0')
+                    }
+                    $key += $(if ($isPre) { '0' } else { '1' })
+                    if ([string]::CompareOrdinal($key, $bestKey) -gt 0) { $best = $release; $bestKey = $key }
                 }
-                $key
+                $best
             }
-            $newestFull = $withBinary | Where-Object { -not $_.prerelease } | Sort-Object -Property @{Expression = $tagVersion} -Descending | Select-Object -First 1
-            $newestPre = $withBinary | Where-Object { $_.prerelease } | Sort-Object -Property @{Expression = $tagVersion} -Descending | Select-Object -First 1
-            $newestAny = $withBinary | Sort-Object -Property @{Expression = $tagVersion; Descending = $true}, @{Expression = { -not $_.prerelease }; Descending = $true} | Select-Object -First 1
+            $newestFull = Select-NewestRelease $withBinary 'full'
+            $newestPre = Select-NewestRelease $withBinary 'pre'
+            $newestAny = Select-NewestRelease $withBinary 'any'
             if ($takePre) {
                 if (-not $newestAny) { throw "No release of ${repo} publishes a gitsby binary yet, so there is nothing to install. Build it instead: git clone https://github.com/${repo}.git; cd gitsby/src-go; go build -o gitsby ." }
                 $tagName = [string]$newestAny.tag_name

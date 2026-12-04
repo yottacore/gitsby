@@ -283,7 +283,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261203 item 11: install.ps1 can install a different release than install.bash once there are more than 16 releases
 	- ID: 2026120313540013
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
 	- Opened: 20261203-135400
@@ -295,6 +295,16 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: Both installers pick the same release, and the comment at install.ps1:244 says ties keep the newer listed.
 	- Reproduced [Bug]: 2026-12-03 on b23 in pwsh 7.6.10 with stubbed release lists. Confirmed.
 	- Origin: The comment from 7c6a66a (release-dev), the sorts from 4ccd133. Missed twin of Code Review 20261120 item 26, whose Decisions row depends on the order being kept.
+	- Closed reason: Done
+	- Actual cause [Bug]: As read. install.ps1 picked each release with Sort-Object and took the first. Sort-Object isn't stable, so 2 releases of one version could swap once the list was long enough. On 21 entries it swapped with the pair at most places past the eleventh.
+	- Actual fix [Bug]: install.ps1 picks with one loop, Select-NewestRelease, that keeps the first of the highest key, as install.bash's fPickTag does. All 3 picks use it. changelog.md has a line under vNEXT Fixed.
+	- Decisions: A loop rather than Sort-Object -Stable, since Windows PowerShell 5.1 has no -Stable. The loop has the same shape as install.bash's fPickTag.
+	- Branch: dec04-2026120313540013
+	- Test case: test.bash [dg5py] -Release dev, [dg5pz] the stable fallback to a pre-release, and [dg5q0] the newest full release, each over 21 releases with the tied pair at entry 12. [dg5pv] to [dg5px] put the same lists to install.bash.
+	- Verified: [dg5py] to [dg5q0] fail on the previous install.ps1 and pass after. [dg5pv] to [dg5px] pass on both. Quick run of every area passed: test.bash 2519/0, fuzz 310/0, parity 32/0, lint clean. Ran in pwsh 7.6.10 on Linux with stubbed downloads. Windows PowerShell 5.1 didn't run; the loop uses only foreach, -split, -match and String.CompareOrdinal.
+	- Swept: every Sort-Object in tracked .ps1 files outside legacy/. run-latest.ps1 sorts file names, which can't tie. install.bash's fPickTag already kept the first. Go's newestReleaseTag and config.bash's fReleaseTags rank tags for release, not install, and were left alone.
+	- Acceptance signoff: Self-closed: the tests that pin it failed before and pass after.
+	- Closed: 20261204-031718
 
 - Code Review 20261203 item 12: With log.showSignature set, pr create sends the signature check as the PR title
 	- ID: 2026120313540034

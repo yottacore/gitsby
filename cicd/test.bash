@@ -5560,7 +5560,7 @@ GHEOF
 	local rlGo="SHA256SUMS,gitsby-linux-amd64,gitsby-linux-arm64,gitsby-freebsd-amd64,gitsby-freebsd-arm64,gitsby-darwin-universal,gitsby-windows-amd64.exe"
 	local rlOld="gitsby,gitsby.ps1,SHA256SUMS"
 	printf '%s *gitsby\n%s *gitsby.ps1\n' "$(printf '%064d' 1)" "$(printf '%064d' 2)" > "${rl}/sums/v2.1.0"
-	for rlTag in v3.0.0 v3.0.0-beta.1 v3.0.0-rc.1 v3.1.0-beta.1 v3.1.0.rc1 v3.0.0.1; do cp "${ei}/SHA256SUMS" "${rl}/sums/${rlTag}"; done
+	for rlTag in v3.0.0 v3.0.0-beta.1 v3.0.0-rc.1 v3.0.0-rc.2 v3.1.0-beta.1 v3.1.0.rc1 v3.0.0.1 v3.0.0.2; do cp "${ei}/SHA256SUMS" "${rl}/sums/${rlTag}"; done
 	fReleaseList "v3.0.0-beta.1:true:${rlGo}" "v2.1.0:false:${rlOld}" "v2.0.2:false:${rlOld}" > "${rl}/beta.json"
 	fReleaseList "v3.1.0-beta.1:true:${rlGo}" "v3.0.0:false:${rlGo}" "v3.0.0-beta.1:true:${rlGo}" "v2.1.0:false:${rlOld}" > "${rl}/full.json"
 	fReleaseList "v2.1.1-rc.1:true:${rlOld}" "v2.1.0:false:${rlOld}" "v2.0.2:false:${rlOld}" > "${rl}/none.json"
@@ -5571,6 +5571,11 @@ GHEOF
 	fReleaseList "v3.1.0.rc1:true:${rlGo}" "v3.0.0:false:${rlGo}" "v3.0.0-rc.1:true:${rlGo}" > "${rl}/dot.json"
 	fReleaseList "v3.0.0.1:true:${rlGo}" "v3.0.0:false:${rlGo}" > "${rl}/four.json"
 	fReleaseList "v3.1.0.rc1:true:${rlGo}" "v3.0.0-beta.1:true:${rlGo}" "v2.1.0:false:${rlOld}" > "${rl}/dotpre.json"
+	## Two of one version tie, and the newer listed wins. Past 16 entries an unstable sort lost that order, here with the pair at entry 12 of 21.
+	local rlPreFill=() rlFullFill=() rlN=0
+	for rlN in {1..19}; do rlPreFill+=("v1.${rlN}.0-beta.1:true:${rlGo}"); rlFullFill+=("v1.${rlN}.0:false:${rlGo}"); done
+	fReleaseList "${rlPreFill[@]:0:11}" "v3.0.0-rc.2:true:${rlGo}" "v3.0.0-rc.1:true:${rlGo}" "${rlPreFill[@]:11}" > "${rl}/tiepre.json"
+	fReleaseList "${rlFullFill[@]:0:11}" "v3.0.0.2:false:${rlGo}" "v3.0.0.1:false:${rlGo}" "${rlFullFill[@]:11}" > "${rl}/tiefull.json"
 	fStub "${rl}/bin/curl" <<-'CURLEOF'
 		#!/usr/bin/env bash
 		url=""
@@ -5620,6 +5625,12 @@ GHEOF
 		fRlInstall devfour "" "${rl}/four.json" --release dev -y
 	fAssertOut "[dfne6] go installer ranks a dot-suffixed pre-release by its own version while no full release has a binary"  'newest pre-release, v3\.1\.0\.rc1' \
 		fRlInstall dotpre v2.1.0 "${rl}/dotpre.json" -y
+	fAssertOut "[dg5pv] go installer --release dev keeps the newer listed of two candidates of one version, among 21 releases"  '\(v3\.0\.0-rc\.2\) from' \
+		fRlInstall devtie "" "${rl}/tiepre.json" --release dev -y
+	fAssertOut "[dg5pw] and so does the newest pre-release while no full release has a binary"  'newest pre-release, v3\.0\.0-rc\.2' \
+		fRlInstall pretie v2.1.0 "${rl}/tiepre.json" -y
+	fAssertOut "[dg5px] and so does the newest full release"  '\(v3\.0\.0\.2\) from' \
+		fRlInstall fulltie "" "${rl}/tiefull.json" -y
 	## An explicit tag asks neither the redirect nor the list, and is refused or installed as before.
 	fAssertOut "[ddf9f] go installer still refuses a --tag release with no binary for this platform"  'Release v2\.1\.0 publishes no gitsby binary for' \
 		fRlInstall tag21 v3.0.0 "${rl}/full.json" --tag v2.1.0 -y
@@ -5964,6 +5975,12 @@ GHEOF
 				fRlPsInstall devfour "" "${rl}/four.json" -Release dev -Yes
 			fAssertOut "[dfne9] go ps installer ranks a dot-suffixed pre-release by its own version while no full release has a binary"  'newest pre-release, v3\.1\.0\.rc1' \
 				fRlPsInstall dotpre v2.1.0 "${rl}/dotpre.json" -Yes
+			fAssertOut "[dg5py] go ps installer -Release dev keeps the newer listed of two candidates of one version, among 21 releases"  '\(v3\.0\.0-rc\.2\) from' \
+				fRlPsInstall devtie "" "${rl}/tiepre.json" -Release dev -Yes
+			fAssertOut "[dg5pz] and so does the newest pre-release while no full release has a binary"  'newest pre-release, v3\.0\.0-rc\.2' \
+				fRlPsInstall pretie v2.1.0 "${rl}/tiepre.json" -Yes
+			fAssertOut "[dg5q0] and so does the newest full release"  '\(v3\.0\.0\.2\) from' \
+				fRlPsInstall fulltie "" "${rl}/tiefull.json" -Yes
 			fAssertOut "[ddf9m] go ps installer says when no release publishes a binary"  'No release of yottacore/gitsby publishes a gitsby binary yet' \
 				fRlPsInstall none v2.1.0 "${rl}/none.json" -Yes
 			fAssert    "[ddf9n] and downloads nothing"  bash -c "grep -q '/repos/' '${rlp}/calls' && ! grep -q '/gitsby-' '${rlp}/calls'"
