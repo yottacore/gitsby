@@ -220,6 +220,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Branch: dec04-2026120313535969
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
 	- Closed: 20261204-021056
+	- Commit: b2582c2
 
 - Code Review 20261203 item 10: Stage 0 and the publisher stop with a false clash when a staged edit sits near an incoming change
 	- ID: 2026120313535991
@@ -395,6 +396,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Branch: dec04-2026120313535969
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
 	- Closed: 20261204-021056
+	- Commit: b2582c2
 
 - Code Review 20261203 item 15: pr create refuses when a fork's pull request from a branch of the same name is open
 	- ID: 2026120313540098
@@ -468,6 +470,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
 	- Closed: 20261204-021056
 	- Decisions: 20261204: test.bash [daepn], [daepr], [dfnbm] and [dfnbp] match 'git merge --no-ff origin/main' in the plan, where they matched 'git merge origin/main'. The rest of each check is as it was.
+	- Commit: b2582c2
 
 - Code Review 20261203 item 19: Bracketed scp-like remotes are misread, and the ssh -G read ignores the ssh command's -F and -o
 	- ID: 2026120313540184
