@@ -378,6 +378,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Acceptance signoff: Self-closed: reproduced, and its test fails before the fix and passes after.
 	- Closed: 20261204-143334
 	- Branch: dec04b-2026120313540250
+	- Commit: 28328ef
 
 - Code Review 20261203 item 24: On Windows, repo clone into a rooted folder whose first name is one letter takes the account of that drive letter
 	- ID: 2026120313540293
