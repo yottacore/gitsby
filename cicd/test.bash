@@ -4673,6 +4673,15 @@ GHEOF
 		bash -c "cd '${bmr}/c' && '${gitsby}' -q br merge 2>&1"
 	fAssert       "[dg5mm] and the hotfix branch stays, here and on origin, to run it again from" \
 		bash -c "cd '${bmr}/c' && git rev-parse -q --verify refs/heads/hotfix/fx && git -C '${bmr}/origin.git' rev-parse -q --verify refs/heads/hotfix/fx"
+	## A back-merge that conflicts leaves dev alone and warns. The branch's delete comes after it, and with origin's copy gone, 'git branch -d' asked dev, which lacks the hotfix, and the run failed.
+	local bmc="${work}/$1-bmclash"
+	fStopHotfix "${bmc}"
+	( cd "${bmc}/c" || exit 1; git checkout --quiet dev && echo devtext > a.txt && git commit --quiet -am devtext && git push --quiet && git checkout --quiet hotfix/fx; rc=0; "${gitsby}" -q br merge Fix > "${bmc}/out" 2>&1 || rc=$?; echo "rc=${rc}" >> "${bmc}/out" )
+	fAssertOut    "[dg5qt] a hotfix whose back-merge conflicts warns, and ends at exit 0"  '^rc=0$'  cat "${bmc}/out"
+	fAssert       "[dg5qv] and deletes the branch here and on origin, with dev as it was" \
+		bash -c "cd '${bmc}/c' && ! git rev-parse -q --verify refs/heads/hotfix/fx && ! git -C '${bmc}/origin.git' rev-parse -q --verify refs/heads/hotfix/fx && [[ \"\$(git -C '${bmc}/origin.git' show refs/heads/dev:a.txt)\" == devtext ]] && grep -qF \"WARNING: 'main' would not merge cleanly into 'dev'\" '${bmc}/out'"
+	## The plan said --no-ff and the step line didn't.
+	fAssertOut    "[dg5qw] the back-merge's step line names the merge the plan does"  '^\[ git merge --no-ff origin/main \.\.\. \]$'  cat "${bmc}/out"
 	## The forward merge left the tree in conflict and the merge open, on a bare step failure.
 	local fm="${work}/$1-mergeclash"
 	git init --quiet --bare -b main "${fm}/origin.git"

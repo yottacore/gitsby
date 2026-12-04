@@ -46,32 +46,64 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - The back-merge's plan line says git merge --no-ff origin/main, and the step it runs announces git merge origin/main
 	- ID: 2026120403354205
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261204-033542
 	- Opened by:
 	- Origin: dec04 diff pass on 98a201e..461b51c, after the merge. From 2026120313540162, src-go/branchcmd.go:555 against src-go/preview.go:247.
+	- Closed reason: Done
+	- Reproduced [Bug]: 2026-12-04 on b23: the step line said 'git merge origin/main ...' under a plan line with --no-ff. Confirmed.
+	- Actual cause [Bug]: The step line was written by hand, apart from the plan line, and missed --no-ff when the merge took it.
+	- Actual fix [Bug]: The plan line and the step line both come from backMergeDisp in branchcmd.go.
+	- Test case: test.bash [dg5qw].
+	- Verified: [dg5qw] fails on the tree before the fix and passes with it. The quick gate passed with every area.
+	- Swept: every step line announced by hand ahead of inheritOK: br merge's delete of origin's copy, br prune's deletes, and pr ok's approve, clean and local delete. Each is built from the args it runs, or matches its plan line.
+	- Branch: dec04-fix
+	- Acceptance signoff: Self-closed: reproduced, its test failed before the fix and passes after, and the sweep is answered.
+	- Closed: 20261204-035058
 
 - pr create's title read uses rev-list --no-commit-header, which git before 2.33 lacks, so it says there are no commits
 	- ID: 2026120403354187
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
 	- Opened: 20261204-033541
 	- Opened by:
 	- Origin: dec04 diff pass on 98a201e..461b51c, after the merge. From 2026120313540441, src-go/pr.go:516 headSubject. Read only, not run on an older git.
+	- Closed reason: Done
+	- Reproduced [Bug]: 2026-12-04 with a stand-in git that refuses --no-commit-header as git 2.32 does: headSubject came back empty. Confirmed.
+	- Actual cause [Bug]: The read used rev-list's --no-commit-header, which git added in 2.33. An older git refused it, and the empty answer read as no commits.
+	- Actual fix [Bug]: The read drops the flag, still through pinnedRead, and takes the line after rev-list's commit header.
+	- Test case: Go TestHeadSubjectOldGit [dg5qs]. TestReadPinsHold [dg5kq] reads the same rev-list form under each hostile setting.
+	- Verified: [dg5qs] fails on the tree before the fix and passes with it. [dg5kq] and [dg5kp] pass. The quick gate passed with every area.
+	- Swept: 'grep -n no-commit-header' over src-go and cicd: headSubject was the only call, plus the [dg5kq] probe, now matched to it.
+	- Decisions: No minimum git version is named; the read works on any git that has rev-list --format.
+	- Branch: dec04-fix
+	- Acceptance signoff: Self-closed: reproduced, its test failed before the fix and passes after, and the sweep is answered.
+	- Closed: 20261204-035058
 
 - A hotfix br merge whose back-merge into dev conflicts now ends at exit 1 on git branch -d, where it warned and exited 0
 	- ID: 2026120403354172
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
 	- Opened: 20261204-033541
 	- Opened by:
 	- Origin: dec04 diff pass on 98a201e..461b51c, after the merge. Regression from 2026120313535969: origin's branch is deleted first, so the local delete checks against dev. Ran on 98a201e (exit 0) and 461b51c (exit 1). src-go/branchcmd.go:394 and :410.
+	- Closed reason: Done
+	- Reproduced [Bug]: 2026-12-04 on b23, with dev and the hotfix changing the same line: exit 1 at 'git branch -d' after the warning. Confirmed.
+	- Actual cause [Bug]: Since the delete moved after the back-merge, origin's copy goes first, so 'git branch -d' asks HEAD. A back-merge that conflicts leaves the run on dev, which lacks the hotfix, and git refused the delete.
+	- Actual fix [Bug]: The delete here asks whether the target has the merged tip, and the branch still points there, when HEAD lacks it. Then it runs 'git branch -D'. Otherwise 'git branch -d' as before. design.md says so.
+	- Test case: test.bash [dg5qt], [dg5qv].
+	- Verified: [dg5qt] and [dg5qv] fail on the tree before the fix and pass with it. The quick gate passed with every area: test.bash 2522/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
+	- Swept: every local delete of a merged branch. br prune and pr ok's glab delete already use -D after their own check, so HEAD never decides. br merge's other paths end on the target, or on dev after a back-merge that went in, and both have the tip.
+	- Decisions: The branch is still deleted when the back-merge conflicts, as before the reorder, since the warning names the merge by hand and a rerun from the branch would meet the same conflict. -D is gated on the same question br prune asks: the target has the tip.
+	- Branch: dec04-fix
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed: 20261204-035044
 
 - account unset's plan leaves out a line that repeats an earlier value
 	- ID: 2026120402331271

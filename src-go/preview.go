@@ -244,7 +244,7 @@ func (a *app) planPull(branch string, extra ...string) {
 // was merged into the default branch.
 func (a *app) previewBackMerge() {
 	a.out.clean(planPad + a.checkoutDisp(a.mergeTarget()))
-	a.out.clean(planPad + "git merge --no-ff " + a.backMergeRef())
+	a.out.clean(planPad + backMergeDisp(a.backMergeRef()))
 	a.out.clean(planPad + a.pushLine("back-merge", a.mergeTarget()))
 }
 

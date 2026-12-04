@@ -407,7 +407,7 @@ func (a *app) cmdMerge() error {
 		if tracked && !remoteGone {
 			a.mergeDeleteRemote(remoteBranch, mergedTip, landed, merge)
 		}
-		if err := a.step("git", "branch", "-d", workBranch); err != nil {
+		if err := a.deleteMergedHere(workBranch, targetBranch, mergedTip); err != nil {
 			return err
 		}
 	}
@@ -416,6 +416,14 @@ func (a *app) cmdMerge() error {
 		return nil
 	}
 	return a.pullIfOnline()
+}
+
+// deleteMergedHere deletes the merged branch here. 'git branch -d' asks the branch's upstream, and once origin's copy is gone, HEAD. A hotfix whose back-merge conflicted ends on dev, which lacks it, so there the merge into the target is what says it's safe, and -D deletes it. Only while the branch still points where it was merged.
+func (a *app) deleteMergedHere(branch, target, mergedTip string) error {
+	if mergedTip != "" && !runOK("git", "merge-base", "--is-ancestor", mergedTip, "HEAD") && runOK("git", "merge-base", "--is-ancestor", mergedTip, "refs/heads/"+target) && runOut("git", "rev-parse", "-q", "--verify", "refs/heads/"+branch) == mergedTip {
+		return a.step("git", "branch", "-D", branch)
+	}
+	return a.step("git", "branch", "-d", branch)
 }
 
 // atomicMergeFits: whether br merge's push can be named in full, the target to
@@ -552,7 +560,7 @@ func (a *app) backMergeToDev() error {
 	if err := a.pullIfOnline(); err != nil {
 		return err
 	}
-	a.out.status("git merge " + mergeRef + " ...")
+	a.out.status(backMergeDisp(mergeRef) + " ...")
 	// By full ref, so a tag of the same name isn't merged in its place.
 	fullRef := "refs/heads/" + mergeRef
 	if remote, ok := strings.CutPrefix(mergeRef, "origin/"); ok {
@@ -590,6 +598,9 @@ func (a *app) backMergeToDev() error {
 	a.out.clean("    git merge " + typedArg(mergeRef, runtime.GOOS))
 	return nil
 }
+
+// backMergeDisp is the back-merge as the plan and the step both name it.
+func backMergeDisp(ref string) string { return "git merge --no-ff " + ref }
 
 // warnHotfixTouchedCode: a hotfix that changes more than documentation leaves the
 // default branch with something no tag contains, so the latest release may
