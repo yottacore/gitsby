@@ -1062,6 +1062,47 @@ func TestDiffReadsSeeSubmoduleMove(t *testing.T) { // [dfjwh]
 	}
 }
 
+// A checkout that drops a submodule leaves its folder, in a linked worktree too, where git keeps the submodule's git dir under that worktree's own git dir. A repo made in the tree by hand, its git dir in the folder or apart, is the user's (2026120313535821).
+func TestGoneSubmodules(t *testing.T) { // [dg51y]
+	origin, clone := gittest.Repo(t)
+	child := filepath.Join(filepath.Dir(origin), "child")
+	gittest.Git(t, filepath.Dir(origin), "init", "-q", "-b", "main", child)
+	gittest.Git(t, child, "commit", "-q", "--allow-empty", "-m", "c1")
+	gittest.Git(t, clone, "branch", "nosub")
+	gittest.Git(t, clone, "-c", "protocol.file.allow=always", "submodule", "-q", "add", child, "sub")
+	gittest.Git(t, clone, "commit", "-q", "-m", "add sub")
+	wt := filepath.Join(filepath.Dir(origin), "wt")
+	gittest.Git(t, clone, "worktree", "add", "-q", "--detach", wt, "HEAD")
+	gittest.Git(t, wt, "-c", "protocol.file.allow=always", "submodule", "-q", "update", "--init")
+	gittest.Git(t, filepath.Dir(origin), "init", "-q", filepath.Join(clone, "nested"))
+	gittest.Git(t, filepath.Dir(origin), "init", "-q", "--separate-git-dir", filepath.Join(filepath.Dir(origin), "apart.git"), filepath.Join(clone, "apart"))
+	for _, dir := range []string{clone, wt} {
+		if dir == clone {
+			gittest.Git(t, dir, "checkout", "-q", "nosub")
+		} else {
+			gittest.Git(t, dir, "checkout", "-q", "--detach", "nosub")
+		}
+		t.Chdir(dir)
+		a := newApp(newPrinter())
+		if err := a.enterRepo(); err != nil || a.modulesDir == "" {
+			t.Fatalf("enterRepo in %s: modulesDir %q, %v", dir, a.modulesDir, err)
+		}
+		if got := a.goneSubmodules([]string{"sub", "nested", "apart", "missing"}); !slices.Equal(got, []string{"sub"}) {
+			t.Errorf("in %s: goneSubmodules = %q, want [sub]", dir, got)
+		}
+	}
+	// Listed in the index's .gitmodules, as 'git submodule add' leaves it, it's the user's again.
+	t.Chdir(clone)
+	gittest.Git(t, clone, "-c", "protocol.file.allow=always", "submodule", "-q", "add", child, "sub")
+	a := newApp(newPrinter())
+	if err := a.enterRepo(); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.goneSubmodules([]string{"sub"}); len(got) != 0 {
+		t.Errorf("with sub in .gitmodules: goneSubmodules = %q, want none", got)
+	}
+}
+
 // Every git diff read in src-go goes through diffArgs, so no new one can come back
 // blind to the conflict or the edit [dfjwf] makes.
 func TestDiffReadsUseDiffArgs(t *testing.T) { // [dfjwg]

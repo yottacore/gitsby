@@ -5979,6 +5979,52 @@ GHEOF
 	fAssert     "[dfm0a] -q sync on dev with only that submodule isn't a direct push, and pushes no move back"  bash -c "cd '${smb}/mine' && git checkout --quiet dev && '${gitsby}' -q sync 'smb' >/dev/null 2>&1 && [[ \"\$(git -C '${smb}/origin.git' rev-parse dev:child)\" == \"\$(git rev-parse HEAD:child)\" && \"\$(git -C child rev-parse HEAD)\" != \"\$(git rev-parse HEAD:child)\" ]]"
 	fAssert     "[dfm0b] a submodule moved sideways still counts as work on dev"  bash -c "cd '${smb}/mine' && ( cd child && git checkout --quiet -b side && git commit --quiet --allow-empty -m side ) && ! '${gitsby}' -q br switch smbfeat >/dev/null 2>&1; rc=\$?; git -C child checkout --quiet --detach HEAD~1; exit \${rc}"
 
+	## A pull or switch that drops a submodule leaves its folder, since git won't delete a repository. 'git add --all' staged it as an embedded repo, so the commit put the submodule back with no .gitmodules entry and sync pushed it, and a move left origin with both folders. Every case asserts one thing: a tree with no edits commits nothing. Each has its own clone, so one doesn't start from what another committed.
+	local smo="${work}/$1-submoduledropped"
+	mkdir -p "${smo}"
+	git init --quiet --bare -b main "${smo}/child.git"
+	git clone --quiet "${smo}/child.git" "${smo}/childwork" 2>/dev/null
+	git init --quiet --bare -b main "${smo}/origin.git"
+	git clone --quiet "${smo}/origin.git" "${smo}/theirs" 2>/dev/null
+	(
+		cd "${smo}/childwork" || exit 1
+		echo c > c.txt && git add --all && git commit --quiet -m child && git push --quiet origin main
+		cd "${smo}/theirs" || exit 1
+		echo a > a.txt && git add --all
+		git -c protocol.file.allow=always submodule --quiet add "${smo}/child.git" sub
+		git -c protocol.file.allow=always submodule --quiet add "${smo}/child.git" moved
+		git commit --quiet -m init && git push --quiet -u origin main
+		git checkout --quiet -b dev && git push --quiet -u origin dev
+		for clone in mine switch edit readd hand; do
+			git -c protocol.file.allow=always clone --quiet --recurse-submodules -b dev "${smo}/origin.git" "${smo}/${clone}" 2>/dev/null
+			git -C "${smo}/${clone}" config protocol.file.allow always
+		done
+		git rm --quiet sub && git mv moved moved2 && git commit --quiet -m drop && git push --quiet origin dev
+		## The other clones pull with plain git, which leaves the folders untracked and commits nothing.
+		for clone in switch edit readd hand; do
+			git -C "${smo}/${clone}" pull --quiet 2>/dev/null
+		done
+		git -C "${smo}/switch" branch --quiet withsub HEAD~1
+		git -C "${smo}/switch" checkout --quiet -b nosub
+		git -C "${smo}/switch" push --quiet -u origin nosub
+	)
+	fAssert     "[dg51t] br switch off a branch without the submodule and back commits nothing on either"  bash -c "cd '${smo}/switch' && nosub=\$(git rev-parse nosub) && with=\$(git rev-parse withsub) && '${gitsby}' -q br switch withsub >/dev/null 2>&1 && [[ \"\$(git branch --show-current)\" == withsub ]] && '${gitsby}' -q br switch nosub >/dev/null 2>&1 && [[ \"\$(git branch --show-current)\" == nosub && \"\$(git rev-parse nosub)\" == \"\${nosub}\" && \"\$(git rev-parse origin/nosub)\" == \"\${nosub}\" && \"\$(git rev-parse withsub)\" == \"\${with}\" ]]"
+	fAssert     "[dg51v] pullcom with an edit commits the edit and not the folders"  bash -c "cd '${smo}/edit' && echo m > m.txt && '${gitsby}' -q pullcom 'edit' >/dev/null 2>&1 && git cat-file -e HEAD:m.txt && [[ -z \"\$(git ls-tree HEAD sub moved)\" ]]"
+	## Guards: the folder added back with git submodule add, as the warning says, and a repo made in the tree by hand, are the user's, and are committed.
+	fAssert     "[dg51w] the folder added back with git submodule add is committed"  bash -c "cd '${smo}/readd' && git -c protocol.file.allow=always submodule --quiet add '${smo}/child.git' sub >/dev/null 2>&1 && git reset --quiet && '${gitsby}' -q pullcom 'back' >/dev/null 2>&1 && [[ \"\$(git ls-tree HEAD sub | cut -c1-6)\" == 160000 ]] && git config --blob HEAD:.gitmodules submodule.sub.path >/dev/null"
+	fAssert     "[dg51x] a repo made in the tree by hand is committed, its git dir in the folder or apart"  bash -c "cd '${smo}/hand' && git init --quiet nested && git -C nested commit --quiet --allow-empty -m n && git init --quiet --separate-git-dir '${smo}/apart.git' apart && git -C apart commit --quiet --allow-empty -m n && '${gitsby}' -q pullcom 'nested' >/dev/null 2>&1 && [[ \"\$(git ls-tree HEAD nested apart | cut -c1-6 | sort -u)\" == 160000 && \"\$(git ls-tree HEAD nested apart | wc -l)\" == 2 ]]"
+	## sync goes last, since a build with the bug pushes the folders to origin's dev, where the pulls above would take them.
+	(
+		cd "${smo}/mine" || exit 1
+		rc=0; "${gitsby}" -q sync > "${smo}/sync.out" 2>&1 || rc=$?
+		echo "${rc}" > "${smo}/sync.rc"
+		rc=0; "${gitsby}" -q sync > "${smo}/sync2.out" 2>&1 || rc=$?
+		echo "${rc}" > "${smo}/sync2.rc"
+	)
+	fAssert     "[dg51q] -q sync after origin drops one submodule and moves another commits and pushes nothing"  bash -c "cd '${smo}/mine' && [[ \"\$(cat ../sync.rc)\" == 0 && \"\$(git rev-parse HEAD)\" == \"\$(git -C '${smo}/theirs' rev-parse HEAD)\" && \"\$(git -C '${smo}/origin.git' rev-parse dev)\" == \"\$(git -C '${smo}/theirs' rev-parse HEAD)\" && -e sub/.git && -e moved/.git ]]"
+	fAssert     "[dg51r] and says it left both folders out, naming each"  bash -c "cd '${smo}' && grep -qF \"WARNING: A folder holds a submodule this branch doesn't have, so it was left out of the commit\" sync.out && grep -qE '^ +(File: +)?/.*/mine/sub\$' sync.out && grep -qE '^ +(File: +)?/.*/mine/moved\$' sync.out"
+	fAssert     "[dg51s] a second -q sync on dev commits nothing"  bash -c "cd '${smo}/mine' && [[ \"\$(cat ../sync2.rc)\" == 0 && \"\$(git rev-parse HEAD)\" == \"\$(git -C '${smo}/theirs' rev-parse HEAD)\" ]] && grep -qF 'Nothing to commit.' ../sync2.out"
+
 	## git merge never reads submodule.recurse, so with it set the pull left the submodule's
 	## checkout behind, where git pull updates it. And the warning for a submodule moved back on
 	## purpose named only 'git submodule update', which undoes that move.
@@ -11689,3 +11735,4 @@ fEcho_Clean "passed: ${pass}, failed: ${fail}, skipped: ${skips}"
 ##		- 20261124 JC: The run under Wine has its own, longer limit, [dfq5y] [dfq5z].
 ##		- 20261124 JC: The text after a WARNING, SKIP, FAIL, Error or Note label in the pipeline scripts and installers starts with a capital, [dfr2g].
 ##		- 20261201 JC: go.mod's go line names the release toolchain, [dg27m].
+##		- 20261203 JC: A submodule a pull or switch dropped leaves a folder the commit leaves out, so sync, pullcom and br switch commit and push nothing for it, [dg51q] to [dg51x].

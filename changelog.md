@@ -217,6 +217,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - With `submodule.recurse` set, the pull updates the submodules again, as `git pull` and v2.1.0 do. The pull became a `git merge`, which never reads that setting, so the submodule stayed on its old commit and every run warned about it. Gitsby now runs `git submodule update --recursive --checkout` after the merge, and the plan lists it.
 
+- After a pull or switch that drops a submodule, `pullcom`, `sync`, `br switch` and the other commands that commit no longer commit its folder back, nor push it. git leaves the folder, since it holds a repository, and `git add --all` took it as a new submodule with no `.gitmodules` entry. Gitsby now leaves out a folder that holds a submodule the branch doesn't have, warns, and names `git submodule add` for keeping it. A repo you made in the tree yourself is still committed.
+
 - For a branch held by a locked worktree whose folder is gone, the refusal names mounting the folder again, or `git worktree unlock` and then `git worktree prune`. It used to name prune alone, which passes over a locked worktree, so the next run refused the same way.
 
 - `repo connect` and `repo create` refuse before anything runs in a shallow clone, naming `git fetch --unshallow`, since git refuses to push its cut-off history to a new repo. `repo connect` also refuses a local repo with a working tree that has the branch it would push checked out. Both used to commit and add the remote, and then the push failed, on every rerun too.

@@ -69,7 +69,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261203 item 2: pullcom, sync and br switch commit back a submodule origin removed, and push it
 	- ID: 2026120313535821
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on automated testing
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: High
 	- Opened: 20261203-135358
@@ -82,6 +82,14 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Reproduced [Bug]: 2026-12-03 on b23, with and without submodule.recurse. Confirmed.
 	- Origin: The add step is 9f53a91 (staged). The submodule handling around it is nov21 (2026112112175066), which looks only at gitlinks that moved. Missed twin of 2026112112175066. No earlier round saw it.
 	- Sweep: every command stagesTree names.
+	- Actual cause [Bug]: A pull or switch that drops a submodule leaves its folder, since git won't delete a repository. git add --all then staged the folder as a new gitlink with no .gitmodules entry, and the commit took it. The commit's check looked only at gitlinks that moved, and the checks made before staging counted the folder as untracked work.
+	- Actual fix [Bug]: After git add --all, cmdCommit also unstages a new gitlink whose git dir git keeps among this worktree's submodules, and that the index's .gitmodules doesn't list (goneSubmodules). It warns, names the folder on a File: line, and names git submodule add. treeDirty skips the same folder. The modules folder comes from the rev-parse call every run already makes. design.md and the changelog say so.
+	- Test case: test.bash [dg51q] to [dg51x]. Go [dg51y] TestGoneSubmodules.
+	- Verified: [dg51q], [dg51r], [dg51s], [dg51t] and [dg51v] fail on the build before the fix and pass with it. [dg51w] and [dg51x] pass on both, as guards. [dg51w] fails with the .gitmodules check dropped, [dg51x] with the modules folder check dropped, and [dg51s] with treeDirty's skip dropped. [dg51y] fails with the modules folder check dropped, or with that folder read from the common git dir, which misses a linked worktree's.
+	- Swept: git add --all runs only in cmdCommit, which every command stagesTree names reaches: pullcom, sync, br merge, release, repo create, repo connect, br switch, br create, br hotfix and pr create. Every check made before staging goes through treeDirty: commitPending, directPush, releasePreflight, br switch's dirty refusal and pr ok's refusal. Left alone: repo connect's has-work check reads status only in a repo with no commits, where no pull can have dropped a submodule. refuseSparseAdd's dry run lists the folder as added, so it isn't taken as skipped. The plan's status block still lists the folder as untracked, as git status does.
+	- Decisions: Only a folder whose git dir git keeps for this repo's submodules is left out. A repo made in the tree by hand, with its git dir in the folder or apart, is still committed, as before, since git warns about that itself and the choice is the user's. The folder stays untracked, as plain git leaves it, and every run that would have staged it warns, rather than deleting it, since it may hold work. The warning names git submodule add, which writes the .gitmodules entry, so the next run commits it ([dg51w]). The git dir is compared by file identity rather than by text, so a symlink or a Windows short name doesn't hide it. One reset step unstages both kinds.
+	- Needs external testing: Go [dg51y] TestGoneSubmodules on vm925w, since the git dir comparison meets Windows path spellings there.
+	- Branch: dec03-2026120313535821
 
 - Code Review 20261203 item 3: A git that raw glab or raw gh starts sends the tool's token to any host through glab's or gh's credential helper
 	- ID: 2026120313535843

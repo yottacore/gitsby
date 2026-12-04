@@ -41,16 +41,19 @@ func (a *app) cmdCommit() error {
 		// The index, not status: a submodule with its own edits or untracked files
 		// shows in status, but add stages nothing for it, and the commit would fail.
 		staged, differs := stagedRaw()
-		if behind := a.behindGitlinks(staged); len(behind) > 0 {
+		behind, gone := a.behindGitlinks(staged), a.goneSubmodules(addedGitlinks(staged))
+		if len(behind)+len(gone) > 0 {
 			// Shown as a step, though the plan can't list it, since it changes the index.
-			if err := a.step("git", append([]string{"--literal-pathspecs", "reset", "-q", "--"}, behind...)...); err != nil {
+			if err := a.step("git", append(append([]string{"--literal-pathspecs", "reset", "-q", "--"}, behind...), gone...)...); err != nil {
 				return err
 			}
-			files := make([]string, 0, len(behind))
-			for _, path := range behind {
-				files = append(files, nativePath(a.workTop+"/"+path))
+			if len(behind) > 0 {
+				files := a.topPaths(behind)
+				a.out.statusNotes("WARNING: A submodule is checked out behind the commit this branch records for it, so it was left out of the commit. A pull or switch leaves a submodule that way, and committing it would take the branch back to the older commit.", append(noteLines("File", files...), noteLines("Fix", a.behindFix(files)...)...))
 			}
-			a.out.statusNotes("WARNING: A submodule is checked out behind the commit this branch records for it, so it was left out of the commit. A pull or switch leaves a submodule that way, and committing it would take the branch back to the older commit.", append(noteLines("File", files...), noteLines("Fix", a.behindFix(files)...)...))
+			if len(gone) > 0 {
+				a.out.statusNotes("WARNING: A folder holds a submodule this branch doesn't have, so it was left out of the commit. A pull or switch that drops a submodule leaves its folder, and committing it would put the submodule back with no .gitmodules entry.", append(noteLines("File", a.topPaths(gone)...), noteLines("Fix", a.goneFix()...)...))
+			}
 			differs = indexDiffers()
 		}
 		if !differs {
@@ -211,6 +214,11 @@ func (a *app) behindFix(paths []string) []string {
 	return append(fix, "  "+a.rerunText()+" --staged")
 }
 
+// goneFix: submodule add writes the .gitmodules entry, after which the next run's add takes the folder as a submodule.
+func (a *app) goneFix() []string {
+	return []string{"To keep it as a submodule:", "  git submodule add <url> <folder>", "Then run this again."}
+}
+
 // submoduleUpdateArgs is the update git pull runs after its merge when
 // submodule.recurse is set.
 var submoduleUpdateArgs = []string{"submodule", "update", "--recursive", "--checkout"}
@@ -368,7 +376,9 @@ func (a *app) ownCommitsAhead() bool {
 // untracked files show in status but aren't this repo's to commit, so they don't
 // count. A submodule moved to another commit still does, unless the commit would
 // leave it out as behind (behindGitlinks), which costs a spawn only when one has
-// moved. Untracked files are asked for by name, since status.showUntrackedFiles=no
+// moved. Neither does the folder of a submodule this branch doesn't have
+// (goneSubmodules), which costs a spawn only when an untracked folder has a .git
+// file. Untracked files are asked for by name, since status.showUntrackedFiles=no
 // hides them from status but not from add.
 func (a *app) treeDirty() bool {
 	// v2 paths follow status.relativePaths, unlike v1's, and gitlinkBehind wants them
@@ -387,6 +397,10 @@ func (a *app) treeDirty() bool {
 		// a rename's second path could be read as an entry.
 		f := strings.SplitN(entry, " ", 9)
 		if len(f) == 9 && f[0] == "1" && f[1] == ".M" && strings.HasPrefix(f[2], "SC") && f[5] == "160000" && a.gitlinkBehind(f[8], "HEAD", f[7]) {
+			continue
+		}
+		// "? <path>/": an untracked folder, which the commit leaves out when it holds a submodule this branch doesn't have.
+		if path, ok := strings.CutPrefix(entry, "? "); ok && strings.HasSuffix(path, "/") && len(a.goneSubmodules([]string{strings.TrimSuffix(path, "/")})) == 1 {
 			continue
 		}
 		return true
@@ -442,6 +456,77 @@ func (a *app) behindGitlinks(raw string) []string {
 		}
 	}
 	return behind
+}
+
+// addedGitlinks are the paths of the gitlinks the index has and HEAD doesn't, in
+// stagedRaw's text.
+func addedGitlinks(raw string) []string {
+	fields := strings.Split(raw, "\x00")
+	var added []string
+	for i := 0; i+1 < len(fields); i += 2 {
+		if meta := strings.Fields(fields[i]); len(meta) == 5 && meta[0] == ":000000" && meta[1] == "160000" {
+			added = append(added, fields[i+1])
+		}
+	}
+	return added
+}
+
+// goneSubmodules are the folders among paths, from the top, that hold a submodule
+// this branch doesn't have: git keeps the folder's git dir among this repo's
+// submodules, and the .gitmodules in the index lists nothing there. A pull or switch
+// that drops a submodule leaves its folder, since git won't delete a repository,
+// and add --all staged it as an embedded repo, so the commit put back what origin
+// removed (2026120313535821). A repo made in the tree by hand keeps its git dir in
+// the folder, and stays the user's to commit. Costs a spawn per folder with a .git
+// file, and one more for .gitmodules when any qualifies.
+func (a *app) goneSubmodules(paths []string) []string {
+	modules, err := os.Stat(a.modulesDir)
+	if len(paths) == 0 || err != nil {
+		return nil
+	}
+	var gone []string
+	for _, path := range paths {
+		dir := filepath.Join(a.workTop, path)
+		if fi, err := os.Lstat(filepath.Join(dir, ".git")); err != nil || !fi.Mode().IsRegular() {
+			continue
+		}
+		if gitDir, ok := runOutOK("git", "-C", dir, "rev-parse", "--absolute-git-dir"); ok && dirWithin(gitDir, modules) {
+			gone = append(gone, path)
+		}
+	}
+	if len(gone) == 0 {
+		return nil
+	}
+	// ':.gitmodules' is the index's, from the top. Without one git exits 1 or 128 and lists nothing.
+	out, _ := runOutOK("git", "config", "-z", "--blob", ":.gitmodules", "--get-regexp", `^submodule\..*\.path$`)
+	for _, entry := range strings.Split(out, "\x00") {
+		if _, listed, found := strings.Cut(entry, "\n"); found {
+			gone = slices.DeleteFunc(gone, func(path string) bool { return path == listed })
+		}
+	}
+	return gone
+}
+
+// dirWithin: dir is inside the folder parent stats as, or is it. Compared by file
+// identity, so a symlink, a short name or a letter's case doesn't hide it.
+func dirWithin(dir string, parent os.FileInfo) bool {
+	for d := filepath.Clean(dir); ; d = filepath.Dir(d) {
+		if fi, err := os.Stat(d); err == nil && os.SameFile(fi, parent) {
+			return true
+		}
+		if filepath.Dir(d) == d {
+			return false
+		}
+	}
+}
+
+// topPaths are paths from the top as the platform spells them in full.
+func (a *app) topPaths(paths []string) []string {
+	files := make([]string, 0, len(paths))
+	for _, path := range paths {
+		files = append(files, nativePath(a.workTop+"/"+path))
+	}
+	return files
 }
 
 // indexDiffers: whether the index has anything a commit would take.
