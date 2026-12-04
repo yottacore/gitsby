@@ -1652,6 +1652,18 @@ fEarlyClose(){
 	done < <(fTrackedBash)
 	((n)) || echo "(no files)"
 }
+## BSD text traps, as file:line, in tracked bash outside legacy/. BSD wc pads its count, so one compared as text to a number fails on macOS and FreeBSD, and BSD grep in a UTF-8 locale refuses a pattern byte that isn't UTF-8 (2026120323403890). The brackets keep this file from matching itself.
+fBsdText(){
+	local f="" n=0
+	while IFS= read -r f; do
+		((++n))
+		awk -v f="${f}" '
+			/^[ \t]*#/ { next }
+			/w[c] -[lwc][^|)]*\)[\\]?"? *[!=]= *[\\]?"?[0-9]/ { print f ":" FNR; next }
+			/g[r]ep[^|;&]*\$'\''[^'\'']*[\\]+x[89a-fA-F]/ && !/LC_ALL=C g[r]ep/ { print f ":" FNR }' "${root}/${f}"
+	done < <(fTrackedBash)
+	((n)) || echo "(no files)"
+}
 ## Functions defined in the pipeline's bash whose name shows up nowhere else in it, as file: name.
 ## Any other mention counts as a call, so a name only a comment keeps is missed, not flagged.
 fUnusedFunctions(){
@@ -6012,7 +6024,7 @@ GHEOF
 	fAssert     "[dg51v] pullcom with an edit commits the edit and not the folders"  bash -c "cd '${smo}/edit' && echo m > m.txt && '${gitsby}' -q pullcom 'edit' >/dev/null 2>&1 && git cat-file -e HEAD:m.txt && [[ -z \"\$(git ls-tree HEAD sub moved)\" ]]"
 	## Guards: the folder added back with git submodule add, as the warning says, and a repo made in the tree by hand, are the user's, and are committed.
 	fAssert     "[dg51w] the folder added back with git submodule add is committed"  bash -c "cd '${smo}/readd' && git -c protocol.file.allow=always submodule --quiet add '${smo}/child.git' sub >/dev/null 2>&1 && git reset --quiet && '${gitsby}' -q pullcom 'back' >/dev/null 2>&1 && [[ \"\$(git ls-tree HEAD sub | cut -c1-6)\" == 160000 ]] && git config --blob HEAD:.gitmodules submodule.sub.path >/dev/null"
-	fAssert     "[dg51x] a repo made in the tree by hand is committed, its git dir in the folder or apart"  bash -c "cd '${smo}/hand' && git init --quiet nested && git -C nested commit --quiet --allow-empty -m n && git init --quiet --separate-git-dir '${smo}/apart.git' apart && git -C apart commit --quiet --allow-empty -m n && '${gitsby}' -q pullcom 'nested' >/dev/null 2>&1 && [[ \"\$(git ls-tree HEAD nested apart | cut -c1-6 | sort -u)\" == 160000 && \"\$(git ls-tree HEAD nested apart | wc -l)\" == 2 ]]"
+	fAssert     "[dg51x] a repo made in the tree by hand is committed, its git dir in the folder or apart"  bash -c "cd '${smo}/hand' && git init --quiet nested && git -C nested commit --quiet --allow-empty -m n && git init --quiet --separate-git-dir '${smo}/apart.git' apart && git -C apart commit --quiet --allow-empty -m n && '${gitsby}' -q pullcom 'nested' >/dev/null 2>&1 && [[ \"\$(git ls-tree HEAD nested apart | cut -c1-6 | sort -u)\" == 160000 && \"\$(git ls-tree HEAD nested apart | wc -l | tr -d ' ')\" == 2 ]]"
 	## sync goes last, since a build with the bug pushes the folders to origin's dev, where the pulls above would take them.
 	(
 		cd "${smo}/mine" || exit 1
@@ -8953,6 +8965,8 @@ LGEOF
 		test -z "$(fKillByName)"
 	fAssert "[deyrt] no tracked bash outside legacy/ pipes into head or grep -q where pipefail would see the writer's SIGPIPE" \
 		test -z "$(fEarlyClose)"
+	fAssert "[dg5gg] no tracked bash outside legacy/ compares a wc count as text, or greps for a byte past ASCII outside the C locale" \
+		test -z "$(fBsdText)"
 	fAssert "[dfq49] every function the pipeline's bash defines is called somewhere in it" \
 		test -z "$(fUnusedFunctions)"
 	## CodeQL comes from the image, checked against the sum config.bash keeps beside its version.
@@ -11321,7 +11335,7 @@ FSEOF
 	mkdir -p "${fg}/old2xbyte"
 	printf 'account: work\n\tname: \x87\n\n#\n# This config file format is SHCL.\n# "Simple Hierarchical Config Language"\n#\n' > "${fg}/old2xbyte/config.shcl"
 	fAssertOut "[dfg5c] a 2.x value with a byte that isn't UTF-8 reads as 2.x read it after the conversion"  '^ok$' \
-		bash -c "cd '${fgRepo}' && out=\$(PATH='${fgPath}' '${gitsby}' -NoFetch --config '${fg}/old2xbyte/config.shcl' account list 2>&1); [[ \$out == *'1 line(s) were re-spelled'* && \$out == *\$'\\xef\\xbf\\xbd <'* ]] && grep -qxF \$'\\tname: \\xef\\xbf\\xbd' '${fg}/old2xbyte/config.shcl' && echo ok"
+		bash -c "cd '${fgRepo}' && out=\$(PATH='${fgPath}' '${gitsby}' -NoFetch --config '${fg}/old2xbyte/config.shcl' account list 2>&1); [[ \$out == *'1 line(s) were re-spelled'* && \$out == *\$'\\xef\\xbf\\xbd <'* ]] && LC_ALL=C grep -qxF \$'\\tname: \\xef\\xbf\\xbd' '${fg}/old2xbyte/config.shcl' && echo ok"
 	## The same on a file the last build on shcl 2.x wrote itself, compiled here from its commit.
 	## Nothing may be downloaded in this suite, so its shcl module has to be in the module cache
 	## already. go.mod lists it for the Go tests, so the lint and unit test stages fetch it.
@@ -11394,7 +11408,7 @@ FSEOF
 	printf 'account.work.name = Jos\xe9\naccount.work.email = j@x\n' > "${fl}/byte/config.shcl"
 	cp "${fl}/byte/config.shcl" "${fl}/byte.shcl"
 	fAssert "[dg534] a flat file whose value would read differently converted is kept as it is, read the old way, and the line named" \
-		bash -c "cd '${fl}' && env ${flEnv} '${gitsby}' --config '${fl}/byte/config.shcl' account list </dev/null >'${fl}/byte.out' 2>'${fl}/byte.err'; grep -qF 'be converted' '${fl}/byte.err' && grep -qF 'line 1 reads one way' '${fl}/byte.err' && grep -qaF \$'Jos\\xe9 <j@x>' '${fl}/byte.out' && set -- '${fl}/byte'/*; [[ \$# == 1 ]] && cmp -s '${fl}/byte/config.shcl' '${fl}/byte.shcl'"
+		bash -c "cd '${fl}' && env ${flEnv} '${gitsby}' --config '${fl}/byte/config.shcl' account list </dev/null >'${fl}/byte.out' 2>'${fl}/byte.err'; grep -qF 'be converted' '${fl}/byte.err' && grep -qF 'line 1 reads one way' '${fl}/byte.err' && LC_ALL=C grep -qaF \$'Jos\\xe9 <j@x>' '${fl}/byte.out' && set -- '${fl}/byte'/*; [[ \$# == 1 ]] && cmp -s '${fl}/byte/config.shcl' '${fl}/byte.shcl'"
 	## A key the loader ignores, written past this command, goes in the file and is dropped on every
 	## read - so the file says one thing and every command does another. Refuse it at the door, and
 	## name the keys that ARE read while refusing.

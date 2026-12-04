@@ -48,26 +48,48 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - test.bash [dg534] fails on vmKt6m and vmFreeBSD: a flat file with a byte that isn't UTF-8
 	- ID: 2026120323403914
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
 	- Opened: 20261203-234039
 	- Opened by:
 	- Progress log:
 		- Unverified guess: BSD grep refuses the check's $'Jos\\xe9' pattern in a UTF-8 locale, so the check fails and not gitsby.
+		- Run by hand on both boxes: the guess held, and gitsby is right.
 	- Origin: Full run 2026-12-03 on dev 98a201e, stage 7, log /mnt/ext/wip2/wip/tmp/gitsby/20261203-201823_006/run.log. Added in round dec03 for Code Review 20261203 item 5. Passed on b23 and b26.
+	- Closed reason: Done
+	- Reproduced [Bug]: 2026-12-03 on vmFreeBSD and vmKt6m, through the host lock's wrap. gitsby kept the file and printed the byte, and the check's grep exited 2 with 'illegal byte sequence'. Confirmed.
+	- Actual cause [Bug]: The check, not gitsby. BSD grep in a UTF-8 locale refuses a pattern byte that isn't UTF-8. b26 passed since its PATH has GNU grep first. The guess in the progress log held.
+	- Actual fix [Bug]: The grep runs under LC_ALL=C. [dg5gg] fails on a grep for a byte past ASCII outside the C locale, and on the wc padding of 2026120323403890.
+	- Verified: [dg534] as written in test.bash, on the same fixture, failed before the fix and passed after on vmFreeBSD and vmKt6m, and passed both ways on b23. [dg5gg] flagged the old line. The quick gate passed.
+	- Swept: Every grep with a byte past ASCII in its pattern in tracked bash. [dfg5c]'s grep got LC_ALL=C too. Its pattern is valid UTF-8, so it passed on BSD, but [dg5gg] can't tell the two apart.
+	- Branch: dec04-2026120323403890
+	- Test case: [dg534], and [dg5gg] for the class.
+	- Acceptance signoff: Self-closed: the check was wrong, and the fixed one passes on both boxes.
+	- Closed: 20261203-235315
 
 - test.bash [dg51x] fails on vmKt6m and vmFreeBSD: a repo made in the tree by hand isn't committed as 2 gitlinks
 	- ID: 2026120323403890
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
 	- Opened: 20261203-234038
 	- Opened by:
 	- Progress log:
 		- The log shows only the FAIL line. Not yet run by hand on either box, so whether gitsby or the check is wrong is unknown.
+		- Run by hand on both boxes: gitsby is right and the check is wrong.
 	- Origin: Full run 2026-12-03 on dev 98a201e, stage 7, log /mnt/ext/wip2/wip/tmp/gitsby/20261203-201823_006/run.log. Added in round dec03 for Code Review 20261203 item 2. Passed on b23 and b26.
+	- Closed reason: Done
+	- Reproduced [Bug]: 2026-12-03 on vmFreeBSD and vmKt6m, through the host lock's wrap. gitsby committed both gitlinks, and the check still failed. Confirmed.
+	- Actual cause [Bug]: The check, not gitsby. BSD wc pads its count with spaces, so the check compared '       2' with '2'. b26 passed since its PATH has GNU coreutils first.
+	- Actual fix [Bug]: The count goes through tr -d ' ', as the suite's other wc counts do. New check [dg5gg] fails on any tracked bash that compares a wc count as text, or greps for a byte past ASCII outside the C locale.
+	- Verified: [dg51x] as written in test.bash, on the same fixture, failed before the fix and passed after on vmFreeBSD and vmKt6m, and passed both ways on b23. [dg5gg] flagged the old line. The quick gate passed.
+	- Swept: Every wc in tracked bash. The rest strip the padding with tr, compare 2 counts with each other, or do arithmetic. The status count in [dcmbn]'s hook log is padded too, but that check runs on Linux only.
+	- Branch: dec04-2026120323403890
+	- Test case: [dg51x], and [dg5gg] for the class.
+	- Acceptance signoff: Self-closed: the check was wrong, and the fixed one passes on both boxes.
+	- Closed: 20261203-235315
 
 - Code Review 20261203 item 6: A single-valued key given A, then B, then A reads B
 	- ID: 2026120313535905
