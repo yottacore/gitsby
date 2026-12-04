@@ -814,9 +814,16 @@ func TestOld2xNoticeOneReading(t *testing.T) { // [dfhjk]
 // 2.x trimmed every Unicode space at a piece's edges, and the module keeps one a backslash takes, such as `\` then a form feed. The converted file reads what 2.x read, lists and comments included.
 func TestOld2xEdgeSpaces(t *testing.T) { // [dg4h1]
 	values := []string{"\\\f", "a\\\v", "x\\\u3000", "\\\u00a0", "\\\f # c", "\\\f#c", "\f\\", "\\\f\\\f", "a, \\\f", "plain\t"}
+	// The list goes under a key gitsby reads as a list. Under any other, 2.x read it as one string, which the module's list doesn't read back, so the whole file was kept (20261203).
+	key := func(i int) string {
+		if i == 8 {
+			return "pathcontains"
+		}
+		return "k" + strconv.Itoa(i)
+	}
 	body := "account: w\n"
 	for i, v := range values {
-		body += "\tk" + strconv.Itoa(i) + ": " + v + "\n"
+		body += "\t" + key(i) + ": " + v + "\n"
 	}
 	body += shcl2Footer
 	cfg := writeConfig(t, body)
@@ -826,7 +833,7 @@ func TestOld2xEdgeSpaces(t *testing.T) { // [dg4h1]
 	got := readBack(t, cfg.file)
 	old, now := shcl2.Parse(body), shcl.Parse(got)
 	for i, v := range values {
-		k := "k" + strconv.Itoa(i)
+		k := key(i)
 		was, _ := old.GetStringArray("account[#0]." + k)
 		is, _ := now.GetStringArray("account(0)." + k)
 		if strings.Join(was, "\x00") != strings.Join(is, "\x00") {

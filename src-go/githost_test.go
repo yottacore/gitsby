@@ -897,6 +897,99 @@ func TestGrantReachesChildren(t *testing.T) { // [dfjxc]
 	}
 }
 
+// credFill runs real git credential fill for host in env, with any -c pairs first, and returns the password line or nothing.
+func credFill(t *testing.T, env []string, host string, cfg ...string) string {
+	t.Helper()
+	var args []string
+	for _, c := range cfg {
+		args = append(args, "-c", c)
+	}
+	cmd := toolCmd("git", append(args, "credential", "fill")...)
+	cmd.Env = append(env, "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS=")
+	cmd.Stdin = strings.NewReader("protocol=https\nhost=" + host + "\n\n")
+	out, _ := cmd.Output()
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.HasPrefix(line, "password=") {
+			return strings.TrimSpace(line)
+		}
+	}
+	return ""
+}
+
+// credFixture sets up what a run with a grant for ghe.example.test leaves: a helper for another host in the global config and one in the caller's GIT_CONFIG_*, then gitsby's own pair, numbered on.
+func credFixture(t *testing.T) {
+	t.Helper()
+	global := filepath.Join(t.TempDir(), "global")
+	if err := os.WriteFile(global, []byte("[credential \"https://other.example.test\"]\n\thelper = \"!f(){ echo username=u; echo password=tok_global; }; f\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", global)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	for k, v := range map[string]string{
+		"GIT_CONFIG_KEY_0": helperKey("caller.example.test"), "GIT_CONFIG_VALUE_0": "!f(){ echo username=u; echo password=tok_caller; }; f",
+		"GIT_CONFIG_KEY_1": helperKey("ghe.example.test"), "GIT_CONFIG_VALUE_1": "",
+		"GIT_CONFIG_KEY_2": helperKey("ghe.example.test"), "GIT_CONFIG_VALUE_2": grantHelper,
+		"GIT_CONFIG_COUNT": "3", userEnvVar: "acct",
+	} {
+		t.Setenv(k, v)
+	}
+	testGrant(t, "ghe.example.test", "tok_grant")
+}
+
+// A git that gh, glab or tea starts gets no helper but gitsby's, since gh's and glab's helpers answer any host with the tool's own variable, which that git keeps (2026120313535843). gh's own -c helper is read after the clear, so it still answers for its host. Any other git keeps every helper.
+func TestHostCLIGitGetsOnlyOurHelper(t *testing.T) { // [dg4zs]
+	credFixture(t)
+	ghOwn := []string{helperKey("ghe.example.test") + "=", helperKey("ghe.example.test") + "=!f(){ echo username=u; echo password=tok_ghown; }; f"}
+	for _, tool := range []string{"gh", "glab", "tea", "tea-cli"} {
+		env := toolEnv(tool)
+		for _, host := range []string{"other.example.test", "caller.example.test", "OTHER.example.test"} {
+			if got := credFill(t, env, host); got != "" {
+				t.Errorf("a git %s starts, asked for %s: %s", tool, host, got)
+			}
+		}
+		if got := credFill(t, env, "ghe.example.test"); got != "password=tok_grant" {
+			t.Errorf("a git %s starts, asked for the grant's host: %q, want gitsby's helper", tool, got)
+		}
+		if got := credFill(t, env, "ghe.example.test", ghOwn...); got != "password=tok_ghown" {
+			t.Errorf("a git %s starts with its own -c helper: %q, want that helper's", tool, got)
+		}
+	}
+	for _, tool := range []string{"git", "tig", "lazygit"} {
+		env := toolEnv(tool)
+		if got := credFill(t, env, "other.example.test"); got != "password=tok_global" {
+			t.Errorf("%s asked for another host: %q, want the global helper's", tool, got)
+		}
+		if got := credFill(t, env, "caller.example.test"); got != "password=tok_caller" {
+			t.Errorf("%s asked for the caller's host: %q, want the caller's helper", tool, got)
+		}
+		if got := credFill(t, env, "ghe.example.test"); got != "password=tok_grant" {
+			t.Errorf("%s asked for the grant's host: %q", tool, got)
+		}
+	}
+}
+
+// A gitsby run started under another one inherits the outer run's helper line and token, and its own grant for another host gave the outer host its token (2026120313535864). The helper answers only for the host that comes with the token.
+func TestNestedRunHelperKeepsItsHost(t *testing.T) { // [dg4zt]
+	credFixture(t)
+	t.Setenv("GIT_CONFIG_KEY_3", helperKey("outer.example.test"))
+	t.Setenv("GIT_CONFIG_VALUE_3", grantHelper)
+	t.Setenv("GIT_CONFIG_COUNT", "4")
+	t.Setenv(hostTokenVar, "tok_outer")
+	t.Setenv(grantHostVar, "outer.example.test")
+	for _, tool := range []string{"git", "gh", "glab"} {
+		if got := credFill(t, toolEnv(tool), "outer.example.test"); got != "" {
+			t.Errorf("%s in the inner run, asked for the outer run's host: %s", tool, got)
+		}
+		if got := credFill(t, toolEnv(tool), "GHE.example.test"); got != "password=tok_grant" {
+			t.Errorf("%s in the inner run, asked for its own host: %q", tool, got)
+		}
+	}
+	setGrant("", "")
+	if got := credFill(t, os.Environ(), "outer.example.test"); got != "password=tok_outer" {
+		t.Errorf("with no grant of its own, the outer run's helper gave %q, want the outer token", got)
+	}
+}
+
 // The host ends at the first '/', '?' or '#', as net/url and git read it, so a '?@'
 // or '#@' can't put the account's host where the token check reads it
 // (2026112017135807).

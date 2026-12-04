@@ -254,6 +254,8 @@ func (a *app) enterRepo() error {
 	// git reads its sparse patterns from here, so without the file add refuses and
 	// skips nothing, and refuseSparseAdd needs no spawn to say so.
 	args = append(args, "--git-path", "info/sparse-checkout")
+	// Where a submodule's git dir lives, so goneSubmodules can tell one from a repo made by hand.
+	args = append(args, "--git-path", "modules")
 	// Last, and shared by every worktree: where each linked one keeps its git dir.
 	args = append(args, "--git-path", "worktrees")
 	out, _ := toolCmd("git", args...).Output()
@@ -264,8 +266,8 @@ func (a *app) enterRepo() error {
 		}
 	}
 	top := ""
-	if n := len(opFiles); len(answers) == 6+n && answers[0] == "true" {
-		top, a.opPaths, a.sparseFile, a.worktreesDir, answers = answers[3], answers[4:4+n], answers[4+n], answers[5+n], answers[:3]
+	if n := len(opFiles); len(answers) == 7+n && answers[0] == "true" {
+		top, a.opPaths, a.sparseFile, a.modulesDir, a.worktreesDir, answers = answers[3], answers[4:4+n], answers[4+n], answers[5+n], answers[6+n], answers[:3]
 	}
 	a.workTop = top
 	a.git.contextDir.set(contextOf(top))

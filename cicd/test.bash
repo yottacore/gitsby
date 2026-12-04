@@ -2776,6 +2776,30 @@ fRunSuite(){
 	git -C "${obA}" config push.default upstream
 	fAssertPlan "[dfq6e] where git takes it, br merge's plan line names where the target's push lands"  "^ +git push \(branch 'dev', to 'up'\) \*$"  bash -c "cd '${obA}' && '${gitsby}' -q br merge"
 	fAssert     "[dfq6f] and the run lands there"  bash -c "[[ \"\$(git -C '${obO}' rev-parse up)\" == \"\$(git -C '${obA}' rev-parse dev)\" && \"\$(git -C '${obO}' rev-parse dev)\" != \"\$(git -C '${obA}' rev-parse dev)\" ]]"
+	## br merge's target and release's pushes go to origin, whatever remote the branch pushes to.
+	## br merge pushed dev to the other remote, then deleted the merged branch on origin, and
+	## release pushed main there and the tag to origin (2026120313535800).
+	local erO="${work}/$1-ero.git" erU="${work}/$1-eru.git" erA="${work}/$1-era"
+	git init --quiet --bare -b main "${erO}"
+	git init --quiet --bare -b main "${erU}"
+	git clone --quiet "${erO}" "${erA}" 2>/dev/null
+	( cd "${erA}" && echo one > f.txt && git add --all && git commit --quiet -m "initial" && git push --quiet -u origin main && git push --quiet origin main:dev && git remote add up "${erU}" && git push --quiet up main:dev && git fetch --quiet --all && git branch --quiet --track dev up/dev && git checkout --quiet -b feat && echo two > g.txt && git add --all && git commit --quiet -m "on feat" && git push --quiet -u origin feat )
+	## $1 is the branch the refusal names, the rest the command.
+	fErRefused(){ local branch="$1" out="" head=""; shift; head="$(git -C "${erA}" rev-parse dev)"
+		out="$(cd "${erA}" && "${gitsby}" -q "$@" 2>&1)" && return 1
+		grep -qF "'${branch}' pushes to the remote 'up'" <<< "${out}" && grep -qF "'git config branch.${branch}.pushRemote origin'" <<< "${out}" && grep -qF 'Nothing was done.' <<< "${out}" &&
+			[[ "$(git -C "${erA}" branch --show-current)" == feat && "$(git -C "${erA}" rev-parse dev)" == "${head}" && -z "$(git -C "${erA}" tag)" ]] &&
+			git -C "${erO}" show-ref --verify --quiet refs/heads/feat && [[ "$(git -C "${erU}" rev-parse dev)" == "$(git -C "${erO}" rev-parse main)" ]] ;}
+	fAssert "[dg50p] br merge -q refuses before the plan when its target pushes to another remote, and origin keeps the branch"  fErRefused dev br merge
+	git -C "${erA}" config branch.dev.remote origin
+	git -C "${erA}" config branch.main.pushRemote up
+	fAssert "[dg50q] release -q refuses before the plan when the default branch pushes to another remote, with nothing tagged"  fErRefused main release v1.0.0
+	git -C "${erA}" config --unset branch.main.pushRemote
+	git -C "${erA}" config branch.dev.remote up
+	git -C "${erA}" config branch.dev.pushRemote origin
+	fErMerged(){ (cd "${erA}" && "${gitsby}" -q br merge > /dev/null 2>&1) || return 1
+		[[ "$(git -C "${erO}" rev-parse dev)" == "$(git -C "${erA}" rev-parse dev)" ]] && ! git -C "${erO}" show-ref --verify --quiet refs/heads/feat ;}
+	fAssert "[dg50r] with the push pointed at origin as the refusal says, br merge puts the merge on origin's dev, then deletes the branch"  fErMerged
 
 	## A shallow clone fetches only main, so origin's dev never shows, and br merge went into
 	## main. The branch commands refuse until the fetch is widened. A single-branch clone of dev
@@ -5955,6 +5979,131 @@ GHEOF
 	fAssert     "[dfm0a] -q sync on dev with only that submodule isn't a direct push, and pushes no move back"  bash -c "cd '${smb}/mine' && git checkout --quiet dev && '${gitsby}' -q sync 'smb' >/dev/null 2>&1 && [[ \"\$(git -C '${smb}/origin.git' rev-parse dev:child)\" == \"\$(git rev-parse HEAD:child)\" && \"\$(git -C child rev-parse HEAD)\" != \"\$(git rev-parse HEAD:child)\" ]]"
 	fAssert     "[dfm0b] a submodule moved sideways still counts as work on dev"  bash -c "cd '${smb}/mine' && ( cd child && git checkout --quiet -b side && git commit --quiet --allow-empty -m side ) && ! '${gitsby}' -q br switch smbfeat >/dev/null 2>&1; rc=\$?; git -C child checkout --quiet --detach HEAD~1; exit \${rc}"
 
+	## A pull or switch that drops a submodule leaves its folder, since git won't delete a repository. 'git add --all' staged it as an embedded repo, so the commit put the submodule back with no .gitmodules entry and sync pushed it, and a move left origin with both folders. Every case asserts one thing: a tree with no edits commits nothing. Each has its own clone, so one doesn't start from what another committed.
+	local smo="${work}/$1-submoduledropped"
+	mkdir -p "${smo}"
+	git init --quiet --bare -b main "${smo}/child.git"
+	git clone --quiet "${smo}/child.git" "${smo}/childwork" 2>/dev/null
+	git init --quiet --bare -b main "${smo}/origin.git"
+	git clone --quiet "${smo}/origin.git" "${smo}/theirs" 2>/dev/null
+	(
+		cd "${smo}/childwork" || exit 1
+		echo c > c.txt && git add --all && git commit --quiet -m child && git push --quiet origin main
+		cd "${smo}/theirs" || exit 1
+		echo a > a.txt && git add --all
+		git -c protocol.file.allow=always submodule --quiet add "${smo}/child.git" sub
+		git -c protocol.file.allow=always submodule --quiet add "${smo}/child.git" moved
+		git commit --quiet -m init && git push --quiet -u origin main
+		git checkout --quiet -b dev && git push --quiet -u origin dev
+		for clone in mine switch edit readd hand; do
+			git -c protocol.file.allow=always clone --quiet --recurse-submodules -b dev "${smo}/origin.git" "${smo}/${clone}" 2>/dev/null
+			git -C "${smo}/${clone}" config protocol.file.allow always
+		done
+		git rm --quiet sub && git mv moved moved2 && git commit --quiet -m drop && git push --quiet origin dev
+		## The other clones pull with plain git, which leaves the folders untracked and commits nothing.
+		for clone in switch edit readd hand; do
+			git -C "${smo}/${clone}" pull --quiet 2>/dev/null
+		done
+		git -C "${smo}/switch" branch --quiet withsub HEAD~1
+		git -C "${smo}/switch" checkout --quiet -b nosub
+		git -C "${smo}/switch" push --quiet -u origin nosub
+	)
+	fAssert     "[dg51t] br switch off a branch without the submodule and back commits nothing on either"  bash -c "cd '${smo}/switch' && nosub=\$(git rev-parse nosub) && with=\$(git rev-parse withsub) && '${gitsby}' -q br switch withsub >/dev/null 2>&1 && [[ \"\$(git branch --show-current)\" == withsub ]] && '${gitsby}' -q br switch nosub >/dev/null 2>&1 && [[ \"\$(git branch --show-current)\" == nosub && \"\$(git rev-parse nosub)\" == \"\${nosub}\" && \"\$(git rev-parse origin/nosub)\" == \"\${nosub}\" && \"\$(git rev-parse withsub)\" == \"\${with}\" ]]"
+	fAssert     "[dg51v] pullcom with an edit commits the edit and not the folders"  bash -c "cd '${smo}/edit' && echo m > m.txt && '${gitsby}' -q pullcom 'edit' >/dev/null 2>&1 && git cat-file -e HEAD:m.txt && [[ -z \"\$(git ls-tree HEAD sub moved)\" ]]"
+	## Guards: the folder added back with git submodule add, as the warning says, and a repo made in the tree by hand, are the user's, and are committed.
+	fAssert     "[dg51w] the folder added back with git submodule add is committed"  bash -c "cd '${smo}/readd' && git -c protocol.file.allow=always submodule --quiet add '${smo}/child.git' sub >/dev/null 2>&1 && git reset --quiet && '${gitsby}' -q pullcom 'back' >/dev/null 2>&1 && [[ \"\$(git ls-tree HEAD sub | cut -c1-6)\" == 160000 ]] && git config --blob HEAD:.gitmodules submodule.sub.path >/dev/null"
+	fAssert     "[dg51x] a repo made in the tree by hand is committed, its git dir in the folder or apart"  bash -c "cd '${smo}/hand' && git init --quiet nested && git -C nested commit --quiet --allow-empty -m n && git init --quiet --separate-git-dir '${smo}/apart.git' apart && git -C apart commit --quiet --allow-empty -m n && '${gitsby}' -q pullcom 'nested' >/dev/null 2>&1 && [[ \"\$(git ls-tree HEAD nested apart | cut -c1-6 | sort -u)\" == 160000 && \"\$(git ls-tree HEAD nested apart | wc -l)\" == 2 ]]"
+	## sync goes last, since a build with the bug pushes the folders to origin's dev, where the pulls above would take them.
+	(
+		cd "${smo}/mine" || exit 1
+		rc=0; "${gitsby}" -q sync > "${smo}/sync.out" 2>&1 || rc=$?
+		echo "${rc}" > "${smo}/sync.rc"
+		rc=0; "${gitsby}" -q sync > "${smo}/sync2.out" 2>&1 || rc=$?
+		echo "${rc}" > "${smo}/sync2.rc"
+	)
+	fAssert     "[dg51q] -q sync after origin drops one submodule and moves another commits and pushes nothing"  bash -c "cd '${smo}/mine' && [[ \"\$(cat ../sync.rc)\" == 0 && \"\$(git rev-parse HEAD)\" == \"\$(git -C '${smo}/theirs' rev-parse HEAD)\" && \"\$(git -C '${smo}/origin.git' rev-parse dev)\" == \"\$(git -C '${smo}/theirs' rev-parse HEAD)\" && -e sub/.git && -e moved/.git ]]"
+	fAssert     "[dg51r] and says it left both folders out, naming each"  bash -c "cd '${smo}' && grep -qF \"WARNING: A folder holds a submodule this branch doesn't have, so it was left out of the commit\" sync.out && grep -qE '^ +(File: +)?/.*/mine/sub\$' sync.out && grep -qE '^ +(File: +)?/.*/mine/moved\$' sync.out"
+	fAssert     "[dg51s] a second -q sync on dev commits nothing"  bash -c "cd '${smo}/mine' && [[ \"\$(cat ../sync2.rc)\" == 0 && \"\$(git rev-parse HEAD)\" == \"\$(git -C '${smo}/theirs' rev-parse HEAD)\" ]] && grep -qF 'Nothing to commit.' ../sync2.out"
+
+	## The same from a subfolder, where the unstage read its paths from the folder it ran in and matched nothing, so sync pushed the submodule back. And a dropped submodule that was all its folder held, which status shows as that folder (libs/), so the dirty checks refused a clean tree. Own origins, so each case starts from one drop.
+	local sms="${work}/$1-submodulesubdir"
+	mkdir -p "${sms}"
+	for side in sub lib; do
+		git init --quiet --bare -b main "${sms}/${side}.git"
+		git clone --quiet "${sms}/${side}.git" "${sms}/${side}-theirs" 2>/dev/null
+	done
+	(
+		cd "${sms}/sub-theirs" || exit 1
+		mkdir d && echo d > d/d.txt && git add d/d.txt
+		git -c protocol.file.allow=always submodule --quiet add "${smo}/child.git" sub
+		git commit --quiet -m init && git push --quiet -u origin main
+		git checkout --quiet -b dev && git push --quiet -u origin dev
+		for clone in sync edit switch; do
+			git -c protocol.file.allow=always clone --quiet --recurse-submodules -b dev "${sms}/sub.git" "${sms}/sub-${clone}" 2>/dev/null
+			git -C "${sms}/sub-${clone}" config protocol.file.allow always
+		done
+		git rm --quiet sub && git commit --quiet -m drop && git push --quiet origin dev
+		for clone in edit switch; do
+			git -C "${sms}/sub-${clone}" pull --quiet 2>/dev/null
+		done
+		git -C "${sms}/sub-switch" branch --quiet withsub HEAD~1
+		git -C "${sms}/sub-switch" checkout --quiet -b nosub
+		git -C "${sms}/sub-switch" push --quiet -u origin nosub
+		cd "${sms}/lib-theirs" || exit 1
+		echo a > a.txt && git add a.txt
+		git -c protocol.file.allow=always submodule --quiet add "${smo}/child.git" libs/sub
+		git commit --quiet -m init && git push --quiet -u origin main
+		git checkout --quiet -b dev && git push --quiet -u origin dev
+		for clone in sync switch beside edit; do
+			git -c protocol.file.allow=always clone --quiet --recurse-submodules -b dev "${sms}/lib.git" "${sms}/lib-${clone}" 2>/dev/null
+			git -C "${sms}/lib-${clone}" config protocol.file.allow always
+		done
+		git rm --quiet libs/sub && git commit --quiet -m drop && git push --quiet origin dev
+		for clone in switch beside edit; do
+			git -C "${sms}/lib-${clone}" pull --quiet 2>/dev/null
+			git -C "${sms}/lib-${clone}" branch --quiet feat
+		done
+		echo n > "${sms}/lib-beside/libs/note.txt"
+	)
+	fAssert     "[dg551] pullcom from a subfolder with an edit commits the edit and not the folder"  bash -c "cd '${sms}/sub-edit/d' && echo m > m.txt && '${gitsby}' -q pullcom 'edit' >/dev/null 2>&1 && git cat-file -e HEAD:d/m.txt && [[ -z \"\$(git -C .. ls-tree HEAD sub)\" ]]"
+	fAssert     "[dg552] br switch from a subfolder off a branch without the submodule and back commits nothing on either"  bash -c "cd '${sms}/sub-switch/d' && nosub=\$(git rev-parse nosub) && with=\$(git rev-parse withsub) && '${gitsby}' -q br switch withsub >/dev/null 2>&1 && [[ \"\$(git branch --show-current)\" == withsub ]] && '${gitsby}' -q br switch nosub >/dev/null 2>&1 && [[ \"\$(git branch --show-current)\" == nosub && \"\$(git rev-parse nosub)\" == \"\${nosub}\" && \"\$(git rev-parse origin/nosub)\" == \"\${nosub}\" && \"\$(git rev-parse withsub)\" == \"\${with}\" ]]"
+	fAssert     "[dg554] br switch off dev with only a dropped submodule in its folder isn't refused"  bash -c "cd '${sms}/lib-switch' && head=\$(git rev-parse HEAD) && '${gitsby}' -q br switch feat >/dev/null 2>&1 && [[ \"\$(git branch --show-current)\" == feat && \"\$(git rev-parse dev)\" == \"\${head}\" && -e libs/sub/.git ]]"
+	fAssert     "[dg555] a file beside the dropped submodule in its folder still counts as work on dev"  bash -c "cd '${sms}/lib-beside' && ! '${gitsby}' -q br switch feat >/dev/null 2>&1 && [[ \"\$(git branch --show-current)\" == dev ]]"
+	fAssert     "[dg556] pullcom with an edit commits the edit and not the dropped submodule in its folder"  bash -c "cd '${sms}/lib-edit' && echo m > m.txt && '${gitsby}' -q pullcom 'edit' >/dev/null 2>&1 && git cat-file -e HEAD:m.txt && [[ -z \"\$(git ls-tree -r HEAD libs)\" ]]"
+	## A submodule left behind its gitlink goes through the same unstage, from a subfolder too.
+	git init --quiet --bare -b main "${sms}/child.git"
+	git clone --quiet "${sms}/child.git" "${sms}/childwork" 2>/dev/null
+	git init --quiet --bare -b main "${sms}/bump.git"
+	git clone --quiet "${sms}/bump.git" "${sms}/bump-theirs" 2>/dev/null
+	(
+		cd "${sms}/childwork" || exit 1
+		echo c > c.txt && git add c.txt && git commit --quiet -m child && git push --quiet origin main
+		cd "${sms}/bump-theirs" || exit 1
+		mkdir d && echo d > d/d.txt && git add d/d.txt
+		git -c protocol.file.allow=always submodule --quiet add "${sms}/child.git" sub
+		git commit --quiet -m init && git push --quiet -u origin main
+		git checkout --quiet -b dev && git push --quiet -u origin dev
+		git -c protocol.file.allow=always clone --quiet --recurse-submodules -b dev "${sms}/bump.git" "${sms}/bump-mine" 2>/dev/null
+		git -C "${sms}/bump-mine" config protocol.file.allow always
+		cd "${sms}/childwork" && echo e >> c.txt && git add c.txt && git commit --quiet -m more && git push --quiet origin main
+		cd "${sms}/bump-theirs/sub" && git pull --quiet origin main
+		cd "${sms}/bump-theirs" && git add sub && git commit --quiet -m bump && git push --quiet origin dev
+	)
+	fAssert     "[dg558] pullcom from a subfolder after origin bumps a submodule keeps the bump and commits the edit"  bash -c "cd '${sms}/bump-mine/d' && echo m > m.txt && '${gitsby}' -q pullcom 'mine' >/dev/null 2>&1 && git cat-file -e HEAD:d/m.txt && [[ \"\$(git rev-parse HEAD:sub)\" == \"\$(git -C '${sms}/bump.git' rev-parse dev:sub)\" ]]"
+	## The syncs go last, since a build with the bug pushes to origin's dev.
+	(
+		cd "${sms}/sub-sync/d" || exit 1
+		rc=0; "${gitsby}" -q sync > "${sms}/sub-sync.out" 2>&1 || rc=$?
+		echo "${rc}" > "${sms}/sub-sync.rc"
+		cd "${sms}/lib-sync" || exit 1
+		rc=0; "${gitsby}" -q sync > "${sms}/lib-sync.out" 2>&1 || rc=$?
+		echo "${rc}" > "${sms}/lib-sync.rc"
+		rc=0; "${gitsby}" -q sync > "${sms}/lib-sync2.out" 2>&1 || rc=$?
+		echo "${rc}" > "${sms}/lib-sync2.rc"
+	)
+	fAssert     "[dg550] -q sync from a subfolder after origin drops a submodule commits and pushes nothing"  bash -c "cd '${sms}/sub-sync' && [[ \"\$(cat ../sub-sync.rc)\" == 0 && \"\$(git rev-parse HEAD)\" == \"\$(git -C ../sub-theirs rev-parse HEAD)\" && \"\$(git -C ../sub.git rev-parse dev)\" == \"\$(git -C ../sub-theirs rev-parse HEAD)\" && -e sub/.git ]] && grep -qF 'Nothing to commit.' ../sub-sync.out"
+	fAssert     "[dg553] -q sync on dev after origin drops a submodule that was all its folder held, run twice, commits and pushes nothing"  bash -c "cd '${sms}/lib-sync' && [[ \"\$(cat ../lib-sync.rc)\" == 0 && \"\$(cat ../lib-sync2.rc)\" == 0 && \"\$(git rev-parse HEAD)\" == \"\$(git -C ../lib-theirs rev-parse HEAD)\" && \"\$(git -C ../lib.git rev-parse dev)\" == \"\$(git -C ../lib-theirs rev-parse HEAD)\" && -e libs/sub/.git ]] && grep -qF 'Nothing to commit.' ../lib-sync2.out"
+
 	## git merge never reads submodule.recurse, so with it set the pull left the submodule's
 	## checkout behind, where git pull updates it. And the warning for a submodule moved back on
 	## purpose named only 'git submodule update', which undoes that move.
@@ -8708,6 +8857,19 @@ LGEOF
 		bash -c "out=\$('${bl}/cicd/utility/backlog-check.bash' -q --backlog '${bl}/project/no-signoff.md' 2>&1); [[ \$? == 1 ]] && [[ \$(grep -c '^  ' <<< \"\$out\") == 2 ]] && grep -qxF '  2026010100000001 Bug one' <<< \"\$out\" && grep -qxF '  Bug three' <<< \"\$out\""
 	fAssertOut "[dfq2m] and passes once each says why, counting the closed items" 'Acceptance signoff: present on every closed item \(3 listed\)' \
 		bash -c "awk '/^\t- Acceptance signoff:/ { next } { print } /^\t- Status: Closed\$/ { print \"\t- Acceptance signoff: Self-closed: x\" }' '${bl}/project/no-signoff.md' > '${bl}/project/no-signoff-ok.md' && '${bl}/cicd/utility/backlog-check.bash' --backlog '${bl}/project/no-signoff-ok.md'"
+	## A Commit: row naming a commit that isn't on the branch. A round's squash left 109 rows naming commits that never reached dev. One commit here is on a side branch, and one hash is in no repo.
+	local bc="${work}/bl-commit" cA cB cC
+	mkdir -p "${bc}/cicd/utility" "${bc}/project"
+	cp "${root}/cicd/utility/backlog-check.bash" "${root}/cicd/utility/test-id.bash" "${bc}/cicd/utility/"
+	git init --quiet -b dev "${bc}"
+	( cd "${bc}" && git commit --quiet --allow-empty -m a && git checkout --quiet -b side && git commit --quiet --allow-empty -m b && git checkout --quiet dev && git commit --quiet --allow-empty -m c )
+	cA="$(git -C "${bc}" rev-parse --short dev~1)"; cB="$(git -C "${bc}" rev-parse --short side)"; cC="$(git -C "${bc}" rev-parse --short dev)"
+	printf '%s\n' '# Backlog' '' '## Issues' '' '- Bug one' $'\t- Commit: '"${cA}, ${cC}" '' '- Bug two' $'\t- Commit: '"${cB}" '' \
+		'- Bug three' $'\t- Commit: '"${cA}"', for the gate that 2026010100000001 added' '' '## Old format' '' $'\t- ✅ Bug four' $'\t\t- Commit: 1234567abc' > "${bc}/project/backlog.md"
+	fAssert "[dg4z8] and fails a Commit row naming a commit off the branch, or none, by line, leaving prose after the hashes be" \
+		bash -c "out=\$('${bc}/cicd/utility/backlog-check.bash' -q 2>&1); [[ \$? == 1 ]] && [[ \$(grep -c '^  ' <<< \"\$out\") == 2 ]] && grep -qxF '  line 9: ${cB}' <<< \"\$out\" && grep -qxF '  line 17: 1234567abc' <<< \"\$out\""
+	fAssertOut "[dg4z9] and passes once each names a commit on the branch, counting the hashes" 'Commit: rows all name commits on this branch \(5 hashes\)' \
+		bash -c "sed -i.bak -e 's/${cB}/${cC}/' -e 's/1234567abc/${cA}/' '${bc}/project/backlog.md' && '${bc}/cicd/utility/backlog-check.bash'"
 	## A test is known by its ID, so a new label on an old ID is an edit. The fixture lines spell
 	## the check names through %s, or the ID gate below would read them as checks of this file.
 	local bi="${work}/bl-ids" chk=fAssert ref=fRefuse mea=fMeasure
@@ -10778,6 +10940,7 @@ GHEOF
 	## walkstore on the Enterprise host alone, and answers for GH_HOST's host when none is named.
 	local tw="${fg}/tokwalk"
 	mkdir -p "${tw}/home" "${tw}/bin" "${tw}/ghcfg"
+	## The fakes' helpers answer any host as gh 2.96 and glab 1.53 do: gh with GH_TOKEN for github.com and GH_ENTERPRISE_TOKEN for any other host, glab with GITLAB_TOKEN for every host. Each 'repo clone' starts a git that asks for TW_ASK's host, gh's with its own helper for the clone's host passed with -c, as gh does, and glab's and tea's with none (2026120313535843).
 	fStub "${tw}/bin/gh" <<'GHEOF'
 #!/usr/bin/env bash
 if [[ " $* " == *" --user "* ]]; then
@@ -10788,19 +10951,48 @@ if [[ " $* " == *" --user "* ]]; then
 fi
 line="$* gh=${GH_TOKEN:-} ghe=${GH_ENTERPRISE_TOKEN:-}"
 [[ -n "${TW_LOG:-}" ]] && echo "${line}" >> "${TW_LOG}"
+if [[ "$1 $2 $3" == "auth git-credential get" ]]; then
+	h=; while IFS= read -r l && [[ -n "${l}" ]]; do [[ "${l}" == host=* ]] && h="${l#host=}"; done
+	if [[ "${h}" == github.com ]]; then t="${GH_TOKEN:-}"; else t="${GH_ENTERPRISE_TOKEN:-}"; fi
+	[[ -n "${t}" ]] && printf 'username=x-access-token\npassword=%s\n' "${t}"
+	exit 0
+fi
+if [[ "$1 $2" == "repo clone" ]]; then
+	h="${GH_HOST:-github.com}"
+	printf 'protocol=https\nhost=%s\n\n' "${TW_ASK}" | git -c "credential.https://${h}.helper=" -c "credential.https://${h}.helper=!gh auth git-credential" credential fill
+	exit 0
+fi
 echo "${line}"
 GHEOF
 	fStub "${tw}/bin/glab" <<'GLEOF'
 #!/usr/bin/env bash
 line="$* gl=${GITLAB_TOKEN:-}"
 [[ -n "${TW_LOG:-}" ]] && echo "${line}" >> "${TW_LOG}"
+if [[ "$1 $2 $3" == "auth git-credential get" ]]; then
+	[[ -n "${GITLAB_TOKEN:-}" ]] && printf 'username=oauth2\npassword=%s\n' "${GITLAB_TOKEN}"
+	exit 0
+fi
+if [[ "$1 $2" == "repo clone" ]]; then
+	printf 'protocol=https\nhost=%s\n\n' "${TW_ASK}" | git credential fill
+	exit 0
+fi
 echo "${line}"
 GLEOF
 	fStub "${tw}/bin/tea" <<'TEAEOF'
 #!/usr/bin/env bash
 [[ "$1" == --version ]] && { echo 'Version: 0.11.0'; exit 0; }
+if [[ "$1" == clone ]]; then
+	printf 'protocol=https\nhost=%s\n\n' "${TW_ASK}" | git credential fill
+	exit 0
+fi
 echo "$* tea=${GITEA_TOKEN:-} gh=${GH_TOKEN:-} ghe=${GH_ENTERPRISE_TOKEN:-}"
 TEAEOF
+	## A git alias's or hook's command, run by an outer gitsby: a gitsby run in TW_NEST asks git for TW_ASK's host.
+	fStub "${tw}/bin/twnest" <<'NESTEOF'
+#!/usr/bin/env bash
+cd "${TW_NEST}" || exit 1
+printf 'protocol=https\nhost=%s\n\n' "${TW_ASK}" | "${TW_GITSBY}" -q -NoFetch --config "${TW_CFG}" raw git credential fill
+NESTEOF
 	## git runs it for any command that reads the index, and it asks git for another host's
 	## credentials. Only the helper's lines are read, since gitsby's own gh and glab calls get the token.
 	fStub "${tw}/bin/twfsmon" <<'FSEOF'
@@ -10833,6 +11025,7 @@ FSEOF
 	bash -c "cd '${tw}/trees/gh/proj' && ${twG} account apply" >/dev/null 2>&1
 	git config --file "${tw}/home/.gitconfig" credential.https://ghe2.walk.test.helper '!gh auth git-credential'
 	git config --file "${tw}/home/.gitconfig" credential.https://gitlab2.walk.test.helper '!glab auth git-credential'
+	local twNest; twNest="TW_GITSBY='${gitsby}' TW_CFG='$(fWinPath "${tw}/walk.shcl")'"
 	## A gitsby.ghTokenFile set by hand, outside the fragments, is the one the fallback reads, and
 	## only for a run naming a GitHub login. With no gitsby.host beside it it's GitHub's, and with
 	## one it isn't. The repos are in no account's folder, so no fragment helper answers
@@ -10869,9 +11062,14 @@ FSEOF
 		"raw git asked for a Gitea host by a run naming a GitHub login, with gitsby.ghTokenFile set by hand"
 		"raw git asked for github.com by the same, with gitsby.host naming the Gitea host beside it"
 		"raw gh with that gitsby.host"
+		"a git raw gh repo clone starts, asking for a second Enterprise host through gh's helper, on Enterprise"
+		"a git raw glab repo clone starts, asking for another GitLab host through glab's helper"
+		"a git raw tea clone starts, asking for another GitLab host"
+		"raw git in the nested Gitea folder, started by a raw git in the outer github.com folder, asked for github.com"
 	)
 	local -a twWhere=( gh/gt/proj gh/gt/proj gh/gt/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/proj gh/proj gl/proj
-		ghe/proj ghe/proj gl/feat ghe/proj ghe/proj gl/proj bad/proj bad/proj bad/proj gh/proj loose/gt loose/gh loose/gh )
+		ghe/proj ghe/proj gl/feat ghe/proj ghe/proj gl/proj bad/proj bad/proj bad/proj gh/proj loose/gt loose/gh loose/gh
+		ghe/proj gl/proj gh/gt/proj gh/proj )
 	local -a twRun=(
 		"printf 'protocol=https\nhost=github.com\n\n' | env ${twEnv} git credential fill"
 		"printf 'protocol=https\nhost=github.com\n\n' | ${twG} raw git credential fill"
@@ -10896,6 +11094,10 @@ FSEOF
 		"printf 'protocol=https\nhost=gitea.walk.test\n\n' | ${twHand} raw git credential fill"
 		"printf 'protocol=https\nhost=github.com\n\n' | ${twHandGt} raw git credential fill"
 		"${twHandGt} raw gh auth token"
+		"${twGhe} TW_ASK=ghe2.walk.test ${twG} raw gh repo clone acme/proj"
+		"TW_ASK=gitlab2.walk.test ${twG} raw glab repo clone acme/proj"
+		"TW_ASK=gitlab2.walk.test ${twG} raw tea clone acme/proj"
+		"${twNest} TW_NEST='${tw}/trees/gh/gt/proj' TW_ASK=github.com ${twG} raw git -c alias.nest='!twnest' nest"
 	)
 	for twItem in "${!twRun[@]}"; do
 		fAssertNotOut "[dfh5s] no token for a host it isn't for: ${twWhat[twItem]}"  'tok_walk_' \
@@ -10913,9 +11115,13 @@ FSEOF
 		"pr's glab on GitLab"
 		"raw tea in the Gitea folder"
 		"raw git asked for github.com by a run naming a GitHub login, with gitsby.ghTokenFile set by hand"
+		"a git raw gh repo clone starts, asking for the Enterprise host through gh's own helper"
+		"a git raw glab repo clone starts, asking for the account's GitLab host through gitsby's helper"
+		"a git raw tea clone starts, asking for the account's Gitea host through gitsby's helper"
+		"raw git in the nested Gitea folder, started by a raw git in the outer github.com folder, asked for the Gitea host"
 	)
-	twWhere=( gh/gt/proj gh/proj gh/gt/proj ghe/proj ghe/proj ghe/proj gh/proj gl/proj gl/proj gh/gt/proj loose/gh )
-	local -a twWant=( gt gh gt ghe ghe ghe gh gl gl gt hand )
+	twWhere=( gh/gt/proj gh/proj gh/gt/proj ghe/proj ghe/proj ghe/proj gh/proj gl/proj gl/proj gh/gt/proj loose/gh ghe/proj gl/proj gh/gt/proj gh/proj )
+	local -a twWant=( gt gh gt ghe ghe ghe gh gl gl gt hand ghe gl gt gt )
 	twRun=(
 		"printf 'protocol=https\nhost=gitea.walk.test\n\n' | env ${twEnv} git credential fill"
 		"printf 'protocol=https\nhost=github.com\n\n' | env ${twEnv} git credential fill"
@@ -10928,6 +11134,10 @@ FSEOF
 		": > '${tw}/gh.log'; ${twG} pr; cat '${tw}/gh.log'"
 		"${twG} raw tea whoami"
 		"printf 'protocol=https\nhost=github.com\n\n' | ${twHand} raw git credential fill"
+		"${twGhe} TW_ASK=ghe.walk.test ${twG} raw gh repo clone acme/proj"
+		"TW_ASK=gitlab.walk.test ${twG} raw glab repo clone acme/proj"
+		"TW_ASK=gitea.walk.test ${twG} raw tea clone acme/proj"
+		"${twNest} TW_NEST='${tw}/trees/gh/gt/proj' TW_ASK=gitea.walk.test ${twG} raw git -c alias.nest='!twnest' nest"
 	)
 	for twItem in "${!twRun[@]}"; do
 		fAssertOut "[dfh5t] and the token still goes to its own host: ${twWhat[twItem]}"  "tok_walk_${twWant[twItem]}" \
@@ -11179,6 +11389,12 @@ FSEOF
 		bash -c "cd '${fl}' && env ${flEnv} '${gitsby}' --config '${fl}/part/config.shcl' account list </dev/null 2>&1"
 	fAssert "[df064] and is left alone" \
 		bash -c "set -- '${fl}/part'/*; [[ \$# == 1 ]] && cmp -s '${fl}/part/config.shcl' '${fl}/part.shcl'"
+	## A value that would read differently converted, here a byte that isn't UTF-8, keeps the file flat, and the notice names the line.
+	mkdir -p "${fl}/byte"
+	printf 'account.work.name = Jos\xe9\naccount.work.email = j@x\n' > "${fl}/byte/config.shcl"
+	cp "${fl}/byte/config.shcl" "${fl}/byte.shcl"
+	fAssert "[dg534] a flat file whose value would read differently converted is kept as it is, read the old way, and the line named" \
+		bash -c "cd '${fl}' && env ${flEnv} '${gitsby}' --config '${fl}/byte/config.shcl' account list </dev/null >'${fl}/byte.out' 2>'${fl}/byte.err'; grep -qF 'be converted' '${fl}/byte.err' && grep -qF 'line 1 reads one way' '${fl}/byte.err' && grep -qaF \$'Jos\\xe9 <j@x>' '${fl}/byte.out' && set -- '${fl}/byte'/*; [[ \$# == 1 ]] && cmp -s '${fl}/byte/config.shcl' '${fl}/byte.shcl'"
 	## A key the loader ignores, written past this command, goes in the file and is dropped on every
 	## read - so the file says one thing and every command does another. Refuse it at the door, and
 	## name the keys that ARE read while refusing.
@@ -11604,3 +11820,4 @@ fEcho_Clean "passed: ${pass}, failed: ${fail}, skipped: ${skips}"
 ##		- 20261124 JC: The run under Wine has its own, longer limit, [dfq5y] [dfq5z].
 ##		- 20261124 JC: The text after a WARNING, SKIP, FAIL, Error or Note label in the pipeline scripts and installers starts with a capital, [dfr2g].
 ##		- 20261201 JC: go.mod's go line names the release toolchain, [dg27m].
+##		- 20261203 JC: A submodule a pull or switch dropped leaves a folder the commit leaves out, so sync, pullcom and br switch commit and push nothing for it, [dg51q] to [dg51x].

@@ -41,16 +41,19 @@ func (a *app) cmdCommit() error {
 		// The index, not status: a submodule with its own edits or untracked files
 		// shows in status, but add stages nothing for it, and the commit would fail.
 		staged, differs := stagedRaw()
-		if behind := a.behindGitlinks(staged); len(behind) > 0 {
-			// Shown as a step, though the plan can't list it, since it changes the index.
-			if err := a.step("git", append([]string{"--literal-pathspecs", "reset", "-q", "--"}, behind...)...); err != nil {
+		behind, gone := a.behindGitlinks(staged), a.goneSubmodules(addedGitlinks(staged))
+		if len(behind)+len(gone) > 0 {
+			// Shown as a step, though the plan can't list it, since it changes the index. The paths are from the top, and a pathspec is read from the folder git runs in, so from a subfolder it matched nothing and the commit took them (2026120313535821). -C rather than :(top), which GIT_LITERAL_PATHSPECS turns off.
+			if err := a.step("git", append(append([]string{"-C", a.workTop, "--literal-pathspecs", "reset", "-q", "--"}, behind...), gone...)...); err != nil {
 				return err
 			}
-			files := make([]string, 0, len(behind))
-			for _, path := range behind {
-				files = append(files, nativePath(a.workTop+"/"+path))
+			if len(behind) > 0 {
+				files := a.topPaths(behind)
+				a.out.statusNotes("WARNING: A submodule is checked out behind the commit this branch records for it, so it was left out of the commit. A pull or switch leaves a submodule that way, and committing it would take the branch back to the older commit.", append(noteLines("File", files...), noteLines("Fix", a.behindFix(files)...)...))
 			}
-			a.out.statusNotes("WARNING: A submodule is checked out behind the commit this branch records for it, so it was left out of the commit. A pull or switch leaves a submodule that way, and committing it would take the branch back to the older commit.", append(noteLines("File", files...), noteLines("Fix", a.behindFix(files)...)...))
+			if len(gone) > 0 {
+				a.out.statusNotes("WARNING: A folder holds a submodule this branch doesn't have, so it was left out of the commit. A pull or switch that drops a submodule leaves its folder, and committing it would put the submodule back with no .gitmodules entry.", append(noteLines("File", a.topPaths(gone)...), noteLines("Fix", a.goneFix()...)...))
+			}
 			differs = indexDiffers()
 		}
 		if !differs {
@@ -211,6 +214,11 @@ func (a *app) behindFix(paths []string) []string {
 	return append(fix, "  "+a.rerunText()+" --staged")
 }
 
+// goneFix: submodule add writes the .gitmodules entry, after which the next run's add takes the folder as a submodule.
+func (a *app) goneFix() []string {
+	return []string{"To keep it as a submodule:", "  git submodule add <url> <folder>", "Then run this again."}
+}
+
 // submoduleUpdateArgs is the update git pull runs after its merge when
 // submodule.recurse is set.
 var submoduleUpdateArgs = []string{"submodule", "update", "--recursive", "--checkout"}
@@ -364,12 +372,7 @@ func (a *app) ownCommitsAhead() bool {
 	return a.hasUpstream() && runOut("git", "rev-list", "--first-parent", "--no-merges", "-n", "1", "@{u}..HEAD") != ""
 }
 
-// treeDirty: whether the commit has anything to take. A submodule's own edits and
-// untracked files show in status but aren't this repo's to commit, so they don't
-// count. A submodule moved to another commit still does, unless the commit would
-// leave it out as behind (behindGitlinks), which costs a spawn only when one has
-// moved. Untracked files are asked for by name, since status.showUntrackedFiles=no
-// hides them from status but not from add.
+// treeDirty: whether the commit has anything to take. A submodule's own edits and untracked files show in status but aren't this repo's to commit, so they don't count. A submodule moved to another commit still does, unless the commit would leave it out as behind (behindGitlinks), which costs a spawn only when one has moved. Neither does the folder of a submodule this branch doesn't have, or a folder holding only such (goneFolder), which costs a spawn only when a repo that has had a submodule has an untracked folder. Untracked files are asked for by name, since status.showUntrackedFiles=no hides them from status but not from add.
 func (a *app) treeDirty() bool {
 	// v2 paths follow status.relativePaths, unlike v1's, and gitlinkBehind wants them
 	// from the top.
@@ -389,9 +392,40 @@ func (a *app) treeDirty() bool {
 		if len(f) == 9 && f[0] == "1" && f[1] == ".M" && strings.HasPrefix(f[2], "SC") && f[5] == "160000" && a.gitlinkBehind(f[8], "HEAD", f[7]) {
 			continue
 		}
+		// "? <path>/": an untracked folder, which the commit leaves out when it holds only submodules this branch doesn't have.
+		if path, ok := strings.CutPrefix(entry, "? "); ok && strings.HasSuffix(path, "/") && a.goneFolder(strings.TrimSuffix(path, "/")) {
+			continue
+		}
 		return true
 	}
 	return false
+}
+
+// goneFolder: the untracked folder at path, from the top, is a submodule this branch doesn't have, or holds nothing else (goneSubmodules). Status shows libs/ when the dropped libs/sub was all it held, so the folders in it are asked for, which costs a spawn only in a repo that has had a submodule.
+func (a *app) goneFolder(path string) bool {
+	if len(a.goneSubmodules([]string{path})) == 1 {
+		return true
+	}
+	if _, err := os.Stat(a.modulesDir); err != nil {
+		return false
+	}
+	// -C, since path is from the top. --untracked-files=all still shows a nested repo as one folder.
+	out, ok := runOutOK("git", "-C", a.workTop, "--literal-pathspecs", "status", "--porcelain=v2", "-z", "--untracked-files=all", "--", path)
+	if !ok {
+		return false
+	}
+	var folders []string
+	for _, entry := range strings.Split(out, "\x00") {
+		if entry == "" {
+			continue
+		}
+		folder, ok := strings.CutPrefix(entry, "? ")
+		if !ok || !strings.HasSuffix(folder, "/") {
+			return false
+		}
+		folders = append(folders, strings.TrimSuffix(folder, "/"))
+	}
+	return len(folders) > 0 && len(a.goneSubmodules(folders)) == len(folders)
 }
 
 // gitlinkBehind: the submodule at path, from the top, is checked out on an ancestor
@@ -442,6 +476,77 @@ func (a *app) behindGitlinks(raw string) []string {
 		}
 	}
 	return behind
+}
+
+// addedGitlinks are the paths of the gitlinks the index has and HEAD doesn't, in
+// stagedRaw's text.
+func addedGitlinks(raw string) []string {
+	fields := strings.Split(raw, "\x00")
+	var added []string
+	for i := 0; i+1 < len(fields); i += 2 {
+		if meta := strings.Fields(fields[i]); len(meta) == 5 && meta[0] == ":000000" && meta[1] == "160000" {
+			added = append(added, fields[i+1])
+		}
+	}
+	return added
+}
+
+// goneSubmodules are the folders among paths, from the top, that hold a submodule
+// this branch doesn't have: git keeps the folder's git dir among this repo's
+// submodules, and the .gitmodules in the index lists nothing there. A pull or switch
+// that drops a submodule leaves its folder, since git won't delete a repository,
+// and add --all staged it as an embedded repo, so the commit put back what origin
+// removed (2026120313535821). A repo made in the tree by hand keeps its git dir in
+// the folder, and stays the user's to commit. Costs a spawn per folder with a .git
+// file, and one more for .gitmodules when any qualifies.
+func (a *app) goneSubmodules(paths []string) []string {
+	modules, err := os.Stat(a.modulesDir)
+	if len(paths) == 0 || err != nil {
+		return nil
+	}
+	var gone []string
+	for _, path := range paths {
+		dir := filepath.Join(a.workTop, path)
+		if fi, err := os.Lstat(filepath.Join(dir, ".git")); err != nil || !fi.Mode().IsRegular() {
+			continue
+		}
+		if gitDir, ok := runOutOK("git", "-C", dir, "rev-parse", "--absolute-git-dir"); ok && dirWithin(gitDir, modules) {
+			gone = append(gone, path)
+		}
+	}
+	if len(gone) == 0 {
+		return nil
+	}
+	// ':.gitmodules' is the index's, from the top. Without one git exits 1 or 128 and lists nothing.
+	out, _ := runOutOK("git", "config", "-z", "--blob", ":.gitmodules", "--get-regexp", `^submodule\..*\.path$`)
+	for _, entry := range strings.Split(out, "\x00") {
+		if _, listed, found := strings.Cut(entry, "\n"); found {
+			gone = slices.DeleteFunc(gone, func(path string) bool { return path == listed })
+		}
+	}
+	return gone
+}
+
+// dirWithin: dir is inside the folder parent stats as, or is it. Compared by file
+// identity, so a symlink, a short name or a letter's case doesn't hide it.
+func dirWithin(dir string, parent os.FileInfo) bool {
+	for d := filepath.Clean(dir); ; d = filepath.Dir(d) {
+		if fi, err := os.Stat(d); err == nil && os.SameFile(fi, parent) {
+			return true
+		}
+		if filepath.Dir(d) == d {
+			return false
+		}
+	}
+}
+
+// topPaths are paths from the top as the platform spells them in full.
+func (a *app) topPaths(paths []string) []string {
+	files := make([]string, 0, len(paths))
+	for _, path := range paths {
+		files = append(files, nativePath(a.workTop+"/"+path))
+	}
+	return files
 }
 
 // indexDiffers: whether the index has anything a commit would take.
@@ -633,17 +738,13 @@ func (a *app) refuseGoneBranch() error {
 	return nil
 }
 
-// pushArgs pushes the current branch and nothing else, named in full, since a bare
-// push follows push.default and remote.<name>.push and can send every matching
-// branch, or mirror. A push git would refuse is refused here too. preflight already
-// refused the ones in plannedPushes, so one reaching here comes after a commit, a
-// merge or a tag.
-func (a *app) pushArgs() ([]string, error) {
+// stepPush is the step's push of the current branch and nothing else, named in full, since a bare push follows push.default and remote.<name>.push and can send every matching branch, or mirror. A push git would refuse is refused here too. preflight already refused the ones in plannedPushes, so one reaching here comes after a commit, a merge or a tag.
+func (a *app) stepPush() (plannedPush, error) {
 	p := a.pushIn(a.stepPushRefs(), "", "")
 	if p.refused != "" {
-		return nil, usagef("%s To publish it under its own name, run 'git branch --unset-upstream' and push it again.", p.refused)
+		return p, usagef("%s To publish it under its own name, run 'git branch --unset-upstream' and push it again.", p.refused)
 	}
-	return p.args(), nil
+	return p, nil
 }
 
 // stepPushRefs is what the push step reads to build its push: branchRefs while the
@@ -840,11 +941,17 @@ func (p plannedPush) disp() string {
 
 // pushCurrent is the push of the branch HEAD is on.
 func (a *app) pushCurrent() error {
-	args, err := a.pushArgs()
+	_, err := a.pushCurrentRef()
+	return err
+}
+
+// pushCurrentRef is pushCurrent, and the ref the push went to.
+func (a *app) pushCurrentRef() (string, error) {
+	p, err := a.stepPush()
 	if err != nil {
-		return err
+		return "", err
 	}
-	return a.step("git", args...)
+	return p.ref, a.step("git", p.args()...)
 }
 
 // pushDest is where a bare push would send the current branch: the push remote,
@@ -945,11 +1052,7 @@ func (a *app) pushConfig() []string {
 	})
 }
 
-// parkHead is the branch on origin the park push sends the current branch to.
-// pr create opens its pull request from it, and br merge deletes it once merged.
-// A branch can track one of another name, or push to another remote, so the
-// current branch's name could be an older branch on origin, or none. Asked
-// whether or not anything is left to push, since both need it either way.
+// parkHead is the branch on origin the park push sends the current branch to. pr create opens its pull request from it, and br merge deletes it once merged. A branch can track one of another name, or push to another remote, so the current branch's name could be an older branch on origin, or none. Asked whether or not anything is left to push, since both need it either way.
 func (a *app) parkHead(branch string) (string, error) {
 	d := a.pushDest()
 	if d.refused == "" && d.remote == "origin" && d.ref == "refs/heads/"+branch {
@@ -1058,26 +1161,23 @@ func (d pushDest) refusal() error {
 	return nil
 }
 
-// refusePlannedPushes: a push in plannedPushes would be refused by git, or a park
-// push would land on a protected branch from one that isn't, which only br switch
-// and sync may do, with --direct. release from main or dev pushes that branch
-// itself, which is what it's for. A push of the current branch is asked about only
-// when something would go, since a branch made from origin/main and never touched
-// has nothing to push. A push of another branch always has the merge to send.
-// Before the plan, under -q or not, since neither can be answered at the prompt,
-// and git would refuse the push only after the commit, the merge or the tag.
+// refusePlannedPushes: a push in plannedPushes would be refused by git, or a park push would land on a protected branch from one that isn't, which only br switch and sync may do, with --direct. release from main or dev pushes that branch itself, which is what it's for. A push of the current branch is asked about only when something would go, since a branch made from origin/main and never touched has nothing to push. A push of another branch always has the merge to send. Before the plan, under -q or not, since neither can be answered at the prompt, and git would refuse the push only after the commit, the merge or the tag.
 func (a *app) refusePlannedPushes() error {
 	for _, p := range a.plannedPushes() {
 		target, ok := p.target()
 		toProtected := ok && p.kind == "park" && a.cmd.name != "sync" && a.cmd.name != "br-switch" &&
 			a.isProtectedBranch(target) && (a.cmd.name != "release" || !a.isProtectedBranch(""))
-		if ok && !toProtected {
+		elsewhere := p.remote != "origin" && !a.mayPushElsewhere(p.kind)
+		if ok && !toProtected && !elsewhere {
 			continue
 		}
 		// A first publish goes up under its own name.
 		own := p.kind == "park" || p.kind == "connect"
 		if p.first || (own && !isAhead() && !a.commitPending()) {
 			continue
+		}
+		if elsewhere {
+			return usagef("'%s' pushes to the remote '%s', but %s. Nothing was done. To push it to origin, run 'git config %s origin' first.", p.branch, p.remote, a.originWhy(p), typedArg("branch."+p.branch+".pushRemote", runtime.GOOS))
 		}
 		if !ok && p.branch != a.currentBranch() {
 			return usagef("%s Nothing was done. To publish it under its own name, run 'git branch --unset-upstream %s' first.", p.refused, typedArg(p.branch, runtime.GOOS))
@@ -1088,6 +1188,33 @@ func (a *app) refusePlannedPushes() error {
 		return usagef("This pushes '%s' straight to '%s', the branch it tracks. Nothing was done. To publish it under its own name, run 'git branch --unset-upstream' first. To push it to '%s', run '%s sync --direct' first.", p.branch, target, target, meName)
 	}
 	return nil
+}
+
+// mayPushElsewhere: whether a push of this kind may go to a remote other than origin. Only a park push that just saves the work may, so a fork keeps getting it. The rest put a merge, a release or a published branch where the next command reads it, which is origin. br merge and pr create refuse their park push in parkHead, ahead of this. The table of where each push may go in design.md has a row for each.
+func (a *app) mayPushElsewhere(kind string) bool {
+	if kind != "park" {
+		return false
+	}
+	switch a.cmd.name {
+	case "br-merge", "pr":
+		return false
+	}
+	return true
+}
+
+// originWhy is why p has to go to origin.
+func (a *app) originWhy(p plannedPush) string {
+	switch p.kind {
+	case "merge":
+		return "br merge puts the merge on origin, then deletes the merged branch there"
+	case "back-merge":
+		return "the hotfix has to reach origin's '" + p.branch + "' too, or the next release there undoes it"
+	case "release":
+		return "the release goes to origin, beside its tag"
+	case "connect":
+		return "repo connect publishes it to origin"
+	}
+	return "this command works on origin's copy"
 }
 
 // commitPending: whether the command's commit step has anything to take.

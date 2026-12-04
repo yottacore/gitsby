@@ -39,7 +39,7 @@ account: github.com_my-personal-login
 
 The format is [SHCL](https://github.com/yottacore/shcl): `key: value`, blocks by indentation, tabs or spaces. Key names are case-insensitive and settle on lower case. A value holding a `#` goes in quotes, and so does one with a comma or a colon followed by a space. A backslash is just a character, quoted or not, so a Windows path is typed as it is (`path: C:\dev\work`). Gitsby reads either slash.
 
-A file written for the 2.x scripts - flat `account.work.path = ~/dev/work` lines - is converted to the layout above on the first run that reads it, comments included. The old file stays beside it as `config_backup_<date>-<time>_format-flat.shcl`, and the run says so on stderr. A file with a line the 2.x scripts couldn't read is read as it is instead, and the ignored list names that line. The first `account set` rewrites it.
+A file written for the 2.x scripts - flat `account.work.path = ~/dev/work` lines - is converted to the layout above on the first run that reads it, comments included. The old file stays beside it as `config_backup_<date>-<time>_format-flat.shcl`, and the run says so on stderr. A file with a line the 2.x scripts couldn't read is read as it is instead, and the ignored list names that line. The first `account set` rewrites it. A file with a value that would read differently once converted, such as a name holding a byte that isn't UTF-8, is read as it is too. The run names the line, and `account set` refuses until the value is retyped.
 
 Gitsby reads the first of these it can read, and `account set` creates the first one when none of them is there:
 
@@ -167,6 +167,8 @@ gitsby -q raw git rev-parse HEAD
 ~~~
 
 `tea` and `glab` get the account's token for the repo's host in their own variables, `GITEA_TOKEN` and `GITLAB_TOKEN`, with the host beside it. A GitHub token is never handed to either one. glab sends its token to whatever host it's pointed at, so Gitsby pins its API to the account's host, and a `raw glab` run that names some other host, with `--hostname`, `-R` or a URL, gets no token at all and runs as plain glab would. tea before 0.11 ignores those variables and uses the first login it has for the host. When that login is somebody else Gitsby warns, and with `-q` it refuses. Debian 13's `tea-cli` is 0.9.2, so it's one of those.
+
+A git that `gh`, `glab` or `tea` starts, such as the one cloning a submodule, keeps the tool's token variable, and the helpers `gh` and `glab` write answer any host with it. So while Gitsby hands one of them a token, that git gets no credential helper but Gitsby's own and any the tool passes itself. Under `raw gh`, `raw glab` and `raw tea`, a submodule on a second host that needs a login asks for one there, or fails. `gitsby repo clone` and `raw git clone` keep your other helpers.
 
 `lazygit` and `tig` run git underneath, so they get the account the same way `git` does. gitui isn't on the list because it doesn't go through git, and wouldn't see the account at all.
 

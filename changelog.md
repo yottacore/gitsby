@@ -73,6 +73,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `gh` and `glab` no longer get the account's token through git. Gitsby put it in their variables for the whole run, so git had them too, and the helper `gh auth setup-git` writes handed an Enterprise token to any other Enterprise host git asked it about, a submodule's included. Now only `gh`, `glab` and `tea` get their own variable, and git gets Gitsby's own.
 
+- A git that `raw gh`, `raw glab` or `raw tea` starts no longer hands the account's token to another host. It kept the tool's variable, and the helpers `gh` and `glab` write answer any host with it, so a submodule on a second host got the token through them. That git now gets no credential helper but Gitsby's own and one the tool passes itself, so such a submodule asks for a login. `gitsby repo clone` and `raw git clone` keep your other helpers.
+
+- A Gitsby run started inside another one, from a git alias, a hook or `submodule foreach`, no longer gives its token to the outer run's host. The helper the outer run set read the inner run's token. Gitsby's helper now answers only for the host its token is for.
+
 - A github.com account no longer takes the token gh holds for the same login on an Enterprise host. Gitsby and the helper `account apply` writes asked gh for the login's token without naming a host, so gh answered for the host `GH_HOST` names. Run `account apply` again to rewrite the helper.
 
 - An account whose `host` was ignored, such as `https://gitea.example` or `gitea.example:3000`, no longer counts as a github.com one. Its token went to github.com, and `account apply` wrote a github.com helper with its token file. It now gets no token anywhere, and the identity block says why.
@@ -130,6 +134,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `release` and `repo connect` on a branch that git won't push, such as one tracking a branch of another name under `push.default=simple`, refuse before the plan, as `sync` does. They committed the tree first, then stopped at the push with a message saying nothing was done. `release` from a branch whose push lands on `main` or `dev` refuses too, naming `sync --direct`. The plan's push line names the remote when it isn't origin, and `repo connect`'s line names the push that runs.
 
 - `br merge`, `pr ok` and `release` refuse before the plan when git won't push a branch they push after checking it out, such as `dev` tracking a branch of another name under `push.default=simple`. That covers `br merge`'s target, the merge back into `dev` after a hotfix, and `release`'s default branch and `dev`. They merged or tagged first, then stopped at the push. Each push's line in the plan names where it goes when that isn't origin's branch of the same name.
+
+- `br merge`, `pr ok`, `release` and `repo connect` refuse before the plan when a branch they push would go to a remote other than origin, through `pushRemote`, `remote.pushDefault` or an upstream on that remote. `br merge` pushed `dev` there, then deleted the merged branch on origin, which never got the merge. `release` pushed `main` there and the tag to origin, and every run after said it was finishing the release. The refusal names `git config branch.<branch>.pushRemote origin`. `sync` and the other commands that only save your work still push it to a fork.
+
+- `br merge` deletes the merged branch on origin only once origin shows the merge, so a `pushurl` that sends the push to another repo leaves the branch where it is.
 
 - `br merge` warns before its push of `dev` sends commits made on `dev` itself, the way `sync` there does, and with `-q` it refuses. So does a hotfix's merge back into `dev`, from `br merge` and `pr ok`. They used to go to origin's `dev` with the merge, at exit 0.
 
@@ -208,6 +216,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - After a pull that moved a submodule to a newer commit, `pullcom` and the other commands that commit no longer commit the submodule back to its old one. git moves the recorded commit but not the submodule's own checkout, so `git add --all` took the old commit, and the next push undid origin's move. Gitsby now leaves out a submodule checked out behind the commit the branch records, warns, and names `git submodule update`. For a move back made on purpose, the warning names `git add <folder>` and then the same command with `--staged`. `br switch` off `dev` no longer refuses over it, and `sync` on `dev` no longer calls it a direct push.
 
 - With `submodule.recurse` set, the pull updates the submodules again, as `git pull` and v2.1.0 do. The pull became a `git merge`, which never reads that setting, so the submodule stayed on its old commit and every run warned about it. Gitsby now runs `git submodule update --recursive --checkout` after the merge, and the plan lists it.
+
+- After a pull or switch that drops a submodule, `pullcom`, `sync`, `br switch` and the other commands that commit no longer commit its folder back, nor push it. git leaves the folder, since it holds a repository, and `git add --all` took it as a new submodule with no `.gitmodules` entry. Gitsby now leaves out a folder that holds a submodule the branch doesn't have, warns, and names `git submodule add` for keeping it. A repo you made in the tree yourself is still committed.
 
 - For a branch held by a locked worktree whose folder is gone, the refusal names mounting the folder again, or `git worktree unlock` and then `git worktree prune`. It used to name prune alone, which passes over a locked worktree, so the next run refused the same way.
 

@@ -1,0 +1,245 @@
+// Copyright © 2026 Jim Collier [ID: 2უNაɘ«҂թȹɤξπ๙¿ձϖ]
+// Licensed under The MIT License (MIT). Full text at:
+//	https://mit-license.org/
+// SPDX-License-Identifier: MIT
+
+package main
+
+import (
+	"bytes"
+	"cmp"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	shcl2 "github.com/jim-collier/shcl/source/go/v2"
+)
+
+// realReading2x is every value the real 2.x module reads from text, spelled as reading2x writes it.
+func realReading2x(text string) []heldValue {
+	doc := shcl2.Parse(text)
+	var out []heldValue
+	var walk func(at, prefix string)
+	walk = func(at, prefix string) {
+		for _, name := range dedupe(doc.Children(at)) {
+			p := shcl2.QuoteSegment(name)
+			if at != "" {
+				p = at + "." + p
+			}
+			lines := doc.Lines(p)
+			for i := range doc.Count(p) {
+				inst := fmt.Sprintf("%s[#%d]", p, i)
+				list, _ := doc.GetStringArray(inst)
+				str, _ := doc.GetString(inst)
+				held := prefix + name + "(" + strconv.Itoa(i) + ")"
+				line := 0
+				if i < len(lines) {
+					line = lines[i]
+				}
+				out = append(out, heldValue{held, line, heldText(name, list, str)})
+				walk(inst, held+".")
+			}
+		}
+	}
+	walk("", "")
+	return sortedHeld(out)
+}
+
+func sortedHeld(h []heldValue) []heldValue {
+	h = slices.Clone(h)
+	slices.SortFunc(h, func(a, b heldValue) int { return cmp.Compare(a.path, b.path) })
+	return h
+}
+
+// The whole 2.x file reads back as 2.x read it after the conversion, or the file is kept as it was and the notice names a line. Each case is a review item's own input, where the line checks passed a file that read differently.
+func TestOld2xWholeReading(t *testing.T) { // [dg530]
+	for _, c := range []struct{ name, body string }{
+		{"item 7, a comma in a name", "account: w\n\tname: Doe, Jane\n\temail: j@x\n"},
+		{"item 8, star items with a quote", "account: w\n\tpathcontains:\n\t\t* dev/O'Brien#2\n\t\t* other\n"},
+		{"item 8, a star item with a comma", "account: w\n\tpathcontains:\n\t\t* O'Brien, x\n\t\t* other\n"},
+		{"item 20, a line of only a no-break space", "account: w\n\temail: e@x\n\u00a0\n\tpath: /srv/w\n"},
+		{"item 20, a line of only a form feed", "account: w\n\temail: e@x\n\f\n\tpath: /srv/w\n"},
+		{"item 21, a mark before line 1", utf8BOM + "account.w.name: O\"Brien#2\n"},
+		{"plain", "# mine\naccount: w\n\tname: Ada\n\temail: a@x # me\n\tpathcontains:\n\t\t* dev\n\t\t* work\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			body := c.body + shcl2Footer
+			cfg := writeConfig(t, body)
+			if cfg.migration == nil {
+				t.Fatal("not seen as 2.x")
+			}
+			if !cfg.migration.done {
+				if readBack(t, cfg.file) != body || !strings.HasPrefix(cfg.migration.why, "line ") {
+					t.Errorf("refused, but %+v, and the file:\n%s", cfg.migration, readBack(t, cfg.file))
+				}
+				t.Logf("refused: %s", cfg.migration.why)
+				return
+			}
+			if bad := readingsDiffer(realReading2x(body), readingNow(readBack(t, cfg.file))); bad > 0 {
+				t.Errorf("line %d reads differently after the conversion:\n%s", bad, readBack(t, cfg.file))
+			}
+		})
+	}
+	if cfg := writeConfig(t, "# mine\naccount: w\n\tname: Ada\n\tpathcontains:\n\t\t* dev\n"+shcl2Footer); cfg.migration == nil || !cfg.migration.done {
+		t.Errorf("a plain file wasn't converted: %+v", cfg.migration)
+	}
+}
+
+// The copy of 2.x's reader reads each kind of line the way the real module does, or names the line as one it can't follow.
+func TestOld2xReadingCopy(t *testing.T) { // [dg531]
+	for _, c := range []struct {
+		body string
+		cant int
+	}{
+		{"account: w\n\tname: Ada\n\temail: a@x # me\n", 0},
+		{"account: w\n\tname: a, b\n\tuser: 'q, r'\n\thost: \"x\\\"\n", 0},
+		{"account: w\n\tpathcontains:\n\t\t* a\n\t\t* 'b c'\n\t\t* x, y\n\t\t*z\n", 0},
+		{"account: w\n\tname: x\n\t\t* stray\n", 0},
+		{"account: w\n\tname: x\naccount: w\n\temail: y\n", 0},
+		{"account: w\n\temail: e\n\u00a0\n\tpath: /p\n\u3000x: 1\n", 0},
+		{utf8BOM + "account.w.name: O\"Brien#2\n\tuser: u\n", 0},
+		{"account: w\n  name: two\n\temail: bad indent\n", 0},
+		{"a:\n\tb\n\tc :\n\td . e: f\nname: \x87\xff\n", 0},
+		{"account: w\r\n\tname: crlf \r\n", 0},
+		{"account: w\n\tname: ```\n", 2},
+		{"account: w\n```\nx\n```\n", 2},
+		{"account: w\n\tname[x]: y\n", 2},
+		{"account: w\n\tname: [a, b]\n", 2},
+		{"account: w\n\t'quoted': y\n", 2},
+		{"k:\n\t* a\nk:\n\t* a\n", 3},
+	} {
+		body := c.body + shcl2Footer
+		got, cant := reading2x(body)
+		if cant != c.cant {
+			t.Errorf("%q: can't read line %d, want %d", c.body, cant, c.cant)
+			continue
+		}
+		if cant == 0 && !slices.Equal(sortedHeld(got), realReading2x(body)) {
+			t.Errorf("%q:\ncopy %+v\nreal %+v", c.body, sortedHeld(got), realReading2x(body))
+		}
+	}
+}
+
+// A v2.1.0 file with a value the conversion would read differently, here a byte that isn't UTF-8, is kept flat and read as it is. The notice names the line, and an edit refuses with a Fix that names it too.
+func TestFlatKeptWhenAValueReadsDifferently(t *testing.T) { // [dg52z]
+	body := "account.w.name = Jos\xe9\naccount.w.email = j@x\naccount.w.path = /srv/w\n"
+	file := filepath.Join(t.TempDir(), "config.shcl")
+	if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	p := newPrinter()
+	p.out, p.err = &bytes.Buffer{}, &stderr
+	a := newApp(p)
+	a.opt.configFile, a.opt.configGiven, a.opt.quiet = file, true, true
+	if err := a.resolveAccount(filepath.Dir(file), ""); err != nil {
+		t.Fatal(err)
+	}
+	wantValue(t, a.cfg, "w", "name", "Jos\xe9")
+	if !a.cfg.flat || a.cfg.migration == nil || a.cfg.migration.done {
+		t.Errorf("flat %v, %+v", a.cfg.flat, a.cfg.migration)
+	}
+	if names := dirEntries(t, filepath.Dir(file)); len(names) != 1 || readBack(t, file) != body {
+		t.Errorf("file touched: %v", names)
+	}
+	for _, want := range []string{"flat 'key = value' layout of v2.1.0 and couldn't be converted", "This run read it in that format.", "Why:  line 1 reads one way", "Fix:  Retype the value on line 1"} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Errorf("notice is missing %q: %q", want, stderr.String())
+		}
+	}
+	a.cmd = command{name: "account-set", arg: "w", arg2: "user", arg3: "u", mutating: true}
+	if err := a.cmdAccountSet(); err == nil || !strings.Contains(err.Error(), "Retype the value on line 1") {
+		t.Errorf("set: %v", err)
+	}
+	if readBack(t, file) != body {
+		t.Error("set wrote the file")
+	}
+	// A file with a line v2.1.0 couldn't read isn't converted on load, so the edit's own rewrite is held to the same rule.
+	partly := "account.w.name = Jos\xe9\naccount.w.email = j@x\nnot a setting\n"
+	if err := os.WriteFile(file, []byte(partly), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b := newApp(p)
+	b.opt.configFile, b.opt.configGiven, b.opt.quiet = file, true, true
+	if err := b.resolveAccount(filepath.Dir(file), ""); err != nil {
+		t.Fatal(err)
+	}
+	b.cmd = command{name: "account-set", arg: "w", arg2: "user", arg3: "u", mutating: true}
+	if err := b.cmdAccountSet(); err == nil || !strings.Contains(err.Error(), "Retype the value on line 1") {
+		t.Errorf("set on a partly flat file: %v", err)
+	}
+	if readBack(t, file) != partly {
+		t.Errorf("set wrote the partly flat file:\n%s", readBack(t, file))
+	}
+}
+
+// Whole 2.x files, line kinds and all. The copy of 2.x's reader reads what the real module reads wherever it can follow the file, and a converted file reads every value as 2.x read it; otherwise the file is kept as it was and a line is named.
+func FuzzOld2xWholeFile(f *testing.F) { // [dg532]
+	for _, seed := range []string{
+		"# mine\naccount: w\n\tname: Ada\n\temail: a@x # me\n\tpathcontains: dev, O'Brien's, work\n\tpath: /srv/w\n",
+		"account: w\n\tname: Doe, Jane\n\tpathcontains:\n\t\t* dev/O'Brien#2\n\t\t* O'Brien, x\n\t\t* other\n",
+		"account: w\n\temail: e@x\n\u00a0\n\tpath: /srv/w\n\f\n\u3000\naccount: v\n\tname: V\n",
+		utf8BOM + "account.w.name: O\"Brien#2\naccount.w.email: x\\\f\n",
+		"account: w\r\n\tname: a\\ , b\r\n\tuser: \x87\r\n\tsshkey: 'C:\\k'\r\n",
+		"protocol: ssh\naccount: w\n  name: spaces\n  host: \"h\"#c\naccount: w\n  user: again\n",
+		"account: w\n\tpathcontains:\n\t\t*x\n\t\t* \n\t\t* \"a, b\"\n\tname: ,x\"00,0000\n",
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, body string) {
+		text := body + "\n" + shcl2Footer
+		was := realReading2x(text)
+		if got, cant := reading2x(text); cant == 0 && !slices.Equal(sortedHeld(got), was) {
+			t.Fatalf("2.x read\n%+v\nand the copy reads\n%+v\nfrom\n%q", was, sortedHeld(got), text)
+		}
+		cfg := writeConfig(t, text)
+		if cfg.migration == nil || cfg.migration.kind != oldMajor {
+			return
+		}
+		if !cfg.migration.done {
+			if readBack(t, cfg.file) != text || !strings.HasPrefix(cfg.migration.why, "line ") {
+				t.Errorf("refused, but %+v, and the file:\n%s", cfg.migration, readBack(t, cfg.file))
+			}
+			return
+		}
+		if bad := readingsDiffer(was, readingNow(readBack(t, cfg.file))); bad > 0 {
+			t.Errorf("line %d of\n%q\nreads differently after the conversion:\n%q", bad, text, readBack(t, cfg.file))
+		}
+	})
+}
+
+// Whole v2.1.0 files. A converted one reads, on the next run, what v2.1.0's reader made of it; otherwise it is kept flat and read as it is.
+func FuzzOldFlatWholeFile(f *testing.F) { // [dg533]
+	for _, seed := range []string{
+		"# mine\nprotocol = ssh\naccount.w.name = O'Brien # x\naccount.w.email = \"C:\\new\"\naccount.w.path = /srv/w\naccount.w.pathcontains = dev\n",
+		"account.w.name = Jos\xe9\naccount.w.email = j@x\n",
+		"account.w.name = a\naccount.v.name = b\naccount.w.name = c\naccount.w.user = 'u' # c\n",
+		"account.w.name = \"#\"\naccount.w.host = h#x\naccount.w.sshkey = ~/.ssh/k\n",
+		"account.work.path = /a\naccount.work.path = /b\naccount.v.pathcontains = x\n",
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, body string) {
+		if !isFlatConfig(body) || !wholeFlat(strings.TrimPrefix(body, utf8BOM)) {
+			return
+		}
+		was := &config{values: map[string]string{}}
+		was.loadFlat(strings.TrimPrefix(body, utf8BOM))
+		cfg := writeConfig(t, body)
+		if cfg.migration == nil || !cfg.migration.done {
+			if !cfg.flat || readBack(t, cfg.file) != body {
+				t.Errorf("not converted, but flat %v, %+v", cfg.flat, cfg.migration)
+			}
+			return
+		}
+		now := writeConfig(t, readBack(t, cfg.file))
+		if !maps.Equal(was.values, now.values) || !slices.Equal(was.paths, now.paths) || !slices.Equal(was.segments, now.segments) {
+			t.Errorf("v2.1.0 read\n%+v %v %v %v\nfrom %q, and the converted file reads\n%+v %v %v %v\n%q", was.values, was.order, was.paths, was.segments, body, now.values, now.order, now.paths, now.segments, readBack(t, cfg.file))
+		}
+	})
+}

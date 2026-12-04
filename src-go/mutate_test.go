@@ -47,6 +47,15 @@ func TestPullArgsFor(t *testing.T) { // [ddf65]
 	}
 }
 
+// pushArgs is the step's push as git's arguments.
+func (a *app) pushArgs() ([]string, error) {
+	p, err := a.stepPush()
+	if err != nil {
+		return nil, err
+	}
+	return p.args(), nil
+}
+
 // The push names the branch and where it goes, read the way a bare push would
 // read it, so no push.default or push refspec can add another branch to it. A nil
 // want is a push git would refuse.
@@ -344,9 +353,9 @@ func TestOtherBranchPushes(t *testing.T) { // [dfq6b]
 		{"merge, dev not here", "feat", "br-merge", "", false, nil,
 			[]push{{"park", "feat", "git push (branch 'feat') *"}, {"merge", "dev", "git push (branch 'dev') *"}}, ""},
 		{"merge, dev not here, push remote", "feat", "br-merge", "", false, [][2]string{{"remote.pushDefault", "fork"}},
-			[]push{{"park", "feat", "git push (branch 'feat', to 'feat' on 'fork') *"}, {"merge", "dev", "git push (branch 'dev', to 'dev' on 'fork') *"}}, ""},
+			[]push{{"park", "feat", "git push (branch 'feat', to 'feat' on 'fork') *"}, {"merge", "dev", "git push (branch 'dev', to 'dev' on 'fork') *"}}, "branch.dev.pushRemote origin"},
 		{"merge, dev not here, its own push remote", "feat", "br-merge", "", false, [][2]string{{"branch.dev.pushRemote", "fork"}},
-			[]push{{"park", "feat", "git push (branch 'feat') *"}, {"merge", "dev", "git push (branch 'dev', to 'dev' on 'fork') *"}}, ""},
+			[]push{{"park", "feat", "git push (branch 'feat') *"}, {"merge", "dev", "git push (branch 'dev', to 'dev' on 'fork') *"}}, "branch.dev.pushRemote origin"},
 		{"merge, dev not here, renaming refspec", "feat", "br-merge", "", false, [][2]string{{"remote.origin.push", "refs/heads/dev:refs/heads/other"}},
 			[]push{{"park", "feat", "git push (branch 'feat') *"}, {"merge", "dev", "git push (branch 'dev', to 'other') *"}}, ""},
 		{"merge, dev tracks another name, upstream", "feat", "br-merge", "", true, [][2]string{{"branch.dev.merge", "refs/heads/up"}, {"push.default", "upstream"}},
@@ -417,6 +426,164 @@ func TestOtherBranchPushes(t *testing.T) { // [dfq6b]
 				a.git.forget()
 			}
 		})
+	}
+}
+
+// Every push on the list, pointed at another remote each way git allows, is refused before the plan, but for the park push of a command that only saves the work there, which a fork keeps (the table of where each push may go in design.md). Each case points one branch elsewhere and checks that the list sees it there, so a way the list stops reading fails here too.
+func TestPushElsewhere(t *testing.T) { // [dg50m]
+	origin, clone := gittest.Repo(t)
+	gittest.Git(t, clone, "push", "-q", "origin", "main:dev")
+	gittest.Git(t, clone, "checkout", "-q", "-b", "feat")
+	gittest.Git(t, clone, "push", "-q", "-u", "origin", "feat")
+	gittest.Git(t, clone, "commit", "-q", "--allow-empty", "-m", "ahead")
+	gittest.Git(t, clone, "checkout", "-q", "-b", "hotfix/x", "main")
+	gittest.Git(t, clone, "push", "-q", "-u", "origin", "hotfix/x")
+	gittest.Git(t, clone, "commit", "-q", "--allow-empty", "-m", "fix")
+	gittest.Git(t, clone, "remote", "add", "fork", origin)
+	gittest.Git(t, clone, "fetch", "-q", "--all")
+	t.Chdir(clone)
+	// The park push of these saves the work wherever the branch pushes.
+	mayLeave := map[string]bool{"sync": true, "br-switch": true, "br-create": true, "br-hotfix": true, "release": true}
+	ways := []struct {
+		name   string
+		config func(branch string) [][2]string
+		local  bool // only for a branch that's here
+	}{
+		{"push remote", func(b string) [][2]string { return [][2]string{{"branch." + b + ".pushRemote", "fork"}} }, false},
+		{"push default", func(string) [][2]string { return [][2]string{{"remote.pushDefault", "fork"}} }, false},
+		{"upstream on another remote", func(b string) [][2]string { return [][2]string{{"branch." + b + ".remote", "fork"}} }, true},
+	}
+	scenarios := []struct {
+		name, from, cmd, sub, arg string
+		devHere                   bool
+	}{
+		{"br merge", "feat", "br-merge", "", "", true},
+		{"br merge, dev not here", "feat", "br-merge", "", "", false},
+		{"br merge of a hotfix", "hotfix/x", "br-merge", "", "", true},
+		{"pr ok of a hotfix", "feat", "pr", "ok", "", true},
+		{"pr create", "feat", "pr", "create", "", true},
+		{"release", "feat", "release", "", "", true},
+		{"release from main", "main", "release", "", "", true},
+		{"repo connect", "feat", "repo-connect", "", "", true},
+		{"sync", "feat", "sync", "", "", true},
+		{"br switch", "feat", "br-switch", "", "dev", true},
+		{"br create", "feat", "br-create", "", "new", true},
+		{"br hotfix", "feat", "br-hotfix", "", "hotfix/new", true},
+	}
+	newRun := func(from, cmd, sub, arg string) *app {
+		gittest.Git(t, clone, "checkout", "-q", from)
+		a := newApp(newPrinter())
+		a.cmd.name, a.cmd.arg, a.pr.sub = cmd, arg, sub
+		a.tgt.connectMode = "push"
+		if sub == "ok" {
+			a.pr.headBranch, a.pr.baseBranch = "hotfix/x", "main"
+		}
+		return a
+	}
+	// What preflight runs about where the pushes go, in its order.
+	refusal := func(a *app) error {
+		if a.cmd.name == "br-merge" || a.pr.sub == "create" {
+			if _, err := a.parkHead(a.currentBranch()); err != nil {
+				return err
+			}
+		}
+		return a.refusePlannedPushes()
+	}
+	kinds := map[string]bool{}
+	for _, sc := range scenarios {
+		if sc.devHere {
+			gittest.Git(t, clone, "branch", "-q", "--track", "dev", "origin/dev")
+		}
+		base := newRun(sc.from, sc.cmd, sc.sub, sc.arg).plannedPushes()
+		if len(base) == 0 {
+			t.Errorf("%s: no pushes planned", sc.name)
+		}
+		if err := refusal(newRun(sc.from, sc.cmd, sc.sub, sc.arg)); err != nil {
+			t.Errorf("%s: refused with every push on origin: %v", sc.name, err)
+		}
+		for _, p := range base {
+			for _, way := range ways {
+				if way.local && !slices.Contains(strings.Fields(gittest.Git(t, clone, "branch", "--format=%(refname:short)")), p.branch) {
+					continue
+				}
+				t.Run(sc.name+", "+p.kind+" of "+p.branch+", "+way.name, func(t *testing.T) {
+					config := way.config(p.branch)
+					for _, kv := range config {
+						gittest.Git(t, clone, "config", kv[0], kv[1])
+					}
+					a := newRun(sc.from, sc.cmd, sc.sub, sc.arg)
+					pushes := a.plannedPushes()
+					err := refusal(a)
+					gittest.Git(t, clone, "checkout", "-q", "feat")
+					for _, kv := range config {
+						if strings.HasSuffix(kv[0], ".remote") {
+							gittest.Git(t, clone, "config", kv[0], "origin")
+						} else {
+							gittest.Git(t, clone, "config", "--unset", kv[0])
+						}
+					}
+					leaves, pointed := false, false
+					for _, q := range pushes {
+						elsewhere := q.remote != "origin" && !q.first
+						if q.kind == p.kind && q.branch == p.branch {
+							pointed = elsewhere
+						}
+						if elsewhere && (q.kind != "park" || !mayLeave[sc.cmd]) {
+							leaves = true
+						}
+					}
+					if !pointed {
+						t.Fatalf("the push didn't go to 'fork': %+v", pushes)
+					}
+					kinds[p.kind] = true
+					switch {
+					case leaves && (err == nil || !strings.Contains(err.Error(), "'fork'") || !strings.Contains(err.Error(), "Nothing was done")):
+						t.Errorf("refusal = %v, want one naming 'fork'", err)
+					case !leaves && err != nil:
+						t.Errorf("refusal = %v, want none, since the park push may go to a fork", err)
+					}
+				})
+			}
+		}
+		gittest.Git(t, clone, "checkout", "-q", "feat")
+		if sc.devHere {
+			gittest.Git(t, clone, "branch", "-q", "-D", "dev")
+		}
+	}
+	for _, kind := range []string{"park", "connect", "merge", "back-merge", "release"} {
+		if !kinds[kind] {
+			t.Errorf("no case pointed a %q push elsewhere", kind)
+		}
+	}
+}
+
+// br merge deletes origin's copy of the merged branch only once origin is read to have the merge where the push sent it. A push that went somewhere else, as a pushurl or a pushInsteadOf can send one, leaves it alone.
+func TestMergeDeleteNeedsMerge(t *testing.T) { // [dg50n]
+	_, clone := gittest.Repo(t)
+	gittest.Git(t, clone, "push", "-q", "origin", "main:dev")
+	gittest.Git(t, clone, "checkout", "-q", "-b", "feat")
+	gittest.Git(t, clone, "commit", "-q", "--allow-empty", "-m", "work")
+	gittest.Git(t, clone, "push", "-q", "-u", "origin", "feat")
+	tip := strings.TrimSpace(gittest.Git(t, clone, "rev-parse", "HEAD"))
+	gittest.Git(t, clone, "checkout", "-q", "-b", "dev", "origin/dev")
+	gittest.Git(t, clone, "merge", "-q", "--no-ff", "feat", "-m", "Merge feat")
+	merge := strings.TrimSpace(gittest.Git(t, clone, "rev-parse", "HEAD"))
+	t.Chdir(clone)
+	onOrigin := func() bool { return runOK("git", "ls-remote", "--exit-code", "--heads", "origin", "refs/heads/feat") }
+	a := newApp(newPrinter())
+	a.mergeDeleteRemote("feat", tip, "refs/heads/dev", merge)
+	if !onOrigin() {
+		t.Fatalf("deleted origin's feat while origin's dev doesn't have the merge")
+	}
+	gittest.Git(t, clone, "push", "-q", "origin", "HEAD:refs/heads/elsewhere")
+	a.mergeDeleteRemote("feat", tip, "refs/heads/dev", merge)
+	if !onOrigin() {
+		t.Fatalf("deleted origin's feat with the merge on another branch than the push's")
+	}
+	gittest.Git(t, clone, "push", "-q", "origin", "HEAD:refs/heads/dev")
+	a.mergeDeleteRemote("feat", tip, "refs/heads/dev", merge)
+	if onOrigin() {
+		t.Errorf("left origin's feat once origin's dev has the merge")
 	}
 }
 
@@ -892,6 +1059,95 @@ func TestDiffReadsSeeSubmoduleMove(t *testing.T) { // [dfjwh]
 	gittest.Git(t, filepath.Join(clone, "child"), "reset", "-q", "--hard", "HEAD~1")
 	if got := changedPaths("--ignore-submodules=dirty"); len(got) != 0 {
 		t.Errorf("changedPaths(--ignore-submodules=dirty) = %q with only untracked files in the submodule, want none", got)
+	}
+}
+
+// A checkout that drops a submodule leaves its folder, in a linked worktree too, where git keeps the submodule's git dir under that worktree's own git dir. A repo made in the tree by hand, its git dir in the folder or apart, is the user's (2026120313535821).
+func TestGoneSubmodules(t *testing.T) { // [dg51y]
+	origin, clone := gittest.Repo(t)
+	child := filepath.Join(filepath.Dir(origin), "child")
+	gittest.Git(t, filepath.Dir(origin), "init", "-q", "-b", "main", child)
+	gittest.Git(t, child, "commit", "-q", "--allow-empty", "-m", "c1")
+	gittest.Git(t, clone, "branch", "nosub")
+	gittest.Git(t, clone, "-c", "protocol.file.allow=always", "submodule", "-q", "add", child, "sub")
+	gittest.Git(t, clone, "commit", "-q", "-m", "add sub")
+	wt := filepath.Join(filepath.Dir(origin), "wt")
+	gittest.Git(t, clone, "worktree", "add", "-q", "--detach", wt, "HEAD")
+	gittest.Git(t, wt, "-c", "protocol.file.allow=always", "submodule", "-q", "update", "--init")
+	gittest.Git(t, filepath.Dir(origin), "init", "-q", filepath.Join(clone, "nested"))
+	gittest.Git(t, filepath.Dir(origin), "init", "-q", "--separate-git-dir", filepath.Join(filepath.Dir(origin), "apart.git"), filepath.Join(clone, "apart"))
+	for _, dir := range []string{clone, wt} {
+		if dir == clone {
+			gittest.Git(t, dir, "checkout", "-q", "nosub")
+		} else {
+			gittest.Git(t, dir, "checkout", "-q", "--detach", "nosub")
+		}
+		t.Chdir(dir)
+		a := newApp(newPrinter())
+		if err := a.enterRepo(); err != nil || a.modulesDir == "" {
+			t.Fatalf("enterRepo in %s: modulesDir %q, %v", dir, a.modulesDir, err)
+		}
+		if got := a.goneSubmodules([]string{"sub", "nested", "apart", "missing"}); !slices.Equal(got, []string{"sub"}) {
+			t.Errorf("in %s: goneSubmodules = %q, want [sub]", dir, got)
+		}
+	}
+	// Listed in the index's .gitmodules, as 'git submodule add' leaves it, it's the user's again.
+	t.Chdir(clone)
+	gittest.Git(t, clone, "-c", "protocol.file.allow=always", "submodule", "-q", "add", child, "sub")
+	a := newApp(newPrinter())
+	if err := a.enterRepo(); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.goneSubmodules([]string{"sub"}); len(got) != 0 {
+		t.Errorf("with sub in .gitmodules: goneSubmodules = %q, want none", got)
+	}
+}
+
+// A dropped submodule that was all its folder held shows in status as that folder, libs/ for libs/sub, and is no more work than the submodule's own folder, read from a subfolder too. Anything else in the folder is work (2026120313535821).
+func TestGoneFolder(t *testing.T) { // [dg557]
+	origin, clone := gittest.Repo(t)
+	child := filepath.Join(filepath.Dir(origin), "child")
+	gittest.Git(t, filepath.Dir(origin), "init", "-q", "-b", "main", child)
+	gittest.Git(t, child, "commit", "-q", "--allow-empty", "-m", "c1")
+	if err := os.MkdirAll(filepath.Join(clone, "d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(clone, "d", "f"), []byte("f\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Git(t, clone, "add", "d/f")
+	gittest.Git(t, clone, "commit", "-q", "-m", "d")
+	gittest.Git(t, clone, "branch", "nosub")
+	gittest.Git(t, clone, "-c", "protocol.file.allow=always", "submodule", "-q", "add", child, "libs/sub")
+	gittest.Git(t, clone, "commit", "-q", "-m", "add libs/sub")
+	gittest.Git(t, clone, "checkout", "-q", "nosub")
+	dirty := func(where string) bool {
+		t.Helper()
+		t.Chdir(filepath.Join(clone, where))
+		a := newApp(newPrinter())
+		if err := a.enterRepo(); err != nil {
+			t.Fatal(err)
+		}
+		return a.treeDirty()
+	}
+	for _, where := range []string{".", "d"} {
+		if dirty(where) {
+			t.Errorf("from %q: treeDirty with only the dropped libs/sub in libs/, want clean", where)
+		}
+	}
+	note := filepath.Join(clone, "libs", "note")
+	if err := os.WriteFile(note, []byte("n\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !dirty("d") {
+		t.Error("treeDirty with a file beside the dropped libs/sub, want dirty")
+	}
+	if err := os.Remove(note); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Git(t, clone, "init", "-q", filepath.Join(clone, "libs", "hand"))
+	if !dirty(".") {
+		t.Error("treeDirty with a repo made by hand beside the dropped libs/sub, want dirty")
 	}
 }
 

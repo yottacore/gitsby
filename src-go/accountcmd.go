@@ -1576,7 +1576,18 @@ func (a *app) loadForEdit(t *accountSetTarget) error {
 			}, err)
 		}
 		t.file, t.converts, t.read = a.cfg.file, true, string(data)
-		t.doc = shcl.Parse(flatToSHCL(strings.TrimPrefix(string(data), utf8BOM)))
+		text := strings.TrimPrefix(string(data), utf8BOM)
+		converted := flatToSHCL(text)
+		// The same rule as the conversion on load: a setting that would read differently keeps the file.
+		if bad := flatReadingDiffers(text, converted); bad > 0 {
+			return refusalBlock("The accounts file is still in the flat 'key = value' layout of v2.1.0.", [][]string{
+				noteLines("File", nativePath(t.file)),
+				noteLines("Why", fmt.Sprintf("It couldn't be converted: line %d reads one way in the old format and another in the new.", bad)),
+				noteLines("Kept", "Nothing was written."),
+				noteLines("Fix", fmt.Sprintf("Retype the value on line %d, then run this again.", bad)),
+			}, nil)
+		}
+		t.doc = shcl.Parse(converted)
 	} else {
 		t.file, t.doc, t.read = a.cfg.file, a.cfg.doc, a.cfg.raw
 	}

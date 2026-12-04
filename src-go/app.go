@@ -226,6 +226,8 @@ type app struct {
 	worktreesDir string
 	// This worktree's sparse checkout patterns, which only a sparse checkout has.
 	sparseFile string
+	// Where git keeps this worktree's submodules' git dirs, from the same call.
+	modulesDir string
 	// The work tree's top folder, from the same call. Empty outside one.
 	workTop string
 
