@@ -33,224 +33,6 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
-- FuzzOldFlatWholeFile checks the converted file with the same comparison flatReadingDiffers makes, so it can't catch a wrong conversion
-	- ID: 2026120317325635
-	- Type: Bug
-	- Status: Queued
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261203-173256
-	- Opened by:
-	- Origin: dec03 diff pass, read only. FuzzOld2xWholeFile compares against the real module; the flat one needs an independent reading of the old flat file to compare against.
-
-- Code Review 20261203 follow-up: an older gitsby run nested inside this build swaps the token but not GITSBY_TOKEN_HOST
-	- ID: 2026120317325610
-	- Type: Bug
-	- Status: Queued
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261203-173256
-	- Opened by:
-	- Origin: dec03 diff pass, read only, twin of 2026120313535864. grantHelper checks the inherited host but prints whatever GITSBY_HOST_TOKEN holds, so an older inner build's token goes to the outer host. A host-keyed token variable would close it.
-
-- Code Review 20261203 follow-up: gh may pass an unscoped credential helper on fetch, pull and push, read after gitsby's reset
-	- ID: 2026120317325583
-	- Type: Bug
-	- Status: Queued
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261203-173255
-	- Opened by:
-	- Origin: dec03 diff pass, read only, twin of 2026120313540420. Clone scopes gh's helper to the host; fetch, pull and push may not. Reproduce with real gh against a stand-in API first, or close as Could not reproduce.
-
-- Code Review 20261203 follow-up: a credential helper in GIT_CONFIG_PARAMETERS survives the reset gitsby gives gh, glab and tea
-	- ID: 2026120317325559
-	- Type: Bug
-	- Status: Queued
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261203-173255
-	- Opened by:
-	- Origin: dec03 diff pass, twin of 2026120313540420. git reads GIT_CONFIG_PARAMETERS after the GIT_CONFIG_COUNT keys, so an inherited git -c credential.helper still answers any host. Shown on git 2.51 with credential fill.
-
-- Code Review 20261203 item 1: br merge and release push to another remote, then br merge deletes origin's branch
-	- ID: 2026120313535800
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: High
-	- Opened: 20261203-135358
-	- Opened by:
-	- Related IDs: 2026111913330350, 2026112020293534
-	- Target OS: All
-	- Steps to reproduce [Bug]: Give dev an upstream on a second remote (or pushRemote, or remote.pushDefault with origin refusing the atomic push). From a feature branch on origin, run `gitsby -q br merge`. For release, set `branch.main.pushRemote` to the second remote and run `gitsby -q release`.
-	- Incorrect behavior [Bug]: br merge pushes dev to the other remote, then deletes the feature branch on origin, exit 0. Origin's dev never gets the merge. release pushes main elsewhere and the tag and dev to origin, and every rerun says it is finishing the release and does the same.
-	- Expected behavior [Bug]: The comments at branchcmd.go:357 and release.go:278 say the merged branch is deleted from origin only once origin has the merge. Refuse before the plan when the merge or release push goes to a remote other than origin, as parkHead does.
-	- Reproduced [Bug]: 2026-12-03 on b23 with local bare remotes. Confirmed.
-	- Origin: mergePublished from 2437605 (round-20261107b). The push to another remote came with 1c8c364 (nov19b, 2026111016332392), and the merge push joined the push list in nov23 (2026112020293534) with no remote check. Missed twin of 2026111913330350, which refuses a work branch that pushes elsewhere but not the target. No earlier round saw it.
-	- Sweep: every push kind on the push list whose remote can differ from origin.
-	- Closed reason: Done
-	- Actual cause [Bug]: The refusals before the plan judged where a push of the merge, the back-merge, the release or repo connect's would land, but never its remote. pushRemote, remote.pushDefault or an upstream on another remote sent it there. br merge then counted the merge as on origin and deleted the merged branch there.
-	- Actual fix [Bug]: refusePlannedPushes refuses those pushes before the plan where they would go to a remote other than origin, naming 'git config branch.<branch>.pushRemote origin'. A park push that only saves the work still goes to a fork. br merge's fallback delete first reads origin's fetch URL, and leaves the branch unless the ref the push went to has the merge. design.md has the table of where each push may go, and the changelog says so.
-	- Branch: dec03-2026120313535800
-	- Test case: Go TestPushElsewhere [dg50m], TestMergeDeleteNeedsMerge [dg50n]; test.bash [dg50p] to [dg50r].
-	- Verified: [dg50m] fails 29 cases on the build before the fix and passes with it. [dg50n] fails with the read-back taken out. [dg50p] and [dg50q] fail on the build before the fix, which pushed dev and main to the other remote, deleted origin's branch and cut the tag, and pass with it. [dg50r] runs the way off the refusal names. The quick gate passed with every area: test.bash 2467/0, fuzz 310/0, parity 32/0, spawn counts unchanged.
-	- Swept: every kind on plannedPushes: park (br merge and pr create through parkHead, the rest per the table), merge, back-merge from br merge and pr ok, release's default branch and dev, and connect. Each way: branch.<name>.pushRemote, remote.pushDefault and branch.<name>.remote, all in [dg50m]. A pushurl or pushInsteadOf keeps the remote name, so the read-back covers it, and a push refspec on origin keeps origin. Every delete on origin: br merge's atomic push sends the merge in the same push, its fallback delete reads back now, br prune deletes only what origin's fetched target has, and pr ok's delete is the git host's after its own merge. release deletes nothing.
-	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
-	- Closed: 20261203-152740
-	- Decisions: The table of where each push may go, in design.md, rows Merge, Back-merge, Release and Connect.
-		- The park push of sync, br switch, br create, br hotfix, and release from a feature branch, still goes to a fork, per 2026111016332392's decision that fork users keep pushing to their fork. plan_rc1.md's rule names every kind, so a Check: entry asks.
-		- The way off is 'git config branch.<branch>.pushRemote origin', since a branch's own push remote wins over remote.pushDefault and the upstream's remote, and it can be set for a target the checkout hasn't made yet. 'git branch --unset-upstream' leaves a pushRemote or remote.pushDefault in place.
-		- A pushurl or pushInsteadOf isn't refused, since fetching over https and pushing over ssh to one repo is common. br merge reads the merge back from origin's fetch URL instead.
-		- repo connect's push to another remote is refused only when something would go, as for the other pushes of the current branch.
-		- 20261203: TestOtherBranchPushes [dfq6b]'s cases 'merge, dev not here, push remote' and 'merge, dev not here, its own push remote' expect a refusal naming 'branch.dev.pushRemote origin', where they expected none. The rest of the test is as it was.
-	- Commit: 5e9fbb1
-
-- Code Review 20261203 item 2: pullcom, sync and br switch commit back a submodule origin removed, and push it
-	- ID: 2026120313535821
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: High
-	- Opened: 20261203-135358
-	- Opened by:
-	- Related IDs: 2026112112175066
-	- Target OS: All
-	- Steps to reproduce [Bug]: A clone with an initialised submodule `sub`. Origin runs `git rm sub` and pushes. Run `gitsby -q sync`. Or switch to a branch without the submodule and back with `gitsby br switch`.
-	- Incorrect behavior [Bug]: git leaves the folder, the add step stages it as an embedded repo, and the commit puts `sub` back with no .gitmodules entry and pushes it, exit 0. The plan said the tree was clean. A move plus bump in one commit leaves origin with both folders.
-	- Expected behavior [Bug]: A tree with no edits commits nothing. A plain git pull leaves the folder untracked and commits nothing.
-	- Reproduced [Bug]: 2026-12-03 on b23, with and without submodule.recurse. Confirmed.
-	- Origin: The add step is 9f53a91 (staged). The submodule handling around it is nov21 (2026112112175066), which looks only at gitlinks that moved. Missed twin of 2026112112175066. No earlier round saw it.
-	- Sweep: every command stagesTree names.
-	- Actual cause [Bug]: A pull or switch that drops a submodule leaves its folder, since git won't delete a repository. git add --all then staged the folder as a new gitlink with no .gitmodules entry, and the commit took it. The commit's check looked only at gitlinks that moved, and the checks made before staging counted the folder as untracked work. After the first fix, the unstage still read its paths, which are from the top, in the folder gitsby ran from, so from a subfolder it matched nothing, and a submodule left behind went the same way. And status lists a folder that holds only the dropped submodule, such as libs/ for libs/sub, in its place, so the checks made before staging counted it as work.
-	- Actual fix [Bug]: After git add --all, cmdCommit also unstages a new gitlink whose git dir git keeps among this worktree's submodules, and that the index's .gitmodules doesn't list (goneSubmodules). It warns, names the folder on a File: line, and names git submodule add. treeDirty skips the same folder, and a folder holding nothing else (goneFolder). The unstage runs from the top with -C. The modules folder comes from the rev-parse call every run already makes. design.md and the changelog say so.
-	- Test case: test.bash [dg51q] to [dg51x], [dg550] to [dg556], [dg558]. Go [dg51y] TestGoneSubmodules, [dg557] TestGoneFolder.
-	- Swept: git add --all runs only in cmdCommit, which every command stagesTree names reaches: pullcom, sync, br merge, release, repo create, repo connect, br switch, br create, br hotfix and pr create. Every check made before staging goes through treeDirty: commitPending, directPush, releasePreflight, br switch's dirty refusal and pr ok's refusal. Left alone: repo connect's has-work check reads status only in a repo with no commits, where no pull can have dropped a submodule. refuseSparseAdd's dry run lists the folder as added, so it isn't taken as skipped. The plan's status block still lists the folder as untracked, as git status does. Paths from the top passed back to a git run in the user's folder: the unstage was the only one. gitlinkBehind and goneSubmodules run git with -C on the folder, and .gitmodules is read as ':.gitmodules', which is from the top. The other path lists (conflicts, refuseSparseAdd, showTreeToPublish) are only printed.
-	- Decisions: Only a folder whose git dir git keeps for this repo's submodules is left out. A repo made in the tree by hand, with its git dir in the folder or apart, is still committed, as before, since git warns about that itself and the choice is the user's. The folder stays untracked, as plain git leaves it, and every run that would have staged it warns, rather than deleting it, since it may hold work. The warning names git submodule add, which writes the .gitmodules entry, so the next run commits it ([dg51w]). The git dir is compared by file identity rather than by text, so a symlink or a Windows short name doesn't hide it. One reset step unstages both kinds. It runs with -C on the top rather than with :(top) pathspecs, which GIT_LITERAL_PATHSPECS turns off, so the step line shows the folder. A folder holding the dropped submodule and anything else, a file or a repo made by hand, is still work ([dg555]).
-	- Branch: dec03-2026120313535821-fix
-	- Commit: 07c9df3, 0790d39
-	- Verified: [dg51q], [dg51r], [dg51s], [dg51t] and [dg51v] fail on the build before the fix and pass with it. [dg51w] and [dg51x] pass on both, as guards. [dg51w] fails with the .gitmodules check dropped, [dg51x] with the modules folder check dropped, and [dg51s] with treeDirty's skip dropped. [dg51y] fails with the modules folder check dropped, or with that folder read from the common git dir, which misses a linked worktree's. [dg51y] passed on vm925w from a Windows test build of dec03 at 4c96046, and failed there with the git dir compared to the modules folder by text.
-	- Verified: [dg550], [dg551], [dg552], [dg553], [dg554] and [dg558] fail on dec03 at 64ae8a1 and pass with the second fix. [dg555] and [dg556] pass on both, as guards. [dg557] fails on dec03, and with goneFolder passing over a file. The second fix leaves goneSubmodules' path comparison alone, so [dg51y]'s Windows run still holds. The quick gate with every area passed: test.bash 2483/0, fuzz 310/0, parity 32/0. gosec 34, none in the changed lines.
-	- Acceptance signoff: Self-closed: [dg51y] passed on vm925w, and the test.bash checks passed on b23.
-	- Acceptance signoff: Self-closed: reproduced from a subfolder and with the folder case, its tests failed before the fix and pass after, and the sweep is answered.
-	- Closed reason: Done
-	- Closed: 20261203-175315
-	- 20261203: the round's diff pass found its fix misses a run from a subfolder: goneSubmodules paths are top-relative (diffArgs --no-relative), but git reset -- <paths> runs in the user's folder, so from d/ the pathspec sub means d/sub, matches nothing, and sync commits and pushes the gitlink back at exit 0 after printing the warning. behindGitlinks goes through the same reset. Also treeDirty calls the tree dirty when status lists the dropped submodule's parent folder (? libs/) rather than libs/sub/, so br switch and sync refuse a clean tree.
-
-- Code Review 20261203 item 3: A git that raw glab or raw gh starts sends the tool's token to any host through glab's or gh's credential helper
-	- ID: 2026120313535843
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: High
-	- Opened: 20261203-135358
-	- Opened by:
-	- Related IDs: 2026112017135870, 2026112017135196, 2026120313540420
-	- Target OS: All
-	- Steps to reproduce [Bug]: A GitLab account with a token, and a global helper `!glab auth git-credential` for a second GitLab host. Run `gitsby raw glab repo clone <account host repo> c -- --recurse-submodules`, where the repo has a submodule on the second host.
-	- Incorrect behavior [Bug]: The second host gets the account's token. Real glab 1.53 answers the helper for any host while GITLAB_TOKEN is set. Plain glab sends nothing. Real gh 2.96 does the same with GH_ENTERPRISE_TOKEN for other hosts.
-	- Expected behavior [Bug]: design.md's token table: a gh or glab helper that git starts gets nothing from gitsby, and item 2 of Code Review 20261120 expects no gh or glab token variable to reach a git child.
-	- Reproduced [Bug]: 2026-12-03 on b23 with real glab and gh, fake tokens, local listeners. Confirmed for glab; gh's helper answer confirmed directly.
-	- Origin: 58a3654 (nov20c, 2026112017135196) narrowed the variable to the tool, not the children the tool starts. Missed twin of 2026112017135870. Last round listed this as not reached. The gh half meets that enhancement's Decisions line "Left alone: a child of gh", so the gh half waits on enhancement 1 of this review.
-	- Sweep: raw gh, raw glab, raw tea, and gitsby's own gh and glab calls.
-	- Decisions: Answered 2026-12-03: the gh half no longer waits. Both halves are fixed through enhancement 1 (2026120313540420), with item 4, as one change.
-	- Closed reason: Done
-	- Actual cause [Bug]: gitsby put the token in the tool's own variable, and a git the tool starts inherits it. gh 2.96 answers its helper with GH_ENTERPRISE_TOKEN for every host but github.com, and glab 1.53 with GITLAB_TOKEN for every host. glab passes git no helper of its own, so the one in the global config answered.
-	- Actual fix [Bug]: Through enhancement 2026120313540420. That git gets no helper but gitsby's own and one the tool passes with `-c`. design.md's token table row: 'A git that raw gh, raw glab, raw tea or gitsby's own gh, glab or tea call starts'.
-	- Branch: dec03-2026120313540420
-	- Test case: test.bash [dfh5s] 'a git raw gh repo clone starts...' and 'a git raw glab repo clone starts...', with their own-host twins in [dfh5t]. Go [dg4zs].
-	- Verified: both walk cases fail on the unfixed build and pass after. Real gh 2.96 and glab 1.53 under gitsby, made-up tokens: before the fix a second host got the account's token from their helpers, and after it nothing.
-	- Swept: raw gh, raw glab and raw tea, and gitsby's own gh, glab and tea calls, as the enhancement's Swept row lists. tea starts no git for a clone.
-	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
-	- Closed: 20261203-151048
-	- Commit: e147359
-
-- Code Review 20261203 item 4: A gitsby run started inside another gitsby run gives the inner account's token to the outer run's host
-	- ID: 2026120313535864
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: High
-	- Opened: 20261203-135358
-	- Opened by:
-	- Related IDs: 2026112017135196, 2026120313540420
-	- Target OS: All
-	- Steps to reproduce [Bug]: Two accounts on different hosts, each with a token. In the first account's folder, run a git alias, hook or `submodule foreach` that runs `gitsby raw git credential fill` in the second account's folder for the first host.
-	- Incorrect behavior [Bug]: It prints the second account's user and token for the first host, exit 0.
-	- Expected behavior [Bug]: A token goes only to its own account's host, per design.md's token table.
-	- Reproduced [Bug]: 2026-12-03 on b23, fake tokens. Confirmed.
-	- Origin: 9333159 (2026-08-19). New ground. Last round's Decided against covered a nested run on the same host with no token, not this case.
-	- Decisions: Answered 2026-12-03: fixed in one change with item 3 and enhancement 1 (2026120313540420). The token is tied to its host where the helper answers, so a helper line an outer run left in the environment gets nothing from an inner one.
-	- Closed reason: Done
-	- Actual cause [Bug]: gitsby's helper read GITSBY_HOST_TOKEN for whatever host its key named. A gitsby run under another one inherits the outer run's helper line in GIT_CONFIG_*, and its own grant replaced the token, so that line answered the outer host with the inner token.
-	- Actual fix [Bug]: The helper reads the host git asks about and answers only when it matches GITSBY_TOKEN_HOST, which each grant hands out beside the token (`grantHelper` in account.go). design.md's token table row: 'A helper line an outer gitsby run left in GIT_CONFIG_*'.
-	- Branch: dec03-2026120313540420
-	- Test case: Go [dg4zt]. test.bash [dfh5s] 'raw git in the nested Gitea folder, started by a raw git in the outer github.com folder, asked for github.com', and its [dfh5t] twin for the Gitea host.
-	- Verified: [dg4zt] fails with the old helper text and passes after. The walk case fails on the unfixed build and passes after.
-	- Swept: every place gitsby's helper is set, selectAccount and helperOnlyOurs, both from grantHelper. The fragment helper already checks gitsby.host. In src-go, only those 2 helpers print a password.
-	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
-	- Closed: 20261203-151048
-	- Commit: e147359
-
-- Code Review 20261203 item 5: Converting a v2.1.0 flat file empties any value that isn't UTF-8
-	- ID: 2026120313535885
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: High
-	- Opened: 20261203-135358
-	- Opened by:
-	- Related IDs: 2026111819043675, 2026120313540483
-	- Target OS: All
-	- Steps to reproduce [Bug]: A flat accounts file with `account.w.name = Jos` plus a cp1252 e-acute byte, and the email and path lines. Run `gitsby whoami`.
-	- Incorrect behavior [Bug]: The notice says the file was converted and the old one kept. The new file has an empty name, and the Author falls back to git's default, exit 0.
-	- Expected behavior [Bug]: The converted file reads what the old one did, or the file is kept flat and the line named.
-	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
-	- Origin: flatToSHCL 8d3f857 (2026-08-26), converted on load since round-20261107b. New ground. Missed twin of 2026111819043675, fixed on the 2.x side only.
-	- Decisions: Answered 2026-12-03: such a file is kept flat and its line named, not converted. design.md converts only a file whose every line v2.1.0 could read whole, the writer has no spelling for the value, and a flat file is still read as it is, so nothing changes for it but the notice. Fixed with enhancement 4 (2026120313540483).
-		- The Fix says to retype the value, since that edit is what lets the line convert.
-		- account set refuses on such a file, where before it rewrote it. Its rewrite goes through the same writer and would empty the value, so this is more than the notice changing.
-	- Needs local test suite run?: No
-	- Actual cause [Bug]: `flatToSHCL` writes each value through the module's setter, which writes an empty value for one that isn't UTF-8, and nothing compared the new file with the flat reading. account set's rewrite of a partly flat file did the same, with the name emptied and exit 0.
-	- Actual fix [Bug]: `flatReadingDiffers` in oldreading.go reads the converted text as the load does and compares every setting with the flat reading. Where one differs, load keeps the file flat and reads it as before, and the notice names the line with a Fix to retype it. account set refuses the same way, on a file kept on load and on its own rewrite of a partly flat one.
-	- Test case: Go [dg52z] TestFlatKeptWhenAValueReadsDifferently, the load and both account set cases. [dg533] FuzzOldFlatWholeFile. test.bash [dg534] the steps' file through the binary, with account list.
-	- Verified: [dg52z] and [dg533]'s seed fail with the check taken out and pass with it, and so does [dg52z]'s account set case without the check in `loadForEdit`. A build without the check writes the steps' file with an empty name. With it, account list names line 1 and leaves the file alone. Quick gate, every area: test.bash 2475/0, fuzz 310/0, parity 32/0.
-	- Swept: `flatToSHCL` has 2 callers, load and account set's `loadForEdit`, and both check now. The second was a twin, found here: a partly flat file with such a value, which load never converts.
-	- Branch: dec03-2026120313540483
-	- Commit: 9eb1c44
-	- Closed reason: Done
-	- Closed: 20261203-180224
-	- Acceptance signoff: Self-closed: both whole-file fuzz targets ran 30 minutes clean on 4c96046.
-	- Verified: FuzzOld2xWholeFile 30m2s, 2784404 execs, PASS, and FuzzOldFlatWholeFile 30m2s, 2408619 execs, PASS, both on dec03 at 4c96046, -parallel 8 (20261203-172411_002 and _003 run logs).
-
-- Code Review 20261203 enhancement 1: Clear every credential helper in the environment of gh, glab and tea, so a git they start gets only what gitsby allows
-	- ID: 2026120313540420
-	- Type: Enhancement
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: High
-	- Opened: 20261203-135404
-	- Opened by:
-	- Related IDs: 2026112017135196
-	- Requirements [Feature]: Reverses the Decisions line of 2026112017135196, "Left alone: a child of gh ... has gh's own variable, as under plain gh". Real gh 2.96 answers its helper with GH_ENTERPRISE_TOKEN for hosts plain gh would never send it to, so the line doesn't hold. Item 3 of this review is the glab half, which design.md already rules out.
-	- Origin: Repeat class: token to the wrong host, after enhancement 2 of Code Review 20261120 was meant to end it.
-	- Decisions: Answered 2026-12-03: taken, and fixed with items 3 and 4 as one change though defects are still open, the same call as 2026-11-20. The 'Left alone' line of 2026112017135196 took a child of gh to be as under plain gh. It isn't: gitsby puts the account's token in gh's variable, and gh's helper answers other hosts with it. design.md's rule that a token goes only to its account's host wins.
-		- How: an empty credential.helper with no host in its key, ahead of gitsby's own, in the environment of gh, glab and tea only.
-		- Cost taken: under 'raw gh', 'raw glab' and 'raw tea', a git the tool starts no longer uses other helpers for other hosts, so a submodule on a second host that needs a login asks for one or fails. 'gitsby repo clone' and 'raw git clone' keep them. accounts.md says so with the fix.
-		- Dropped: taking out only gh's and glab's own helpers. That tells them by their command text, and a wrapper gets past it.
-		- gh 2.63 fixed the same leak inside gh as a security bug, CVE-2024-53858.
-		- design.md's token table gets its row with the fix.
-		- Tried 2026-12-03 on git 2.51: the empty helper in the environment clears every helper the config files give. A helper the tool itself passes to git with -c is read after it and still applies. gh names the host in the one it passes since 2.63. The fix runs the real gh, glab and tea to see what each one passes, and a tool that passes one with no host gets its own item.
-		- The clear goes in only while the run holds a grant. With no token, gitsby hands the tool nothing, and it runs as plain.
-		- Real tools, 2026-12-03, made-up tokens and a local listener: gh 2.96 passes `credential.https://<host>.helper` for the clone's host. glab 1.53 passes no helper. Debian's tea-cli clones in-process and starts no git. None passes a helper with no host, so no Bug item was filed. Rig: `private/claude_simple/tools/realtool-gitchild-rig.bash`.
-		- design.md's token table rows: 'A git that raw gh, raw glab, raw tea or gitsby's own gh, glab or tea call starts', and 'A helper line an outer gitsby run left in GIT_CONFIG_*' for item 4.
-	- Against: 2026112017135196, 'Left alone: a child of gh'.
-	- Closed reason: Done
-	- Actual fix: The environment gitsby gives gh, glab and tea gets an empty `credential.helper` and then gitsby's own helper again, numbered on from the run's `GIT_CONFIG_COUNT` (`helperOnlyOurs` in account.go). A git the tool starts asks no other helper. A helper the tool passes with `-c` is read after both, so gh's own one for its host still answers.
-	- Branch: dec03-2026120313540420
-	- Test case: Go [dg4zs]. test.bash [dfh5s] and [dfh5t], whose walk has cases for a git that raw gh, raw glab and raw tea start, and fakes whose helpers answer any host as gh 2.96 and glab 1.53 do.
-	- Verified: on the unfixed build the walk's new gh and glab cases fail (the walk alone, 43/3, with item 4's case) and pass after (46/0). [dg4zs] fails with the clear taken out. With the clear but not gitsby's helper after it, [dg4zs] and the walk's glab and tea own-host cases fail. Real gh 2.96 and glab 1.53 under raw gh and raw glab repo clone, with made-up tokens, a local listener, and a second host's helper in the global config: the second host got the account's token before the fix and nothing after, and the clone's host still got it. Quick gate passed, all areas: test.bash 2464/0, fuzz 310/0, parity 32/0. gosec on src-go: 34, as before. Not run on Windows, where the helper runs under Git for Windows' sh.
-	- Swept: raw gh, raw glab and raw tea through the handover's toolEnv. gitsby's own gh, glab and tea calls through named(). The gh login and token probes through toolEnv("gh"). git, tig and lazygit keep every helper, as before. Every cmd.Env site starts from toolEnv or cmd.Environ().
-	- Acceptance signoff: Self-closed: its tests failed before the fix and pass after.
-	- Closed: 20261203-151048
-	- Commit: e147359
-
 - Code Review 20261203 item 6: A single-valued key given A, then B, then A reads B
 	- ID: 2026120313535905
 	- Type: Bug
@@ -394,38 +176,41 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Origin: Repeat class.
 	- Decisions: Answered 2026-12-03: taken with items 12 and 23 as one change though defects are still open. A read that has a plumbing form uses it, as enhancement 3 of Code Review 20261120 did. The rest go through one helper that pins the list. design.md gets the list as a table, and a test fails on a git read of log, tag or branch output made outside the helper.
 
-- Code Review 20261203 enhancement 4: A whole-file differential fuzz of the 2.x conversion against the 2.x reader
-	- ID: 2026120313540483
-	- Type: Enhancement
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
-	- Opened: 20261203-135404
+- FuzzOldFlatWholeFile checks the converted file with the same comparison flatReadingDiffers makes, so it can't catch a wrong conversion
+	- ID: 2026120317325635
+	- Type: Bug
+	- Status: Queued
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-173256
 	- Opened by:
-	- Related IDs: 2026120306543200, 2026120307124700
-	- Requirements [Feature]: Items 5, 7, 8, 20 and 21 and the 3 fuzz finds before them (fix-2x-trim, 2026120306543200, 2026120307124700) are line shapes FuzzOld2xHandTyped never makes: star items, a BOM, blank lines of Unicode space, keys other than name, flat files. Fuzz whole files, read each through the 2.x reader and through the converted file, and compare every value.
-	- Origin: Repeat class.
-	- Decisions: Answered 2026-12-03: taken, and done first among the conversion items, with items 5, 7, 8, 20 and 21 as one change though defects are still open. One rule for every line: a file is converted only when every value of every account reads back from the new file as the old reader read it. Otherwise the old file is kept and its first such line is named. A value with a spelling that reads back the same is re-spelled, not refused.
-		- The check after a conversion compares whole readings, with list items and the first line included, not only lines with a key and a colon.
-		- design.md gets a table of the 2.x and flat line kinds, with one answer per row. This class has had 8 finds since 2026-12-01.
-		- The binary's 2.x reading is a copy of the module's reader for the line kinds in design.md's table. A line it can't follow, such as a selector, a quoted name or a fence, keeps the file. The module stays out of the binary, per design.md.
-		- A key gitsby reads as one value is compared by 2.x's string read, list spelling and all. path and pathcontains are compared by their pieces.
-		- A line the module drops now keeps the file, since a value 2.x read would be lost. Before, the file was converted and the notice counted the line.
-		- The line checks before it stay as they were, so what their quoting converted still converts. The whole-reading check runs after them.
-		- A flat file is compared by what the load makes of it: values and folder rules. Not the account order, since a block lists an account that has only folder rules and a flat file never did.
-		- 20261203: [dg4h1] TestOld2xEdgeSpaces moves its case of `a, \` and a form feed from k8 to pathcontains. Under a key read as one value, 2.x read it as one string, which the module's list doesn't read back, so that file is now kept. The rest of the test is as it was.
-		- A 2.x file the whole-reading check keeps gets the old Fix, to put the value on line N in quotes. That is wrong for a line of only spaces or a mark, which items 20 and 21 are to convert.
-	- Needs local test suite run?: No
-	- Progress log: The whole-reading check is in. `readingNow`, `reading2x` and `flatReadingDiffers` in oldreading.go read a whole file the new way and the old way. `convert2x` runs the 2.x check last, and load's flat branch and account set's flat rewrite run the flat one. design.md has the table, under "Old accounts file lines".
-		- Verified: FuzzOld2xWholeFile 30m2s, 2784404 execs, PASS, and FuzzOldFlatWholeFile 30m2s, 2408619 execs, PASS, both on dec03 at 4c96046, -parallel 8 (20261203-172411_002 and _003 run logs).
-	- Test case: Go [dg530] TestOld2xWholeReading, [dg531] TestOld2xReadingCopy, [dg532] FuzzOld2xWholeFile, [dg533] FuzzOldFlatWholeFile, and the fuzz input kept under `testdata/fuzz/FuzzOld2xWholeFile/`.
-	- Verified: [dg530], 3 of [dg532]'s seeds and one of [dg533]'s fail with the whole-reading checks taken out, and pass with them. [dg531] passes. FuzzOld2xWholeFile found one fault in the copy's list spelling, fixed, then nothing in 5.5 more minutes (260,000 runs). FuzzOldFlatWholeFile found nothing in 2.5 minutes (200,000). Quick gate, every area: test.bash 2475/0, fuzz 310/0, parity 32/0, and lint, unit and fuzz again after the last change.
-	- Swept: `convert2x` is the one 2.x conversion. `flatToSHCL` has 2 callers, load and account set's `loadForEdit`, and both check now. The earlier SHCL 3 re-spelling, `oldPinRespelled`, is a third layout outside this rule and was left alone.
-	- Branch: dec03-2026120313540483
-	- Commit: 9eb1c44
-	- Closed reason: Done
-	- Closed: 20261203-180224
-	- Acceptance signoff: Self-closed: both whole-file fuzz targets ran 30 minutes clean on 4c96046.
+	- Origin: dec03 diff pass, read only. FuzzOld2xWholeFile compares against the real module; the flat one needs an independent reading of the old flat file to compare against.
+
+- Code Review 20261203 follow-up: an older gitsby run nested inside this build swaps the token but not GITSBY_TOKEN_HOST
+	- ID: 2026120317325610
+	- Type: Bug
+	- Status: Queued
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-173256
+	- Opened by:
+	- Origin: dec03 diff pass, read only, twin of 2026120313535864. grantHelper checks the inherited host but prints whatever GITSBY_HOST_TOKEN holds, so an older inner build's token goes to the outer host. A host-keyed token variable would close it.
+
+- Code Review 20261203 follow-up: gh may pass an unscoped credential helper on fetch, pull and push, read after gitsby's reset
+	- ID: 2026120317325583
+	- Type: Bug
+	- Status: Queued
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-173255
+	- Opened by:
+	- Origin: dec03 diff pass, read only, twin of 2026120313540420. Clone scopes gh's helper to the host; fetch, pull and push may not. Reproduce with real gh against a stand-in API first, or close as Could not reproduce.
+
+- Code Review 20261203 follow-up: a credential helper in GIT_CONFIG_PARAMETERS survives the reset gitsby gives gh, glab and tea
+	- ID: 2026120317325559
+	- Type: Bug
+	- Status: Queued
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-173255
+	- Opened by:
+	- Origin: dec03 diff pass, twin of 2026120313540420. git reads GIT_CONFIG_PARAMETERS after the GIT_CONFIG_COUNT keys, so an inherited git -c credential.helper still answers any host. Shown on git 2.51 with credential fill.
 
 - Code Review 20261203 item 14: A release whose tag push was interrupted isn't resumed, and dev stays behind main
 	- ID: 2026120313540077
@@ -671,34 +456,6 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
 	- Origin: 177f700 (nov22). The gate still fails, so the regression is caught, but unnamed.
 
-- Code Review 20261203 item 29: Commit rows from round-20261111 on name commits that aren't on dev
-	- ID: 2026120313540398
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261203-135403
-	- Opened by:
-	- Target OS: All
-	- Steps to reproduce [Bug]: For each Commit row, run `git merge-base --is-ancestor <hash> dev`.
-	- Incorrect behavior [Bug]: 85 of the 94 items closed since 576d891 name only commits that aren't on dev, 133 hashes in all since 2026-11-10. They are a round's commits before its squash, kept only in this checkout's objects until gc drops them.
-	- Expected behavior [Bug]: A Commit row names a commit on the integration branch.
-	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
-	- Origin: The rounds' squash step after the rows were written. No round noticed.
-	- Decisions: Answered 2026-12-03: the rows are pointed at the commits on dev, matched by the files each one changed, and backlog-check then fails a Commit row whose commit isn't on the branch. A round writes the row after its last rewrite of the commit. Done first in the fix pass, since git drops the old commits once their reflog entries age out.
-	- Closed reason: Done
-	- Actual cause [Bug]: Rounds wrote each Commit row before squashing, so the rows kept naming the commits the squash replaced.
-	- Actual fix [Bug]: The 140 rows naming 109 such commits now name the commit on dev with the same change. backlog-check.bash rule 5 fails a Commit row whose leading hashes aren't on the branch's history, or aren't a commit at all. Prose after the hashes isn't read.
-	- Branch: dec03-2026120313540398
-	- Test case: test.bash [dg4z8] and [dg4z9].
-	- Swept: every Commit row in the backlog, 213, at any depth. backlog-check reads 232 hashes on them, all on dev now. The one row with prose after its hash keeps it.
-	- Verified: [dg4z8] fails against backlog-check.bash at HEAD, and with prose read as hashes or with every commit counted as reachable. Both pass as they are. backlog-check.bash fails on the old backlog with 143 hashes off the branch and passes on the new one. --backlog-run-quick unit suite fuzz parity passed, test.bash 2456/0, fuzz 310/0, parity 32/0.
-	- Closed: 20261203-144007
-	- Acceptance signoff: Self-closed: backlog rows and a gate, with its test watched to fail.
-	- Progress log:
-		- 2026-12-03: Each old commit was matched to the commit on dev, since 2026-11-15, that changed all its files and the most of its added lines. 108 of 109 matched every file and at least 84% of the lines. a7a1004's one design.md line was reworded before the squash, so it matched cdea435 by its file and subject. The script is private/claude_simple/tools/commit-rows-remap.py.
-	- Commit: bde1c07
-
 - Code Review 20261203 enhancement 3: One helper builds every pasted command line, and a source test fails on shellQuote outside the Unix-only fixes
 	- ID: 2026120313540462
 	- Type: Enhancement
@@ -794,6 +551,156 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: every `raw` tool shares `cmdPassthrough`, git included. 2026-10-22: `rawActive` has one reader, `cmdPassthrough`, and the variable is unset in all 4 hermetic suites. Other commands still run gh and tea by bare name, so a gh link to gitsby gives a confusing error there; logged as 2026102111572785. Not a loop, since only `raw` hands over.
 	- Acceptance signoff: Hand test on b28l, run in the 2026-10-23 round as asked.
 	- Closed: 20261023-195424
+
+- Code Review 20261203 item 1: br merge and release push to another remote, then br merge deletes origin's branch
+	- ID: 2026120313535800
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: High
+	- Opened: 20261203-135358
+	- Opened by:
+	- Related IDs: 2026111913330350, 2026112020293534
+	- Target OS: All
+	- Steps to reproduce [Bug]: Give dev an upstream on a second remote (or pushRemote, or remote.pushDefault with origin refusing the atomic push). From a feature branch on origin, run `gitsby -q br merge`. For release, set `branch.main.pushRemote` to the second remote and run `gitsby -q release`.
+	- Incorrect behavior [Bug]: br merge pushes dev to the other remote, then deletes the feature branch on origin, exit 0. Origin's dev never gets the merge. release pushes main elsewhere and the tag and dev to origin, and every rerun says it is finishing the release and does the same.
+	- Expected behavior [Bug]: The comments at branchcmd.go:357 and release.go:278 say the merged branch is deleted from origin only once origin has the merge. Refuse before the plan when the merge or release push goes to a remote other than origin, as parkHead does.
+	- Reproduced [Bug]: 2026-12-03 on b23 with local bare remotes. Confirmed.
+	- Origin: mergePublished from 2437605 (round-20261107b). The push to another remote came with 1c8c364 (nov19b, 2026111016332392), and the merge push joined the push list in nov23 (2026112020293534) with no remote check. Missed twin of 2026111913330350, which refuses a work branch that pushes elsewhere but not the target. No earlier round saw it.
+	- Sweep: every push kind on the push list whose remote can differ from origin.
+	- Closed reason: Done
+	- Actual cause [Bug]: The refusals before the plan judged where a push of the merge, the back-merge, the release or repo connect's would land, but never its remote. pushRemote, remote.pushDefault or an upstream on another remote sent it there. br merge then counted the merge as on origin and deleted the merged branch there.
+	- Actual fix [Bug]: refusePlannedPushes refuses those pushes before the plan where they would go to a remote other than origin, naming 'git config branch.<branch>.pushRemote origin'. A park push that only saves the work still goes to a fork. br merge's fallback delete first reads origin's fetch URL, and leaves the branch unless the ref the push went to has the merge. design.md has the table of where each push may go, and the changelog says so.
+	- Branch: dec03-2026120313535800
+	- Test case: Go TestPushElsewhere [dg50m], TestMergeDeleteNeedsMerge [dg50n]; test.bash [dg50p] to [dg50r].
+	- Verified: [dg50m] fails 29 cases on the build before the fix and passes with it. [dg50n] fails with the read-back taken out. [dg50p] and [dg50q] fail on the build before the fix, which pushed dev and main to the other remote, deleted origin's branch and cut the tag, and pass with it. [dg50r] runs the way off the refusal names. The quick gate passed with every area: test.bash 2467/0, fuzz 310/0, parity 32/0, spawn counts unchanged.
+	- Swept: every kind on plannedPushes: park (br merge and pr create through parkHead, the rest per the table), merge, back-merge from br merge and pr ok, release's default branch and dev, and connect. Each way: branch.<name>.pushRemote, remote.pushDefault and branch.<name>.remote, all in [dg50m]. A pushurl or pushInsteadOf keeps the remote name, so the read-back covers it, and a push refspec on origin keeps origin. Every delete on origin: br merge's atomic push sends the merge in the same push, its fallback delete reads back now, br prune deletes only what origin's fetched target has, and pr ok's delete is the git host's after its own merge. release deletes nothing.
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed: 20261203-152740
+	- Decisions: The table of where each push may go, in design.md, rows Merge, Back-merge, Release and Connect.
+		- The park push of sync, br switch, br create, br hotfix, and release from a feature branch, still goes to a fork, per 2026111016332392's decision that fork users keep pushing to their fork. plan_rc1.md's rule names every kind, so a Check: entry asks.
+		- The way off is 'git config branch.<branch>.pushRemote origin', since a branch's own push remote wins over remote.pushDefault and the upstream's remote, and it can be set for a target the checkout hasn't made yet. 'git branch --unset-upstream' leaves a pushRemote or remote.pushDefault in place.
+		- A pushurl or pushInsteadOf isn't refused, since fetching over https and pushing over ssh to one repo is common. br merge reads the merge back from origin's fetch URL instead.
+		- repo connect's push to another remote is refused only when something would go, as for the other pushes of the current branch.
+		- 20261203: TestOtherBranchPushes [dfq6b]'s cases 'merge, dev not here, push remote' and 'merge, dev not here, its own push remote' expect a refusal naming 'branch.dev.pushRemote origin', where they expected none. The rest of the test is as it was.
+	- Commit: 5e9fbb1
+
+- Code Review 20261203 item 2: pullcom, sync and br switch commit back a submodule origin removed, and push it
+	- ID: 2026120313535821
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: High
+	- Opened: 20261203-135358
+	- Opened by:
+	- Related IDs: 2026112112175066
+	- Target OS: All
+	- Steps to reproduce [Bug]: A clone with an initialised submodule `sub`. Origin runs `git rm sub` and pushes. Run `gitsby -q sync`. Or switch to a branch without the submodule and back with `gitsby br switch`.
+	- Incorrect behavior [Bug]: git leaves the folder, the add step stages it as an embedded repo, and the commit puts `sub` back with no .gitmodules entry and pushes it, exit 0. The plan said the tree was clean. A move plus bump in one commit leaves origin with both folders.
+	- Expected behavior [Bug]: A tree with no edits commits nothing. A plain git pull leaves the folder untracked and commits nothing.
+	- Reproduced [Bug]: 2026-12-03 on b23, with and without submodule.recurse. Confirmed.
+	- Origin: The add step is 9f53a91 (staged). The submodule handling around it is nov21 (2026112112175066), which looks only at gitlinks that moved. Missed twin of 2026112112175066. No earlier round saw it.
+	- Sweep: every command stagesTree names.
+	- Actual cause [Bug]: A pull or switch that drops a submodule leaves its folder, since git won't delete a repository. git add --all then staged the folder as a new gitlink with no .gitmodules entry, and the commit took it. The commit's check looked only at gitlinks that moved, and the checks made before staging counted the folder as untracked work. After the first fix, the unstage still read its paths, which are from the top, in the folder gitsby ran from, so from a subfolder it matched nothing, and a submodule left behind went the same way. And status lists a folder that holds only the dropped submodule, such as libs/ for libs/sub, in its place, so the checks made before staging counted it as work.
+	- Actual fix [Bug]: After git add --all, cmdCommit also unstages a new gitlink whose git dir git keeps among this worktree's submodules, and that the index's .gitmodules doesn't list (goneSubmodules). It warns, names the folder on a File: line, and names git submodule add. treeDirty skips the same folder, and a folder holding nothing else (goneFolder). The unstage runs from the top with -C. The modules folder comes from the rev-parse call every run already makes. design.md and the changelog say so.
+	- Test case: test.bash [dg51q] to [dg51x], [dg550] to [dg556], [dg558]. Go [dg51y] TestGoneSubmodules, [dg557] TestGoneFolder.
+	- Swept: git add --all runs only in cmdCommit, which every command stagesTree names reaches: pullcom, sync, br merge, release, repo create, repo connect, br switch, br create, br hotfix and pr create. Every check made before staging goes through treeDirty: commitPending, directPush, releasePreflight, br switch's dirty refusal and pr ok's refusal. Left alone: repo connect's has-work check reads status only in a repo with no commits, where no pull can have dropped a submodule. refuseSparseAdd's dry run lists the folder as added, so it isn't taken as skipped. The plan's status block still lists the folder as untracked, as git status does. Paths from the top passed back to a git run in the user's folder: the unstage was the only one. gitlinkBehind and goneSubmodules run git with -C on the folder, and .gitmodules is read as ':.gitmodules', which is from the top. The other path lists (conflicts, refuseSparseAdd, showTreeToPublish) are only printed.
+	- Decisions: Only a folder whose git dir git keeps for this repo's submodules is left out. A repo made in the tree by hand, with its git dir in the folder or apart, is still committed, as before, since git warns about that itself and the choice is the user's. The folder stays untracked, as plain git leaves it, and every run that would have staged it warns, rather than deleting it, since it may hold work. The warning names git submodule add, which writes the .gitmodules entry, so the next run commits it ([dg51w]). The git dir is compared by file identity rather than by text, so a symlink or a Windows short name doesn't hide it. One reset step unstages both kinds. It runs with -C on the top rather than with :(top) pathspecs, which GIT_LITERAL_PATHSPECS turns off, so the step line shows the folder. A folder holding the dropped submodule and anything else, a file or a repo made by hand, is still work ([dg555]).
+	- Branch: dec03-2026120313535821-fix
+	- Commit: 07c9df3, 0790d39
+	- Verified: [dg51q], [dg51r], [dg51s], [dg51t] and [dg51v] fail on the build before the fix and pass with it. [dg51w] and [dg51x] pass on both, as guards. [dg51w] fails with the .gitmodules check dropped, [dg51x] with the modules folder check dropped, and [dg51s] with treeDirty's skip dropped. [dg51y] fails with the modules folder check dropped, or with that folder read from the common git dir, which misses a linked worktree's. [dg51y] passed on vm925w from a Windows test build of dec03 at 4c96046, and failed there with the git dir compared to the modules folder by text.
+	- Verified: [dg550], [dg551], [dg552], [dg553], [dg554] and [dg558] fail on dec03 at 64ae8a1 and pass with the second fix. [dg555] and [dg556] pass on both, as guards. [dg557] fails on dec03, and with goneFolder passing over a file. The second fix leaves goneSubmodules' path comparison alone, so [dg51y]'s Windows run still holds. The quick gate with every area passed: test.bash 2483/0, fuzz 310/0, parity 32/0. gosec 34, none in the changed lines.
+	- Acceptance signoff: Self-closed: [dg51y] passed on vm925w, and the test.bash checks passed on b23.
+	- Acceptance signoff: Self-closed: reproduced from a subfolder and with the folder case, its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed reason: Done
+	- Closed: 20261203-175315
+	- 20261203: the round's diff pass found its fix misses a run from a subfolder: goneSubmodules paths are top-relative (diffArgs --no-relative), but git reset -- <paths> runs in the user's folder, so from d/ the pathspec sub means d/sub, matches nothing, and sync commits and pushes the gitlink back at exit 0 after printing the warning. behindGitlinks goes through the same reset. Also treeDirty calls the tree dirty when status lists the dropped submodule's parent folder (? libs/) rather than libs/sub/, so br switch and sync refuse a clean tree.
+
+- Code Review 20261203 item 3: A git that raw glab or raw gh starts sends the tool's token to any host through glab's or gh's credential helper
+	- ID: 2026120313535843
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: High
+	- Opened: 20261203-135358
+	- Opened by:
+	- Related IDs: 2026112017135870, 2026112017135196, 2026120313540420
+	- Target OS: All
+	- Steps to reproduce [Bug]: A GitLab account with a token, and a global helper `!glab auth git-credential` for a second GitLab host. Run `gitsby raw glab repo clone <account host repo> c -- --recurse-submodules`, where the repo has a submodule on the second host.
+	- Incorrect behavior [Bug]: The second host gets the account's token. Real glab 1.53 answers the helper for any host while GITLAB_TOKEN is set. Plain glab sends nothing. Real gh 2.96 does the same with GH_ENTERPRISE_TOKEN for other hosts.
+	- Expected behavior [Bug]: design.md's token table: a gh or glab helper that git starts gets nothing from gitsby, and item 2 of Code Review 20261120 expects no gh or glab token variable to reach a git child.
+	- Reproduced [Bug]: 2026-12-03 on b23 with real glab and gh, fake tokens, local listeners. Confirmed for glab; gh's helper answer confirmed directly.
+	- Origin: 58a3654 (nov20c, 2026112017135196) narrowed the variable to the tool, not the children the tool starts. Missed twin of 2026112017135870. Last round listed this as not reached. The gh half meets that enhancement's Decisions line "Left alone: a child of gh", so the gh half waits on enhancement 1 of this review.
+	- Sweep: raw gh, raw glab, raw tea, and gitsby's own gh and glab calls.
+	- Decisions: Answered 2026-12-03: the gh half no longer waits. Both halves are fixed through enhancement 1 (2026120313540420), with item 4, as one change.
+	- Closed reason: Done
+	- Actual cause [Bug]: gitsby put the token in the tool's own variable, and a git the tool starts inherits it. gh 2.96 answers its helper with GH_ENTERPRISE_TOKEN for every host but github.com, and glab 1.53 with GITLAB_TOKEN for every host. glab passes git no helper of its own, so the one in the global config answered.
+	- Actual fix [Bug]: Through enhancement 2026120313540420. That git gets no helper but gitsby's own and one the tool passes with `-c`. design.md's token table row: 'A git that raw gh, raw glab, raw tea or gitsby's own gh, glab or tea call starts'.
+	- Branch: dec03-2026120313540420
+	- Test case: test.bash [dfh5s] 'a git raw gh repo clone starts...' and 'a git raw glab repo clone starts...', with their own-host twins in [dfh5t]. Go [dg4zs].
+	- Verified: both walk cases fail on the unfixed build and pass after. Real gh 2.96 and glab 1.53 under gitsby, made-up tokens: before the fix a second host got the account's token from their helpers, and after it nothing.
+	- Swept: raw gh, raw glab and raw tea, and gitsby's own gh, glab and tea calls, as the enhancement's Swept row lists. tea starts no git for a clone.
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261203-151048
+	- Commit: e147359
+
+- Code Review 20261203 item 4: A gitsby run started inside another gitsby run gives the inner account's token to the outer run's host
+	- ID: 2026120313535864
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: High
+	- Opened: 20261203-135358
+	- Opened by:
+	- Related IDs: 2026112017135196, 2026120313540420
+	- Target OS: All
+	- Steps to reproduce [Bug]: Two accounts on different hosts, each with a token. In the first account's folder, run a git alias, hook or `submodule foreach` that runs `gitsby raw git credential fill` in the second account's folder for the first host.
+	- Incorrect behavior [Bug]: It prints the second account's user and token for the first host, exit 0.
+	- Expected behavior [Bug]: A token goes only to its own account's host, per design.md's token table.
+	- Reproduced [Bug]: 2026-12-03 on b23, fake tokens. Confirmed.
+	- Origin: 9333159 (2026-08-19). New ground. Last round's Decided against covered a nested run on the same host with no token, not this case.
+	- Decisions: Answered 2026-12-03: fixed in one change with item 3 and enhancement 1 (2026120313540420). The token is tied to its host where the helper answers, so a helper line an outer run left in the environment gets nothing from an inner one.
+	- Closed reason: Done
+	- Actual cause [Bug]: gitsby's helper read GITSBY_HOST_TOKEN for whatever host its key named. A gitsby run under another one inherits the outer run's helper line in GIT_CONFIG_*, and its own grant replaced the token, so that line answered the outer host with the inner token.
+	- Actual fix [Bug]: The helper reads the host git asks about and answers only when it matches GITSBY_TOKEN_HOST, which each grant hands out beside the token (`grantHelper` in account.go). design.md's token table row: 'A helper line an outer gitsby run left in GIT_CONFIG_*'.
+	- Branch: dec03-2026120313540420
+	- Test case: Go [dg4zt]. test.bash [dfh5s] 'raw git in the nested Gitea folder, started by a raw git in the outer github.com folder, asked for github.com', and its [dfh5t] twin for the Gitea host.
+	- Verified: [dg4zt] fails with the old helper text and passes after. The walk case fails on the unfixed build and passes after.
+	- Swept: every place gitsby's helper is set, selectAccount and helperOnlyOurs, both from grantHelper. The fragment helper already checks gitsby.host. In src-go, only those 2 helpers print a password.
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261203-151048
+	- Commit: e147359
+
+- Code Review 20261203 item 5: Converting a v2.1.0 flat file empties any value that isn't UTF-8
+	- ID: 2026120313535885
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: High
+	- Opened: 20261203-135358
+	- Opened by:
+	- Related IDs: 2026111819043675, 2026120313540483
+	- Target OS: All
+	- Steps to reproduce [Bug]: A flat accounts file with `account.w.name = Jos` plus a cp1252 e-acute byte, and the email and path lines. Run `gitsby whoami`.
+	- Incorrect behavior [Bug]: The notice says the file was converted and the old one kept. The new file has an empty name, and the Author falls back to git's default, exit 0.
+	- Expected behavior [Bug]: The converted file reads what the old one did, or the file is kept flat and the line named.
+	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
+	- Origin: flatToSHCL 8d3f857 (2026-08-26), converted on load since round-20261107b. New ground. Missed twin of 2026111819043675, fixed on the 2.x side only.
+	- Decisions: Answered 2026-12-03: such a file is kept flat and its line named, not converted. design.md converts only a file whose every line v2.1.0 could read whole, the writer has no spelling for the value, and a flat file is still read as it is, so nothing changes for it but the notice. Fixed with enhancement 4 (2026120313540483).
+		- The Fix says to retype the value, since that edit is what lets the line convert.
+		- account set refuses on such a file, where before it rewrote it. Its rewrite goes through the same writer and would empty the value, so this is more than the notice changing.
+	- Needs local test suite run?: No
+	- Actual cause [Bug]: `flatToSHCL` writes each value through the module's setter, which writes an empty value for one that isn't UTF-8, and nothing compared the new file with the flat reading. account set's rewrite of a partly flat file did the same, with the name emptied and exit 0.
+	- Actual fix [Bug]: `flatReadingDiffers` in oldreading.go reads the converted text as the load does and compares every setting with the flat reading. Where one differs, load keeps the file flat and reads it as before, and the notice names the line with a Fix to retype it. account set refuses the same way, on a file kept on load and on its own rewrite of a partly flat one.
+	- Test case: Go [dg52z] TestFlatKeptWhenAValueReadsDifferently, the load and both account set cases. [dg533] FuzzOldFlatWholeFile. test.bash [dg534] the steps' file through the binary, with account list.
+	- Verified: [dg52z] and [dg533]'s seed fail with the check taken out and pass with it, and so does [dg52z]'s account set case without the check in `loadForEdit`. A build without the check writes the steps' file with an empty name. With it, account list names line 1 and leaves the file alone. Quick gate, every area: test.bash 2475/0, fuzz 310/0, parity 32/0.
+	- Swept: `flatToSHCL` has 2 callers, load and account set's `loadForEdit`, and both check now. The second was a twin, found here: a partly flat file with such a value, which load never converts.
+	- Branch: dec03-2026120313540483
+	- Commit: 9eb1c44
+	- Closed reason: Done
+	- Closed: 20261203-180224
+	- Acceptance signoff: Self-closed: both whole-file fuzz targets ran 30 minutes clean on 4c96046.
+	- Verified: FuzzOld2xWholeFile 30m2s, 2784404 execs, PASS, and FuzzOldFlatWholeFile 30m2s, 2408619 execs, PASS, both on dec03 at 4c96046, -parallel 8 (20261203-172411_002 and _003 run logs).
 
 - After pulling a submodule bump, pullcom commits the submodule back to its old commit
 	- ID: 2026112112175066
@@ -1435,6 +1342,38 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Test case: [ddf3q] and [ddf3r] in test.bash. They run release.bash past its dry run, with gh, curl and gitsby stubbed. The second is the first run of the phase 3 `releases/latest` block.
 	- Acceptance signoff: Self-closed: reproduced, and the checks fail before the fix and pass after.
 	- Closed: 20261003-141520
+
+- Code Review 20261203 enhancement 1: Clear every credential helper in the environment of gh, glab and tea, so a git they start gets only what gitsby allows
+	- ID: 2026120313540420
+	- Type: Enhancement
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: High
+	- Opened: 20261203-135404
+	- Opened by:
+	- Related IDs: 2026112017135196
+	- Requirements [Feature]: Reverses the Decisions line of 2026112017135196, "Left alone: a child of gh ... has gh's own variable, as under plain gh". Real gh 2.96 answers its helper with GH_ENTERPRISE_TOKEN for hosts plain gh would never send it to, so the line doesn't hold. Item 3 of this review is the glab half, which design.md already rules out.
+	- Origin: Repeat class: token to the wrong host, after enhancement 2 of Code Review 20261120 was meant to end it.
+	- Decisions: Answered 2026-12-03: taken, and fixed with items 3 and 4 as one change though defects are still open, the same call as 2026-11-20. The 'Left alone' line of 2026112017135196 took a child of gh to be as under plain gh. It isn't: gitsby puts the account's token in gh's variable, and gh's helper answers other hosts with it. design.md's rule that a token goes only to its account's host wins.
+		- How: an empty credential.helper with no host in its key, ahead of gitsby's own, in the environment of gh, glab and tea only.
+		- Cost taken: under 'raw gh', 'raw glab' and 'raw tea', a git the tool starts no longer uses other helpers for other hosts, so a submodule on a second host that needs a login asks for one or fails. 'gitsby repo clone' and 'raw git clone' keep them. accounts.md says so with the fix.
+		- Dropped: taking out only gh's and glab's own helpers. That tells them by their command text, and a wrapper gets past it.
+		- gh 2.63 fixed the same leak inside gh as a security bug, CVE-2024-53858.
+		- design.md's token table gets its row with the fix.
+		- Tried 2026-12-03 on git 2.51: the empty helper in the environment clears every helper the config files give. A helper the tool itself passes to git with -c is read after it and still applies. gh names the host in the one it passes since 2.63. The fix runs the real gh, glab and tea to see what each one passes, and a tool that passes one with no host gets its own item.
+		- The clear goes in only while the run holds a grant. With no token, gitsby hands the tool nothing, and it runs as plain.
+		- Real tools, 2026-12-03, made-up tokens and a local listener: gh 2.96 passes `credential.https://<host>.helper` for the clone's host. glab 1.53 passes no helper. Debian's tea-cli clones in-process and starts no git. None passes a helper with no host, so no Bug item was filed. Rig: `private/claude_simple/tools/realtool-gitchild-rig.bash`.
+		- design.md's token table rows: 'A git that raw gh, raw glab, raw tea or gitsby's own gh, glab or tea call starts', and 'A helper line an outer gitsby run left in GIT_CONFIG_*' for item 4.
+	- Against: 2026112017135196, 'Left alone: a child of gh'.
+	- Closed reason: Done
+	- Actual fix: The environment gitsby gives gh, glab and tea gets an empty `credential.helper` and then gitsby's own helper again, numbered on from the run's `GIT_CONFIG_COUNT` (`helperOnlyOurs` in account.go). A git the tool starts asks no other helper. A helper the tool passes with `-c` is read after both, so gh's own one for its host still answers.
+	- Branch: dec03-2026120313540420
+	- Test case: Go [dg4zs]. test.bash [dfh5s] and [dfh5t], whose walk has cases for a git that raw gh, raw glab and raw tea start, and fakes whose helpers answer any host as gh 2.96 and glab 1.53 do.
+	- Verified: on the unfixed build the walk's new gh and glab cases fail (the walk alone, 43/3, with item 4's case) and pass after (46/0). [dg4zs] fails with the clear taken out. With the clear but not gitsby's helper after it, [dg4zs] and the walk's glab and tea own-host cases fail. Real gh 2.96 and glab 1.53 under raw gh and raw glab repo clone, with made-up tokens, a local listener, and a second host's helper in the global config: the second host got the account's token before the fix and nothing after, and the clone's host still got it. Quick gate passed, all areas: test.bash 2464/0, fuzz 310/0, parity 32/0. gosec on src-go: 34, as before. Not run on Windows, where the helper runs under Git for Windows' sh.
+	- Swept: raw gh, raw glab and raw tea through the handover's toolEnv. gitsby's own gh, glab and tea calls through named(). The gh login and token probes through toolEnv("gh"). git, tig and lazygit keep every helper, as before. Every cmd.Env site starts from toolEnv or cmd.Environ().
+	- Acceptance signoff: Self-closed: its tests failed before the fix and pass after.
+	- Closed: 20261203-151048
+	- Commit: e147359
 
 - `account apply` writes no credential helper per account, so plain `git push` over https fails in the folder of an account gh isn't active as
 	- ID: 2026110810100400
@@ -4191,6 +4130,39 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Acceptance signoff: Closed by hand, 2026-09-30, before the standing close rule was given.
 	- Closed: 2026-09-30
 
+- Code Review 20261203 enhancement 4: A whole-file differential fuzz of the 2.x conversion against the 2.x reader
+	- ID: 2026120313540483
+	- Type: Enhancement
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261203-135404
+	- Opened by:
+	- Related IDs: 2026120306543200, 2026120307124700
+	- Requirements [Feature]: Items 5, 7, 8, 20 and 21 and the 3 fuzz finds before them (fix-2x-trim, 2026120306543200, 2026120307124700) are line shapes FuzzOld2xHandTyped never makes: star items, a BOM, blank lines of Unicode space, keys other than name, flat files. Fuzz whole files, read each through the 2.x reader and through the converted file, and compare every value.
+	- Origin: Repeat class.
+	- Decisions: Answered 2026-12-03: taken, and done first among the conversion items, with items 5, 7, 8, 20 and 21 as one change though defects are still open. One rule for every line: a file is converted only when every value of every account reads back from the new file as the old reader read it. Otherwise the old file is kept and its first such line is named. A value with a spelling that reads back the same is re-spelled, not refused.
+		- The check after a conversion compares whole readings, with list items and the first line included, not only lines with a key and a colon.
+		- design.md gets a table of the 2.x and flat line kinds, with one answer per row. This class has had 8 finds since 2026-12-01.
+		- The binary's 2.x reading is a copy of the module's reader for the line kinds in design.md's table. A line it can't follow, such as a selector, a quoted name or a fence, keeps the file. The module stays out of the binary, per design.md.
+		- A key gitsby reads as one value is compared by 2.x's string read, list spelling and all. path and pathcontains are compared by their pieces.
+		- A line the module drops now keeps the file, since a value 2.x read would be lost. Before, the file was converted and the notice counted the line.
+		- The line checks before it stay as they were, so what their quoting converted still converts. The whole-reading check runs after them.
+		- A flat file is compared by what the load makes of it: values and folder rules. Not the account order, since a block lists an account that has only folder rules and a flat file never did.
+		- 20261203: [dg4h1] TestOld2xEdgeSpaces moves its case of `a, \` and a form feed from k8 to pathcontains. Under a key read as one value, 2.x read it as one string, which the module's list doesn't read back, so that file is now kept. The rest of the test is as it was.
+		- A 2.x file the whole-reading check keeps gets the old Fix, to put the value on line N in quotes. That is wrong for a line of only spaces or a mark, which items 20 and 21 are to convert.
+	- Needs local test suite run?: No
+	- Progress log: The whole-reading check is in. `readingNow`, `reading2x` and `flatReadingDiffers` in oldreading.go read a whole file the new way and the old way. `convert2x` runs the 2.x check last, and load's flat branch and account set's flat rewrite run the flat one. design.md has the table, under "Old accounts file lines".
+		- Verified: FuzzOld2xWholeFile 30m2s, 2784404 execs, PASS, and FuzzOldFlatWholeFile 30m2s, 2408619 execs, PASS, both on dec03 at 4c96046, -parallel 8 (20261203-172411_002 and _003 run logs).
+	- Test case: Go [dg530] TestOld2xWholeReading, [dg531] TestOld2xReadingCopy, [dg532] FuzzOld2xWholeFile, [dg533] FuzzOldFlatWholeFile, and the fuzz input kept under `testdata/fuzz/FuzzOld2xWholeFile/`.
+	- Verified: [dg530], 3 of [dg532]'s seeds and one of [dg533]'s fail with the whole-reading checks taken out, and pass with them. [dg531] passes. FuzzOld2xWholeFile found one fault in the copy's list spelling, fixed, then nothing in 5.5 more minutes (260,000 runs). FuzzOldFlatWholeFile found nothing in 2.5 minutes (200,000). Quick gate, every area: test.bash 2475/0, fuzz 310/0, parity 32/0, and lint, unit and fuzz again after the last change.
+	- Swept: `convert2x` is the one 2.x conversion. `flatToSHCL` has 2 callers, load and account set's `loadForEdit`, and both check now. The earlier SHCL 3 re-spelling, `oldPinRespelled`, is a third layout outside this rule and was left alone.
+	- Branch: dec03-2026120313540483
+	- Commit: 9eb1c44
+	- Closed reason: Done
+	- Closed: 20261203-180224
+	- Acceptance signoff: Self-closed: both whole-file fuzz targets ran 30 minutes clean on 4c96046.
+
 - CICD process gaps: stage 0 stops on any branch that diverged from origin
 	- ID: 2026112013542571
 	- Type: Enhancement
@@ -5227,6 +5199,34 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: stage 7's harness on gover after round 4, 2026-10-04. b26: Go tests pass, and test.bash against the universal build 1255/0. vmFreeBSD, vmDebARM64 and vm925w: Go tests pass. The Unix boxes ran Go tests only this time, since no Unix builds were passed. Their full test.bash ran earlier the same day and failed only `[db712]`, fixed since.
 	- Acceptance signoff: Self-closed: tested on every box, and its one question is answered.
 	- Closed: 20261004-190953
+
+- Code Review 20261203 item 29: Commit rows from round-20261111 on name commits that aren't on dev
+	- ID: 2026120313540398
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-135403
+	- Opened by:
+	- Target OS: All
+	- Steps to reproduce [Bug]: For each Commit row, run `git merge-base --is-ancestor <hash> dev`.
+	- Incorrect behavior [Bug]: 85 of the 94 items closed since 576d891 name only commits that aren't on dev, 133 hashes in all since 2026-11-10. They are a round's commits before its squash, kept only in this checkout's objects until gc drops them.
+	- Expected behavior [Bug]: A Commit row names a commit on the integration branch.
+	- Reproduced [Bug]: 2026-12-03 on b23. Confirmed.
+	- Origin: The rounds' squash step after the rows were written. No round noticed.
+	- Decisions: Answered 2026-12-03: the rows are pointed at the commits on dev, matched by the files each one changed, and backlog-check then fails a Commit row whose commit isn't on the branch. A round writes the row after its last rewrite of the commit. Done first in the fix pass, since git drops the old commits once their reflog entries age out.
+	- Closed reason: Done
+	- Actual cause [Bug]: Rounds wrote each Commit row before squashing, so the rows kept naming the commits the squash replaced.
+	- Actual fix [Bug]: The 140 rows naming 109 such commits now name the commit on dev with the same change. backlog-check.bash rule 5 fails a Commit row whose leading hashes aren't on the branch's history, or aren't a commit at all. Prose after the hashes isn't read.
+	- Branch: dec03-2026120313540398
+	- Test case: test.bash [dg4z8] and [dg4z9].
+	- Swept: every Commit row in the backlog, 213, at any depth. backlog-check reads 232 hashes on them, all on dev now. The one row with prose after its hash keeps it.
+	- Verified: [dg4z8] fails against backlog-check.bash at HEAD, and with prose read as hashes or with every commit counted as reachable. Both pass as they are. backlog-check.bash fails on the old backlog with 143 hashes off the branch and passes on the new one. --backlog-run-quick unit suite fuzz parity passed, test.bash 2456/0, fuzz 310/0, parity 32/0.
+	- Closed: 20261203-144007
+	- Acceptance signoff: Self-closed: backlog rows and a gate, with its test watched to fail.
+	- Progress log:
+		- 2026-12-03: Each old commit was matched to the commit on dev, since 2026-11-15, that changed all its files and the most of its added lines. 108 of 109 matched every file and at least 84% of the lines. a7a1004's one design.md line was reworded before the squash, so it matched cdea435 by its file and subject. The script is private/claude_simple/tools/commit-rows-remap.py.
+	- Commit: bde1c07
 
 - The plan says the working tree is clean when git status fails
 	- ID: 2026120215101442
