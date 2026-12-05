@@ -79,7 +79,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - A Gitsby run started inside another one, from a git alias, a hook or `submodule foreach`, no longer gives its token to the outer run's host. The helper the outer run set read the inner run's token. Gitsby's helper now answers only for the host its token is for.
 
-- A credential helper given to a git above Gitsby with `-c`, such as `git -c credential.helper=store` running an alias that runs Gitsby, or set in a file a `-c include.path` names, no longer gets the account's token. git reads those after the helpers Gitsby clears, so a git that `raw gh`, `raw glab` or `raw tea` starts still asked it about any host, and git asked it to store the token. Gitsby now moves them ahead of the helpers it clears.
+- A credential helper given to a git above Gitsby with `-c`, such as `git -c credential.helper=store` running an alias that runs Gitsby, no longer gets the account's token. git reads those after the helpers Gitsby clears, so a git that `raw gh`, `raw glab` or `raw tea` starts still asked it about any host, and git asked it to store the token. Gitsby now clears them again after yours.
 
 - A git that `raw gh repo sync`, `raw gh pr checkout` or another gh command starts to fetch, pull or push no longer hands an Enterprise token to another host. gh passes its own credential helper for every host there, and it answered with the token, a submodule's host included. For those commands Gitsby now sets `GH_PATH` to itself, so that helper is Gitsby, which answers only for the account's host, over https.
 

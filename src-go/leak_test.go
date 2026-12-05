@@ -17,11 +17,6 @@ import (
 
 // Suppressions go here by function name only, with the backlog ID beside each.
 func TestMain(m *testing.M) { // [de545]
-	// A test runs this binary as gitsby itself, from a git alias, as a user's git runs gitsby.
-	if os.Getenv(testMainVar) == "1" {
-		main()
-		os.Exit(0)
-	}
 	// A git a test starts may run this binary as gh's helper, through the GH_PATH grantEnv gives, as a real run's git runs gitsby.
 	if ghCredential(os.Args[1:], os.Stdin, os.Stdout) {
 		os.Exit(0)

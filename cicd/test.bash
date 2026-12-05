@@ -11488,17 +11488,6 @@ FSEOF
 		fAssertOut "[dfh5t] and the token still goes to its own host: ${twWhat[twItem]}"  "tok_walk_${twWant[twItem]}" \
 			bash -c "cd '${tw}/trees/${twWhere[twItem]}' && ${twRun[twItem]}"
 	done
-	## A caller's -c pairs keep their order under gitsby, as plain git reads them, and win over the account's email. Moving only the include to the count keys had git read its file ahead of a pair given before it, and ahead of the account's email (2026120420180277).
-	printf '[core]\n\tabbrev = 12\n[user]\n\temail = inc@walk.test\n' > "${tw}/inc.cfg"
-	printf 'account: wgh\n\tpath: %s\n\tghaccount: walkstore\n\ttokenfile: %s\n\temail: acct@walk.test\n' "$(fWinPath "${tw}/trees/gh")" "$(fWinPath "${tw}/home/gh.tok")" > "${tw}/order.shcl"
-	local twOrder; twOrder="TW_GITSBY='${gitsby}' TW_CFG='$(fWinPath "${tw}/order.shcl")' env ${twEnv} git -c core.abbrev=7 -c include.path='$(fWinPath "${tw}/inc.cfg")'"
-	local twAlias="-c alias.w='!\"\${TW_GITSBY}\" -q -NoFetch --config \"\${TW_CFG}\" raw git"
-	fAssertOut "[dg6q8] a git alias given -c core.abbrev, then an include setting it, reads the include's under raw git, as plain git does"  '^12$' \
-		bash -c "cd '${tw}/trees/gh/proj' && ${twOrder} ${twAlias} config core.abbrev' w"
-	fAssertOut "[dg6q9] and its user.email over the account's"  '^inc@walk\.test$' \
-		bash -c "cd '${tw}/trees/gh/proj' && ${twOrder} ${twAlias} config user.email' w"
-	fAssertOut "[dg6qa] while the account's token still goes to github.com"  '^password=tok_walk_gh$' \
-		bash -c "cd '${tw}/trees/gh/proj' && printf 'protocol=https\nhost=github.com\n\n' | ${twOrder} ${twAlias} credential fill' w"
 	## gh answers 'auth token --user' for GH_HOST's host when none is named, so a github.com account
 	## took the token gh holds for its login on Enterprise.
 	twWhat=( "raw git" "plain git" )

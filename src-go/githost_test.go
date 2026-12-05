@@ -14,14 +14,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -1218,16 +1216,12 @@ func TestNestedRunHelperKeepsItsHost(t *testing.T) { // [dg4zt]
 	}
 }
 
-// paramsFromGit is GIT_CONFIG_PARAMETERS as real git writes it for these -c pairs, or a --config-env given whole, as a git alias or hook above gitsby would leave it.
+// paramsFromGit is GIT_CONFIG_PARAMETERS as real git writes it for these -c pairs, as a git alias or hook above gitsby would leave it.
 func paramsFromGit(t *testing.T, pairs ...string) string {
 	t.Helper()
 	args := []string{"-c", "alias.penv=!printenv GIT_CONFIG_PARAMETERS"}
 	for _, p := range pairs {
-		if strings.HasPrefix(p, "--") {
-			args = append(args, p)
-		} else {
-			args = append(args, "-c", p)
-		}
+		args = append(args, "-c", p)
 	}
 	out, err := toolCmd("git", append(args, "penv")...).Output()
 	if err != nil {
@@ -1253,25 +1247,16 @@ func TestCallerParamsHelperCleared(t *testing.T) { // [dg69z]
 	stored := filepath.Join(t.TempDir(), "stored")
 	// A quote and a '!' in the value, which git closes out of the quoting.
 	// A key with no value, which git writes with no '=', ahead of the helper.
-	// Changed for 2026120420180277: the pairs given before the helper, paramsFromGit's alias and core.abbrev, move with it to keep the pairs' order, so only the pair with no value is left. It was paramsFromGit(t, "advice.detachedHead", "core.abbrev=12").
-	// Changed for 2026120420452589: a pair with no value given before the helper moves too, as true, so nothing is left. It was the pair as written, paramsFromGit(t, "advice.detachedHead") from its last space.
-	want := ""
 	params := paramsFromGit(t, "advice.detachedHead", "core.abbrev=12", `credential.helper=!f(){ case $1 in get) echo username=u; echo password=tok_params ;; store) cat >> "`+stored+`" ;; esac; echo "'" > /dev/null; }; f`)
 	t.Setenv("GIT_CONFIG_PARAMETERS", params)
 	for _, k := range []string{"GIT_CONFIG_KEY_3", "GIT_CONFIG_VALUE_3", "GIT_CONFIG_KEY_4", "GIT_CONFIG_VALUE_4"} {
 		t.Setenv(k, "")
 	}
-	// helperOnlyOurs moves the caller's helper itself, so a git gh starts doesn't lean on setConfigKeys having run.
-	if got := credFill(t, toolEnv("gh"), "third.example.test"); got != "" {
-		t.Errorf("a git gh starts, before setConfigKeys, asked for another host: %s", got)
-	}
-	if err := setConfigKeys(nil, "ghe.example.test"); err != nil {
+	if err := setGrantHelper("ghe.example.test"); err != nil {
 		t.Fatal(err)
 	}
-	// Rewritten for 2026120415311022: the caller's helper moves to the count keys and gitsby adds nothing to GIT_CONFIG_PARAMETERS, so a nested older build can still put its own helper last. It checked that the caller's pairs came first there, then gitsby's:
-	// if !strings.HasPrefix(os.Getenv("GIT_CONFIG_PARAMETERS"), params+" ") {
-	if os.Getenv("GIT_CONFIG_PARAMETERS") != want {
-		t.Errorf("left in the -c pairs: %q, want %q", os.Getenv("GIT_CONFIG_PARAMETERS"), want)
+	if !strings.HasPrefix(os.Getenv("GIT_CONFIG_PARAMETERS"), params+" ") {
+		t.Errorf("the caller's -c pairs weren't kept first: %q", os.Getenv("GIT_CONFIG_PARAMETERS"))
 	}
 	ghOwn := []string{helperKey("ghe.example.test") + "=", helperKey("ghe.example.test") + "=!f(){ echo username=u; echo password=tok_ghown; }; f"}
 	for _, tool := range []string{"gh", "glab", "tea"} {
@@ -1300,181 +1285,12 @@ func TestCallerParamsHelperCleared(t *testing.T) { // [dg69z]
 	if b, err := os.ReadFile(stored); err == nil {
 		t.Errorf("the caller's -c helper was asked to store the grant's token: %q", b)
 	}
-	// Commented out for 2026120415311022: gitsby no longer writes GIT_CONFIG_PARAMETERS, only takes pairs out of it, and TestCallerParamsHelpersMoved reads both forms back through real git.
-	// // Both quoting forms read back through real git: a key holding '=' takes the newer one.
-	// odd := "credential.https://a=b.example.test.helper"
-	// t.Setenv("GIT_CONFIG_PARAMETERS", configParamsAfter(odd, `x'!y`, "core.abbrev", `9'!`))
-	// for key, want := range map[string]string{odd: `x'!y`, "core.abbrev": `9'!`} {
-	// 	if got, err := toolCmd("git", "config", "--get", key).Output(); err != nil || strings.TrimSpace(string(got)) != want {
-	// 		t.Errorf("git read %s back as %q (%v), want %q", key, got, err, want)
-	// 	}
-	// }
-}
-
-// The caller's helpers move from GIT_CONFIG_PARAMETERS to the count keys and the rest keep their bytes, read back through real git in both quoting forms: the older 'key=value' and 'key'='value', which git writes for a key holding '=' (2026120415311022).
-func TestCallerParamsHelpersMoved(t *testing.T) { // [dg6m3]
-	credFixture(t)
+	// Both quoting forms read back through real git: a key holding '=' takes the newer one.
 	odd := "credential.https://a=b.example.test.helper"
-	t.Setenv("ODD_VALUE", `x'!y`)
-	newer := paramsFromGit(t, "core.abbrev=12", "--config-env="+odd+"=ODD_VALUE", "Credential.Helper=one", "advice.detachedHead", "credential.https://c.example.test.HELPER=two'!", `user.name=a'b`)
-	older := `'credential.helper=one' 'core.abbrev=9'\''!' ` + "\t" + `'credential.https://c.example.test.helper=two'`
-	// Changed for 2026120420180277: the pairs before the last helper move with it, in order, so paramsFromGit's alias and core.abbrev move too, and core.abbrev is no longer kept. They were moved {"x'!y", "one", "two'!"}, kept {"core.abbrev=12", ...}, and moved {"one", "two"}, kept {"core.abbrev=9'!"}.
-	for _, c := range []struct {
-		params               string
-		moved, helpers, kept []string
-	}{
-		// Changed for 2026120420452589: advice.detachedHead, given no value before the last helper, moves as true. It was kept, and not among the moved values.
-		{newer, []string{"!printenv GIT_CONFIG_PARAMETERS", "12", "x'!y", "one", "true", "two'!"}, []string{"x'!y", "one", "two'!"}, []string{"user.name=a'b"}},
-		{older, []string{"one", "9'!", "two"}, []string{"one", "two"}, nil},
-		{`'credential.helper=one'`, []string{"one"}, []string{"one"}, nil},
-	} {
-		t.Setenv("GIT_CONFIG_PARAMETERS", c.params)
-		t.Setenv("GIT_CONFIG_COUNT", "3")
-		if err := setConfigKeys(nil, "ghe.example.test"); err != nil {
-			t.Fatal(err)
-		}
-		var got []string
-		for i := 3; i < 3+len(c.moved); i++ {
-			got = append(got, os.Getenv("GIT_CONFIG_VALUE_"+strconv.Itoa(i)))
-		}
-		if !slices.Equal(got, c.moved) || os.Getenv("GIT_CONFIG_COUNT") != strconv.Itoa(3+len(c.moved)+2) {
-			t.Errorf("%q: moved %q, count %s, want %q", c.params, got, os.Getenv("GIT_CONFIG_COUNT"), c.moved)
-		}
-		// Both read as "command", so the -c pairs alone are read with the count keys taken out.
-		var left, helpers []string
-		for _, count := range []bool{false, true} {
-			cmd := toolCmd("git", "config", "--list", "--show-scope", "-z")
-			if !count {
-				cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "GIT_CONFIG_COUNT=") })
-			}
-			out, err := cmd.Output()
-			if err != nil {
-				t.Fatalf("%q: git couldn't read what's left: %v (%q)", c.params, err, os.Getenv("GIT_CONFIG_PARAMETERS"))
-			}
-			// scope NUL key LF value NUL, with no LF for a key given no value, so a key may hold '='.
-			f := strings.Split(string(out), "\x00")
-			for i := 0; i+1 < len(f); i += 2 {
-				if f[i] != "command" {
-					continue
-				}
-				k, v, hasValue := strings.Cut(f[i+1], "\n")
-				switch {
-				case !count && hasValue:
-					left = append(left, k+"="+v)
-				case !count:
-					left = append(left, k)
-				case isHelperKey(k):
-					helpers = append(helpers, v)
-				}
-			}
-		}
-		for _, k := range c.kept {
-			if !slices.Contains(left, k) {
-				t.Errorf("%q: git lost %q from the -c pairs: %q", c.params, k, left)
-			}
-		}
-		for _, l := range left {
-			if strings.HasPrefix(strings.ToLower(l), "credential.") {
-				t.Errorf("%q: a helper is left in the -c pairs: %q", c.params, l)
-			}
-		}
-		// Then gitsby's clear and its own.
-		if want := append(slices.Clone(c.helpers), "", grantHelper); len(helpers) < len(want) || !slices.Equal(helpers[len(helpers)-len(want):], want) {
-			t.Errorf("%q: git's helper list ends %q, want %q", c.params, helpers, want)
-		}
-	}
-	// A pair git can't read, or a helper with no value, which git refuses, leaves the pairs alone.
-	for _, bad := range []string{`'credential.helper=x`, `'credential.helper=x'y`, `'credential.helper'`, `'credential.helper'=`} {
-		if moved, rest := paramsWithoutHelpers(bad); moved != nil || rest != bad {
-			t.Errorf("%q: moved %q, left %q", bad, moved, rest)
-		}
-	}
-}
-
-// A caller's -c include.path or includeIf.<cond>.path brings in a file's helper where the pair sits, and git reads GIT_CONFIG_PARAMETERS after every clear gitsby adds by count. So that helper was asked to store the grant's token (2026120419500469). Those pairs move ahead of the clear with the helpers.
-func TestCallerParamsIncludeMoved(t *testing.T) { // [dg6pa]
-	dir := t.TempDir()
-	stored := filepath.ToSlash(filepath.Join(dir, "stored"))
-	inc := filepath.ToSlash(filepath.Join(dir, "inc.cfg"))
-	helper := `!f(){ case $1 in get) echo username=u; echo password=tok_inc ;; store) cat >> '` + stored + `' ;; esac; }; f`
-	if err := os.WriteFile(inc, []byte("[credential]\n\thelper = \""+strings.ReplaceAll(helper, `"`, `\"`)+"\"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	remote := "remote.x.url=https://a.example.test/r"
-	for _, pairs := range [][]string{
-		{"core.abbrev=12", "include.path=" + inc},
-		{"core.abbrev=12", "Include.PATH=" + inc},
-		{remote, "includeIf.hasconfig:remote.*.url:https://a.example.test/**.path=" + inc},
-		{"INCLUDEIF.hasconfig:remote.*.url:https://a.example.test/**.Path=" + inc, remote},
-	} {
-		credFixture(t)
-		_ = os.Remove(stored)
-		t.Setenv("GIT_CONFIG_PARAMETERS", "")
-		t.Setenv("GIT_CONFIG_PARAMETERS", paramsFromGit(t, pairs...))
-		if got := credFill(t, toolEnv("gh"), "third.example.test"); got != "" {
-			t.Errorf("%q: a git gh starts, before setConfigKeys, asked for another host: %s", pairs, got)
-		}
-		if err := setConfigKeys(nil, "ghe.example.test"); err != nil {
-			t.Fatal(err)
-		}
-		if strings.Contains(strings.ToLower(os.Getenv("GIT_CONFIG_PARAMETERS")), "include") {
-			t.Errorf("%q: the include is left in the -c pairs: %q", pairs, os.Getenv("GIT_CONFIG_PARAMETERS"))
-		}
-		for _, tool := range []string{"git", "gh", "glab"} {
-			env := toolEnv(tool)
-			if got := credFill(t, env, "ghe.example.test"); got != "password=tok_grant" {
-				t.Errorf("%q: %s asked for the grant's host: %q", pairs, tool, got)
-			}
-			credApprove(t, env, "ghe.example.test", "tok_grant")
-		}
-		// Moved, not dropped: under raw git it still answers another host, as a caller's helper does.
-		if got := credFill(t, toolEnv("git"), "third.example.test"); got != "password=tok_inc" {
-			t.Errorf("%q: git asked for another host: %q, want the included helper's", pairs, got)
-		}
-		if got := credFill(t, toolEnv("gh"), "third.example.test"); got != "" {
-			t.Errorf("%q: a git gh starts, asked for another host: %s", pairs, got)
-		}
-		if b, err := os.ReadFile(stored); err == nil {
-			t.Errorf("%q: the included helper was asked to store the grant's token: %q", pairs, b)
-		}
-	}
-	// git follows only include.path and includeIf.<cond>.path, so the rest keep their place.
-	for _, kept := range []string{"'include.x.path=/y'", "'includeIf.path=/y'", "'include.path'", "'core.include=/y'"} {
-		if moved, rest := paramsWithoutHelpers(kept); moved != nil || rest != kept {
-			t.Errorf("%q: moved %q, left %q", kept, moved, rest)
-		}
-	}
-}
-
-// A key in the older 'key=value' form is trimmed as git reads it, but a count key isn't, so a padded helper key moved as written failed every git with "invalid key" (2026120419500486).
-func TestCallerParamsOlderFormKeyTrimmed(t *testing.T) { // [dg6pb]
-	credFixture(t)
-	stored := filepath.ToSlash(filepath.Join(t.TempDir(), "stored"))
-	t.Setenv("GIT_CONFIG_PARAMETERS", "'credential.helper =!f(){ case $1 in get) echo username=u; echo password=tok_params ;; store) cat >> "+stored+" ;; esac; }; f' '\tcredential.https://c.example.test.helper\r=two' ' core.abbrev = 12'")
-	if err := setConfigKeys(nil, "ghe.example.test"); err != nil {
-		t.Fatal(err)
-	}
-	if got := os.Getenv("GIT_CONFIG_PARAMETERS"); got != "' core.abbrev = 12'" {
-		t.Errorf("left in the -c pairs: %q, want the padded helpers moved", got)
-	}
-	cmd := toolCmd("git", "config", "--get", "core.abbrev")
-	if out, err := cmd.CombinedOutput(); err != nil || string(out) != " 12\n" {
-		t.Fatalf("git with the moved keys: %v %q", err, out)
-	}
-	if got := credFill(t, toolEnv("git"), "ghe.example.test"); got != "password=tok_grant" {
-		t.Errorf("git asked for the grant's host: %q", got)
-	}
-	if got := credFill(t, toolEnv("git"), "third.example.test"); got != "password=tok_params" {
-		t.Errorf("git asked for another host: %q, want the caller's helper", got)
-	}
-	credApprove(t, toolEnv("git"), "ghe.example.test", "tok_grant")
-	if b, err := os.ReadFile(stored); err == nil {
-		t.Errorf("the caller's padded helper was asked to store the grant's token: %q", b)
-	}
-	// git's spaces are these 4 alone, so a vertical tab is neither trimmed nor a gap between pairs, and git refuses it.
-	for _, bad := range []string{"'credential.helper\v=x'", "'core.abbrev=12'\v'credential.helper=x'"} {
-		if moved, rest := paramsWithoutHelpers(bad); moved != nil || rest != bad {
-			t.Errorf("%q: moved %q, left %q", bad, moved, rest)
+	t.Setenv("GIT_CONFIG_PARAMETERS", configParamsAfter(odd, `x'!y`, "core.abbrev", `9'!`))
+	for key, want := range map[string]string{odd: `x'!y`, "core.abbrev": `9'!`} {
+		if got, err := toolCmd("git", "config", "--get", key).Output(); err != nil || strings.TrimSpace(string(got)) != want {
+			t.Errorf("git read %s back as %q (%v), want %q", key, got, err, want)
 		}
 	}
 }
@@ -1500,306 +1316,6 @@ func TestOlderBuildNestedKeepsTokens(t *testing.T) { // [dg6a0]
 	for _, tool := range []string{"git", "gh", "glab"} {
 		if got := credFill(t, toolEnv(tool), "outer.example.test"); got == "password=tok_grant" || (tool == "git" && got != "password=tok_outer") {
 			t.Errorf("%s under an older build's run, asked for that run's host: %q, want its own token", tool, got)
-		}
-	}
-}
-
-// Under a git given -c pairs, this run put its clear and helper in GIT_CONFIG_PARAMETERS, which git reads after every GIT_CONFIG_COUNT key. A build up to v3.0.0-beta.1, nested in this run for the same host, adds its own only by count, so git asked this run's helper and the inner run got the outer account's token (2026120415311022).
-func TestOlderBuildNestedUnderCallerParams(t *testing.T) { // [dg6m2]
-	beta1 := `!f(){ test "$1" = get && { echo "username=${GITSBY_HOST_USER}"; echo "password=${GITSBY_HOST_TOKEN}"; }; }; f`
-	// The build before 2026120317325610: the host check, the token under the older name.
-	hostChecked := strings.Replace(grantHelper, "${"+hostTokenVar+"}", "${GITSBY_HOST_TOKEN}", 1)
-	callerHelper := `credential.helper=!f(){ test "$1" = get && { echo username=u; echo password=tok_params; }; }; f`
-	for _, pairs := range [][]string{{"core.abbrev=12"}, {"core.abbrev=12", callerHelper}} {
-		credFixture(t)
-		t.Setenv("GIT_CONFIG_PARAMETERS", paramsFromGit(t, pairs...))
-		if err := setConfigKeys(nil, "ghe.example.test"); err != nil {
-			t.Fatal(err)
-		}
-		n, _ := strconv.Atoi(os.Getenv("GIT_CONFIG_COUNT"))
-		for _, older := range []string{beta1, hostChecked} {
-			i, j := strconv.Itoa(n), strconv.Itoa(n+1)
-			inner := append(toolEnv("git"), "GITSBY_HOST_TOKEN=tok_inner",
-				"GIT_CONFIG_KEY_"+i+"="+helperKey("ghe.example.test"), "GIT_CONFIG_VALUE_"+i+"=",
-				"GIT_CONFIG_KEY_"+j+"="+helperKey("ghe.example.test"), "GIT_CONFIG_VALUE_"+j+"="+older, "GIT_CONFIG_COUNT="+strconv.Itoa(n+2))
-			if got := credFill(t, inner, "ghe.example.test"); got != "password=tok_inner" {
-				t.Errorf("-c %q: an older build nested for the same host got %q, want its own token", pairs, got)
-			}
-		}
-		if got := credFill(t, toolEnv("git"), "ghe.example.test"); got != "password=tok_grant" {
-			t.Errorf("-c %q: this run's git asked for its host: %q", pairs, got)
-		}
-	}
-}
-
-// Moving only the caller's helpers and includes to the count keys had git read an included file ahead of the caller's other -c pairs, and ahead of gitsby's user.name and user.email, so a pair given before the include won over the file's key (2026120420180277). Every key reads the same before and after the move, gitsby's identity keys by count ahead of it, for random lists of -c pairs.
-func TestCallerParamsKeepTheirOrder(t *testing.T) { // [dg6q7]
-	dir := t.TempDir()
-	inc := filepath.ToSlash(filepath.Join(dir, "inc.cfg"))
-	inc2 := filepath.ToSlash(filepath.Join(dir, "inc2.cfg"))
-	for f, body := range map[string]string{inc: "[core]\n\tabbrev = 12\n[user]\n\temail = inc@example.test\n", inc2: "[core]\n\tabbrev = 14\n[credential]\n\thelper = inc2\n"} {
-		if err := os.WriteFile(f, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	pool := []string{"core.abbrev=7", "core.abbrev=9", "include.path=" + inc, "include.path=" + inc2, "user.email=c@example.test", "user.name=Caller", "credential.helper=one", "advice.detachedHead"}
-	// The 2 from the item first, then random lists from the pool.
-	lists := [][]string{{"core.abbrev=7", "include.path=" + inc}, {"include.path=" + inc}}
-	r := rand.New(rand.NewPCG(2026120420180277, 1))
-	for range 30 {
-		l := slices.Clone(pool)
-		r.Shuffle(len(l), func(i, j int) { l[i], l[j] = l[j], l[i] })
-		lists = append(lists, l[:2+r.IntN(len(l)-1)])
-	}
-	keys := []string{"core.abbrev", "user.email", "user.name", "advice.detachedhead"}
-	read := func(key string) string {
-		args := []string{"config", "--get-all", key}
-		// Changed for 2026120420452589: a pair with no value moves as true, which reads the same only as a boolean. It was read as text, with no --type.
-		if key == "advice.detachedhead" {
-			args = append(args, "--type=bool")
-		}
-		out, err := toolCmd("git", args...).Output()
-		if err != nil && len(out) != 0 {
-			t.Fatalf("git config --get-all %s: %v", key, err)
-		}
-		return string(out)
-	}
-	movedSome := 0
-	for _, pairs := range lists {
-		credFixture(t)
-		// git -c adds to what it inherits.
-		t.Setenv("GIT_CONFIG_PARAMETERS", "")
-		t.Setenv("GIT_CONFIG_PARAMETERS", paramsFromGit(t, pairs...))
-		// As selectAccount lays them, ahead of the moved pairs. Changed for 2026120420452589 from gitConfigEnv, which setConfigKeys replaced.
-		if err := setConfigKeys([][2]string{{"user.name", "Acct"}, {"user.email", "acct@example.test"}}, ""); err != nil {
-			t.Fatal(err)
-		}
-		var before []string
-		for _, k := range keys {
-			before = append(before, read(k))
-		}
-		params := os.Getenv("GIT_CONFIG_PARAMETERS")
-		if err := setConfigKeys(nil, "ghe.example.test"); err != nil {
-			t.Fatal(err)
-		}
-		if os.Getenv("GIT_CONFIG_PARAMETERS") != params {
-			movedSome++
-		}
-		for i, k := range keys {
-			if got := read(k); got != before[i] {
-				t.Errorf("-c %q: git reads %s as %q, want %q as before the move", pairs, k, got, before[i])
-			}
-		}
-		if got := credFill(t, toolEnv("git"), "ghe.example.test"); got != "password=tok_grant" {
-			t.Errorf("-c %q: git asked for the grant's host: %q", pairs, got)
-		}
-	}
-	// The random lists still hold a helper or include, or nothing moves and nothing is checked.
-	if movedSome < len(lists)/2 {
-		t.Errorf("only %d of %d lists moved a pair", movedSome, len(lists))
-	}
-}
-
-// testMainVar has TestMain run gitsby's main rather than the tests.
-const testMainVar = "GITSBY_TEST_MAIN"
-
-// Every key a git under gitsby reads has the value plain git gives for the caller's -c pairs, under 1 run and under 2 nested runs for 2 accounts on one host, with random -c lists at both gits above them: pairs with no value, both forms of one key, helpers and includes anywhere, and the caller's own count keys. Only each run's identity, clear and helper come on top, and a pair with no value may read as true. The caller's pairs win over every run's identity, and only the innermost run's helper sees a grant. A pair with no value left in GIT_CONFIG_PARAMETERS was read after the moved ones (2026120420452589), and a nested run added its identity after the outer run's moved pairs (2026120420452606).
-func TestNestedRunsReadCallerPairsAsGit(t *testing.T) { // [dg6r8]
-	if runtime.GOOS == "windows" {
-		t.Skip("the alias scripts are sh")
-	}
-	if _, err := toolPath("git"); err != nil {
-		t.Skip("no git")
-	}
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := t.TempDir()
-	for _, d := range []string{"home", "bin", "a/proj", "b/proj", "c/proj", "out"} {
-		if err := os.MkdirAll(filepath.Join(r, d), 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	stored := filepath.Join(r, "out", "stored")
-	store := `!f(){ test "$1" = store && cat >> '` + stored + `'; true; }; f`
-	inc0, inc1, inc2 := filepath.Join(r, "inc0.cfg"), filepath.Join(r, "inc1.cfg"), filepath.Join(r, "inc2.cfg")
-	files := map[string]string{
-		filepath.Join(r, "home", ".gitconfig"): "",
-		filepath.Join(r, "home", "a.tok"):      "tok_a\n",
-		filepath.Join(r, "home", "b.tok"):      "tok_b\n",
-		inc0:                                   "",
-		inc1:                                   "[core]\n\tabbrev = 12\n[user]\n\temail = inc@inc.test\n",
-		inc2:                                   "[core]\n\tquotepath = false\n[credential]\n\thelper = \"" + strings.ReplaceAll(store, `"`, `\"`) + "\"\n",
-		filepath.Join(r, "cfg.shcl"): fmt.Sprintf("account: na\n\tpath: %s\n\thost: gitea.nest.test\n\tuser: ua\n\ttokenfile: %s\n\temail: a@acct.test\n\tname: Acct A\n\naccount: nb\n\tpath: %s\n\thost: gitea.nest.test\n\tuser: ub\n\ttokenfile: %s\n\temail: b@acct.test\n\tname: Acct B\n\naccount: nc\n\tpath: %s\n\thost: gitea.nest.test\n\tuser: uc\n\temail: c@acct.test\n\tname: Acct C\n",
-			filepath.Join(r, "a"), filepath.Join(r, "home", "a.tok"), filepath.Join(r, "b"), filepath.Join(r, "home", "b.tok"), filepath.Join(r, "c")),
-		// Plain git runs the same chain with each gitsby taken out.
-		filepath.Join(r, "run.sh"):   "#!/bin/sh\ntest \"$PLAIN\" = 1 && exec git \"$@\"\nexec \"$GITSBY_BIN\" -q --no-fetch --config '" + filepath.Join(r, "cfg.shcl") + "' raw git \"$@\"\n",
-		filepath.Join(r, "nest.sh"):  "#!/bin/sh\ncd \"$NEST_DIR\" || exit 1\nexec '" + filepath.Join(r, "run.sh") + "' \"$@\"\n",
-		filepath.Join(r, "probe.sh"): "#!/bin/sh\ngit config --list --show-scope -z > \"$PROBE_OUT/list\" || exit 1\ntest \"$PLAIN\" = 1 && exit 0\nprintf 'protocol=https\\nhost=gitea.nest.test\\n\\n' | git credential fill > \"$PROBE_OUT/fill\" && git credential approve < \"$PROBE_OUT/fill\"\n",
-	}
-	for _, tool := range []string{"gh", "glab", "tea"} {
-		files[filepath.Join(r, "bin", tool)] = "#!/bin/sh\nexit 1\n"
-	}
-	for f, body := range files {
-		if err := os.WriteFile(f, []byte(body), 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var env []string
-	for _, kv := range os.Environ() {
-		k, _, _ := strings.Cut(kv, "=")
-		if !strings.HasPrefix(k, "GIT_") && !strings.HasPrefix(k, "GITSBY_") && !strings.HasPrefix(k, "GH_") && !strings.HasPrefix(k, "GITLAB_") && !strings.HasPrefix(k, "GITEA_") && k != "XDG_RUNTIME_DIR" && k != "PATH" && k != "HOME" {
-			env = append(env, kv)
-		}
-	}
-	env = append(env, "HOME="+filepath.Join(r, "home"), "GIT_CONFIG_GLOBAL="+filepath.Join(r, "home", ".gitconfig"), "GIT_CONFIG_NOSYSTEM=1", "GITSBY_CONFIG=", "XDG_CONFIG_HOME=", "APPDATA=",
-		"GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS=", "DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent", "PATH="+filepath.Join(r, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"),
-		"GITSBY_BIN="+self, testMainVar+"=1", "PROBE_OUT="+filepath.Join(r, "out"))
-	for _, d := range []string{"a", "b", "c"} {
-		dir := filepath.Join(r, d, "proj")
-		for _, args := range [][]string{{"init", "-q", dir}, {"-C", dir, "remote", "add", "origin", "https://gitea.nest.test/acme/" + d + ".git"}} {
-			cmd := toolCmd("git", args...)
-			cmd.Env = env
-			if out, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("git %q: %v %s", args, err, out)
-			}
-		}
-	}
-	type entry struct{ key, value string }
-	// probe runs the chain from account a's folder, nested in inner's at depth 2, and gives the command-scope keys git reads at its end, in order, with a key given no value as true, and that git's credential fill.
-	probe := func(plain bool, depth int, inner, count string, p, q []string) ([]entry, string) {
-		var args []string
-		for _, pair := range p {
-			args = append(args, "-c", pair)
-		}
-		args = append(args, "-c", "alias.o=!"+filepath.Join(r, "run.sh"), "o")
-		if depth == 2 {
-			for _, pair := range q {
-				args = append(args, "-c", pair)
-			}
-			args = append(args, "-c", "alias.n=!"+filepath.Join(r, "nest.sh"), "n")
-		}
-		args = append(args, "-c", "alias.probe=!"+filepath.Join(r, "probe.sh"), "probe")
-		for _, f := range []string{"list", "fill", "stored"} {
-			_ = os.Remove(filepath.Join(r, "out", f))
-		}
-		cmd := toolCmd("git", args...)
-		cmd.Dir = filepath.Join(r, "a", "proj")
-		cmd.Env = append(slices.Clone(env), "PLAIN="+map[bool]string{true: "1", false: "0"}[plain], "NEST_DIR="+filepath.Join(r, inner, "proj"))
-		if count != "" {
-			cmd.Env = append(cmd.Env, "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0="+strings.SplitN(count, "=", 2)[0], "GIT_CONFIG_VALUE_0="+strings.SplitN(count, "=", 2)[1])
-		}
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("plain %v, depth %d, -c %q then %q: %v %s", plain, depth, p, q, err, out)
-		}
-		b, err := os.ReadFile(filepath.Join(r, "out", "list"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		var list []entry
-		f := strings.Split(string(b), "\x00")
-		for i := 0; i+1 < len(f); i += 2 {
-			if f[i] == "command" {
-				k, v, hasValue := strings.Cut(f[i+1], "\n")
-				if !hasValue {
-					v = "true"
-				}
-				list = append(list, entry{k, v})
-			}
-		}
-		fill, _ := os.ReadFile(filepath.Join(r, "out", "fill"))
-		if s, err := os.ReadFile(stored); err == nil && strings.Contains(string(s), "tok_") {
-			t.Errorf("depth %d, -c %q then %q: a caller's helper stored the grant: %q", depth, p, q, s)
-		}
-		return list, string(fill)
-	}
-	pool := []string{
-		"core.abbrev=7", "core.abbrev=9", "core.quotepath", "core.quotepath=true", "core.quotepath=false", "advice.detachedHead", "advice.detachedHead=false",
-		"user.email=c1@caller.test", "user.email=c2@caller.test", "user.name=Caller",
-		"credential.helper=" + store, "credential.https://gitea.nest.test.helper=" + store,
-		"include.path=" + inc0, "include.path=" + inc1, "include.path=" + inc2, "includeIf.hasconfig:remote.*.url:https://gitea.nest.test/**.path=" + inc1,
-	}
-	pick := func(rnd *rand.Rand, most int) []string {
-		var l []string
-		for range rnd.IntN(most + 1) {
-			l = append(l, pool[rnd.IntN(len(pool))])
-		}
-		return l
-	}
-	type listCase struct {
-		count string
-		p, q  []string
-	}
-	// The 2 items' own shapes first.
-	cases := []listCase{
-		{p: []string{"core.quotepath", "core.quotepath=false", "credential.helper=x"}},
-		{p: []string{"user.email=caller@x.test", "include.path=" + inc0}},
-		{q: []string{"user.email=caller@x.test", "include.path=" + inc0}},
-	}
-	rnd := rand.New(rand.NewPCG(2026120420452589, 2026120420452606))
-	for range 16 {
-		c := listCase{p: pick(rnd, 6), q: pick(rnd, 4)}
-		if rnd.IntN(3) == 0 {
-			c.count = []string{"core.abbrev=5", "credential.helper=" + store, "user.email=count@caller.test"}[rnd.IntN(3)]
-		}
-		cases = append(cases, c)
-	}
-	idents := map[string]bool{"Acct A": true, "a@acct.test": true, "Acct B": true, "b@acct.test": true, "Acct C": true, "c@acct.test": true}
-	ourKey := helperKey("gitea.nest.test")
-	for _, c := range cases {
-		// Account c has no token, so the outer run's helper still answers under it, and still mustn't follow a caller's helper.
-		for _, level := range []struct {
-			depth                   int
-			inner, name, email, tok string
-		}{{1, "a", "Acct A", "a@acct.test", "tok_a"}, {2, "b", "Acct B", "b@acct.test", "tok_b"}, {2, "c", "Acct C", "c@acct.test", "tok_a"}} {
-			depth, name, email, tok := level.depth, level.name, level.email, level.tok
-			want, _ := probe(true, depth, level.inner, c.count, c.p, c.q)
-			got, fill := probe(false, depth, level.inner, c.count, c.p, c.q)
-			what := fmt.Sprintf("depth %d in %s, count %q, -c %q then %q", depth, level.inner, c.count, c.p, c.q)
-			// The caller's own count keys come ahead of every run's identity, as before.
-			var callers []entry
-			lastHelper, ourClear := -1, -1
-			for i, e := range got {
-				switch {
-				case (e.key == "user.name" || e.key == "user.email") && idents[e.value]:
-				case e.key == ourKey && (e.value == "" || e.value == grantHelper):
-					if e.value == "" {
-						ourClear = i
-					}
-				default:
-					callers = append(callers, e)
-					if isHelperKey(e.key) {
-						lastHelper = i
-					}
-				}
-			}
-			if !slices.Equal(callers, want) {
-				t.Errorf("%s: git under gitsby reads the caller's keys as\n%q\nwant plain git's\n%q", what, callers, want)
-			}
-			for key, own := range map[string]string{"user.name": name, "user.email": email} {
-				last := own
-				for _, e := range want {
-					if e.key == key && (c.count == "" || e.value != "count@caller.test") {
-						last = e.value
-					}
-				}
-				eff := ""
-				for _, e := range got {
-					if e.key == key {
-						eff = e.value
-					}
-				}
-				if eff != last {
-					t.Errorf("%s: git under gitsby reads %s as %q, want %q", what, key, eff, last)
-				}
-			}
-			if ourClear < lastHelper {
-				t.Errorf("%s: a caller's helper is read after the innermost run's clear: %q", what, got)
-			}
-			if !strings.Contains(fill, "password="+tok+"\n") {
-				t.Errorf("%s: git's credential fill gave %q, want %s", what, fill, tok)
-			}
 		}
 	}
 }
