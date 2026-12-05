@@ -62,6 +62,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: both readers of GIT_CONFIG_PARAMETERS in src-go, setGrantHelper and helperOnlyOurs, through paramsWithoutHelpers. selectAccount is the only caller of setGrantHelper, and the identity keys are the only other count keys it adds.
 	- Acceptance signoff: Self-closed: reproduced with real builds, its tests failed before the fix and pass after.
 	- Closed: 20261204-203138
+	- Commit: 1d4da53
 
 - A caller helper key with padding in the old 'key=value' form is moved untrimmed, and every git under gitsby fails
 	- ID: 2026120419500486
