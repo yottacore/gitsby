@@ -66,6 +66,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Decisions: Expanded in-process rather than run through sh, which would cost a spawn and differ on Windows. Home is gitsby's homeDir, HOME first, with the MSYS drive folded as for config paths; no home leaves the word as typed. The key note on the SSH line shows the -i path as typed, so its output is unchanged.
 	- Acceptance signoff: Self-closed: reproduced against real git, its test failed before the fix and passes after, and the sweep is answered.
 	- Closed: 20261204-183852
+	- Commit: 3dd1354
 
 - Flat conversion keeps a '#' from a value that starts with '#' and has a comment after it
 	- ID: 2026120418223033
