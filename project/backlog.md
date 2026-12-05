@@ -36,13 +36,25 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Under a git -c caller, an older gitsby nested inside this build gets the outer account's token for the same host
 	- ID: 2026120415311022
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
 	- Opened: 20261204-153110
 	- Opened by:
 	- Reproduced [Bug]: 2026-12-04 on b23 by the diff pass, with git 2.51 credential fill in the environment setGrantHelper writes, then an inner run's pairs: tok_outer on dec04b, tok_inner on c8dd3ec. A nested run of this build isn't affected.
 	- Origin: dec04b diff pass on c8dd3ec..dec04b, before the merge. Regression from 2026120317325559, and it undoes part of 2026120317325610: setGrantHelper (src-go/account.go:355-366) puts the outer run's reset and helper in GIT_CONFIG_PARAMETERS when the caller set it, and git reads that after every GIT_CONFIG_COUNT key. v3.0.0-beta.1 and older set theirs only through GIT_CONFIG_COUNT, so a nested older run on the same host can't override the outer helper.
+	- Actual cause [Bug]: To get past a caller's -c helper, the outer run put its clear and helper in GIT_CONFIG_PARAMETERS too, which git reads after every GIT_CONFIG_COUNT key. A nested build up to v3.0.0-beta.1, or one from before 2026120317325610, adds its helper only by count, so git asked the outer run's helper, which answered with the outer token.
+	- Actual fix [Bug]: gitsby no longer adds anything to GIT_CONFIG_PARAMETERS. When the caller set it, the credential helpers in it move to the end of GIT_CONFIG_COUNT, ahead of gitsby's clear, and the other pairs stay as written (paramsWithoutHelpers and splitConfigParams in account.go, used by setGrantHelper and helperOnlyOurs). design.md's token table and the changelog line for 2026120317325559 say so.
+	- Decisions: Move the caller's helpers rather than strip them, so a caller's helper for another host still answers there under raw git, as before. Only helper keys move. A pair git can't read leaves the whole value alone, and a helper with no value stays, since git stops on either before asking a helper. On a git before 2.31, which ignores GIT_CONFIG_COUNT, a moved helper is lost, as gitsby's own helper always was there.
+	- Against: 2026120317325559's Decisions. The caller's pairs still come ahead of gitsby's, and only when GIT_CONFIG_PARAMETERS is set. GIT_CONFIG_COUNT is now the only way gitsby adds keys, so the line on which quoting form gitsby writes no longer applies. gitsby now reads git's quoting there, where it only wrote it before.
+	- Branch: dec04c-2026120415311022
+	- Test case: Go [dg6m2] TestOlderBuildNestedUnderCallerParams, [dg6m3] TestCallerParamsHelpersMoved. [dg69z] keeps its cases.
+		- 20261204: [dg69z]'s check that the caller's pairs come first, then gitsby's, in GIT_CONFIG_PARAMETERS, now checks that only the caller's other pairs are left there, as written. Its read-back of the 2 quoting forms gitsby wrote is commented out, since gitsby writes none. [dg6m3] reads both forms back through real git instead.
+	- Verified: [dg6m2] fails on the unfixed build (tok_grant for both older helpers, with and without a caller helper) and passes after. [dg6m2], [dg6m3] or [dg69z] fail with the move taken out of setGrantHelper, out of helperOnlyOurs, with the quote escapes not read, with the key matched in one case only, and with gitsby's keys put back in GIT_CONFIG_PARAMETERS. Real builds of v3.0.0-beta.1, c8dd3ec and dec04c, nested under this one in a git -c alias, each get their own token, with and without a caller helper. The unfixed outer gave beta.1 and c8dd3ec the outer token. Rig: private/claude_simple/tools/nested-older-rig.bash. Quick gate passed, all areas: test.bash 2537/0, fuzz 310/0, parity 32/0. gosec on src-go: 34, as on dev.
+	- Swept: every write of GIT_CONFIG_PARAMETERS in src-go: setGrantHelper and helperOnlyOurs, the only 2. gitConfigEnv's other keys, user.name and user.email, add by count and leave the caller's pairs alone. otherGit keeps both variables, as git does for a submodule.
+	- Acceptance signoff: Self-closed: reproduced with real older builds, its tests failed before the fix and pass after.
+	- Closed: 20261204-185436
+	- Closed reason: Done
 
 - The ssh -G read takes the ssh command's words without a shell, so a -F path written with a leading ~/ isn't found and an aliased remote reads as the wrong host
 	- ID: 2026120415311005

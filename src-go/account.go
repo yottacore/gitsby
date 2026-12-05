@@ -332,56 +332,143 @@ func grantEnv(tool string) []string {
 	return append(env, runGrant.g.tools[tool]...)
 }
 
-// helperOnlyOurs numbers 2 more config keys on from this process's GIT_CONFIG_COUNT: an empty credential.helper, which empties git's list of every helper before it, then gitsby's own again, and the same 2 after the caller's -c pairs (configParamsAfter). A helper the tool passes with -c is read after all of them, and gh's names its host on a clone. Backlog 2026120313540420.
+// helperOnlyOurs numbers 2 more config keys on from this process's GIT_CONFIG_COUNT: an empty credential.helper, which empties git's list of every helper before it, then gitsby's own again. A helper the tool passes with -c is read after both, and gh's names its host on a clone. A helper left in the caller's GIT_CONFIG_PARAMETERS moves ahead of them, though setGrantHelper has already moved it for the run. Backlog 2026120313540420.
 func helperOnlyOurs(host string) []string {
 	n, err := strconv.Atoi(os.Getenv("GIT_CONFIG_COUNT"))
 	if err != nil || n < 0 {
 		// selectAccount refuses the run over it.
 		n = 0
 	}
+	var env []string
+	if moved, rest := paramsWithoutHelpers(os.Getenv("GIT_CONFIG_PARAMETERS")); moved != nil {
+		for _, kv := range moved {
+			env = append(env, "GIT_CONFIG_KEY_"+strconv.Itoa(n)+"="+kv[0], "GIT_CONFIG_VALUE_"+strconv.Itoa(n)+"="+kv[1])
+			n++
+		}
+		env = append(env, "GIT_CONFIG_PARAMETERS="+rest)
+	}
 	i, j := strconv.Itoa(n), strconv.Itoa(n+1)
-	env := []string{
-		"GIT_CONFIG_KEY_" + i + "=credential.helper", "GIT_CONFIG_VALUE_" + i + "=",
-		"GIT_CONFIG_KEY_" + j + "=" + helperKey(host), "GIT_CONFIG_VALUE_" + j + "=" + grantHelper,
-		"GIT_CONFIG_COUNT=" + strconv.Itoa(n+2),
-	}
-	if p := configParamsAfter("credential.helper", "", helperKey(host), grantHelper); p != "" {
-		env = append(env, "GIT_CONFIG_PARAMETERS="+p)
-	}
-	return env
+	return append(env,
+		"GIT_CONFIG_KEY_"+i+"=credential.helper", "GIT_CONFIG_VALUE_"+i+"=",
+		"GIT_CONFIG_KEY_"+j+"="+helperKey(host), "GIT_CONFIG_VALUE_"+j+"="+grantHelper,
+		"GIT_CONFIG_COUNT="+strconv.Itoa(n+2),
+	)
 }
 
-// setGrantHelper puts gitsby's helper for host in this run's environment, after an empty one that clears every helper before it for that host. Again after the caller's -c pairs when it passed any, as selectAccount's twin of helperOnlyOurs.
+// setGrantHelper puts gitsby's helper for host in this run's environment, after an empty one that clears every helper before it for that host. A helper the caller passed with -c moves ahead of both, as selectAccount's twin of helperOnlyOurs.
 func setGrantHelper(host string) error {
+	moved, rest := paramsWithoutHelpers(os.Getenv("GIT_CONFIG_PARAMETERS"))
+	for _, kv := range moved {
+		if err := gitConfigEnv(kv[0], kv[1]); err != nil {
+			return err
+		}
+	}
+	if moved != nil {
+		if err := setEnv("GIT_CONFIG_PARAMETERS", rest); err != nil {
+			return err
+		}
+	}
 	if err := gitConfigEnv(helperKey(host), ""); err != nil {
 		return err
 	}
-	if err := gitConfigEnv(helperKey(host), grantHelper); err != nil {
-		return err
-	}
-	if p := configParamsAfter(helperKey(host), "", helperKey(host), grantHelper); p != "" {
-		return setEnv("GIT_CONFIG_PARAMETERS", p)
-	}
-	return nil
+	return gitConfigEnv(helperKey(host), grantHelper)
 }
 
-// configParamsAfter is the caller's GIT_CONFIG_PARAMETERS with these key, value pairs on the end, or "" when it has none. That's where a git above this run, such as one running an alias or a hook, left its -c pairs, and git reads it after every GIT_CONFIG_COUNT key, so a helper in it outlasted the empty one there. Only when it's set, since its format is git's own: each pair in single quotes, a quote or '!' closed out as git's sq_quote_buf does. The 'key=value' form every git reads, since a git before 2.31 dies on the 'key'='value' one later gits write; that one only for a key holding '=', which the older form would split there. Backlog 2026120317325559.
-func configParamsAfter(kv ...string) string {
-	params := os.Getenv("GIT_CONFIG_PARAMETERS")
-	if strings.TrimSpace(params) == "" {
-		return ""
+// paramsWithoutHelpers is the credential helpers in params, which is GIT_CONFIG_PARAMETERS, as key and value in order, and the rest of params with the other pairs' bytes as they were. Nil and params when there's none.
+// Why: that's where a git above this run, such as one running an alias or a hook, left its -c pairs, and git reads it after every GIT_CONFIG_COUNT key. A helper there outlasted gitsby's clear and was asked to store the grant's token (2026120317325559). gitsby's own keys can't go there instead: a nested build up to v3.0.0-beta.1 adds its helper only by count, so it got this run's token for the same host (2026120415311022). So the caller's helpers move to the count keys, read after the files and the caller's own count keys, where git would read them, and ahead of every clear gitsby or a nested run adds.
+// A helper with no value, which git refuses, stays. A pair git couldn't read leaves params as it was, since git stops on it before asking any helper.
+func paramsWithoutHelpers(params string) (moved [][2]string, rest string) {
+	pairs, ok := splitConfigParams(params)
+	if !ok {
+		return nil, params
 	}
-	sq := func(s string) string {
-		return "'" + strings.NewReplacer("'", `'\''`, "!", `'\!'`).Replace(s) + "'"
+	var kept []string
+	for _, p := range pairs {
+		if !p.hasValue || !isHelperKey(p.key) {
+			kept = append(kept, p.raw)
+			continue
+		}
+		moved = append(moved, [2]string{p.key, p.value})
 	}
-	for i := 0; i+1 < len(kv); i += 2 {
-		if strings.Contains(kv[i], "=") {
-			params += " " + sq(kv[i]) + "=" + sq(kv[i+1])
-		} else {
-			params += " " + sq(kv[i]+"="+kv[i+1])
+	if moved == nil {
+		return nil, params
+	}
+	return moved, strings.Join(kept, " ")
+}
+
+// isHelperKey is whether git reads key as credential.helper or credential.<url>.helper, whose section and name are in any case.
+func isHelperKey(key string) bool {
+	key = strings.TrimSpace(key)
+	i, j := strings.Index(key, "."), strings.LastIndex(key, ".")
+	return i > 0 && strings.EqualFold(key[:i], "credential") && strings.EqualFold(key[j+1:], "helper")
+}
+
+// configParam is one -c pair from GIT_CONFIG_PARAMETERS, with the bytes it was written as.
+type configParam struct {
+	raw, key, value string
+	hasValue        bool
+}
+
+// splitConfigParams reads GIT_CONFIG_PARAMETERS as git's parse_config_env_list does: pairs apart by spaces, each 'key=value', split at its first '=', or 'key'='value'. Each part is single-quoted, with a quote or '!' closed out of the quoting, as sq_dequote_step reads it. False for anything git would call bogus.
+func splitConfigParams(s string) ([]configParam, bool) {
+	isSpace := func(c byte) bool { return strings.IndexByte(" \t\n\v\f\r", c) >= 0 }
+	// unquote reads one quoted part at s[i:], and gives it and where it ends.
+	unquote := func(i int) (string, int, bool) {
+		if i >= len(s) || s[i] != '\'' {
+			return "", i, false
+		}
+		var b strings.Builder
+		for i++; ; i++ {
+			if i >= len(s) {
+				return "", i, false
+			}
+			if s[i] != '\'' {
+				b.WriteByte(s[i])
+				continue
+			}
+			if i+3 < len(s) && s[i+1] == '\\' && (s[i+2] == '\'' || s[i+2] == '!') && s[i+3] == '\'' {
+				b.WriteByte(s[i+2])
+				i += 3
+				continue
+			}
+			return b.String(), i + 1, true
 		}
 	}
-	return params
+	var out []configParam
+	i := 0
+	for i < len(s) && isSpace(s[i]) {
+		i++
+	}
+	for i < len(s) {
+		start := i
+		first, end, ok := unquote(i)
+		if !ok {
+			return nil, false
+		}
+		p := configParam{}
+		switch {
+		case end == len(s) || isSpace(s[end]):
+			p.key, p.value, p.hasValue = strings.Cut(first, "=")
+		case s[end] == '=':
+			p.key = first
+			end++
+			if end < len(s) && s[end] == '\'' {
+				if p.value, end, ok = unquote(end); !ok || (end < len(s) && !isSpace(s[end])) {
+					return nil, false
+				}
+				p.hasValue = true
+			} else if end < len(s) && !isSpace(s[end]) {
+				return nil, false
+			}
+		default:
+			return nil, false
+		}
+		p.raw = s[start:end]
+		out = append(out, p)
+		for i = end; i < len(s) && isSpace(s[i]); i++ {
+		}
+	}
+	return out, true
 }
 
 // helperKey is the config key gitsby's helper goes under, so git asks it about host alone.
