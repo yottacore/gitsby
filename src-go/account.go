@@ -188,10 +188,7 @@ func (a *app) askGhTokens(logins []ghUser) {
 	}
 }
 
-// probeGhToken asks gh's own credential store - no network, no prompt - so it
-// doubles as the "does gh have this account" test. Always for a host: with none, gh
-// answers for GH_HOST's, so a github.com account got the token gh holds for the
-// same login on an Enterprise host (2026112017135855).
+// probeGhToken asks gh's own credential store - no network, no prompt - so it doubles as the "does gh have this account" test. Always for a host: with none, gh answers for GH_HOST's, so a github.com account got the token gh holds for the same login on an Enterprise host (2026112017135855).
 func probeGhToken(host, who string) string {
 	if who == "" || host == "" || !inPath("gh") {
 		return ""
@@ -199,17 +196,12 @@ func probeGhToken(host, who string) string {
 	return runOut("gh", "auth", "token", "--user", who, "--hostname", host)
 }
 
-// accountHost is the git host the resolved account belongs to. Unstated means
-// github.com: every account that existed before this key did was a GitHub one, and
-// a config that never mentions a host has to keep behaving exactly as it always did.
+// accountHost is the git host the resolved account belongs to. Unstated means github.com: every account that existed before this key did was a GitHub one, and a config that never mentions a host has to keep behaving exactly as it always did.
 func (a *app) accountHost() string {
 	return a.cfg.hostOf(a.acct.name)
 }
 
-// accountServesHost: whether the account we resolved has credentials for this
-// host. A token is a credential for the git host that ISSUED it and for nowhere else,
-// so handing a GitHub token to a Gitea push authenticates nothing - and does it
-// while looking thoroughly configured, which is the part that costs an afternoon.
+// accountServesHost: whether the account we resolved has credentials for this host. A token is a credential for the git host that ISSUED it and for nowhere else, so handing a GitHub token to a Gitea push authenticates nothing - and does it while looking thoroughly configured, which is the part that costs an afternoon.
 func (a *app) accountServesHost(host string) bool {
 	return sameService(host, a.accountHost())
 }
@@ -281,6 +273,7 @@ const grantHostVar = "GITSBY_TOKEN_HOST"
 type tokenGrant struct {
 	host, token string
 	tools       map[string][]string
+	ghAliases   map[string]string
 }
 
 var runGrant struct {
@@ -334,7 +327,7 @@ func grantEnv(tool string, args ...string) []string {
 	if hostCLIs[tool] {
 		env = append(env, helperOnlyOurs(runGrant.g.host)...)
 	}
-	if tool == "gh" && ghStartsGit(args) {
+	if tool == "gh" && ghStartsGit(ghExpandAliases(args, runGrant.g.ghAliases)) {
 		if self, err := os.Executable(); err == nil {
 			env = append(env, "GH_PATH="+self)
 		}
@@ -356,10 +349,16 @@ var ghGitCommands = map[string][]string{
 	"skills":     {"publish"},
 }
 
-// ghStartsGit is whether gh args name one of ghGitCommands. Flags before the subcommand are skipped, -R and --repo with their value, as cobra finds the command.
+// ghStartsGit is whether gh args name one of ghGitCommands.
 func ghStartsGit(args []string) bool {
-	var words []string
-	for i := 0; i < len(args) && len(words) < 2; i++ {
+	at := ghCommandWords(args)
+	return len(at) == 2 && slices.Contains(ghGitCommands[args[at[0]]], args[at[1]])
+}
+
+// ghCommandWords is where the first 2 command words sit in gh args. Flags before them are skipped, -R and --repo with their value, as cobra finds the command.
+func ghCommandWords(args []string) []int {
+	var at []int
+	for i := 0; i < len(args) && len(at) < 2; i++ {
 		switch a := args[i]; {
 		case a == "--":
 			i = len(args)
@@ -367,10 +366,245 @@ func ghStartsGit(args []string) bool {
 			i++
 		case strings.HasPrefix(a, "-"):
 		default:
-			words = append(words, a)
+			at = append(at, i)
 		}
 	}
-	return len(words) == 2 && slices.Contains(ghGitCommands[words[0]], words[1])
+	return at
+}
+
+// ghBuiltins are gh 2.96's own command words with cobra's aliases for them, the top level under "" and the subcommands of the groups ghGitCommands names. gh refuses an alias that a built-in has the name of, so a word here is never one, and raw gh reads gh's aliases only for a word that isn't here. A command gh adds later costs that one read and nothing else.
+var ghBuiltins = map[string][]string{
+	"":           {"accessibility", "actions", "agent", "agent-task", "agent-tasks", "agents", "alias", "api", "at", "attestation", "auth", "browse", "cache", "codespace", "completion", "config", "copilot", "cs", "discussion", "environment", "exit-codes", "ext", "extension", "extensions", "formatting", "gist", "gpg-key", "help", "issue", "label", "licenses", "mintty", "org", "pr", "preview", "project", "reference", "release", "repo", "rs", "ruleset", "run", "search", "secret", "skill", "skills", "ssh-key", "status", "telemetry", "variable", "version", "workflow"},
+	"pr":         {"checkout", "checks", "close", "co", "comment", "create", "diff", "edit", "list", "lock", "ls", "merge", "new", "ready", "reopen", "revert", "review", "status", "unlock", "update-branch", "view"},
+	"repo":       {"archive", "autolink", "clone", "create", "delete", "deploy-key", "edit", "fork", "gitignore", "license", "list", "ls", "new", "read-dir", "read-file", "rename", "set-default", "sync", "unarchive", "view"},
+	"issue":      {"close", "comment", "create", "delete", "develop", "edit", "list", "lock", "ls", "new", "pin", "reopen", "status", "transfer", "unlock", "unpin", "view"},
+	"gist":       {"clone", "create", "delete", "edit", "list", "ls", "new", "rename", "view"},
+	"extension":  {"browse", "create", "exec", "install", "list", "ls", "remove", "search", "uninstall", "upgrade"},
+	"extensions": {"browse", "create", "exec", "install", "list", "ls", "remove", "search", "uninstall", "upgrade"},
+	"ext":        {"browse", "create", "exec", "install", "list", "ls", "remove", "search", "uninstall", "upgrade"},
+	"skill":      {"add", "install", "list", "ls", "preview", "publish", "search", "show", "update"},
+	"skills":     {"add", "install", "list", "ls", "preview", "publish", "search", "show", "update"},
+}
+
+// ghAliasAt is the alias gh args start with, as isAlias names them, and the args without its words, as gh hands them to it: a top-level one, or one under a group of ghBuiltins, such as 'pr c'. A name that a built-in has is no alias, as gh doesn't take it as one.
+func ghAliasAt(args []string, isAlias func(name string) bool) (name string, rest []string, ok bool) {
+	at := ghCommandWords(args)
+	if len(at) == 0 {
+		return "", nil, false
+	}
+	first := args[at[0]]
+	if slices.Contains(ghBuiltins[""], first) {
+		subs, group := ghBuiltins[first]
+		if !group || len(at) < 2 || slices.Contains(subs, args[at[1]]) {
+			return "", nil, false
+		}
+		name = first + " " + args[at[1]]
+	} else {
+		name, at = first, at[:1]
+	}
+	if !isAlias(name) {
+		return "", nil, false
+	}
+	for i, a := range args {
+		if !slices.Contains(at, i) {
+			rest = append(rest, a)
+		}
+	}
+	return name, rest, true
+}
+
+// ghMayBeAlias is whether gh args may start with an alias, so raw gh reads gh's aliases for them. Only the groups ghBuiltins lists are looked under, since a word under any other group would cost that read on every run of it.
+func ghMayBeAlias(args []string) bool {
+	_, _, ok := ghAliasAt(args, func(string) bool { return true })
+	return ok
+}
+
+// ghExpandAliases is gh args with the aliases they start with expanded as gh 2.96 does, so ghStartsGit reads the command that runs: gh's default 'co' is 'pr checkout'. Nil for a shell alias, one gh would refuse, or a chain past 8, none of which gets GH_PATH, since what a shell alias starts may run GH_PATH as gh.
+func ghExpandAliases(args []string, aliases map[string]string) []string {
+	isAlias := func(name string) bool { _, ok := aliases[name]; return ok }
+	for range 8 {
+		name, rest, ok := ghAliasAt(args, isAlias)
+		if !ok {
+			return args
+		}
+		expansion := aliases[name]
+		if strings.HasPrefix(expansion, "!") {
+			return nil
+		}
+		// As gh's expandAlias: while a $ is left, each word after the alias goes in for its $N, and the words after that go on the end.
+		var extra []string
+		for i, a := range rest {
+			if !strings.Contains(expansion, "$") {
+				extra = append(extra, a)
+			} else {
+				expansion = strings.ReplaceAll(expansion, "$"+strconv.Itoa(i+1), a)
+			}
+		}
+		for i := 0; i+1 < len(expansion); i++ {
+			if expansion[i] == '$' && expansion[i+1] >= '0' && expansion[i+1] <= '9' {
+				return nil
+			}
+		}
+		words, ok := ghSplitWords(expansion)
+		if !ok || len(words) == 0 {
+			return nil
+		}
+		args = append(words, extra...)
+	}
+	return nil
+}
+
+// ghSplitWords splits an alias the way gh's shlex does: blanks part words, single quotes keep anything, double quotes keep anything a backslash doesn't escape, a backslash outside them escapes the next character, and a # that starts a word starts a comment to the end of the line. False on an open quote or a trailing backslash, which gh refuses.
+func ghSplitWords(s string) ([]string, bool) {
+	var words []string
+	var word strings.Builder
+	inWord, quote, escaped, comment := false, rune(0), false, false
+	for _, r := range s {
+		switch {
+		case comment:
+			comment = r != '\n'
+		case escaped:
+			word.WriteRune(r)
+			escaped = false
+		case quote == '\'':
+			if r == '\'' {
+				quote = 0
+			} else {
+				word.WriteRune(r)
+			}
+		case quote == '"':
+			switch r {
+			case '"':
+				quote = 0
+			case '\\':
+				escaped = true
+			default:
+				word.WriteRune(r)
+			}
+		case r == ' ' || r == '\t' || r == '\n' || r == '\r':
+			if inWord {
+				words = append(words, word.String())
+				word.Reset()
+				inWord = false
+			}
+		case r == '#' && !inWord:
+			comment = true
+		default:
+			inWord = true
+			switch r {
+			case '\'', '"':
+				quote = r
+			case '\\':
+				escaped = true
+			default:
+				word.WriteRune(r)
+			}
+		}
+	}
+	if quote != 0 || escaped {
+		return nil, false
+	}
+	if inWord {
+		words = append(words, word.String())
+	}
+	return words, true
+}
+
+// grantGhAliases keeps gh's aliases for this run's grant, which grantEnv expands before it looks for one of ghGitCommands.
+func grantGhAliases(aliases map[string]string) {
+	runGrant.Lock()
+	defer runGrant.Unlock()
+	runGrant.g.ghAliases = aliases
+}
+
+// readGhAliases reads gh's aliases for raw gh args that may start with one, while the run holds a grant, so an alias such as gh's default 'co' gets GH_PATH as the command it stands for does (2026120419332699). Not otherwise, since it costs a start of gh.
+func readGhAliases(args []string) {
+	if _, token := granted(); token == "" || ghStartsGit(args) || !ghMayBeAlias(args) {
+		return
+	}
+	if out, ok := runOutOK("gh", "alias", "list"); ok {
+		grantGhAliases(parseGhAliases(out))
+	}
+}
+
+// parseGhAliases reads what 'gh alias list' prints, one 'name: expansion' line each, as gh 2.96 writes them through yaml.v3. A value in a form it doesn't read, such as a block, counts as a shell alias, so it gets no GH_PATH.
+func parseGhAliases(out string) map[string]string {
+	aliases := map[string]string{}
+	for line := range strings.Lines(out) {
+		line = strings.TrimRight(line, "\r\n")
+		if line == "" || strings.ContainsRune(" \t#", rune(line[0])) {
+			continue
+		}
+		key, rest, ok := yamlScalarAt(line, true)
+		if !ok {
+			continue
+		}
+		value, after, ok := yamlScalarAt(strings.TrimLeft(rest, " "), false)
+		if !ok || after != "" {
+			value = "!"
+		}
+		// gh splits a name as it does an alias, so 'pr c' and 'pr  c' are one name.
+		if words, ok := ghSplitWords(key); ok && len(words) > 0 {
+			aliases[strings.Join(words, " ")] = value
+		}
+	}
+	return aliases
+}
+
+// yamlScalarAt reads the YAML scalar line starts with, plain or quoted, and what follows it. A key ends at ': ' or a ':' that ends the line, and a value at the end of the line.
+func yamlScalarAt(line string, key bool) (value, rest string, ok bool) {
+	switch {
+	case strings.HasPrefix(line, "'"):
+		end := 1
+		for {
+			i := strings.IndexByte(line[end:], '\'')
+			if i < 0 {
+				return "", "", false
+			}
+			end += i + 1
+			if !strings.HasPrefix(line[end:], "'") {
+				break
+			}
+			end++
+		}
+		value, rest = strings.ReplaceAll(line[1:end-1], "''", "'"), line[end:]
+	case strings.HasPrefix(line, "\""):
+		end := 1
+		for end < len(line) && line[end] != '"' {
+			if line[end] == '\\' {
+				end++
+			}
+			end++
+		}
+		if end >= len(line) {
+			return "", "", false
+		}
+		var err error
+		if value, err = strconv.Unquote(line[:end+1]); err != nil {
+			return "", "", false
+		}
+		rest = line[end+1:]
+	case !key && (strings.HasPrefix(line, "|") || strings.HasPrefix(line, ">")):
+		return "", "", false
+	case key:
+		i := strings.Index(line, ": ")
+		if i < 0 && strings.HasSuffix(line, ":") {
+			i = len(line) - 1
+		}
+		if i <= 0 {
+			return "", "", false
+		}
+		return line[:i], line[i+1:], true
+	default:
+		return strings.TrimRight(line, " "), "", true
+	}
+	if !key {
+		return value, strings.TrimRight(rest, " "), true
+	}
+	if rest != ":" && !strings.HasPrefix(rest, ": ") {
+		return "", "", false
+	}
+	return value, rest[1:], true
 }
 
 // ghCredential answers gh's 'auth git-credential <op>' when GH_PATH names this binary, which only grantEnv sets, so a git that gh started on a fetch, pull or push asks gitsby rather than gh. It answers get as grantHelper does: only for https and the host in grantHostVar. Anything else gets nothing. False when argv isn't that call.

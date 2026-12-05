@@ -1021,6 +1021,9 @@ func (a *app) cmdPassthrough(tool string, args []string) error {
 			}
 		}
 	}
+	if name == "gh" {
+		readGhAliases(args)
+	}
 	// One line on stderr, so stdout holds only the tool. Not for a name taken from the
 	// remote's owner, the same test the identity block uses.
 	who := a.acct.ghWho

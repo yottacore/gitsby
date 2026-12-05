@@ -125,7 +125,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Under raw gh, a gh alias for a command that fetches, such as gh's default 'co' for pr checkout, still sends the token to any host through gh's helper
 	- ID: 2026120419332699
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261204-193326
@@ -136,6 +136,17 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: A token goes only to its account's host, per design.md's token table.
 	- Origin: dec04c, examined while fixing 2026120317325583, read only. gitsby sets GH_PATH only when the command words name one of ghGitCommands, so 'gitsby raw gh co 1' keeps gh's helper with no host. Plausible.
 	- Note: 2026120317325583's Decisions keep GH_PATH off aliases, since gitsby doesn't read gh's alias table and a shell alias or one naming an extension runs GH_PATH as gh. A fix reads 'gh alias list', or takes gh's default 'co' only.
+	- Closed reason: Done
+	- Reproduced [Bug]: 2026-12-05 on b23. Real gh 2.96 under 'raw gh co 1' in an Enterprise account's folder, made-up tokens and a local listener: gh's helper answered another host with the account's token. The token walk's co case fails on the unfixed build. Confirmed.
+	- Actual cause [Bug]: gitsby matched the command words against ghGitCommands and never expanded a gh alias, so 'co' kept gh's helper with no host.
+	- Actual fix [Bug]: raw gh reads 'gh alias list' when a command word isn't one of gh's own, keeps the aliases with the run's grant, and grantEnv expands an alias as gh 2.96 does before it checks ghGitCommands (readGhAliases, parseGhAliases, ghExpandAliases and ghBuiltins in account.go). design.md's token text, accounts.md and the changelog line for 2026120317325583 say so.
+	- Decisions: Read 'gh alias list' rather than take 'co' alone, so a user's alias and a changed 'co' count. Read only when a command word isn't one of gh 2.96's own (ghBuiltins), so 'raw gh pr list' and 'raw gh api' start gh no more than before; a command gh adds later costs one read. A nested alias such as 'pr c' is looked for under repo, pr, issue, gist, extension and skill only. A shell alias, a block value, a chain past 8 and one with a $N left over get no GH_PATH. gitsby's own gh calls don't read aliases, since they name gh's commands.
+	- Test case: Go [dg7gj] TestGhPathThroughAliases, [dg7gk] TestParseGhAliases, [dg7gm] TestGhAliasesReadOnlyWhenOneMayRun. test.bash [dfh5s] and [dfh5t] cases 'a git raw gh co starts'.
+	- Verified: the [dfh5s] co case fails on the unfixed build (walk alone 51/1) and passes after (52/0). [dg7gj] and [dg7gm] fail with the expansion taken out, [dg7gm] with the alias read made unconditional, and [dg7gk] with the splitter's comment rule taken out. Real gh 2.96 under 'raw gh co 1', as above: another host got the account's token before the fix and nothing after, and the account's host still got it. Quick gate passed, all areas: test.bash 2541/0, fuzz 310/0, parity 32/0. gosec on src-go: 34, as on dev.
+	- Swept: both spawn sites that hand gh its environment, named() and handover, go through grantEnv, which expands. gitsby's own gh calls name gh's commands. Each form gh 2.96 writes an alias in: plain, single and double quoted, and block.
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261205-100424
+	- Branch: dec05-2026120419332699
 
 - pr create from a fork whose gh default repo is the upstream skips its own open pull request as a fork's, and gh refuses in place of gitsby
 	- ID: 2026120415311055
