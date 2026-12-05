@@ -42,8 +42,8 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Opened: 20261204-204526
 	- Opened by:
 	- Target OS: All
-	- Steps to reproduce [Bug]: git -c user.email=caller@x.test -c include.path=<empty file> with an alias running gitsby raw git in account a's folder, whose git runs a nested gitsby raw git config user.email in account b's folder on the same host. Both accounts have a token and an email.
-	- Incorrect behavior [Bug]: The inner git reads b's email at exit 0, where plain git, each run alone and e466d21 give caller@x.test.
+	- Steps to reproduce [Bug]: git -c user.email=`caller@x.test` -c include.path=<empty file> with an alias running gitsby raw git in account a's folder, whose git runs a nested gitsby raw git config user.email in account b's folder on the same host. Both accounts have a token and an email.
+	- Incorrect behavior [Bug]: The inner git reads b's email at exit 0, where plain git, each run alone and e466d21 give `caller@x.test`.
 	- Expected behavior [Bug]: A caller's pair beats every gitsby run's identity keys, at any depth.
 	- Reproduced [Bug]: 2026-12-04 on b23 by the third diff pass, this build against its parent, git 2.51.
 	- Origin: dec04c third diff pass on a4319e3's fix commit, before the merge. Regression from 2026120420180277: the outer run moves the caller's user.email into GIT_CONFIG_COUNT, and the inner run then adds its own identity keys by count after it (src-go/account.go:893 and 899).
