@@ -55,6 +55,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Acceptance signoff: Self-closed: reproduced with real older builds, its tests failed before the fix and pass after.
 	- Closed: 20261204-185436
 	- Closed reason: Done
+	- Commit: a2cd7e8
 
 - The ssh -G read takes the ssh command's words without a shell, so a -F path written with a leading ~/ isn't found and an aliased remote reads as the wrong host
 	- ID: 2026120415311005
