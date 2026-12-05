@@ -616,13 +616,16 @@ type flatLine struct {
 	raw     string // the value as typed, comment and quotes included
 }
 
+// flatSpace is the ASCII spaces both v2.1.0 builds trimmed, less the line ends: bash's [[:space:]] in the C locale, and PowerShell's Trim and \s. PowerShell also trimmed Unicode spaces, where bash kept them.
+const flatSpace = " \t\v\f"
+
 // flatLines splits the old layout into lines. A file written on Windows reads
 // the same on Linux.
 func flatLines(text string) []flatLine {
 	lines := splitLines(text)
 	out := make([]flatLine, 0, len(lines))
 	for _, line := range lines {
-		text := strings.TrimLeft(line, " \t")
+		text := strings.TrimLeft(line, flatSpace)
 		if text == "" || strings.HasPrefix(text, "#") {
 			out = append(out, flatLine{text: text, note: true})
 			continue
@@ -635,8 +638,8 @@ func flatLines(text string) []flatLine {
 		out = append(out, flatLine{
 			text:    text,
 			setting: true,
-			key:     strings.ToLower(strings.TrimRight(key, " \t")),
-			raw:     strings.TrimLeft(raw, " \t"),
+			key:     strings.ToLower(strings.TrimRight(key, flatSpace)),
+			raw:     strings.TrimLeft(raw, flatSpace),
 		})
 	}
 	return out
@@ -836,15 +839,18 @@ func splitFlatValue(raw string) (value, comment string) {
 			return raw[1 : 1+end], comment
 		}
 	}
+	// v2.1.0 cut the comment first and then emptied a value still starting with '#', so '# #' is empty, not '#'.
+	value = raw
 	for i := 0; i+1 < len(raw); i++ {
-		if (raw[i] == ' ' || raw[i] == '\t') && raw[i+1] == '#' {
-			return strings.TrimRight(raw[:i], " \t"), "  " + raw[i+1:]
+		if strings.IndexByte(flatSpace, raw[i]) >= 0 && raw[i+1] == '#' {
+			value, comment = raw[:i], "  "+raw[i+1:]
+			break
 		}
 	}
-	if strings.HasPrefix(raw, "#") {
+	if strings.HasPrefix(value, "#") {
 		return "", "  " + raw
 	}
-	return strings.TrimRight(raw, " \t"), ""
+	return strings.TrimRight(value, flatSpace), comment
 }
 
 // accountForDir names the configured account whose folder holds this one. 'path' beats

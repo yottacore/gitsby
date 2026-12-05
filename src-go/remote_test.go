@@ -10,6 +10,7 @@
 package main
 
 import (
+	"context"
 	"net"
 	"os"
 	"os/exec"
@@ -876,12 +877,12 @@ func TestSSHCommandOnlyAShellCanRead(t *testing.T) { // [dfg25]
 			}
 		}
 	}
-	// ssh expands a leading '~/' in a key path itself, and gitsby's own sshkey
-	// command is spelled that way.
+	// gitsby's own sshkey command is spelled with a leading '~/', which the shell expands, so it splits. It goes to ssh expanded, as the shell hands it on (2026120415311005).
+	t.Setenv("HOME", "/home/test")
 	a := &app{}
 	a.git.coreSSHCommand.set("ssh -i ~/.ssh/work -o IdentitiesOnly=yes")
-	if got := a.sshArgv(); len(got) != 5 || got[2] != "~/.ssh/work" {
-		t.Errorf("sshArgv() with a '~/' key = %q, want it split as typed", got)
+	if got := a.sshArgv(); len(got) != 5 || got[2] != "/home/test/.ssh/work" {
+		t.Errorf("sshArgv() with a '~/' key = %q, want it split, with the home expanded", got)
 	}
 }
 
@@ -1062,6 +1063,68 @@ func TestSSHDestGoesWhereGitGoes(t *testing.T) { // [dg6bb]
 		if got := remoteTarget(url); got != "o/r" {
 			t.Errorf("remoteTarget(%q) = %q, want o/r", url, got)
 		}
+	}
+}
+
+// gitsby hands ssh the words git's shell hands it, a leading '~' expanded, read from what real git hands a stand-in ssh. ssh expands '~' in -i but not in -F, so a -F path read as typed named no file and an aliased remote read as the alias (2026120415311005).
+func TestSSHCommandWordsAsGitsShellGivesThem(t *testing.T) { // [dg6kq]
+	gittest.Isolate(t)
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in is a shell script")
+	}
+	home := t.TempDir()
+	bin, logFile := filepath.Join(home, "bin"), filepath.Join(home, "ssh.log")
+	if err := os.Mkdir(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stub := `#!/bin/sh
+printf '%s\n' "$0" "$@" > '` + logFile + `'
+case "$*" in
+*"-F ` + home + `/cfg/work -G -- git@gh-work") printf 'user git\nhostname github.com\n' ;;
+*-G*) printf 'user git\nhostname gh-work\n' ;;
+*) echo "Hi bob! You've successfully authenticated, but GitHub does not provide shell access." >&2 ;;
+esac
+exit 1
+`
+	if err := os.WriteFile(filepath.Join(bin, "ssh"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("GIT_SSH_VARIANT", "ssh")
+	const url = "git@gh-work:acme/proj.git"
+	for _, cmd := range []string{
+		"~/bin/ssh -F ~/cfg/work",
+		"ssh -F ~/cfg/work -i ~ -o User=git",
+		"ssh -F~/cfg/work -oUserKnownHostsFile=~/kh",
+		"ssh -i ~/.ssh/work -o IdentitiesOnly=yes",
+	} {
+		t.Setenv("GIT_SSH_COMMAND", cmd)
+		_ = exec.Command("git", "ls-remote", url).Run()
+		data, err := os.ReadFile(logFile)
+		if err != nil {
+			t.Fatalf("%q: git ran no ssh: %v", cmd, err)
+		}
+		// $0, then the command's own words, then git's: '-o SendEnv=...', the host and the remote command.
+		gitWords := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+		a := &app{}
+		argv := a.sshArgv()
+		if len(gitWords) < len(argv) || !slices.Equal(gitWords[1:len(argv)], argv[1:]) {
+			t.Errorf("%q: sshArgv() = %q, git's ssh got %q", cmd, argv, gitWords)
+			continue
+		}
+		if strings.HasPrefix(argv[0], "/") && argv[0] != gitWords[0] {
+			t.Errorf("%q: sshArgv() runs %q, git ran %q", cmd, argv[0], gitWords[0])
+		}
+	}
+	// What the words were for: the -F the shell expanded names the config that maps the alias to github.com, and a program named from home runs.
+	t.Setenv("GIT_SSH_COMMAND", "~/bin/ssh -F ~/cfg/work")
+	a := &app{}
+	if got := parseRemote(url, a.sshArgv).host; got != "github.com" {
+		t.Errorf("parseRemote(%q).host = %q, want github.com through the command's -F", url, got)
+	}
+	if got := probeSSHLogin(context.Background(), os.Environ(), url, a.sshArgv(), nil, 10*time.Second); got != "bob" {
+		t.Errorf("probeSSHLogin through '~/bin/ssh' = %q, want bob", got)
 	}
 }
 

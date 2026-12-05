@@ -230,13 +230,21 @@ func (a *app) sshArgv() []string {
 		}
 	}
 	words, _ := sshWords(a.gitSSHCommand())
-	return words
+	return shellTilde(words)
 }
 
-// sshWords is an ssh command split the way git's shell would split it, or false
-// when that shell would do more than split it on blanks: a quote, a variable, a
-// backtick, '~user'. A leading '~/' stays, since ssh expands that in a key path
-// itself, and gitsby's own sshkey command is spelled that way.
+// shellTilde expands a word that is '~' or starts with '~/' to the home folder, as git's shell does before ssh sees it. ssh expands '~' in -i but not in -F, so a -F path read as typed named no file, and a program named '~/bin/ssh' was never found. Only at the start of a word: the shell leaves '-F~/x' and 'X=~/x' alone. Left as typed with no home to give.
+func shellTilde(words []string) []string {
+	out := slices.Clone(words)
+	for i, word := range out {
+		if word == "~" || strings.HasPrefix(word, "~/") {
+			out[i] = pathSpelling(word)
+		}
+	}
+	return out
+}
+
+// sshWords is an ssh command split the way git's shell would split it, or false when that shell would do more than split it on blanks and expand a leading '~/' (shellTilde): a quote, a variable, a backtick, '~user'.
 func sshWords(cmd string) ([]string, bool) {
 	if strings.ContainsAny(cmd, "\"'\\$`;&|<>()\n") {
 		return nil, false

@@ -81,6 +81,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - A credential helper given to a git above Gitsby with `-c`, such as `git -c credential.helper=store` running an alias that runs Gitsby, no longer gets the account's token. git reads those after the helpers Gitsby clears, so a git that `raw gh`, `raw glab` or `raw tea` starts still asked it about any host, and git asked it to store the token. Gitsby now clears them again after yours.
 
+- A git that `raw gh repo sync`, `raw gh pr checkout` or another gh command starts to fetch, pull or push no longer hands an Enterprise token to another host. gh passes its own credential helper for every host there, and it answered with the token, a submodule's host included. For those commands Gitsby now sets `GH_PATH` to itself, so that helper is Gitsby, which answers only for the account's host, over https.
+
 - A v3.0.0-beta.1 run started inside a run of this version, or around one, no longer gives its token to the other run's host. Both builds read the token from the same variable. Gitsby's helper now reads it from one older builds don't set.
 
 - A github.com account no longer takes the token gh holds for the same login on an Enterprise host. Gitsby and the helper `account apply` writes asked gh for the login's token without naming a host, so gh answered for the host `GH_HOST` names. Run `account apply` again to rewrite the helper.
@@ -192,6 +194,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Converting an SHCL 2.x accounts file keeps a value holding a byte that isn't UTF-8 the way 2.x read it, as the replacement character U+FFFD. It used to keep the byte, so the value read differently after the conversion, with no word about it.
 
 - Converting an SHCL 2.x accounts file keeps what 2.x read from a name, email or key file with a comma, such as `name: Doe, Jane`, from a `* item` with a quote before a `#` or a `,`, from a line holding only a no-break space or a form feed, and from a first line after a byte-order mark. It used to read the name as a list, cut the item at the `#`, end the account's block at the blank line, and cut line 1's value at a `#` after a quote.
+
+- A v2.1.0 accounts file reads, and converts, as v2.1.0 read it when a value starts with `#` and has a comment after it, such as `name = # #`, or when a form feed or vertical tab sits around a key or a value, or before a `#` comment. The first read `#` as the name, where v2.1.0 read it empty. The second kept the form feed in the value, and the comment with it, and a line starting with one was listed as ignored.
 
 - In a clone that fetches only some of origin's branches, as `git clone --depth 1` and `--single-branch` make, `br create`, `br hotfix`, `br switch`, `br merge`, `br prune`, `pr create`, `pr ok` and `release` refuse while origin's `dev` can't be seen, and name `git remote set-branches origin '*'`. `br merge` used to go into `main` there and push it, passing over origin's `dev`. `br create`, `br hotfix` and `br switch` also refuse a branch the fetch doesn't bring in. `pullcom` and `sync` work as before.
 

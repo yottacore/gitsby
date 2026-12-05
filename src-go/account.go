@@ -10,8 +10,13 @@
 package main
 
 import (
+	"bufio"
 	"context"
+	"errors"
+	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -314,8 +319,8 @@ var gitRunners = map[string]bool{"git": true, "tig": true, "lazygit": true, "gh"
 // hostCLIs get their own token variable, and a git they start keeps it. gh's and glab's helpers answer any host with it, so that git gets no helper but gitsby's.
 var hostCLIs = map[string]bool{"gh": true, "glab": true, "tea": true}
 
-// grantEnv is what tool gets of this run's grant, as KEY=VALUE pairs.
-func grantEnv(tool string) []string {
+// grantEnv is what tool gets of this run's grant, as KEY=VALUE pairs. args are the tool's own, which say whether gh gets GH_PATH.
+func grantEnv(tool string, args ...string) []string {
 	runGrant.Lock()
 	defer runGrant.Unlock()
 	if runGrant.g.token == "" {
@@ -329,7 +334,93 @@ func grantEnv(tool string) []string {
 	if hostCLIs[tool] {
 		env = append(env, helperOnlyOurs(runGrant.g.host)...)
 	}
+	if tool == "gh" && ghStartsGit(args) {
+		if self, err := os.Executable(); err == nil {
+			env = append(env, "GH_PATH="+self)
+		}
+	}
 	return append(env, runGrant.g.tools[tool]...)
+}
+
+// ghGitCommands are gh's commands that start a git clone, fetch, pull or push with gh's own helper, from the callers of Clone, Fetch, Pull, Push and AuthenticatedCommand in gh 2.96's source, with cobra's aliases for them.
+// Why: gh passes '-c credential.helper= -c credential.helper=!"<GH_PATH>" auth git-credential' on a fetch, pull or push, with no host, after every clear gitsby can give, and that helper answers any host but github.com with GH_ENTERPRISE_TOKEN. With GH_PATH naming gitsby, ghCredential answers instead, for the grant's host only. Not 'auth', whose setup-git writes GH_PATH into the git config, nor an extension, codespace or alias, which run GH_PATH as gh. Backlog 2026120317325583.
+var ghGitCommands = map[string][]string{
+	"repo":       {"sync", "clone", "fork", "create", "new"},
+	"pr":         {"checkout", "co", "create", "new", "merge"},
+	"issue":      {"develop"},
+	"gist":       {"clone"},
+	"extension":  {"install", "upgrade"},
+	"extensions": {"install", "upgrade"},
+	"ext":        {"install", "upgrade"},
+	"skill":      {"publish"},
+	"skills":     {"publish"},
+}
+
+// ghStartsGit is whether gh args name one of ghGitCommands. Flags before the subcommand are skipped, -R and --repo with their value, as cobra finds the command.
+func ghStartsGit(args []string) bool {
+	var words []string
+	for i := 0; i < len(args) && len(words) < 2; i++ {
+		switch a := args[i]; {
+		case a == "--":
+			i = len(args)
+		case a == "-R" || a == "--repo":
+			i++
+		case strings.HasPrefix(a, "-"):
+		default:
+			words = append(words, a)
+		}
+	}
+	return len(words) == 2 && slices.Contains(ghGitCommands[words[0]], words[1])
+}
+
+// ghCredential answers gh's 'auth git-credential <op>' when GH_PATH names this binary, which only grantEnv sets, so a git that gh started on a fetch, pull or push asks gitsby rather than gh. It answers get as grantHelper does: only for https and the host in grantHostVar. Anything else gets nothing. False when argv isn't that call.
+// Why https: gh's helper has no scheme in its key, so git asks it for an http:// remote too, and the token would go out in cleartext. gh's own helper refuses all but https, and grantHelper's key names it (2026120419500452).
+func ghCredential(argv []string, stdin io.Reader, stdout io.Writer) bool {
+	if len(argv) != 3 || argv[0] != "auth" || argv[1] != "git-credential" || !ghPathIsUs() {
+		return false
+	}
+	host, protocol := "", ""
+	sc := bufio.NewScanner(stdin)
+	// A key sent twice takes its last value, as git and gh read it.
+	for sc.Scan() && sc.Text() != "" {
+		if h, ok := strings.CutPrefix(sc.Text(), "host="); ok {
+			host = strings.ToLower(h)
+		} else if p, ok := strings.CutPrefix(sc.Text(), "protocol="); ok {
+			protocol = p
+		}
+	}
+	// git writes the whole request to a store or erase too, and a helper gone before it's read can fail the write.
+	_, _ = io.Copy(io.Discard, stdin)
+	if argv[2] != "get" || protocol != "https" || host == "" || host != os.Getenv(grantHostVar) {
+		return true
+	}
+	// A write that fails leaves git with no answer, which it reads as none.
+	_, _ = fmt.Fprintf(stdout, "username=%s\npassword=%s\n", os.Getenv(userEnvVar), os.Getenv(hostTokenVar))
+	return true
+}
+
+// ghTelemetry hands gh's 'send-telemetry' on to the real gh, with its stdin, when GH_PATH names this binary. gh 2.96 starts GH_PATH for it at exit while telemetry is on, its default for github.com, so without this a gh command that ghGitCommands lists would drop what plain gh sends. False when argv isn't that call.
+func ghTelemetry(argv []string, stdin io.Reader) (exitCode int, took bool) {
+	if len(argv) != 1 || argv[0] != "send-telemetry" || !ghPathIsUs() {
+		return 0, false
+	}
+	cmd := toolCmd("gh", argv...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			return exitErr.ExitCode(), true
+		}
+		return 1, true
+	}
+	return 0, true
+}
+
+// ghPathIsUs is whether GH_PATH is this binary's path. By text, since grantEnv set it from os.Executable and git starts it by that same text.
+func ghPathIsUs() bool {
+	ghPath := os.Getenv("GH_PATH")
+	exe, err := os.Executable()
+	return ghPath != "" && err == nil && filepath.Clean(ghPath) == filepath.Clean(exe)
 }
 
 // helperOnlyOurs numbers 2 more config keys on from this process's GIT_CONFIG_COUNT: an empty credential.helper, which empties git's list of every helper before it, then gitsby's own again, and the same 2 after the caller's -c pairs (configParamsAfter). A helper the tool passes with -c is read after all of them, and gh's names its host on a clone. Backlog 2026120313540420.
@@ -390,9 +481,9 @@ func helperKey(host string) string { return "credential.https://" + host + ".hel
 // grantHelper is the helper gitsby sets. It answers only when git asks about the host in grantHostVar, which comes with the token, so a helper line that a gitsby run above this one left in GIT_CONFIG_* gets nothing from this run's grant. Lower case, as the fragment's helper compares. Backlog 2026120313535864.
 const grantHelper = `!f(){ test "$1" = get || return 0; h=; while IFS= read -r l && test -n "$l"; do case $l in host=*) h=${l#host=} ;; esac; done; case $h in *[[:upper:]]*) h=$(printf %s "$h" | tr '[:upper:]' '[:lower:]') ;; esac; test -n "$h" && test "$h" = "${` + grantHostVar + `}" || return 0; echo "username=${` + userEnvVar + `}"; echo "password=${` + hostTokenVar + `}"; }; f`
 
-// toolEnv is the environment tool runs with: this process's own, plus its part of the grant.
-func toolEnv(tool string) []string {
-	return append(os.Environ(), grantEnv(tool)...)
+// toolEnv is the environment tool runs with, given args: this process's own, plus its part of the grant.
+func toolEnv(tool string, args ...string) []string {
+	return append(os.Environ(), grantEnv(tool, args...)...)
 }
 
 // toolKey is the tool a program name or path is, for the grant: Debian's tea-cli is

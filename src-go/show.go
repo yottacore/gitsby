@@ -691,9 +691,8 @@ func (a *app) showSSHLine(remoteURL string) {
 		return
 	}
 	ssh := readSSHConfig(sshConfigArgs(a.sshArgv(), sshDest(remoteURL)))
-	// An '-i' in git's own ssh command outranks ssh -G's pick, since with IdentitiesOnly
-	// ssh_config's candidates never get a look in.
-	fields := a.sshArgv()
+	// An '-i' in git's own ssh command outranks ssh -G's pick, since with IdentitiesOnly ssh_config's candidates never get a look in. Shown as typed, '~/' and all, as ssh -G shows its own.
+	fields, _ := sshWords(a.gitSSHCommand())
 	for i, arg := range fields {
 		if arg == "-i" && i+1 < len(fields) {
 			ssh.keyFile = fields[i+1]
