@@ -36,7 +36,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - A caller helper key with padding in the old 'key=value' form is moved untrimmed, and every git under gitsby fails
 	- ID: 2026120419500486
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261204-195004
@@ -47,11 +47,21 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: The key is trimmed as git reads it, and git runs.
 	- Reproduced [Bug]: 2026-12-04 on b23 by the diff pass, the same probe test in copies of dec04c and e466d21. e466d21 worked.
 	- Origin: dec04c diff pass on e466d21..dec04c, before the merge. Regression from 2026120415311022: paramsWithoutHelpers (src-go/account.go, about line 482) writes the key as read to GIT_CONFIG_KEY_n. git trims a key in the old form, but doesn't trim count keys.
+	- Closed reason: Done
+	- Actual cause [Bug]: git trims the key of a pair in the older 'key=value' form, but not a count key. isHelperKey matched the padded key, and it was written to GIT_CONFIG_KEY_n as read.
+	- Actual fix [Bug]: splitConfigParams trims an older-form key as git_config_parse_parameter does, and isHelperKey no longer trims, so a key is matched and moved as git reads it (account.go).
+	- Decisions: Trim with git's own space set, space, tab, LF and CR. The gap between pairs takes the same set: \v and \f were read as gaps, which git refuses as bogus, so a pair list git refuses is now left alone. A key in the newer form isn't trimmed, as git doesn't, so a padded one stays where it is and git refuses it as before.
+	- Branch: dec04c-2026120419500452-fix
+	- Test case: Go [dg6pb] TestCallerParamsOlderFormKeyTrimmed.
+	- Verified: [dg6pb] fails on the unfixed build (git: invalid key: credential.helper, exit 128) and passes after. It fails with the trim taken out (the padded helper, left in place, stored the grant token) and with \v and \f put back in the space set. Built binaries with GIT_CONFIG_PARAMETERS="'credential.helper =store --file=X'": the unfixed one exits 128, the fixed one runs and stores nothing. Quick gate passed, all areas: test.bash 2539/0, fuzz 310/0, parity 32/0. gosec on src-go: 34, as on dev.
+	- Swept: the 2 places a pair is read, the older form's key and the gap between pairs, and isHelperKey and isIncludeKey, which take the key as read. The value is not trimmed, as git doesn't.
+	- Acceptance signoff: Self-closed: reproduced with a real build, its test failed before the fix and passes after.
+	- Closed: 20261204-195918
 
 - A helper pulled in through a caller's -c include.path is read after gitsby's clear, so the grant token can be stored
 	- ID: 2026120419500469
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
 	- Opened: 20261204-195004
@@ -62,21 +72,44 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: No helper but gitsby's sees the grant, as at e466d21.
 	- Reproduced [Bug]: 2026-12-04 on b23 by the diff pass, a probe test calling setGrantHelper then git credential approve on git 2.51, in copies of dec04c and e466d21. The leak file was written only on dec04c.
 	- Origin: dec04c diff pass on e466d21..dec04c, before the merge. Regression from 2026120415311022: setGrantHelper (src-go/account.go:446) and helperOnlyOurs (account.go:423) put the clear only in GIT_CONFIG_COUNT keys, which git reads before GIT_CONFIG_PARAMETERS. At e466d21 the clear went after the caller's pairs.
+	- Closed reason: Done
+	- Actual cause [Bug]: git reads the file an include.path or includeIf.<condition>.path names where the pair sits. In GIT_CONFIG_PARAMETERS that is after every count key, so after gitsby's clear, and only the helper keys there were moved ahead of it.
+	- Actual fix [Bug]: include.path and includeIf.<condition>.path pairs move from GIT_CONFIG_PARAMETERS to the count keys with the helpers, ahead of the clear (isIncludeKey, used by paramsWithoutHelpers, so both setGrantHelper and helperOnlyOurs). design.md's token text and table and the changelog line for 2026120317325559 say so.
+	- Decisions: Move the 2 include forms with the helpers. They are the only pairs git reads a file from, so the only others that can bring a helper in. Matched as git_config_include matches them: section and name in any case, and includeIf only with a condition. A condition reads the same from a count key, checked with hasconfig:remote.*.url on git 2.51.
+		- Cost taken: the included file is now read ahead of the caller's other -c pairs. Where such a pair given before the include sets the same key as the file, the pair now wins.
+		- Dropped: moving every caller pair to the count keys, which keeps the order whole. A pair given no value, git's implicit true, has no count key form, and it would reverse the line Against names. Dropped: removing the include, which loses its other keys and its helper for other hosts.
+	- Against: 2026120415311022's Decisions, "Only helper keys move". Widened to the pairs that can bring a helper in. The other pairs still keep their bytes and place.
+	- Branch: dec04c-2026120419500452-fix
+	- Test case: Go [dg6pa] TestCallerParamsIncludeMoved.
+	- Verified: [dg6pa] fails on the unfixed build (the included helper stored the grant token, and answered another host for a git gh starts) and passes after, and fails with isIncludeKey taken out. Built binaries under git -c include.path=<file with a store helper> running an alias that runs raw git credential approve: the unfixed one wrote the token to the store file, the fixed one doesn't. tools/nested-older-rig.bash with v3.0.0-beta.1 and this build nested, with no caller helper, a caller helper and a caller include: each inner run got its own token. [dg6m2], [dg6m3] and [dg69z] pass. Quick gate passed, all areas: test.bash 2539/0, fuzz 310/0, parity 32/0. gosec on src-go: 34, as on dev.
+	- Swept: both readers of GIT_CONFIG_PARAMETERS in src-go, setGrantHelper and helperOnlyOurs, through paramsWithoutHelpers. An include in the config files or the caller's count keys is read before the clear already.
+	- Acceptance signoff: Self-closed: reproduced with a real build, its test failed before the fix and passes after.
+	- Closed: 20261204-195918
 
 - gitsby answers gh's auth git-credential get for an http remote, so the grant token goes out in cleartext
 	- ID: 2026120419500452
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: High
 	- Opened: 20261204-195004
 	- Opened by:
 	- Target OS: All
-	- Steps to reproduce [Bug]: With a grant for host H, a gh command that fetches, pulls or pushes http://H/... passes gh's unscoped helper, now gitsby through GH_PATH, and git asks it with protocol=http.
+	- Steps to reproduce [Bug]: With a grant for host H, a gh command that fetches, pulls or pushes `http://H/...` passes gh's unscoped helper, now gitsby through GH_PATH, and git asks it with protocol=http.
 	- Incorrect behavior [Bug]: gitsby answers with the grant token, and git sends it in cleartext.
 	- Expected behavior [Bug]: Answer only for protocol=https, as gh's own helper does.
 	- Reproduced [Bug]: 2026-12-04 on b23 by the diff pass: git -c credential.helper= -c credential.helper=<gitsby> auth git-credential fetch against a local http listener answering 401, made-up token. The listener logged the token.
 	- Origin: dec04c diff pass on e466d21..dec04c, before the merge. Regression from 2026120317325583: ghCredential (src-go/account.go:390) doesn't read protocol=. Real gh's helper refuses anything but https, and gitsby's own helper is scoped to credential.https://<host>.helper.
+	- Closed reason: Done
+	- Actual cause [Bug]: ghCredential read only host= from the request. gh's fetch helper has no scheme in its key, so git asks it for an http:// remote too.
+	- Actual fix [Bug]: ghCredential answers get only when the request's protocol is https, as gh's own helper does, besides the host check (account.go). design.md's token text and table, accounts.md and the changelog line for 2026120317325583 say so.
+	- Decisions: protocol must be exactly https, as gh 2.96 compares it. A key sent twice takes its last value, as git and gh read it. A request with no protocol gets nothing, as under gh.
+	- Branch: dec04c-2026120419500452-fix
+	- Test case: Go [dg6p9] TestGhCredentialOnlyHTTPS.
+	- Verified: [dg6p9] fails on the unfixed build (http, HTTPS, ssh and a padded https all got the grant token through real git) and passes after. Built binaries, real git 2.51, gh's helper pairs and a made-up token: the unfixed binary answered protocol=http, the fixed one answers only https. [dg6n7], [dg6n8] and the rest of the Go tests pass. Quick gate passed, all areas: test.bash 2539/0, fuzz 310/0, parity 32/0. gosec on src-go: 34, as on dev.
+	- Swept: every helper that answers with the grant. grantHelper and the account fragment's helper sit under credential.https://<host>.helper (helperKey, accountcmd.go), so git asks them only over https. ghCredential is the only one whose key has no scheme.
+	- Acceptance signoff: Self-closed: reproduced, its test failed before the fix and passes after.
+	- Closed: 20261204-195918
 
 - Under raw gh, a gh alias for a command that fetches, such as gh's default 'co' for pr checkout, still sends the token to any host through gh's helper
 	- ID: 2026120419332699

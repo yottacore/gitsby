@@ -936,13 +936,19 @@ func TestGrantReachesChildren(t *testing.T) { // [dfjxc]
 // credFill runs real git credential fill for host in env, with any -c pairs first, and returns the password line or nothing.
 func credFill(t *testing.T, env []string, host string, cfg ...string) string {
 	t.Helper()
+	return credFillAs(t, env, "https", host, cfg...)
+}
+
+// credFillAs is credFill for a remote on protocol, as git asks for an http:// one.
+func credFillAs(t *testing.T, env []string, protocol, host string, cfg ...string) string {
+	t.Helper()
 	var args []string
 	for _, c := range cfg {
 		args = append(args, "-c", c)
 	}
 	cmd := toolCmd("git", append(args, "credential", "fill")...)
 	cmd.Env = append(env, "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS=")
-	cmd.Stdin = strings.NewReader("protocol=https\nhost=" + host + "\n\n")
+	cmd.Stdin = strings.NewReader("protocol=" + protocol + "\nhost=" + host + "\n\n")
 	out, err := cmd.Output()
 	// No helper answering is a plain exit 128. A git that never started would read as that and pass every "gets nothing" case.
 	var exit *exec.ExitError
@@ -1124,6 +1130,36 @@ func TestGhCredentialTakesOnlyItsCall(t *testing.T) { // [dg6n8]
 		if took, _ := ask("auth", "git-credential", "get"); took {
 			t.Errorf("taken with GH_PATH %q", ghPath)
 		}
+	}
+}
+
+// gh's fetch helper has no host or scheme in its key, so git asks it for an http:// remote too, and the grant's token went out in cleartext. gh's own helper answers only https, as gitsby's own helper does through its key (2026120419500452).
+func TestGhCredentialOnlyHTTPS(t *testing.T) { // [dg6p9]
+	credFixture(t)
+	t.Setenv("GH_PATH", "")
+	env := toolEnv("gh", "repo", "sync")
+	ghPairs := []string{"credential.helper=", fmt.Sprintf("credential.helper=!%q auth git-credential", envValue(env, "GH_PATH"))}
+	for _, protocol := range []string{"http", "HTTPS", "ssh", "https "} {
+		if got := credFillAs(t, env, protocol, "ghe.example.test", ghPairs...); got != "" {
+			t.Errorf("gh's fetch helper, asked for the grant's host over %q: %s", protocol, got)
+		}
+	}
+	if got := credFillAs(t, env, "https", "ghe.example.test", ghPairs...); got != "password=tok_grant" {
+		t.Errorf("gh's fetch helper, asked for the grant's host over https: %q, want the grant's token", got)
+	}
+	// git always sends a protocol. One that's missing, or comes after the host, is read the same way gh reads it.
+	t.Setenv("GH_PATH", envValue(env, "GH_PATH"))
+	t.Setenv(grantHostVar, "ghe.example.test")
+	t.Setenv(hostTokenVar, "tok_grant")
+	for _, req := range []string{"host=ghe.example.test\n\n", "protocol=http\nhost=ghe.example.test\n\n", "host=ghe.example.test\nprotocol=http\n\n", "protocol=https\nprotocol=http\nhost=ghe.example.test\n\n"} {
+		var out strings.Builder
+		if took := ghCredential([]string{"auth", "git-credential", "get"}, strings.NewReader(req), &out); !took || out.String() != "" {
+			t.Errorf("%q: %v %q, want taken and nothing written", req, took, out.String())
+		}
+	}
+	var out strings.Builder
+	if ghCredential([]string{"auth", "git-credential", "get"}, strings.NewReader("host=ghe.example.test\nprotocol=https\n\n"), &out); out.String() == "" {
+		t.Error("https after the host: nothing written")
 	}
 }
 
@@ -1344,6 +1380,94 @@ func TestCallerParamsHelpersMoved(t *testing.T) { // [dg6m3]
 	}
 	// A pair git can't read, or a helper with no value, which git refuses, leaves the pairs alone.
 	for _, bad := range []string{`'credential.helper=x`, `'credential.helper=x'y`, `'credential.helper'`, `'credential.helper'=`} {
+		if moved, rest := paramsWithoutHelpers(bad); moved != nil || rest != bad {
+			t.Errorf("%q: moved %q, left %q", bad, moved, rest)
+		}
+	}
+}
+
+// A caller's -c include.path or includeIf.<cond>.path brings in a file's helper where the pair sits, and git reads GIT_CONFIG_PARAMETERS after every clear gitsby adds by count. So that helper was asked to store the grant's token (2026120419500469). Those pairs move ahead of the clear with the helpers.
+func TestCallerParamsIncludeMoved(t *testing.T) { // [dg6pa]
+	dir := t.TempDir()
+	stored := filepath.ToSlash(filepath.Join(dir, "stored"))
+	inc := filepath.ToSlash(filepath.Join(dir, "inc.cfg"))
+	helper := `!f(){ case $1 in get) echo username=u; echo password=tok_inc ;; store) cat >> '` + stored + `' ;; esac; }; f`
+	if err := os.WriteFile(inc, []byte("[credential]\n\thelper = \""+strings.ReplaceAll(helper, `"`, `\"`)+"\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	remote := "remote.x.url=https://a.example.test/r"
+	for _, pairs := range [][]string{
+		{"core.abbrev=12", "include.path=" + inc},
+		{"core.abbrev=12", "Include.PATH=" + inc},
+		{remote, "includeIf.hasconfig:remote.*.url:https://a.example.test/**.path=" + inc},
+		{"INCLUDEIF.hasconfig:remote.*.url:https://a.example.test/**.Path=" + inc, remote},
+	} {
+		credFixture(t)
+		_ = os.Remove(stored)
+		t.Setenv("GIT_CONFIG_PARAMETERS", "")
+		t.Setenv("GIT_CONFIG_PARAMETERS", paramsFromGit(t, pairs...))
+		if got := credFill(t, toolEnv("gh"), "third.example.test"); got != "" {
+			t.Errorf("%q: a git gh starts, before setGrantHelper, asked for another host: %s", pairs, got)
+		}
+		if err := setGrantHelper("ghe.example.test"); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(strings.ToLower(os.Getenv("GIT_CONFIG_PARAMETERS")), "include") {
+			t.Errorf("%q: the include is left in the -c pairs: %q", pairs, os.Getenv("GIT_CONFIG_PARAMETERS"))
+		}
+		for _, tool := range []string{"git", "gh", "glab"} {
+			env := toolEnv(tool)
+			if got := credFill(t, env, "ghe.example.test"); got != "password=tok_grant" {
+				t.Errorf("%q: %s asked for the grant's host: %q", pairs, tool, got)
+			}
+			credApprove(t, env, "ghe.example.test", "tok_grant")
+		}
+		// Moved, not dropped: under raw git it still answers another host, as a caller's helper does.
+		if got := credFill(t, toolEnv("git"), "third.example.test"); got != "password=tok_inc" {
+			t.Errorf("%q: git asked for another host: %q, want the included helper's", pairs, got)
+		}
+		if got := credFill(t, toolEnv("gh"), "third.example.test"); got != "" {
+			t.Errorf("%q: a git gh starts, asked for another host: %s", pairs, got)
+		}
+		if b, err := os.ReadFile(stored); err == nil {
+			t.Errorf("%q: the included helper was asked to store the grant's token: %q", pairs, b)
+		}
+	}
+	// git follows only include.path and includeIf.<cond>.path, so the rest keep their place.
+	for _, kept := range []string{"'include.x.path=/y'", "'includeIf.path=/y'", "'include.path'", "'core.include=/y'"} {
+		if moved, rest := paramsWithoutHelpers(kept); moved != nil || rest != kept {
+			t.Errorf("%q: moved %q, left %q", kept, moved, rest)
+		}
+	}
+}
+
+// A key in the older 'key=value' form is trimmed as git reads it, but a count key isn't, so a padded helper key moved as written failed every git with "invalid key" (2026120419500486).
+func TestCallerParamsOlderFormKeyTrimmed(t *testing.T) { // [dg6pb]
+	credFixture(t)
+	stored := filepath.ToSlash(filepath.Join(t.TempDir(), "stored"))
+	t.Setenv("GIT_CONFIG_PARAMETERS", "'credential.helper =!f(){ case $1 in get) echo username=u; echo password=tok_params ;; store) cat >> "+stored+" ;; esac; }; f' '\tcredential.https://c.example.test.helper\r=two' ' core.abbrev = 12'")
+	if err := setGrantHelper("ghe.example.test"); err != nil {
+		t.Fatal(err)
+	}
+	if got := os.Getenv("GIT_CONFIG_PARAMETERS"); got != "' core.abbrev = 12'" {
+		t.Errorf("left in the -c pairs: %q, want the padded helpers moved", got)
+	}
+	cmd := toolCmd("git", "config", "--get", "core.abbrev")
+	if out, err := cmd.CombinedOutput(); err != nil || string(out) != " 12\n" {
+		t.Fatalf("git with the moved keys: %v %q", err, out)
+	}
+	if got := credFill(t, toolEnv("git"), "ghe.example.test"); got != "password=tok_grant" {
+		t.Errorf("git asked for the grant's host: %q", got)
+	}
+	if got := credFill(t, toolEnv("git"), "third.example.test"); got != "password=tok_params" {
+		t.Errorf("git asked for another host: %q, want the caller's helper", got)
+	}
+	credApprove(t, toolEnv("git"), "ghe.example.test", "tok_grant")
+	if b, err := os.ReadFile(stored); err == nil {
+		t.Errorf("the caller's padded helper was asked to store the grant's token: %q", b)
+	}
+	// git's spaces are these 4 alone, so a vertical tab is neither trimmed nor a gap between pairs, and git refuses it.
+	for _, bad := range []string{"'credential.helper\v=x'", "'core.abbrev=12'\v'credential.helper=x'"} {
 		if moved, rest := paramsWithoutHelpers(bad); moved != nil || rest != bad {
 			t.Errorf("%q: moved %q, left %q", bad, moved, rest)
 		}

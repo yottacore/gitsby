@@ -373,21 +373,25 @@ func ghStartsGit(args []string) bool {
 	return len(words) == 2 && slices.Contains(ghGitCommands[words[0]], words[1])
 }
 
-// ghCredential answers gh's 'auth git-credential <op>' when GH_PATH names this binary, which only grantEnv sets, so a git that gh started on a fetch, pull or push asks gitsby rather than gh. It answers get as grantHelper does: only for the host in grantHostVar. Anything else gets nothing. False when argv isn't that call.
+// ghCredential answers gh's 'auth git-credential <op>' when GH_PATH names this binary, which only grantEnv sets, so a git that gh started on a fetch, pull or push asks gitsby rather than gh. It answers get as grantHelper does: only for https and the host in grantHostVar. Anything else gets nothing. False when argv isn't that call.
+// Why https: gh's helper has no scheme in its key, so git asks it for an http:// remote too, and the token would go out in cleartext. gh's own helper refuses all but https, and grantHelper's key names it (2026120419500452).
 func ghCredential(argv []string, stdin io.Reader, stdout io.Writer) bool {
 	if len(argv) != 3 || argv[0] != "auth" || argv[1] != "git-credential" || !ghPathIsUs() {
 		return false
 	}
-	host := ""
+	host, protocol := "", ""
 	sc := bufio.NewScanner(stdin)
+	// A key sent twice takes its last value, as git and gh read it.
 	for sc.Scan() && sc.Text() != "" {
 		if h, ok := strings.CutPrefix(sc.Text(), "host="); ok {
 			host = strings.ToLower(h)
+		} else if p, ok := strings.CutPrefix(sc.Text(), "protocol="); ok {
+			protocol = p
 		}
 	}
 	// git writes the whole request to a store or erase too, and a helper gone before it's read can fail the write.
 	_, _ = io.Copy(io.Discard, stdin)
-	if argv[2] != "get" || host == "" || host != os.Getenv(grantHostVar) {
+	if argv[2] != "get" || protocol != "https" || host == "" || host != os.Getenv(grantHostVar) {
 		return true
 	}
 	// A write that fails leaves git with no answer, which it reads as none.
@@ -461,7 +465,7 @@ func setGrantHelper(host string) error {
 	return gitConfigEnv(helperKey(host), grantHelper)
 }
 
-// paramsWithoutHelpers is the credential helpers in params, which is GIT_CONFIG_PARAMETERS, as key and value in order, and the rest of params with the other pairs' bytes as they were. Nil and params when there's none.
+// paramsWithoutHelpers is the pairs in params, which is GIT_CONFIG_PARAMETERS, that can bring in a credential helper, as key and value in order, and the rest of params with the other pairs' bytes as they were. Nil and params when there's none. Those are the helpers themselves and the includes, whose file is read where the pair sits (2026120419500469).
 // Why: that's where a git above this run, such as one running an alias or a hook, left its -c pairs, and git reads it after every GIT_CONFIG_COUNT key. A helper there outlasted gitsby's clear and was asked to store the grant's token (2026120317325559). gitsby's own keys can't go there instead: a nested build up to v3.0.0-beta.1 adds its helper only by count, so it got this run's token for the same host (2026120415311022). So the caller's helpers move to the count keys, read after the files and the caller's own count keys, where git would read them, and ahead of every clear gitsby or a nested run adds.
 // A helper with no value, which git refuses, stays. A pair git couldn't read leaves params as it was, since git stops on it before asking any helper.
 func paramsWithoutHelpers(params string) (moved [][2]string, rest string) {
@@ -471,7 +475,7 @@ func paramsWithoutHelpers(params string) (moved [][2]string, rest string) {
 	}
 	var kept []string
 	for _, p := range pairs {
-		if !p.hasValue || !isHelperKey(p.key) {
+		if !p.hasValue || !isHelperKey(p.key) && !isIncludeKey(p.key) {
 			kept = append(kept, p.raw)
 			continue
 		}
@@ -485,9 +489,17 @@ func paramsWithoutHelpers(params string) (moved [][2]string, rest string) {
 
 // isHelperKey is whether git reads key as credential.helper or credential.<url>.helper, whose section and name are in any case.
 func isHelperKey(key string) bool {
-	key = strings.TrimSpace(key)
 	i, j := strings.Index(key, "."), strings.LastIndex(key, ".")
 	return i > 0 && strings.EqualFold(key[:i], "credential") && strings.EqualFold(key[j+1:], "helper")
+}
+
+// isIncludeKey is whether git follows key as include.path or includeIf.<condition>.path, the only 2 it reads a file from, as git_config_include matches them.
+func isIncludeKey(key string) bool {
+	i, j := strings.Index(key, "."), strings.LastIndex(key, ".")
+	if i <= 0 || !strings.EqualFold(key[j+1:], "path") {
+		return false
+	}
+	return (i == j && strings.EqualFold(key[:i], "include")) || (j > i+1 && strings.EqualFold(key[:i], "includeif"))
 }
 
 // configParam is one -c pair from GIT_CONFIG_PARAMETERS, with the bytes it was written as.
@@ -497,8 +509,10 @@ type configParam struct {
 }
 
 // splitConfigParams reads GIT_CONFIG_PARAMETERS as git's parse_config_env_list does: pairs apart by spaces, each 'key=value', split at its first '=', or 'key'='value'. Each part is single-quoted, with a quote or '!' closed out of the quoting, as sq_dequote_step reads it. False for anything git would call bogus.
+// The key of a 'key=value' pair is trimmed, as git_config_parse_parameter does, since a count key isn't and git refuses a padded one (2026120419500486). Spaces are git's own isspace set, which has no \v or \f.
 func splitConfigParams(s string) ([]configParam, bool) {
-	isSpace := func(c byte) bool { return strings.IndexByte(" \t\n\v\f\r", c) >= 0 }
+	const gitSpaces = " \t\n\r"
+	isSpace := func(c byte) bool { return strings.IndexByte(gitSpaces, c) >= 0 }
 	// unquote reads one quoted part at s[i:], and gives it and where it ends.
 	unquote := func(i int) (string, int, bool) {
 		if i >= len(s) || s[i] != '\'' {
@@ -536,6 +550,7 @@ func splitConfigParams(s string) ([]configParam, bool) {
 		switch {
 		case end == len(s) || isSpace(s[end]):
 			p.key, p.value, p.hasValue = strings.Cut(first, "=")
+			p.key = strings.Trim(p.key, gitSpaces)
 		case s[end] == '=':
 			p.key = first
 			end++
