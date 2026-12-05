@@ -33,6 +33,37 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- Under raw gh, a gh alias that 'gh alias list' prints double-quoted with a YAML-only escape, such as `\e`, is read as a shell alias and gets no GH_PATH
+	- ID: 2026120510144524
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261205-101445
+	- Opened by:
+	- Related IDs: 2026120419332699
+	- Steps to reproduce [Bug]: gh alias set `esc $'pr checkout --branch \e1'`, then in an Enterprise account's folder with a token run 'gitsby raw gh esc'.
+	- Incorrect behavior [Bug]: gh 2.96 prints the alias as `esc: "pr checkout --branch \e1"`. parseGhAliases unquotes it with Go's rules, which refuse `\e`, so it keeps the alias as a shell alias, and gitsby gives no GH_PATH, while gh runs it as pr checkout. Go's rules also refuse YAML's `\N`, `\_`, `\L`, `\P` and `\0` forms.
+	- Expected behavior [Bug]: Every double-quoted form yaml.v3 writes reads back as gh reads it, as the parser's comment and the round item's Swept row say.
+	- Reproduced [Bug]: 2026-12-05 on b23. Real gh 2.96 with its own HOME and GH_CONFIG_DIR printed `esc: "pr checkout --branch \e1"` for that alias, and an alias set the same way to `'alias list --help \e1'` ran as alias list. A Go test in a copy of dec05's src-go, fed that line through parseGhAliases and grantGhAliases, gets no GH_PATH for 'gh esc'.
+	- Origin: 9f622c2 (squash of 2026120419332699), round dec05 diff pass. yamlScalarAt's double-quoted case calls strconv.Unquote. Confirmed.
+
+- Under raw gh, a gh alias nested under extension or skill gets no GH_PATH when typed with the group's other name, such as 'gh extension zz' for an alias 'ext zz', so gh's helper still answers any host
+	- ID: 2026120510143856
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261205-101438
+	- Opened by:
+	- Related IDs: 2026120419332699
+	- Steps to reproduce [Bug]: gh alias set 'ext zz' 'pr checkout', then in an Enterprise account's folder with a token run 'gitsby raw gh extension zz 1', or 'raw gh skill zz' for an alias 'skills zz'.
+	- Incorrect behavior [Bug]: gh 2.96 files a nested alias under the group command, so 'ext zz' runs for 'gh ext zz', 'gh extension zz' and 'gh extensions zz', and 'skills zz' for 'gh skill zz'. gitsby looks the alias up by the group word as typed, finds none, and gives no GH_PATH, so the fetch's helper answers another host with the account's token.
+	- Expected behavior [Bug]: The alias gets GH_PATH under each name gh runs it by, as the same alias typed with its own group word does.
+	- Reproduced [Bug]: 2026-12-05 on b23. Real gh 2.96 with its own HOME and GH_CONFIG_DIR: after gh alias set 'ext zl' 'alias list', both 'gh extension zl' and 'gh extensions zl' print the alias list, and 'gh skill zz' for an alias 'skills zz' reaches pr checkout's login check. A Go test in a copy of dec05's src-go, with the 'gh alias list' lines gh printed fed to grantGhAliases and parseGhAliases, gets GH_PATH for 'ext zz' and 'skills zz' but none for 'extension zz', 'extensions zz' or 'skill zz'.
+	- Origin: 9f622c2 (squash of 2026120419332699), round dec05 diff pass. ghAliasAt builds the name from the typed group word, and parseGhAliases keys it as written. Confirmed.
+	- Sweep: the alias key in parseGhAliases and the name ghAliasAt builds, for every group in ghBuiltins that has another name (extension: ext, extensions; skill: skills).
+
 - With 2 letters of the shared kit's build-number alphabet swapped, every Go build-number test still passes, and [dbsj0]'s length check can't fail
 	- ID: 2026120504351731
 	- Type: Bug
