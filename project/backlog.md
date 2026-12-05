@@ -47,13 +47,25 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - The ssh -G read takes the ssh command's words without a shell, so a -F path written with a leading ~/ isn't found and an aliased remote reads as the wrong host
 	- ID: 2026120415311005
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
 	- Opened: 20261204-153110
 	- Opened by:
 	- Reproduced [Bug]: 2026-12-04 on b23 by the diff pass, with a test build and ssh -F ~/.ssh/work_config: the alias stayed unresolved, and the same file given by absolute path resolved to github.com.
 	- Origin: dec04b diff pass on c8dd3ec..dec04b, before the merge. Regression from 2026120313540184: sshConfigArgs (src-go/remote.go:193-202) passes the words of core.sshCommand or GIT_SSH_COMMAND to ssh -G, and ssh doesn't expand ~ in -F. git's shell does, so git connects to github.com while gitsby reads the alias as unresolved: the Git host line goes to tea, remoteOwner is empty, and the SSH line is gone. Plain ssh -G resolved it on c8dd3ec when -F named the default file.
+	- Closed reason: Done
+	- Actual cause [Bug]: sshArgv split git's ssh command on blanks and handed the words on as typed. git runs the command through its shell, which expands a word that is '~' or starts with '~/'. ssh expands '~' in -i but not in -F, so the ssh -G read named no config file. A program named '~/bin/ssh' wasn't found either, so the login probe answered '?'.
+	- Actual fix [Bug]: sshArgv expands a leading '~' in each word to the home folder, as the shell does (shellTilde in remote.go), so the ssh -G read and the login probe get the words git's ssh gets. Only at the start of a word, as in sh: '-F~/x' and 'X=~/x' stay as typed. The SSH line's key note still shows an -i path as typed.
+	- Branch: dec04c-2026120415311005
+	- Test case: Go [dg6kq] TestSSHCommandWordsAsGitsShellGivesThem compares sshArgv with the words real git hands a stand-in ssh for 4 commands, and checks the alias resolves through '-F ~/...' and the probe runs '~/bin/ssh'.
+		- Note: 2026-12-04, Go [dfg25] TestSSHCommandOnlyAShellCanRead: its '~/' key assert changed from '~/.ssh/work' as typed to '/home/test/.ssh/work', the home expanded, as this item asks.
+	- Verified: [dg6kq] fails with the words left unexpanded (3 of 4 commands differ, the alias reads as gh-work, the probe answers '?'), and passes with the fix. Quick gate passed, all areas: test.bash 2537/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
+	- Swept: every place that hands the ssh command's words to a program without a shell goes through sshArgv: sshConfigArgs (the SSH line's ssh -G read and resolveSSHHost) and probeSSHLogin (sshLogin, askSSHLoginAhead). remoteEnv and selectAccount's GIT_SSH_COMMAND hand the command string to git, which shells it. GIT_SSH stays one path, unexpanded, as git execs it.
+	- Against: 2026111016332045, 'A leading ~/ is still split, since ssh expands it in a key path'. Still split; the words now go on expanded, and design.md says why.
+	- Decisions: Expanded in-process rather than run through sh, which would cost a spawn and differ on Windows. Home is gitsby's homeDir, HOME first, with the MSYS drive folded as for config paths; no home leaves the word as typed. The key note on the SSH line shows the -i path as typed, so its output is unchanged.
+	- Acceptance signoff: Self-closed: reproduced against real git, its test failed before the fix and passes after, and the sweep is answered.
+	- Closed: 20261204-183852
 
 - Flat conversion keeps a '#' from a value that starts with '#' and has a comment after it
 	- ID: 2026120418223033
