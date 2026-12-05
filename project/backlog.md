@@ -57,6 +57,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: the 2 places a pair is read, the older form's key and the gap between pairs, and isHelperKey and isIncludeKey, which take the key as read. The value is not trimmed, as git doesn't.
 	- Acceptance signoff: Self-closed: reproduced with a real build, its test failed before the fix and passes after.
 	- Closed: 20261204-195918
+	- Commit: ac38497
 
 - A helper pulled in through a caller's -c include.path is read after gitsby's clear, so the grant token can be stored
 	- ID: 2026120419500469
@@ -85,6 +86,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: both readers of GIT_CONFIG_PARAMETERS in src-go, setGrantHelper and helperOnlyOurs, through paramsWithoutHelpers. An include in the config files or the caller's count keys is read before the clear already.
 	- Acceptance signoff: Self-closed: reproduced with a real build, its test failed before the fix and passes after.
 	- Closed: 20261204-195918
+	- Commit: ac38497
 
 - gitsby answers gh's auth git-credential get for an http remote, so the grant token goes out in cleartext
 	- ID: 2026120419500452
@@ -110,6 +112,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: every helper that answers with the grant. grantHelper and the account fragment's helper sit under credential.https://<host>.helper (helperKey, accountcmd.go), so git asks them only over https. ghCredential is the only one whose key has no scheme.
 	- Acceptance signoff: Self-closed: reproduced, its test failed before the fix and passes after.
 	- Closed: 20261204-195918
+	- Commit: ac38497
 
 - Under raw gh, a gh alias for a command that fetches, such as gh's default 'co' for pr checkout, still sends the token to any host through gh's helper
 	- ID: 2026120419332699
