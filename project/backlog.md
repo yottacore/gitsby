@@ -33,6 +33,21 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- Under raw gh, a gh alias for a command that fetches, such as gh's default 'co' for pr checkout, still sends the token to any host through gh's helper
+	- ID: 2026120419332699
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261204-193326
+	- Opened by:
+	- Related IDs: 2026120317325583
+	- Steps to reproduce [Bug]: In an Enterprise account's folder with a token, run 'gitsby raw gh co 1' where the fetch asks another host for a login.
+	- Incorrect behavior [Bug]: gh's helper answers the other host with the account's token, as raw gh pr checkout did before 2026120317325583.
+	- Expected behavior [Bug]: A token goes only to its account's host, per design.md's token table.
+	- Origin: dec04c, examined while fixing 2026120317325583, read only. gitsby sets GH_PATH only when the command words name one of ghGitCommands, so 'gitsby raw gh co 1' keeps gh's helper with no host. Plausible.
+	- Note: 2026120317325583's Decisions keep GH_PATH off aliases, since gitsby doesn't read gh's alias table and a shell alias or one naming an extension runs GH_PATH as gh. A fix reads 'gh alias list', or takes gh's default 'co' only.
+
 - Under a git -c caller, an older gitsby nested inside this build gets the outer account's token for the same host
 	- ID: 2026120415311022
 	- Type: Bug
@@ -113,7 +128,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261203 follow-up: gh may pass an unscoped credential helper on fetch, pull and push, read after gitsby's reset
 	- ID: 2026120317325583
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261203-173255
 	- Opened by:
@@ -127,10 +142,22 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 		- Only for gh's own commands that start such a git, such as repo sync, clone, fork and create, pr checkout and create, and gitsby's own `gh repo create --push`. The full list comes from gh's source. Not for auth, since `auth setup-git` writes the path into the git config, and not for an extension or alias, since go-gh runs GH_PATH as gh. gitsby has no `auth` command, so `auth git-credential` can't be read as one of its own.
 		- Dropped: a gh config folder of gitsby's own, which puts the token in a file and loses the user's gh config writes; and turning off submodule recursion, which changes what gh does and covers one route.
 		- design.md's token table and accounts.md drop the line that gitsby can't scope gh's helper.
-	- Test case: None yet. private/claude_simple/tools/realtool-ghfetch-rig.bash shows the leak against real gh.
+		- Taken 20261204: GH_PATH goes in only while the run holds a grant. With no token gh runs as plain, and its own helper answers as it would there.
+		- Taken 20261204: the list read from gh 2.96's callers of Clone, Fetch, Pull, Push and AuthenticatedCommand: repo sync, clone, fork and create; pr checkout, create and merge; issue develop; gist clone; extension install and upgrade; skill publish. cobra's own aliases count, such as pr co and repo new. A user's gh alias doesn't, since gitsby doesn't read gh's config.
+		- Taken 20261204: gitsby answers the helper call only when GH_PATH is its own path, so a git it didn't set up never gets the reply.
+		- Taken 20261204: gh 2.96 also starts GH_PATH as 'send-telemetry' at exit while telemetry is on, its default for github.com. gitsby hands that on to the real gh with its stdin, so gh's telemetry works as under plain gh. Dropping it was the other option.
+	- Test case: Go [dg6n6] TestGhPathOnlyForGitCommands, [dg6n7] TestGhFetchHelperAnswersOnlyTheGrantHost, [dg6n8] TestGhCredentialTakesOnlyItsCall, [dg6n9] TestGhTelemetryGoesToGh. test.bash [dfh5s] and [dfh5t] cases 'a git raw gh repo sync starts', whose fake gh passes its helper with no host through GH_PATH, as gh 2.96's fetch does.
 	- Note: The upstream draft in private/claude_simple/upstream/2026120317325583/ is not to be filed (answered 2026-12-04).
 	- Note: gitsby's own `gh repo create --push` (repo.go) goes through gh's Push too. Read only, not run.
+	- Note: Examined and left alone: a gh alias for one of these commands, gh's default 'co' included, gets no GH_PATH. Filed as 2026120419332699.
 	- Commit: 95bac93
+	- Actual fix [Bug]: For gh's commands that start such a git, gitsby sets GH_PATH to its own binary (ghGitCommands and ghStartsGit in account.go, through grantEnv). gh then names gitsby as its helper, and gitsby answers 'auth git-credential get' only for the host in GITSBY_TOKEN_HOST (ghCredential, called first in main), and hands 'send-telemetry' on to gh (ghTelemetry). design.md's token table, accounts.md and the changelog say so.
+	- Verified: the [dfh5s] repo sync case fails on the unfixed build (test.bash 2537/1) and passes after. [dg6n6] and [dg6n7] fail with GH_PATH left out, [dg6n7] with the host check taken out, [dg6n8] with the GH_PATH check taken out, and [dg6n9] with the hand-on taken out. Real gh 2.96 under raw gh repo sync in an Enterprise account's folder, made-up tokens and a local listener: another host got the account's token before the fix and nothing after, and the account's host still got it. Real gh 2.96 started gitsby as send-telemetry, which passed the payload on to gh. Quick gate passed, all areas: test.bash 2539/0, fuzz 310/0, parity 32/0. gosec on src-go: 34, as on dev. Not run on Windows, where gh quotes the path for Git for Windows' sh.
+	- Swept: both spawn sites that hand gh its environment, named() for every toolCmd, gitsby's own gh repo create --push included, and handover for raw gh, read the command's args through grantEnv. The gh probes through toolEnv("gh") run gh api and get no GH_PATH. glab and tea pass no helper, per 2026120313540420. Every caller of Fetch, Pull, Push, Clone and AuthenticatedCommand in gh 2.96's pkg/cmd is in ghGitCommands.
+	- Branch: dec04c-2026120317325583
+	- Acceptance signoff: Self-closed: reproduced against real gh, its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed: 20261204-193309
+	- Closed reason: Done
 
 - pr create from a fork whose gh default repo is the upstream skips its own open pull request as a fork's, and gh refuses in place of gitsby
 	- ID: 2026120415311055

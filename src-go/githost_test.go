@@ -13,10 +13,12 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -1007,6 +1009,153 @@ func TestHostCLIGitGetsOnlyOurHelper(t *testing.T) { // [dg4zs]
 		if got := credFill(t, env, "ghe.example.test"); got != "password=tok_grant" {
 			t.Errorf("%s asked for the grant's host: %q", tool, got)
 		}
+	}
+}
+
+// envValue is the last value env gives key, as exec reads a repeated key.
+func envValue(env []string, key string) string {
+	value := ""
+	for _, kv := range env {
+		if k, v, _ := strings.Cut(kv, "="); k == key {
+			value = v
+		}
+	}
+	return value
+}
+
+// gh gets GH_PATH naming gitsby only for its commands that start a git with gh's helper, and only while the run holds a grant. Elsewhere gh runs GH_PATH as gh itself: auth setup-git writes it into the git config, and extensions and codespace run it (2026120317325583).
+func TestGhPathOnlyForGitCommands(t *testing.T) { // [dg6n6]
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GH_PATH", "")
+	testGrant(t, "ghe.example.test", "tok_grant")
+	takes := [][]string{
+		{"repo", "sync"}, {"repo", "clone", "o/r", "--", "--recurse-submodules"}, {"repo", "fork", "--clone"}, {"repo", "create", "x", "--source", ".", "--push"}, {"repo", "new"},
+		{"pr", "checkout", "1"}, {"pr", "co", "1"}, {"pr", "create"}, {"pr", "new"}, {"pr", "merge", "1"}, {"pr", "-R", "o/r", "checkout", "1"}, {"pr", "--repo=o/r", "checkout", "1"},
+		{"issue", "develop", "1", "--checkout"}, {"gist", "clone", "abc"}, {"extension", "install", "o/gh-x"}, {"ext", "upgrade", "--all"}, {"extensions", "upgrade", "x"}, {"skill", "publish"}, {"skills", "publish"},
+	}
+	for _, args := range takes {
+		if got := envValue(toolEnv("gh", args...), "GH_PATH"); got != self {
+			t.Errorf("gh %v: GH_PATH %q, want %q", args, got, self)
+		}
+	}
+	leaves := [][]string{
+		nil, {"auth", "setup-git"}, {"auth", "login"}, {"auth", "git-credential", "get"}, {"api", "user"}, {"repo", "view"}, {"pr", "list"}, {"co", "1"}, {"x", "repo", "sync"},
+		{"extension", "exec", "x"}, {"codespace", "ssh"}, {"skill", "install", "o/r"}, {"repo", "--", "sync"}, {"-R", "repo", "sync"},
+	}
+	for _, args := range leaves {
+		if got := envValue(toolEnv("gh", args...), "GH_PATH"); got != "" {
+			t.Errorf("gh %v: GH_PATH %q, want none", args, got)
+		}
+	}
+	for _, tool := range []string{"git", "glab", "tea"} {
+		if got := envValue(toolEnv(tool, "repo", "clone", "o/r"), "GH_PATH"); got != "" {
+			t.Errorf("%s repo clone: GH_PATH %q, want none", tool, got)
+		}
+	}
+	// Every spawn but the handover goes through named, which reads the command's own args.
+	if got := envValue(toolCmd("gh", "repo", "sync").Env, "GH_PATH"); got != self {
+		t.Errorf("toolCmd gh repo sync: GH_PATH %q, want %q", got, self)
+	}
+	setGrant("", "")
+	if got := envValue(toolEnv("gh", "repo", "sync"), "GH_PATH"); got != "" {
+		t.Errorf("with no grant, gh repo sync: GH_PATH %q, want none, so gh's own helper answers as under plain gh", got)
+	}
+}
+
+// gh 2.96's fetch, pull and push pass its helper with no host, read after every clear gitsby gives, and gh answers it for any host with GH_ENTERPRISE_TOKEN (2026120317325583). With the GH_PATH gitsby gives, that helper is gitsby, which answers only the grant's host. The pairs are the ones gh's AuthenticatedCommand builds, run through real git.
+func TestGhFetchHelperAnswersOnlyTheGrantHost(t *testing.T) { // [dg6n7]
+	credFixture(t)
+	t.Setenv("GH_PATH", "")
+	env := toolEnv("gh", "repo", "sync")
+	ghPath := envValue(env, "GH_PATH")
+	if ghPath == "" {
+		t.Fatal("gh repo sync got no GH_PATH")
+	}
+	ghPairs := []string{"credential.helper=", fmt.Sprintf("credential.helper=!%q auth git-credential", ghPath)}
+	for _, host := range []string{"other.example.test", "OTHER.example.test", "caller.example.test", "ghe.example.test.evil.test"} {
+		if got := credFill(t, env, host, ghPairs...); got != "" {
+			t.Errorf("gh's fetch helper, asked for %s: %s", host, got)
+		}
+	}
+	for _, host := range []string{"ghe.example.test", "GHE.example.test"} {
+		if got := credFill(t, env, host, ghPairs...); got != "password=tok_grant" {
+			t.Errorf("gh's fetch helper, asked for the grant's host %s: %q, want the grant's token", host, got)
+		}
+	}
+}
+
+// ghCredential takes only gh's helper call, and only when GH_PATH names this binary, which a gitsby run sets for gh alone. gitsby has no auth command, so the call can't be one of its own.
+func TestGhCredentialTakesOnlyItsCall(t *testing.T) { // [dg6n8]
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(grantHostVar, "ghe.example.test")
+	t.Setenv(hostTokenVar, "tok_grant")
+	t.Setenv(userEnvVar, "acct")
+	ask := func(argv ...string) (bool, string) {
+		var out strings.Builder
+		took := ghCredential(argv, strings.NewReader("protocol=https\nhost=GHE.example.test\nusername=acct\npassword=tok_grant\n\n"), &out)
+		return took, out.String()
+	}
+	t.Setenv("GH_PATH", self)
+	if took, out := ask("auth", "git-credential", "get"); !took || out != "username=acct\npassword=tok_grant\n" {
+		t.Errorf("get for the grant's host: %v %q", took, out)
+	}
+	for _, op := range []string{"store", "erase", "bogus"} {
+		if took, out := ask("auth", "git-credential", op); !took || out != "" {
+			t.Errorf("%s: %v %q, want taken and nothing written", op, took, out)
+		}
+	}
+	for _, argv := range [][]string{{"auth", "git-credential"}, {"auth", "token"}, {"auth", "git-credential", "get", "x"}, {"git-credential", "get"}} {
+		if took, _ := ask(argv...); took {
+			t.Errorf("%v taken", argv)
+		}
+	}
+	other := filepath.Join(t.TempDir(), "gh")
+	if err := os.WriteFile(other, []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, ghPath := range []string{"", other, "gh"} {
+		t.Setenv("GH_PATH", ghPath)
+		if took, _ := ask("auth", "git-credential", "get"); took {
+			t.Errorf("taken with GH_PATH %q", ghPath)
+		}
+	}
+}
+
+// gh 2.96 starts GH_PATH as 'send-telemetry' at exit, payload on stdin, while telemetry is on. Under the GH_PATH gitsby gives, it goes on to the real gh, as under plain gh (2026120317325583).
+func TestGhTelemetryGoesToGh(t *testing.T) { // [dg6n9]
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake gh is a shell script")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	got := filepath.Join(dir, "got")
+	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte("#!/bin/sh\n{ echo \"$*\"; /bin/cat; } > '"+got+"'\nexit 3\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	t.Setenv("GH_PATH", "")
+	if _, took := ghTelemetry([]string{"send-telemetry"}, strings.NewReader("{}")); took {
+		t.Error("taken with no GH_PATH")
+	}
+	t.Setenv("GH_PATH", self)
+	if _, took := ghTelemetry([]string{"send-telemetry", "x"}, strings.NewReader("{}")); took {
+		t.Error("send-telemetry x taken")
+	}
+	code, took := ghTelemetry([]string{"send-telemetry"}, strings.NewReader(`{"events":[]}`))
+	if !took || code != 3 {
+		t.Errorf("send-telemetry: took %v, exit %d, want gh's 3", took, code)
+	}
+	if b, _ := os.ReadFile(got); string(b) != "send-telemetry\n{\"events\":[]}" {
+		t.Errorf("gh got %q", b)
 	}
 }
 

@@ -39,6 +39,13 @@ const (
 )
 
 func main() {
+	// Before anything prints: git reads this one's stdout as a credential answer.
+	if ghCredential(os.Args[1:], os.Stdin, os.Stdout) {
+		return
+	}
+	if code, took := ghTelemetry(os.Args[1:], os.Stdin); took {
+		os.Exit(code)
+	}
 	out := newPrinter()
 	if err := borrowedName(os.Args[0]); err != nil {
 		os.Exit(reportExit(out, err))

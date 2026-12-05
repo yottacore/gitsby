@@ -81,6 +81,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - A credential helper given to a git above Gitsby with `-c`, such as `git -c credential.helper=store` running an alias that runs Gitsby, no longer gets the account's token. git reads those after the helpers Gitsby clears, so a git that `raw gh`, `raw glab` or `raw tea` starts still asked it about any host, and git asked it to store the token. Gitsby now moves them ahead of the helpers it clears.
 
+- A git that `raw gh repo sync`, `raw gh pr checkout` or another gh command starts to fetch, pull or push no longer hands an Enterprise token to another host. gh passes its own credential helper for every host there, and it answered with the token, a submodule's host included. For those commands Gitsby now sets `GH_PATH` to itself, so that helper is Gitsby, which answers only for the account's host.
+
 - A v3.0.0-beta.1 run started inside a run of this version, or around one, no longer gives its token to the other run's host. Both builds read the token from the same variable. Gitsby's helper now reads it from one older builds don't set.
 
 - A github.com account no longer takes the token gh holds for the same login on an Enterprise host. Gitsby and the helper `account apply` writes asked gh for the login's token without naming a host, so gh answered for the host `GH_HOST` names. Run `account apply` again to rewrite the helper.
