@@ -33,6 +33,22 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- Moving a caller's -c include.path ahead of its other -c pairs changes which value wins, the account's email included
+	- ID: 2026120420180277
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261204-201802
+	- Opened by:
+	- Target OS: All
+	- Steps to reproduce [Bug]: An include file with core.abbrev = 12, then git -c core.abbrev=7 -c include.path=<file> with an alias that runs gitsby raw git config core.abbrev, in an account folder with a token. Same with user.email in the include file and an account email.
+	- Incorrect behavior [Bug]: gitsby's git reads 7 where plain git and e466d21 read 12, and the account's email where e466d21 read the include's, both at exit 0.
+	- Expected behavior [Bug]: The caller's pairs keep their order among themselves and still win over gitsby's identity keys, as at e466d21. Only gitsby's clear and helper come after them.
+	- Reproduced [Bug]: 2026-12-04 on b23 by the second diff pass, comparing this build with one from before the fix commit, made-up token.
+	- Decisions: Round dec04c call, by the objectives: keep e466d21's meaning for every caller pair, and keep 2026120415311022's fix for an older nested build. Moving every caller pair, in order, after gitsby's identity keys and ahead of the clear does both. A pair with no value has no count form; keep it where git reads it and say why at the site.
+	- Origin: dec04c second diff pass on 33fda38's fix commit, before the merge. Regression from 2026120419500469: the include pair moves to GIT_CONFIG_COUNT, which git reads before GIT_CONFIG_PARAMETERS, so the included file is read before every caller pair left in PARAMETERS, and before gitsby's own user.name and user.email (selectAccount, account.go:890 and 896).
+
 - A caller helper key with padding in the old 'key=value' form is moved untrimmed, and every git under gitsby fails
 	- ID: 2026120419500486
 	- Type: Bug
