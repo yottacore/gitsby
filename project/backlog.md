@@ -70,7 +70,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Go [dg6b0] runs git init under Wine, where there is no git, so stage 7 fails on vmDebARM64
 	- ID: 2026120500001597
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261205-000015
@@ -80,11 +80,20 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: The test skips with a SKIP line where git isn't on PATH, as the other git tests under Wine do. b29w, a real Windows box, passed it.
 	- Reproduced [Bug]: 2026-12-04, run log /mnt/ext/wip2/wip/tmp/gitsby/20261204-214432_002/run.log line 13648.
 	- Origin: full run on 1e39624 (2026-12-04), stage 7, vmDebARM64 windows/arm64 under Wine. From 966da1e (round dec04b), before round dec04c. Same fault as 2026120323403936 had for [dg4zs] and [dg4zt].
+	- Closed reason: Done
+	- Actual cause [Bug]: [dg6b0] ran git init with no check that git is there, and Wine on vmDebARM64 has none.
+	- Actual fix [Bug]: [dg6b0] calls the shared kit's gittest.Isolate first, which skips the test with 'no git' where git isn't on PATH. It also keeps the user's global and system git config out of the test's git runs.
+	- Verified: under Wine on vmDebARM64 (windows/arm64) and on b23 (windows/amd64), dec05's test fails at exec_test.go:374 with Not found in path: git, and the fixed one prints SKIP no git. On b23 with a HOME whose .gitconfig git can't parse, dec05's test fails at git init and the fixed one passes.
+	- Test case: Go [dg6b0] TestOtherGitLeavesThisRepo, which skips where git is missing.
+	- Swept: Go tests that run git with no Isolate, gittest.Repo or toolPath check first, by a scan of *_test.go. The rest use gittest.Repo, a fake git, or a helper whose callers skip. Only [dg6b0] failed under Wine in the 2026-12-04 full run.
+	- Branch: dec05-2026120500001581
+	- Acceptance signoff: Self-closed: its test failed under Wine before the fix and skips after.
+	- Closed: 20261205-094841
 
 - On git 2.39, otherGit leaves GIT_INTERNAL_SUPER_PREFIX set for the other repo, and Go [dg6b0] fails on vmKt6m
 	- ID: 2026120500001581
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261205-000015
@@ -94,6 +103,16 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: repoEnvVars covers every variable any supported git lists, or the check reads the git it runs against. Decide whether a nested submodule run on git 2.39 can leak it to the other repo.
 	- Reproduced [Bug]: 2026-12-04, run log /mnt/ext/wip2/wip/tmp/gitsby/20261204-214432_002/run.log line 7242. Every other box passed it.
 	- Origin: full run on 1e39624 (2026-12-04), stage 7 on vmKt6m, Apple git 2.39.5. From 966da1e (round dec04b), before round dec04c: that round's full run stopped at the fuzz step, so stage 7 never ran on it.
+	- Closed reason: Done
+	- Actual cause [Bug]: repoEnvVars was taken from git 2.51's list. git before 2.40 also lists GIT_INTERNAL_SUPER_PREFIX, and with it set git refuses every command but read-tree, submodule--helper and 2 internal ones. So on git 2.39 a caller's GIT_INTERNAL_SUPER_PREFIX made every otherGit call fail.
+	- Actual fix [Bug]: repoEnvVars drops GIT_INTERNAL_SUPER_PREFIX too. [dg6b0] reads git's list before it sets the variable, fails when the list lacks GIT_DIR, and runs its otherGit calls with the variable set. design.md's otherGit bullet says so.
+	- Decisions: The list stays fixed in the code, per 2026120313540140. A nested submodule run on git 2.39 doesn't pass it on: git clears it for a foreach command and for hooks in nested submodules. So it reaches gitsby only when the caller sets it, and then plain git in this repo refuses too. No changelog line, since the 2026-12-04 GIT_DIR entry covers otherGit.
+	- Verified: on vmKt6m with Apple git 2.39.5, [dg6b0] fails on dec05 with repoEnvVars lacks GIT_INTERNAL_SUPER_PREFIX, and the new test with the old list fails 4 ways, otherGit reading nothing among them. With the fix it passes. A probe there showed the variable unset in foreach commands and post-checkout hooks of nested submodules under submodule update --recursive. On b23, git 2.51, the new test fails with the old list on the withoutRepoEnv case and passes with the fix. Quick gate with every area passed: test.bash 2539/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
+	- Test case: Go [dg6b0] TestOtherGitLeavesThisRepo.
+	- Swept: every hard-coded list of git variables in src-go outside tests, by grep for GIT_INDEX_FILE and GIT_COMMON_DIR: repoEnvVars is the only one.
+	- Branch: dec05-2026120500001581
+	- Acceptance signoff: Self-closed: reproduced on vmKt6m, its test failed before the fix and passes after.
+	- Closed: 20261205-094841
 
 - Under raw gh, a gh alias for a command that fetches, such as gh's default 'co' for pr checkout, still sends the token to any host through gh's helper
 	- ID: 2026120419332699

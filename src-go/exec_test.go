@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/yottacore/gitsby/internal/kit/gittest"
 )
 
 // A gh that is this binary, by link, comes before the real one on PATH and is
@@ -368,16 +370,29 @@ func TestBatchFile(t *testing.T) { // [dfhmh]
 }
 
 func TestOtherGitLeavesThisRepo(t *testing.T) { // [dg6b0]
+	gittest.Isolate(t)
 	here, other := t.TempDir(), t.TempDir()
 	for _, dir := range []string{here, other} {
 		if out, err := toolCmd("git", "init", "-q", dir).CombinedOutput(); err != nil {
 			t.Fatalf("git init %s: %v %s", dir, err, out)
 		}
 	}
+	// The list follows git's own, so a variable a newer or older git lists fails here. Read before the super prefix below, which stops git 2.39's rev-parse.
+	listed := runLines("git", "rev-parse", "--local-env-vars")
+	if !slices.Contains(listed, "GIT_DIR") {
+		t.Errorf("git rev-parse --local-env-vars gave %q", listed)
+	}
+	for _, name := range listed {
+		if name != "GIT_CONFIG_PARAMETERS" && name != "GIT_CONFIG_COUNT" && !slices.Contains(repoEnvVars, name) {
+			t.Errorf("repoEnvVars lacks %s", name)
+		}
+	}
 	t.Setenv("GIT_DIR", filepath.Join(here, ".git"))
 	t.Setenv("GIT_WORK_TREE", here)
 	t.Setenv("GIT_INDEX_FILE", filepath.Join(here, ".git", "index"))
 	t.Setenv("GIT_CONFIG_PARAMETERS", "'gitsby.probe'='kept'")
+	// Before 2.40 git dies on most commands with this set. Newer git ignores it.
+	t.Setenv("GIT_INTERNAL_SUPER_PREFIX", "sub/")
 	gitDir, ok := otherOutOK(other, "rev-parse", "--absolute-git-dir")
 	want, _ := os.Stat(filepath.Join(other, ".git"))
 	if got, err := os.Stat(gitDir); !ok || err != nil || !os.SameFile(got, want) {
@@ -386,13 +401,7 @@ func TestOtherGitLeavesThisRepo(t *testing.T) { // [dg6b0]
 	if got := otherOut(other, "config", "gitsby.probe"); got != "kept" {
 		t.Errorf("otherGit dropped the -c settings: got %q", got)
 	}
-	// The list follows git's own, so a variable a newer git adds fails here.
-	for _, name := range runLines("git", "rev-parse", "--local-env-vars") {
-		if name != "GIT_CONFIG_PARAMETERS" && name != "GIT_CONFIG_COUNT" && !slices.Contains(repoEnvVars, name) {
-			t.Errorf("repoEnvVars lacks %s", name)
-		}
-	}
-	got := withoutRepoEnv([]string{"GIT_DIR=x", "git_dir=y", "GIT_DIRX=z", "GIT_CONFIG_COUNT=1"})
+	got := withoutRepoEnv([]string{"GIT_DIR=x", "git_dir=y", "GIT_DIRX=z", "GIT_INTERNAL_SUPER_PREFIX=p", "GIT_CONFIG_COUNT=1"})
 	want2 := []string{"git_dir=y", "GIT_DIRX=z", "GIT_CONFIG_COUNT=1"}
 	if runtime.GOOS == "windows" {
 		want2 = want2[1:]
