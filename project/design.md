@@ -589,7 +589,7 @@ This is the rule for converting an older accounts file, with one answer per kind
 
 - A file is converted only when every value of every account reads back from the new file as the old reader read it. Otherwise the old file is kept, the notice names its first such line, and `account set` refuses. A value whose new spelling reads back the same is re-spelled, not refused.
 
-- The check reads the whole converted file through the module, the way every run reads it, and compares it with a reading of the old one. For a flat file the old reader is the one gitsby still has, and a whole-file fuzz compares a converted file with v2.1.0's bash reader in `legacy/`, in the C locale. It leaves out a file with a stray CR, a NUL byte or a non-ASCII key, which v2.1.0's bash and PowerShell builds read differently. For 2.x it's a copy of the 2.x module's reader, since the module stays out of the binary. 2.x is frozen, so the copy can't drift, and a whole-file fuzz compares it with the real module.
+- The check reads the whole converted file through the module, the way every run reads it, and compares it with a reading of the old one. For a flat file the old reader is the one gitsby still has, and a whole-file fuzz compares that reader, and a converted file, with v2.1.0's bash reader in `legacy/`, in the C locale. It leaves out a file with a stray CR, a NUL byte or a non-ASCII key, which v2.1.0's bash and PowerShell builds read differently. For 2.x it's a copy of the 2.x module's reader, since the module stays out of the binary. 2.x is frozen, so the copy can't drift, and a whole-file fuzz compares it with the real module.
 
 - Where the copy can't follow a line, the file is kept. That is always safe, so a line kind no one has asked for doesn't need a converter.
 
@@ -609,6 +609,7 @@ This is the rule for converting an older accounts file, with one answer per kind
 | 2.x    | 2 blocks with the same name and value, made so by their `*` items             | One block                                      | Kept.
 | Flat   | Blank, or a comment                                                           | Nothing                                        | Converted as it is.
 | Flat   | `key = value` with `protocol` or an `account.<name>.<key>` key                | The value, quotes and comment taken off        | Converted when the load reads every setting the same; otherwise kept flat. A byte that isn't UTF-8 is kept.
+| Flat   | A vertical tab or form feed around a key or a value, or before a `#`          | A space                                        | Read as a space, so it's trimmed there, and converted as above.
 | Flat   | Any other line                                                                | Listed as ignored                              | The file is read as it is, with no notice, and the ignored list names the line.
 
 ## Branching model

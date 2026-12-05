@@ -84,7 +84,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Flat conversion keeps a '#' from a value that starts with '#' and has a comment after it
 	- ID: 2026120418223033
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261204-182230
@@ -98,6 +98,16 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Possible cause [Bug]: splitFlatValue in config.go cuts at the first ' #' before it checks for a leading '#', so '# #' keeps '#'. v2.1.0's fpLoadConfig cuts the comment first, then empties a value that still starts with '#'.
 	- Origin: Found once [dg533] read v2.1.0's own reader (2026120317325635, round dec04b). Same class as 2026120415050301: the flat reader against v2.1.0's.
 	- Note: Every full run stops at the fuzz step until this is fixed, so it goes in the next round. The fix keeps its input under testdata/fuzz/, as 2026120306543200 did.
+	- Actual cause [Bug]: splitFlatValue checked for a leading '#' only when no space and '#' came later, so '# #' kept '#'. v2.1.0 cut the comment first, then emptied a value that still started with '#'.
+	- Actual fix [Bug]: splitFlatValue cuts the comment first, then empties a value that still starts with '#', as fpLoadConfig did.
+	- Decisions: The whole text after the '=' goes into the converted file as the comment, as it did for a value that was all comment.
+	- Test case: Go [dbfqy] TestParseConfigValue, with '# #' and '#a #b'. [dg533] FuzzOldFlatWholeFile, with the found input kept under testdata/fuzz/FuzzOldFlatWholeFile/ and a new seed. [dg533] now also holds the load's own reading to v2.1.0's, whether the file converts or not.
+	- Verified: [dbfqy], the kept input and the new seed fail on the code before the fix and pass after, and the new load half fails there too. 6 minutes of [dg533] fuzzing, about 870,000 runs, found nothing more. Quick gate, every area: test.bash 2537/0, fuzz 310/0, parity 32/0. gosec 34, the same as dev.
+	- Swept: flatLines and splitFlatValue are the only flat parsing. loadFlat, flatToSHCL, wholeFlat and flatReadingDiffers all read through them, so the load, the conversion and its check move together. The quoted form already matched v2.1.0.
+	- Branch: dec04c-2026120418223033
+	- Closed reason: Done
+	- Closed: 20261204-191235
+	- Acceptance signoff: Self-closed: reproduced, its tests fail before the fix and pass after.
 
 - Code Review 20261203 follow-up: gh may pass an unscoped credential helper on fetch, pull and push, read after gitsby's reset
 	- ID: 2026120317325583
@@ -145,7 +155,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - The flat accounts file reader keeps a form feed or vertical tab that v2.1.0 trimmed
 	- ID: 2026120415050301
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261204-150503
@@ -157,6 +167,16 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: Both v2.1.0 builds trimmed a form feed and a vertical tab as spaces, around the key and the value and before a '#' comment. loadFlat says it is the reader they had.
 	- Origin: flatLines and splitFlatValue trim only spaces and tabs. Found by FuzzOldFlatWholeFile [dg533] against v2.1.0's bash reader, on 'ACCount.0.sshkeY=/' and a form feed. PowerShell's TrimEnd and its \s# split checked by hand. Confirmed.
 	- Note: [dg533] leaves out any file with a vertical tab or form feed (v210Split in oldreading_test.go). The fix takes those 2 out of that list.
+	- Actual cause [Bug]: flatLines and splitFlatValue trimmed only a space and a tab. v2.1.0's bash [[:space:]] and PowerShell's Trim and \s also take a vertical tab and a form feed.
+	- Actual fix [Bug]: Both trim a vertical tab and a form feed as a space: before a line, after a key, around a value, and before a '#' comment. [dg533] no longer leaves out a file with either.
+	- Decisions: Only those 2. A no-break space or other Unicode space stays text: v2.1.0's bash build in the C locale kept it, and its PowerShell build trimmed it, from reading only. A stray CR is still left out of the fuzz.
+	- Test case: Go [dbfqy] TestParseConfigValue, with a form feed and a vertical tab after a value and before a '#'. [dg533] FuzzOldFlatWholeFile, with 'ACCount.0.sshkeY=/' and a form feed kept under testdata/fuzz/FuzzOldFlatWholeFile/, and a seed with both around a key, a value, a comment line and a folder rule.
+	- Verified: [dbfqy] and the kept input fail on the code before the fix and pass after. The new seed passes after. Before, the old code listed its first line as ignored, so the file was never compared. 6 minutes of [dg533] fuzzing with these bytes in, about 870,000 runs, found nothing more. Quick gate, every area: test.bash 2537/0, fuzz 310/0, parity 32/0. gosec 34, the same as dev.
+	- Swept: flatLines and splitFlatValue are the only flat parsing. loadFlat, flatToSHCL, wholeFlat and flatReadingDiffers all read through them, so the load, the conversion and its check move together. The quoted form already matched v2.1.0.
+	- Branch: dec04c-2026120418223033
+	- Closed reason: Done
+	- Closed: 20261204-191235
+	- Acceptance signoff: Self-closed: reproduced, its tests fail before the fix and pass after.
 
 - account set says to run it again when an old accounts file on a read-only mount can't be converted
 	- ID: 2026120414334415

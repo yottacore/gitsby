@@ -34,6 +34,12 @@ func TestParseConfigValue(t *testing.T) { // [dbfqy]
 		{`'kept trailing  '`, "kept trailing  "},
 		{"no#comment", "no#comment"}, // a '#' needs whitespace in front to start one
 		{"", ""},
+		{"# #", ""},    // the comment is cut first, then a value still starting with '#' is empty, as v2.1.0 read it
+		{"#a #b", ""},  // the same
+		{"/k\f", "/k"}, // v2.1.0 trimmed a form feed and a vertical tab as spaces
+		{"/k\f# note", "/k"},
+		{"/k\v# note\v", "/k"},
+		{"a\fb", "a\fb"}, // inside a value it stays
 	}
 	for _, tc := range tests {
 		if got := parseConfigValue(tc.in); got != tc.want {

@@ -288,6 +288,8 @@ func FuzzOldFlatWholeFile(f *testing.F) { // [dg533]
 		"account.w.name = \"#\"\naccount.w.host = h#x\naccount.w.sshkey = ~/.ssh/k\n",
 		"account.work.path = /a\naccount.work.path = /b\naccount.v.pathcontains = x\n",
 		"account.w.name = Ann#2\t# x\naccount.w.pathcontains = a#b\n",
+		"account.w.name = # #\naccount.w.email = #a #b\naccount.w.path = /p\v#x\n",
+		"\faccount.w.sshkey\v=\f/k\f\naccount.w.name = n\f# note\n\v# c\naccount.w.pathcontains = a\vb\v\n",
 	} {
 		f.Add(seed)
 	}
@@ -297,6 +299,16 @@ func FuzzOldFlatWholeFile(f *testing.F) { // [dg533]
 		}
 		was := &config{values: map[string]string{}}
 		was.loadFlat(strings.TrimPrefix(body, utf8BOM))
+		// v2.1.0's bash build read a mark as part of line 1's key, so it is given the file without one, as the load is. The load is held to it whether the file converts or not.
+		var want *config
+		if !v210Split(body) {
+			if old, ok := v210Reading(t, strings.TrimPrefix(body, utf8BOM)); ok {
+				want = v210Model(old, was)
+				if !maps.Equal(want.values, was.values) || !slices.Equal(want.paths, was.paths) || !slices.Equal(want.segments, was.segments) {
+					t.Errorf("v2.1.0 read\n%+v %v %v\nfrom %q, and the load reads\n%+v %v %v", want.values, want.paths, want.segments, body, was.values, was.paths, was.segments)
+				}
+			}
+		}
 		cfg := writeConfig(t, body)
 		if cfg.migration == nil || !cfg.migration.done {
 			if !cfg.flat || readBack(t, cfg.file) != body {
@@ -309,15 +321,9 @@ func FuzzOldFlatWholeFile(f *testing.F) { // [dg533]
 		if !maps.Equal(was.values, now.values) || !slices.Equal(was.paths, now.paths) || !slices.Equal(was.segments, now.segments) {
 			t.Errorf("the load read\n%+v %v %v\nfrom %q, and the converted file reads\n%+v %v %v\n%q", was.values, was.paths, was.segments, body, now.values, now.paths, now.segments, readBack(t, cfg.file))
 		}
-		if v210Split(body) {
+		if want == nil {
 			return
 		}
-		// v2.1.0's bash build read a mark as part of line 1's key, so it is given the file without one, as the load is.
-		old, ok := v210Reading(t, strings.TrimPrefix(body, utf8BOM))
-		if !ok {
-			return
-		}
-		want := v210Model(old, was)
 		if !maps.Equal(want.values, now.values) || !slices.Equal(want.paths, now.paths) || !slices.Equal(want.segments, now.segments) {
 			t.Errorf("v2.1.0 read\n%+v %v %v\nfrom %q, and the converted file reads\n%+v %v %v\n%q", want.values, want.paths, want.segments, body, now.values, now.paths, now.segments, readBack(t, cfg.file))
 		}
@@ -408,10 +414,10 @@ func v210Reading(t *testing.T, text string) (flatRead210, bool) {
 	return r, true
 }
 
-// v210Split is a file this fuzz can't hold to v2.1.0. Its 2 builds read a stray CR (bash a space, PowerShell a line end), a NUL byte (bash drops it) and a key outside ASCII (case folded by locale or by invariant culture) differently. Both trimmed a vertical tab and a form feed as spaces where the load doesn't, which is Bug 2026120415050301.
+// v210Split is a file this fuzz can't hold to v2.1.0. Its 2 builds read a stray CR (bash a space, PowerShell a line end), a NUL byte (bash drops it) and a key outside ASCII (case folded by locale or by invariant culture) differently.
 func v210Split(text string) bool {
 	text = strings.ReplaceAll(strings.TrimSuffix(text, "\r"), "\r\n", "\n")
-	if strings.ContainsAny(text, "\v\f\r\x00") {
+	if strings.ContainsAny(text, "\r\x00") {
 		return true
 	}
 	for _, line := range flatLines(text) {
