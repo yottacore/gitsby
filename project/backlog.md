@@ -36,7 +36,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Under gitsby nested in gitsby, the inner account's email beats a caller's -c user.email given ahead of a helper or include
 	- ID: 2026120420452606
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
 	- Opened: 20261204-204526
@@ -47,11 +47,23 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: A caller's pair beats every gitsby run's identity keys, at any depth.
 	- Reproduced [Bug]: 2026-12-04 on b23 by the third diff pass, this build against its parent, git 2.51.
 	- Origin: dec04c third diff pass on a4319e3's fix commit, before the merge. Regression from 2026120420180277: the outer run moves the caller's user.email into GIT_CONFIG_COUNT, and the inner run then adds its own identity keys by count after it (src-go/account.go:893 and 899).
+	- Actual cause [Bug]: A nested run added its identity keys by count after everything the outer run had laid, so after the caller's pairs the outer run moved to the count keys, and they lost.
+	- Actual fix [Bug]: Each run names the count keys it laid in GITSBY_OWN_CONFIG_KEYS, with where the caller's own count keys end. A nested run of this build lays its identity in the outer run's place, ahead of the moved pairs, and its clear and helper in place of the outer run's, after every pair, its own moved pairs included (layCountKeys and outerKeys in account.go, through setConfigKeys and helperOnlyOurs). A run with no grant under an outer run's helper moves its caller's pairs ahead of that helper too. design.md's token text says so.
+	- Decisions: Round dec04c call, by the objectives: each run marks its own count keys in a variable, and a nested run replaces those rather than adding after the caller's pairs. The keys from the caller's own count keys on are laid again in one go, rather than replaced one by one, since the inner run's clear still has to follow the pairs it moves itself. An identity key the inner run doesn't set keeps the outer run's value, as when it added after it. A mark naming an index past the count, or a key that isn't user.name, user.email or a helper, is dropped, and the run adds after the keys as before.
+		- Cost taken: under an older build nested between 2 runs of this build, the older run's identity, added after the moved pairs, still wins over the inner run's and the caller's. Builds up to v3.0.0-beta.1 don't read the mark.
+	- Against: 2026120420180277's Decisions, "Cost taken: a gitsby nested in this run adds its account's identity after the moved pairs". Removed for this build by the round's call.
+	- Branch: dec04c-2026120420452589
+	- Test case: Go [dg6r8] TestNestedRunsReadCallerPairsAsGit.
+	- Verified: [dg6r8] fails on the unfixed build (the item's own shape at depth 2: user.email read as `b@acct.test` where plain git read `caller@x.test`) and passes after. It fails with the mark ignored (5 times: the inner account's name and email over the caller's), and with the pairs moved only by a run with a grant (14 times: under an inner account with no token, a caller's helper stored the outer run's token). tools/nested-older-rig.bash with v3.0.0-beta.1 and this build nested, with no caller pair, a caller helper, a caller include and a pair with no value: each inner run got its own token. The tests the first item lists pass, and so does the same quick gate.
+	- Swept: every place gitsby adds count keys, setConfigKeys from selectAccount and helperOnlyOurs, both through layCountKeys. gitConfigEnv, the only other writer, is gone.
+	- Acceptance signoff: Self-closed: reproduced with real builds, its test failed before the fix and passes after.
+	- Closed reason: Done
+	- Closed: 20261204-210431
 
 - A bare -c pair ahead of a valued copy of the same key and a helper is now read last, so the bare one wins
 	- ID: 2026120420452589
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
 	- Opened: 20261204-204525
@@ -62,6 +74,20 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: Every key reads as plain git reads the caller's pairs.
 	- Reproduced [Bug]: 2026-12-04 on b23 by the third diff pass, this build against its parent, git 2.51.
 	- Origin: dec04c third diff pass on a4319e3's fix commit, before the merge. Regression from 2026120420180277: paramsWithoutHelpers (src-go/account.go:485) leaves a pair with no value in GIT_CONFIG_PARAMETERS while the pairs around it move to GIT_CONFIG_COUNT. Also affects helperOnlyOurs.
+	- Actual cause [Bug]: A pair given no value has no count form, so it stayed in GIT_CONFIG_PARAMETERS while the pairs around it moved to the count keys, and git read it after them. Given ahead of a valued copy of its key and a helper, it won.
+	- Actual fix [Bug]: A moved pair with no value goes to the count keys as true (paramsWithoutHelpers in account.go, used through layCountKeys by selectAccount and helperOnlyOurs). A helper or include with no value stays, since git refuses it wherever it's read. design.md's token text says so.
+	- Decisions: Round dec04c call, by the objectives: a pair with no value moves as its boolean form, true.
+		- Departs from the call's wording: only the pairs up to the last helper or include move, as before, rather than every pair. The rule holds either way: what's left is read last, in the order given, and none of it can bring in a helper. Moving fewer keeps more of git's own reading. A pair with no value after the last helper reads as git gives it, and a caller with neither keeps every pair where an older nested build's identity can't pass it.
+		- Cost taken: a moved pair with no value reads as true for a key read as text, where git gave an empty value or refused it as missing, and git config --list shows it with =true.
+	- Against: 2026120420180277's Decisions, "Cost taken: a pair with no value stays in GIT_CONFIG_PARAMETERS". Reversed by the round's call.
+	- Branch: dec04c-2026120420452589
+	- Test case: Go [dg6r8] TestNestedRunsReadCallerPairsAsGit.
+		- 20261204: [dg69z]'s pairs left in GIT_CONFIG_PARAMETERS went from advice.detachedHead to none. [dg6m3]'s moved values gained true for advice.detachedHead, and its kept list lost it. [dg6q7] reads advice.detachedhead with --type=bool, since a pair with no value now reads as true as text. [dd5g7] calls setConfigKeys, which replaced gitConfigEnv. All as this item asks.
+	- Verified: [dg6r8] fails on the unfixed build (the item's own shape at depth 1: git under gitsby read core.quotepath as false then true, where plain git read true then false) and passes after. With the pair left in place it fails again, 10 times. [dg6m2], [dg6m3], [dg69z], [dg6pa], [dg6pb], [dg6p9], [dg6q7] and the whole Go suite pass. tools/callerparams-rig.bash: no leak in either case. Quick gate passed, all areas: test.bash 2542/0, fuzz 310/0, parity 32/0. gosec on src-go: 34, as on dev.
+	- Swept: both callers of paramsWithoutHelpers, setConfigKeys from selectAccount and helperOnlyOurs, through layCountKeys. splitConfigParams is the only reader of a pair, and each pair with no value is now moved as true or kept as a helper or include.
+	- Acceptance signoff: Self-closed: reproduced with a real build, its test failed before the fix and passes after.
+	- Closed reason: Done
+	- Closed: 20261204-210431
 
 - Moving a caller's -c include.path ahead of its other -c pairs changes which value wins, the account's email included
 	- ID: 2026120420180277

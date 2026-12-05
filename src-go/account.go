@@ -423,52 +423,127 @@ func ghPathIsUs() bool {
 	return ghPath != "" && err == nil && filepath.Clean(ghPath) == filepath.Clean(exe)
 }
 
-// helperOnlyOurs numbers 2 more config keys on from this process's GIT_CONFIG_COUNT: an empty credential.helper, which empties git's list of every helper before it, then gitsby's own again. A helper the tool passes with -c is read after both, and gh's names its host on a clone. A helper left in the caller's GIT_CONFIG_PARAMETERS moves ahead of them, though setGrantHelper has already moved it for the run. Backlog 2026120313540420.
+// helperOnlyOurs is what a git that gh, glab or tea starts gets on top of this run's keys: an empty credential.helper, which empties git's list of every helper before it, then gitsby's own again, in place of this run's clear and helper, per layCountKeys. A helper the tool passes with -c is read after both, and gh's names its host on a clone. A helper left in the caller's GIT_CONFIG_PARAMETERS moves ahead of them, though selectAccount has already moved it for the run. Backlog 2026120313540420.
 func helperOnlyOurs(host string) []string {
-	n, err := strconv.Atoi(os.Getenv("GIT_CONFIG_COUNT"))
-	if err != nil || n < 0 {
-		// selectAccount refuses the run over it.
-		n = 0
-	}
-	var env []string
-	if moved, rest := paramsWithoutHelpers(os.Getenv("GIT_CONFIG_PARAMETERS")); moved != nil {
-		for _, kv := range moved {
-			env = append(env, "GIT_CONFIG_KEY_"+strconv.Itoa(n)+"="+kv[0], "GIT_CONFIG_VALUE_"+strconv.Itoa(n)+"="+kv[1])
-			n++
-		}
-		env = append(env, "GIT_CONFIG_PARAMETERS="+rest)
-	}
-	i, j := strconv.Itoa(n), strconv.Itoa(n+1)
-	return append(env,
-		"GIT_CONFIG_KEY_"+i+"=credential.helper", "GIT_CONFIG_VALUE_"+i+"=",
-		"GIT_CONFIG_KEY_"+j+"="+helperKey(host), "GIT_CONFIG_VALUE_"+j+"="+grantHelper,
-		"GIT_CONFIG_COUNT="+strconv.Itoa(n+2),
-	)
+	// An unreadable count: selectAccount refuses the run over it.
+	env, _ := layCountKeys(nil, [][2]string{{"credential.helper", ""}, {helperKey(host), grantHelper}})
+	return env
 }
 
-// setGrantHelper puts gitsby's helper for host in this run's environment, after an empty one that clears every helper before it for that host. A helper the caller passed with -c moves ahead of both, as selectAccount's twin of helperOnlyOurs.
-func setGrantHelper(host string) error {
-	moved, rest := paramsWithoutHelpers(os.Getenv("GIT_CONFIG_PARAMETERS"))
-	for _, kv := range moved {
-		if err := gitConfigEnv(kv[0], kv[1]); err != nil {
-			return err
-		}
+// setConfigKeys puts this run's identity keys in its environment, and for a host, gitsby's helper for it after an empty one that clears every helper before it for that host, per layCountKeys. A helper the caller passed with -c moves ahead of both. The count goes last, so a key that can't be set leaves it as it was.
+func setConfigKeys(identity [][2]string, host string) error {
+	var helpers [][2]string
+	if host != "" {
+		helpers = [][2]string{{helperKey(host), ""}, {helperKey(host), grantHelper}}
 	}
-	if moved != nil {
-		if err := setEnv("GIT_CONFIG_PARAMETERS", rest); err != nil {
-			return err
-		}
-	}
-	if err := gitConfigEnv(helperKey(host), ""); err != nil {
+	env, err := layCountKeys(identity, helpers)
+	if err != nil {
 		return err
 	}
-	return gitConfigEnv(helperKey(host), grantHelper)
+	for _, kv := range env {
+		k, v, _ := strings.Cut(kv, "=")
+		if err := setEnv(k, v); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ownKeysVar names the GIT_CONFIG_COUNT keys a gitsby run of this build laid itself, as '<base>:<index>,...'. base is where the caller's own count keys end, and each index is one of the run's identity keys, its clear or its helper. A gitsby run of this build nested in that one lays its keys in their place, so its identity still goes ahead of the caller's -c pairs the outer run moved to the count keys rather than after them, where it won (2026120420452606).
+const ownKeysVar = "GITSBY_OWN_CONFIG_KEYS"
+
+// countKey is one GIT_CONFIG_KEY_n and its value, and whether a gitsby run laid it.
+type countKey struct {
+	key, value string
+	own        bool
+}
+
+// layCountKeys is what to set, as KEY=VALUE pairs, so git reads the keys after the caller's own count keys in this order: identity keys, the caller's -c pairs an outer run moved, the -c pairs paramsWithoutHelpers moves, then helpers. An identity key takes the place of an outer run's for the same key, and helpers replace an outer run's, which stay when helpers is empty. Nothing when no run laid or lays a key.
+// Why: git reads GIT_CONFIG_PARAMETERS, where a git above this run, such as one running an alias or a hook, left its -c pairs, after every count key. A helper there outlasted gitsby's clear and was asked to store the grant's token (2026120317325559). gitsby's own keys can't go there instead: a nested build up to v3.0.0-beta.1 adds its helper only by count, so it got this run's token for the same host (2026120415311022). So the caller's pairs move to the count keys, ahead of every clear, but after the identity keys, so they still win over those. They move only ahead of a clear, which is the only reason to.
+func layCountKeys(identity, helpers [][2]string) ([]string, error) {
+	n, err := configCount()
+	if err != nil {
+		return nil, err
+	}
+	base, keys := outerKeys(n)
+	var ids, carried, held []countKey
+	for _, k := range keys {
+		switch {
+		case !k.own:
+			carried = append(carried, k)
+		case isHelperKey(k.key):
+			held = append(held, k)
+		default:
+			ids = append(ids, k)
+		}
+	}
+	for _, kv := range identity {
+		if i := slices.IndexFunc(ids, func(k countKey) bool { return k.key == kv[0] }); i >= 0 {
+			ids[i].value = kv[1]
+		} else {
+			ids = append(ids, countKey{kv[0], kv[1], true})
+		}
+	}
+	if helpers != nil {
+		held = nil
+		for _, kv := range helpers {
+			held = append(held, countKey{kv[0], kv[1], true})
+		}
+	}
+	if len(ids)+len(held) == 0 {
+		return nil, nil
+	}
+	var tail []string
+	if len(held) > 0 {
+		if moved, rest := paramsWithoutHelpers(os.Getenv("GIT_CONFIG_PARAMETERS")); moved != nil {
+			for _, kv := range moved {
+				carried = append(carried, countKey{kv[0], kv[1], false})
+			}
+			tail = append(tail, "GIT_CONFIG_PARAMETERS="+rest)
+		}
+	}
+	var env, own []string
+	for i, k := range slices.Concat(ids, carried, held) {
+		at := strconv.Itoa(base + i)
+		env = append(env, "GIT_CONFIG_KEY_"+at+"="+k.key, "GIT_CONFIG_VALUE_"+at+"="+k.value)
+		if k.own {
+			own = append(own, at)
+		}
+	}
+	env = append(env, "GIT_CONFIG_COUNT="+strconv.Itoa(base+len(ids)+len(carried)+len(held)))
+	return append(append(env, tail...), ownKeysVar+"="+strconv.Itoa(base)+":"+strings.Join(own, ",")), nil
+}
+
+// outerKeys is where the caller's own count keys end, and the count keys from there on, as an outer gitsby run of this build laid them per ownKeysVar. n and none when there's no such run, or the keys it names aren't an identity key or a helper, as when something since rewrote them.
+func outerKeys(n int) (int, []countKey) {
+	b, list, ok := strings.Cut(os.Getenv(ownKeysVar), ":")
+	base, err := strconv.Atoi(b)
+	if !ok || err != nil || base < 0 || base > n {
+		return n, nil
+	}
+	own := map[int]bool{}
+	for _, f := range strings.Split(list, ",") {
+		i, err := strconv.Atoi(f)
+		if err != nil || i < base || i >= n {
+			return n, nil
+		}
+		own[i] = true
+	}
+	var keys []countKey
+	for i := base; i < n; i++ {
+		key, hasKey := os.LookupEnv("GIT_CONFIG_KEY_" + strconv.Itoa(i))
+		value, hasValue := os.LookupEnv("GIT_CONFIG_VALUE_" + strconv.Itoa(i))
+		if !hasKey || !hasValue || (own[i] && key != "user.name" && key != "user.email" && !isHelperKey(key)) {
+			return n, nil
+		}
+		keys = append(keys, countKey{key, value, own[i]})
+	}
+	return base, keys
 }
 
 // paramsWithoutHelpers is the pairs in params, which is GIT_CONFIG_PARAMETERS, up to the last that can bring in a credential helper, as key and value in order, and the rest of params with the other pairs' bytes as they were. Nil and params when there's none. Those are the helpers themselves and the includes, whose file is read where the pair sits (2026120419500469).
-// Why: that's where a git above this run, such as one running an alias or a hook, left its -c pairs, and git reads it after every GIT_CONFIG_COUNT key. A helper there outlasted gitsby's clear and was asked to store the grant's token (2026120317325559). gitsby's own keys can't go there instead: a nested build up to v3.0.0-beta.1 adds its helper only by count, so it got this run's token for the same host (2026120415311022). So the caller's helpers move to the count keys, read after the files and the caller's own count keys, where git would read them, and ahead of every clear gitsby or a nested run adds.
 // The pairs before the last helper or include move with it, so git still reads the caller's pairs in their order, and a file's key doesn't lose to a pair given before the include (2026120420180277). The pairs after it stay put, read last as before, and none of them can bring in a helper.
-// A pair with no value, git's implicit true, has no count form, so it stays, read after the moved ones. A helper or include with no value is refused by git. A pair git couldn't read leaves params as it was, since git stops on it before asking any helper.
+// A pair with no value, git's implicit true, has no count form, so it moves as true, which is how git reads it as a boolean. Left in place, it was read after the moved pairs and won over one given after it (2026120420452589). A helper or include with no value stays, since git refuses it wherever it's read. A pair git couldn't read leaves params as it was, since git stops on it before asking any helper.
 func paramsWithoutHelpers(params string) (moved [][2]string, rest string) {
 	pairs, ok := splitConfigParams(params)
 	if !ok {
@@ -482,11 +557,14 @@ func paramsWithoutHelpers(params string) (moved [][2]string, rest string) {
 	}
 	var kept []string
 	for i, p := range pairs {
-		if !p.hasValue || i > last {
+		switch {
+		case i > last || (!p.hasValue && (isHelperKey(p.key) || isIncludeKey(p.key))):
 			kept = append(kept, p.raw)
-			continue
+		case !p.hasValue:
+			moved = append(moved, [2]string{p.key, "true"})
+		default:
+			moved = append(moved, [2]string{p.key, p.value})
 		}
-		moved = append(moved, [2]string{p.key, p.value})
 	}
 	if moved == nil {
 		return nil, params
@@ -767,24 +845,17 @@ func setEnv(key, value string) error {
 	return nil
 }
 
-// gitConfigEnv adds one config key to the environment git reads, numbered on from the
-// caller's GIT_CONFIG_COUNT. A count that isn't a number stops the run.
-func gitConfigEnv(key, value string) error {
-	n := 0
-	if raw := os.Getenv("GIT_CONFIG_COUNT"); raw != "" {
-		parsed, err := strconv.Atoi(raw)
-		if err != nil || parsed < 0 {
-			return usagef("GIT_CONFIG_COUNT is '%s', which isn't a count - unset it, or set it to the number of GIT_CONFIG_KEY_n entries you meant.", raw)
-		}
-		n = parsed
+// configCount is the caller's GIT_CONFIG_COUNT, 0 when unset. A count that isn't a number stops the run.
+func configCount() (int, error) {
+	raw := os.Getenv("GIT_CONFIG_COUNT")
+	if raw == "" {
+		return 0, nil
 	}
-	if err := setEnv("GIT_CONFIG_KEY_"+strconv.Itoa(n), key); err != nil {
-		return err
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 0 {
+		return 0, usagef("GIT_CONFIG_COUNT is '%s', which isn't a count - unset it, or set it to the number of GIT_CONFIG_KEY_n entries you meant.", raw)
 	}
-	if err := setEnv("GIT_CONFIG_VALUE_"+strconv.Itoa(n), value); err != nil {
-		return err
-	}
-	return setEnv("GIT_CONFIG_COUNT", strconv.Itoa(n+1))
+	return n, nil
 }
 
 // selectAccount points this run and its children at this folder's account. The token
@@ -887,26 +958,21 @@ func (a *app) selectAccount(skipGhProbe bool) error {
 	// git as '-c' does, which outranks the repo's own.
 	acctEmail := a.cfg.value(a.acct.name, "email")
 	acctUser := a.cfg.value(a.acct.name, "name")
+	var identity [][2]string
 	if acctEmail != "" || acctUser != "" {
 		pinned := localIdentityKeys()
 		if acctUser != "" && !pinned["user.name"] {
-			if err := gitConfigEnv("user.name", acctUser); err != nil {
-				return err
-			}
-			a.acct.usedIdentity = true
+			identity = append(identity, [2]string{"user.name", acctUser})
 		}
 		if acctEmail != "" && !pinned["user.email"] {
-			if err := gitConfigEnv("user.email", acctEmail); err != nil {
-				return err
-			}
+			identity = append(identity, [2]string{"user.email", acctEmail})
+		}
+		if len(identity) > 0 {
 			a.acct.usedIdentity = true
 		}
 	}
-	// After the identity keys: the caller's -c pairs it moves to the count keys still win over them, as from GIT_CONFIG_PARAMETERS (2026120420180277).
-	if grantHelperHost != "" {
-		return setGrantHelper(grantHelperHost)
-	}
-	return nil
+	// In one go, so the caller's -c pairs moved to the count keys come after the identity keys and still win over them, as from GIT_CONFIG_PARAMETERS (2026120420180277).
+	return setConfigKeys(identity, grantHelperHost)
 }
 
 // ghPointedAt is every host gh would be sent to other than through the repo's remotes,

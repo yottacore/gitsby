@@ -1515,8 +1515,9 @@ func TestSettingTheAccountEnvStopsOnFailure(t *testing.T) { // [dd5g7]
 	if err := setEnv("GITSBY_TEST_ENV", "a\x00b"); !errors.As(err, &ue) || !strings.Contains(err.Error(), "Couldn't set GITSBY_TEST_ENV") {
 		t.Errorf("setEnv with a NUL = %v, want a usage error naming it", err)
 	}
-	if err := gitConfigEnv("user.name", "a\x00b"); err == nil {
-		t.Error("gitConfigEnv with a NUL went on as if it had worked")
+	// Changed for 2026120420452589: the identity keys are set through setConfigKeys, which replaced gitConfigEnv. It was gitConfigEnv("user.name", "a\x00b").
+	if err := setConfigKeys([][2]string{{"user.name", "a\x00b"}}, ""); err == nil {
+		t.Error("setConfigKeys with a NUL went on as if it had worked")
 	}
 	if count, set := os.LookupEnv("GIT_CONFIG_COUNT"); set {
 		t.Errorf("GIT_CONFIG_COUNT = %q after its value failed to set, so git reads a half-written entry", count)
