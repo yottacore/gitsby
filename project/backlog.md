@@ -33,6 +33,38 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- Under raw gh, a nested alias gets GH_PATH though another of its group's names is a shell alias that 'gh alias list' prints in the long-key form, which gh may run
+	- ID: 2026120510381511
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261205-103815
+	- Opened by:
+	- Related IDs: 2026120510143856
+	- Steps to reproduce [Bug]: Write 'ext W: pr checkout' and "extensions W: '!echo SHELL'" into gh's config.yml by hand, with W a 124-character word. Then in an Enterprise account's folder with a token run 'gitsby raw gh extensions W'.
+	- Incorrect behavior [Bug]: gh prints a key over 128 characters as a '? key' line and a ': value' line, which parseGhAliases skips. It sees only 'extension W: pr checkout' and gives GH_PATH, while gh runs the shell alias some of the time, and that alias runs GH_PATH as gh.
+	- Expected behavior [Bug]: The long-key form is read, so the two names count as a shell alias and get no GH_PATH, per 2026120510143856's Decisions.
+	- Reproduced [Bug]: 2026-12-05 on b23. Real gh 2.96 with its own HOME and GH_CONFIG_DIR and no token printed `? extensions W` and `: '!echo SHELL'`, and with the expansion 'alias list' for 'ext W', 'gh ext W' ran the shell alias 5 of 20 times and 'gh extensions W' 3 of 20. A Go test in a copy of dec05's src-go, fed what 'gh alias list' printed, gets GH_PATH for 'ext W' and 'extensions W'. On 9f622c2 'ext W' got it too and 'extensions W' didn't.
+	- Origin: 1e22352 (fix of 2026120510143856 and 2026120510144524), round dec05 second diff pass. The new rule for two names reads only the lines parseGhAliases parses. Confirmed.
+	- Note: Only a hand edit of gh's config makes two names for one alias.
+
+- Under raw gh, a nested alias kept under two of its group's names gets no GH_PATH when gh only ever runs a fetching command for it, so gh's helper still answers any host
+	- ID: 2026120510380807
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261205-103808
+	- Opened by:
+	- Related IDs: 2026120510143856
+	- Steps to reproduce [Bug]: Write 'ext dd: pr checkout' and 'extensions dd: pr  checkout' (two spaces) into gh's config.yml by hand, or 'ext zz: pr checkout' and 'extensions zz: nosuchcmd'. Then in an Enterprise account's folder with a token run 'gitsby raw gh ext dd 1' or 'gitsby raw gh ext zz 1'.
+	- Incorrect behavior [Bug]: parseGhAliases counts two names for one alias as a shell alias whenever their text differs, so neither gets GH_PATH. gh runs pr checkout every time, since both expansions split to the same words, and gh 2.96 drops an alias whose expansion names no command. 9f622c2 gave 'raw gh ext dd' and 'raw gh ext zz' GH_PATH.
+	- Expected behavior [Bug]: The two names count as a shell alias only where gh may run either one, as 2026120510143856's Decisions give the reason: expansions gh splits to the same words are one, and a name gh drops doesn't count.
+	- Reproduced [Bug]: 2026-12-05 on b23. Real gh 2.96 with its own HOME and GH_CONFIG_DIR and no token: 'gh extension zz' ran alias list 20 of 20 times with 'ext zz: alias list' and 'extensions zz: nosuchcmd', and 'gh ext zz' with only the second is an unknown command. 'gh ext dd' ran alias list 20 of 20 times with 'alias list' and 'alias  list'. A Go test in a copy of dec05's src-go, fed what 'gh alias list' printed for each config, gets no GH_PATH for 'ext zz 1', 'extensions zz 1', 'ext dd 1' or 'extensions dd 1'. The same test on 9f622c2 gets GH_PATH for all but 'extensions zz 1'.
+	- Origin: 1e22352 (fix of 2026120510143856 and 2026120510144524), round dec05 second diff pass. parseGhAliases compares the two values as text. Confirmed.
+	- Note: Only a hand edit of gh's config makes two names for one alias. 2026120510143856's Decisions stand.
+
 - Under raw gh, a gh alias that 'gh alias list' prints double-quoted with a YAML-only escape, such as `\e`, is read as a shell alias and gets no GH_PATH
 	- ID: 2026120510144524
 	- Type: Bug
