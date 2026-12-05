@@ -10,6 +10,7 @@
 package leakcheck
 
 import (
+	"fmt"
 	"os"
 	"testing"
 
@@ -26,14 +27,25 @@ func Main(m *testing.M, opts ...goleak.Option) {
 }
 
 // Run is Main without the exit, for a TestMain that has cleanup to do first.
-// A leak turns a passing run's 0 into 1. A failing run keeps its own code, and
-// isn't checked, since its goroutines are often stuck on the failure.
+// The check, its report, and its codes are goleak.VerifyTestMain's: a leak
+// turns a passing run's 0 into 1, and a failing run keeps its own code
+// unchecked. A goleak.Cleanup among opts is refused with 2 before any test
+// runs, since Run's return code does that job.
 func Run(m *testing.M, opts ...goleak.Option) int {
-	if os.Getenv(Env) != "" {
-		return m.Run()
+	if len(opts) > 0 {
+		// Find turns down a Cleanup before it looks at a goroutine, and
+		// IgnoreCurrent leaves it nothing else to find.
+		if err := goleak.Find(append(opts[:len(opts):len(opts)], goleak.IgnoreCurrent())...); err != nil {
+			fmt.Fprintf(os.Stderr, "leakcheck: %v. Use Run's return code instead of goleak.Cleanup.\n", err)
+			return 2
+		}
 	}
-	code := 0
-	opts = append(opts[:len(opts):len(opts)], goleak.Cleanup(func(c int) { code = c }))
-	goleak.VerifyTestMain(m, opts...)
+	code := m.Run()
+	if code == 0 && os.Getenv(Env) == "" {
+		if err := goleak.Find(opts...); err != nil {
+			fmt.Fprintf(os.Stderr, "goleak: Errors on successful test run: %v\n", err)
+			code = 1
+		}
+	}
 	return code
 }

@@ -70,6 +70,40 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Prereq IDs: 2026120421261663
 	- Re-opened 2026-12-04 in round dec04c: the fix and its 3 fix rounds were reverted before the merge, per the round's one-try rule. The tree is on wip/dec04c-2026120415311022. See 2026120421261663.
 
+- With 2 letters of the shared kit's build-number alphabet swapped, every Go build-number test still passes, and [dbsj0]'s length check can't fail
+	- ID: 2026120504351731
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261205-043517
+	- Opened by:
+	- Target OS: All
+	- Steps to reproduce [Bug]: In a copy of src-go, swap q and r in the alphabet in the shared kit's buildinfo.go, then run the tests in version_test.go.
+	- Incorrect behavior [Bug]: All 6 tests pass, though that copy gives a wrong build number for any minute whose number has a q or r in it.
+	- Expected behavior [Bug]: [dbsj0] fails unless the alphabet it reads back is exactly `0123456789abcdefghjkmnpqrstvwxyz`.
+	- Reproduced [Bug]: 2026-12-05 on b23, in a temp copy of the kit-catchup worktree's src-go.
+	- Actual cause [Bug]: [dbsj0] builds the alphabet from 32 build numbers, one character from each, so it's always 32 long. It checks only that i, l, o, and u are missing. The expected values in [dbshz], [dbsj1], and the versionText tests use 15 of the 32 characters.
+	- Note: The deleted [dbsj0] read the alphabet constant itself, so its length check could fail. The shared kit keeps that constant private.
+	- Origin: The shared kit change on branch kit-catchup, not committed yet, which brought back [dbsj0] through the kit's BuildNumber. The swap gap is older, since the deleted test didn't compare the whole alphabet either. Confirmed (reproduced).
+
+- Go [dg6b0] runs its 2 git inits without the shared kit's Isolate, so the user's global git config is read and its hooks run
+	- ID: 2026120504351601
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261205-043516
+	- Opened by:
+	- Related IDs: 2026120500001597, 2026120500001581
+	- Target OS: All
+	- Steps to reproduce [Bug]: Run the Go tests with a global git config that sets hooks.
+	- Incorrect behavior [Bug]: TestOtherGitLeavesThisRepo runs git init twice at exec_test.go:373 under the caller's own HOME and global config, so that config's hooks run during the test.
+	- Expected behavior [Bug]: The test reads only its own repos' config, like every test that calls the shared kit's Isolate.
+	- Reproduced [Bug]: 2026-12-05 on b23, in a full Go test run under a planted global git config, during the review of the kit-catchup change. The tests that call Isolate didn't run any hook or gpg.
+	- Note: Isolate also skips a test where git isn't on PATH, so calling it first may fix 2026120500001597 too.
+	- Origin: 966da1e (round dec04b), which added the test, so it's already on dev. Found in the review of the shared kit change on branch kit-catchup, not committed yet. Confirmed (reproduced).
+
 - Go [dg6b0] runs git init under Wine, where there is no git, so stage 7 fails on vmDebARM64
 	- ID: 2026120500001597
 	- Type: Bug
