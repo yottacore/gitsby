@@ -70,6 +70,34 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Prereq IDs: 2026120421261663
 	- Re-opened 2026-12-04 in round dec04c: the fix and its 3 fix rounds were reverted before the merge, per the round's one-try rule. The tree is on wip/dec04c-2026120415311022. See 2026120421261663.
 
+- Go [dg6b0] runs git init under Wine, where there is no git, so stage 7 fails on vmDebARM64
+	- ID: 2026120500001597
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261205-000015
+	- Opened by:
+	- Target OS: Windows
+	- Incorrect behavior [Bug]: TestOtherGitLeavesThisRepo fails at exec_test.go:374 with git init ... Not found in path: git.
+	- Expected behavior [Bug]: The test skips with a SKIP line where git isn't on PATH, as the other git tests under Wine do. b29w, a real Windows box, passed it.
+	- Reproduced [Bug]: 2026-12-04, run log /mnt/ext/wip2/wip/tmp/gitsby/20261204-214432_002/run.log line 13648.
+	- Origin: full run on 1e39624 (2026-12-04), stage 7, vmDebARM64 windows/arm64 under Wine. From 966da1e (round dec04b), before round dec04c. Same fault as 2026120323403936 had for [dg4zs] and [dg4zt].
+
+- On git 2.39, otherGit leaves GIT_INTERNAL_SUPER_PREFIX set for the other repo, and Go [dg6b0] fails on vmKt6m
+	- ID: 2026120500001581
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261205-000015
+	- Opened by:
+	- Target OS: macOS
+	- Incorrect behavior [Bug]: TestOtherGitLeavesThisRepo [dg6b0] fails with repoEnvVars lacks GIT_INTERNAL_SUPER_PREFIX, since git 2.39's rev-parse --local-env-vars still lists it.
+	- Expected behavior [Bug]: repoEnvVars covers every variable any supported git lists, or the check reads the git it runs against. Decide whether a nested submodule run on git 2.39 can leak it to the other repo.
+	- Reproduced [Bug]: 2026-12-04, run log /mnt/ext/wip2/wip/tmp/gitsby/20261204-214432_002/run.log line 7242. Every other box passed it.
+	- Origin: full run on 1e39624 (2026-12-04), stage 7 on vmKt6m, Apple git 2.39.5. From 966da1e (round dec04b), before round dec04c: that round's full run stopped at the fuzz step, so stage 7 never ran on it.
+
 - Under raw gh, a gh alias for a command that fetches, such as gh's default 'co' for pr checkout, still sends the token to any host through gh's helper
 	- ID: 2026120419332699
 	- Type: Bug
