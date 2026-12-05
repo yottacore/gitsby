@@ -108,6 +108,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Closed reason: Done
 	- Closed: 20261204-191235
 	- Acceptance signoff: Self-closed: reproduced, its tests fail before the fix and pass after.
+	- Commit: 874e47a
 
 - Code Review 20261203 follow-up: gh may pass an unscoped credential helper on fetch, pull and push, read after gitsby's reset
 	- ID: 2026120317325583
@@ -177,6 +178,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Closed reason: Done
 	- Closed: 20261204-191235
 	- Acceptance signoff: Self-closed: reproduced, its tests fail before the fix and pass after.
+	- Commit: 874e47a
 
 - account set says to run it again when an old accounts file on a read-only mount can't be converted
 	- ID: 2026120414334415
