@@ -3,9 +3,13 @@
 //		https://mit-license.org/
 //	SPDX-License-Identifier: MIT
 
-// Package gittest runs git in tests under a config of its own. Nothing from the
-// machine's global or system config gets in, so a test passes the same on a
-// laptop with commit signing on as on a bare CI runner with no identity.
+// Package gittest runs git in tests away from the machine's own git setup, so
+// a test passes the same on a laptop with commit signing on as on a bare CI
+// runner with no identity. It keeps out the global and system config, the
+// global ignore and attributes files, the system attributes file, a
+// GIT_TEMPLATE_DIR's hooks, and the env vars that send git to another repo or
+// config file. HOME and XDG_CONFIG_HOME stay as they are, for the code under
+// test.
 package gittest
 
 import (
@@ -16,17 +20,19 @@ import (
 	"testing"
 )
 
-// These point git at another repo, or add config, when a test runs under a
-// hook or another git command.
+// These point git at another repo, other config, or hooks for git init to copy,
+// when a test runs under a hook, another git command, or someone's shell.
 var cleared = []string{
 	"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
-	"GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "GIT_SSH_COMMAND",
+	"GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_TEMPLATE_DIR", "GIT_SSH_COMMAND",
 }
 
 // Isolate makes every git the test runs, its own and the code's under test,
-// read no config but the repo's, and commit as Ada. It skips the test when
+// read no config, ignore, or attributes file but the repo's, and commit as Ada. It skips the test when
 // there's no git, since nothing after it could run. The environment comes back
 // when the test ends. Like t.Setenv, it can't be used in a parallel test.
+// Call it once per test, not in a loop, since its Setenv cleanups pile up
+// until the test ends.
 func Isolate(t testing.TB) {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
@@ -42,6 +48,16 @@ func Isolate(t testing.TB) {
 		{"GIT_CONFIG_GLOBAL", os.DevNull},
 		{"GIT_CONFIG_SYSTEM", os.DevNull},
 		{"GIT_CONFIG_NOSYSTEM", "1"},
+		{"GIT_ATTR_NOSYSTEM", "1"},
+		// The global ignore and attributes files are found through HOME or
+		// XDG_CONFIG_HOME, which the code under test may need, so git is told
+		// to read none instead. The code under test can still add its own
+		// entries after these.
+		{"GIT_CONFIG_COUNT", "2"},
+		{"GIT_CONFIG_KEY_0", "core.excludesFile"},
+		{"GIT_CONFIG_VALUE_0", os.DevNull},
+		{"GIT_CONFIG_KEY_1", "core.attributesFile"},
+		{"GIT_CONFIG_VALUE_1", os.DevNull},
 		{"GIT_AUTHOR_NAME", "Ada"},
 		{"GIT_AUTHOR_EMAIL", "ada@example.test"},
 		{"GIT_COMMITTER_NAME", "Ada"},

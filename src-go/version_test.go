@@ -9,9 +9,87 @@
 package main
 
 import (
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/yottacore/gitsby/internal/kit/buildinfo"
 )
+
+func TestCrockfordBase32(t *testing.T) { // [dbshz]
+	tests := []struct {
+		n    int64
+		want string
+	}{
+		{0, "0"},
+		{1, "1"},
+		{9, "9"},
+		{10, "a"},
+		{17, "h"},
+		{18, "j"}, // I is skipped
+		{19, "k"},
+		{20, "m"}, // L is skipped
+		{31, "z"},
+		{32, "10"},
+		{14018084, "dbsh4"},
+		{52596000, "1j5390"}, // year 2100
+	}
+	for _, tc := range tests {
+		if got := buildinfo.BuildNumber(time.Unix(946684800+tc.n*60, 0)); got != tc.want {
+			t.Errorf("buildinfo.BuildNumber(minute %d) = %q, want %q", tc.n, got, tc.want)
+		}
+	}
+}
+
+func TestCrockfordAlphabetOmitsAmbiguousLetters(t *testing.T) { // [dbsj0]
+	// Kit's alphabet is private. Minutes 32 to 63 end in each of its letters, in order.
+	var b strings.Builder
+	for n := int64(32); n < 64; n++ {
+		s := buildinfo.BuildNumber(time.Unix(946684800+n*60, 0))
+		if s == "" {
+			t.Fatalf("buildinfo.BuildNumber(minute %d) is empty", n)
+		}
+		b.WriteString(s[len(s)-1:])
+	}
+	crockford32 := b.String()
+	if len(crockford32) != 32 {
+		t.Fatalf("alphabet is %d characters, want 32", len(crockford32))
+	}
+	for _, c := range "ilou" {
+		if strings.ContainsRune(crockford32, c) {
+			t.Errorf("alphabet contains %q, which Crockford leaves out", c)
+		}
+	}
+}
+
+func TestBuildNumber(t *testing.T) { // [dbsj1]
+	tests := []struct {
+		stamp string
+		want  string
+	}{
+		{"", ""},                     // a hand-run 'go build'
+		{"not a number", ""},         //
+		{"946684800", "0"},           // the epoch itself
+		{"946684859", "0"},           // seconds round down
+		{"946684860", "1"},           //
+		{"0", ""},                    // before 2000: no answer, not zero
+		{"-1", ""},                   //
+		{"1787000000", "dbd05"},      //
+		{"99999999999999999999", ""}, // overflows int64
+	}
+	saved := buildEpoch
+	defer func() { buildEpoch = saved }()
+	for _, tc := range tests {
+		buildEpoch = tc.stamp
+		at, ok := buildinfo.Epoch(buildEpoch)
+		if ok != (tc.want != "") {
+			t.Errorf("buildinfo.Epoch(%q) ok = %v, want %v", tc.stamp, ok, tc.want != "")
+		}
+		if got := buildinfo.BuildNumber(at); got != tc.want {
+			t.Errorf("buildinfo.BuildNumber(buildinfo.Epoch(%q)) = %q, want %q", tc.stamp, got, tc.want)
+		}
+	}
+}
 
 func TestVersionTextOmitsAnUnstampedBuild(t *testing.T) { // [dbsj2]
 	savedEpoch, savedVer := buildEpoch, version
