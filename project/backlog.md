@@ -59,6 +59,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Acceptance signoff: Self-closed: reproduced with real builds, its test failed before the fix and passes after.
 	- Closed reason: Done
 	- Closed: 20261204-210431
+	- Commit: 27e0f58
 
 - A bare -c pair ahead of a valued copy of the same key and a helper is now read last, so the bare one wins
 	- ID: 2026120420452589
@@ -88,6 +89,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Acceptance signoff: Self-closed: reproduced with a real build, its test failed before the fix and passes after.
 	- Closed reason: Done
 	- Closed: 20261204-210431
+	- Commit: 27e0f58
 
 - Moving a caller's -c include.path ahead of its other -c pairs changes which value wins, the account's email included
 	- ID: 2026120420180277
