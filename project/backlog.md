@@ -33,6 +33,38 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- Under raw gh, a nested alias gets GH_PATH though another of its group's names is a shell alias that 'gh alias list' prints in the long-key form, which gh may run
+	- ID: 2026120510381511
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261205-103815
+	- Opened by:
+	- Related IDs: 2026120510143856
+	- Steps to reproduce [Bug]: Write 'ext W: pr checkout' and "extensions W: '!echo SHELL'" into gh's config.yml by hand, with W a 124-character word. Then in an Enterprise account's folder with a token run 'gitsby raw gh extensions W'.
+	- Incorrect behavior [Bug]: gh prints a key over 128 characters as a '? key' line and a ': value' line, which parseGhAliases skips. It sees only 'extension W: pr checkout' and gives GH_PATH, while gh runs the shell alias some of the time, and that alias runs GH_PATH as gh.
+	- Expected behavior [Bug]: The long-key form is read, so the two names count as a shell alias and get no GH_PATH, per 2026120510143856's Decisions.
+	- Reproduced [Bug]: 2026-12-05 on b23. Real gh 2.96 with its own HOME and GH_CONFIG_DIR and no token printed `? extensions W` and `: '!echo SHELL'`, and with the expansion 'alias list' for 'ext W', 'gh ext W' ran the shell alias 5 of 20 times and 'gh extensions W' 3 of 20. A Go test in a copy of dec05's src-go, fed what 'gh alias list' printed, gets GH_PATH for 'ext W' and 'extensions W'. On 9f622c2 'ext W' got it too and 'extensions W' didn't.
+	- Origin: 1e22352 (fix of 2026120510143856 and 2026120510144524), round dec05 second diff pass. The new rule for two names reads only the lines parseGhAliases parses. Confirmed.
+	- Note: Only a hand edit of gh's config makes two names for one alias.
+
+- Under raw gh, a nested alias kept under two of its group's names gets no GH_PATH when gh only ever runs a fetching command for it, so gh's helper still answers any host
+	- ID: 2026120510380807
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261205-103808
+	- Opened by:
+	- Related IDs: 2026120510143856
+	- Steps to reproduce [Bug]: Write 'ext dd: pr checkout' and 'extensions dd: pr  checkout' (two spaces) into gh's config.yml by hand, or 'ext zz: pr checkout' and 'extensions zz: nosuchcmd'. Then in an Enterprise account's folder with a token run 'gitsby raw gh ext dd 1' or 'gitsby raw gh ext zz 1'.
+	- Incorrect behavior [Bug]: parseGhAliases counts two names for one alias as a shell alias whenever their text differs, so neither gets GH_PATH. gh runs pr checkout every time, since both expansions split to the same words, and gh 2.96 drops an alias whose expansion names no command. 9f622c2 gave 'raw gh ext dd' and 'raw gh ext zz' GH_PATH.
+	- Expected behavior [Bug]: The two names count as a shell alias only where gh may run either one, as 2026120510143856's Decisions give the reason: expansions gh splits to the same words are one, and a name gh drops doesn't count.
+	- Reproduced [Bug]: 2026-12-05 on b23. Real gh 2.96 with its own HOME and GH_CONFIG_DIR and no token: 'gh extension zz' ran alias list 20 of 20 times with 'ext zz: alias list' and 'extensions zz: nosuchcmd', and 'gh ext zz' with only the second is an unknown command. 'gh ext dd' ran alias list 20 of 20 times with 'alias list' and 'alias  list'. A Go test in a copy of dec05's src-go, fed what 'gh alias list' printed for each config, gets no GH_PATH for 'ext zz 1', 'extensions zz 1', 'ext dd 1' or 'extensions dd 1'. The same test on 9f622c2 gets GH_PATH for all but 'extensions zz 1'.
+	- Origin: 1e22352 (fix of 2026120510143856 and 2026120510144524), round dec05 second diff pass. parseGhAliases compares the two values as text. Confirmed.
+	- Note: Only a hand edit of gh's config makes two names for one alias. 2026120510143856's Decisions stand.
+
 - With 2 letters of the shared kit's build-number alphabet swapped, every Go build-number test still passes, and [dbsj0]'s length check can't fail
 	- ID: 2026120504351731
 	- Type: Bug
@@ -49,66 +81,6 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: [dbsj0] builds the alphabet from 32 build numbers, one character from each, so it's always 32 long. It checks only that i, l, o, and u are missing. The expected values in [dbshz], [dbsj1], and the versionText tests use 15 of the 32 characters.
 	- Note: The deleted [dbsj0] read the alphabet constant itself, so its length check could fail. The shared kit keeps that constant private.
 	- Origin: The shared kit change on branch kit-catchup, not committed yet, which brought back [dbsj0] through the kit's BuildNumber. The swap gap is older, since the deleted test didn't compare the whole alphabet either. Confirmed (reproduced).
-
-- Go [dg6b0] runs its 2 git inits without the shared kit's Isolate, so the user's global git config is read and its hooks run
-	- ID: 2026120504351601
-	- Type: Bug
-	- Status: Queued
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261205-043516
-	- Opened by:
-	- Related IDs: 2026120500001597, 2026120500001581
-	- Target OS: All
-	- Steps to reproduce [Bug]: Run the Go tests with a global git config that sets hooks.
-	- Incorrect behavior [Bug]: TestOtherGitLeavesThisRepo runs git init twice at exec_test.go:373 under the caller's own HOME and global config, so that config's hooks run during the test.
-	- Expected behavior [Bug]: The test reads only its own repos' config, like every test that calls the shared kit's Isolate.
-	- Reproduced [Bug]: 2026-12-05 on b23, in a full Go test run under a planted global git config, during the review of the kit-catchup change. The tests that call Isolate didn't run any hook or gpg.
-	- Note: Isolate also skips a test where git isn't on PATH, so calling it first may fix 2026120500001597 too.
-	- Origin: 966da1e (round dec04b), which added the test, so it's already on dev. Found in the review of the shared kit change on branch kit-catchup, not committed yet. Confirmed (reproduced).
-
-- Go [dg6b0] runs git init under Wine, where there is no git, so stage 7 fails on vmDebARM64
-	- ID: 2026120500001597
-	- Type: Bug
-	- Status: Queued
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261205-000015
-	- Opened by:
-	- Target OS: Windows
-	- Incorrect behavior [Bug]: TestOtherGitLeavesThisRepo fails at exec_test.go:374 with git init ... Not found in path: git.
-	- Expected behavior [Bug]: The test skips with a SKIP line where git isn't on PATH, as the other git tests under Wine do. b29w, a real Windows box, passed it.
-	- Reproduced [Bug]: 2026-12-04, run log /mnt/ext/wip2/wip/tmp/gitsby/20261204-214432_002/run.log line 13648.
-	- Origin: full run on 1e39624 (2026-12-04), stage 7, vmDebARM64 windows/arm64 under Wine. From 966da1e (round dec04b), before round dec04c. Same fault as 2026120323403936 had for [dg4zs] and [dg4zt].
-
-- On git 2.39, otherGit leaves GIT_INTERNAL_SUPER_PREFIX set for the other repo, and Go [dg6b0] fails on vmKt6m
-	- ID: 2026120500001581
-	- Type: Bug
-	- Status: Queued
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261205-000015
-	- Opened by:
-	- Target OS: macOS
-	- Incorrect behavior [Bug]: TestOtherGitLeavesThisRepo [dg6b0] fails with repoEnvVars lacks GIT_INTERNAL_SUPER_PREFIX, since git 2.39's rev-parse --local-env-vars still lists it.
-	- Expected behavior [Bug]: repoEnvVars covers every variable any supported git lists, or the check reads the git it runs against. Decide whether a nested submodule run on git 2.39 can leak it to the other repo.
-	- Reproduced [Bug]: 2026-12-04, run log /mnt/ext/wip2/wip/tmp/gitsby/20261204-214432_002/run.log line 7242. Every other box passed it.
-	- Origin: full run on 1e39624 (2026-12-04), stage 7 on vmKt6m, Apple git 2.39.5. From 966da1e (round dec04b), before round dec04c: that round's full run stopped at the fuzz step, so stage 7 never ran on it.
-
-- Under raw gh, a gh alias for a command that fetches, such as gh's default 'co' for pr checkout, still sends the token to any host through gh's helper
-	- ID: 2026120419332699
-	- Type: Bug
-	- Status: Queued
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261204-193326
-	- Opened by:
-	- Related IDs: 2026120317325583
-	- Steps to reproduce [Bug]: In an Enterprise account's folder with a token, run 'gitsby raw gh co 1' where the fetch asks another host for a login.
-	- Incorrect behavior [Bug]: gh's helper answers the other host with the account's token, as raw gh pr checkout did before 2026120317325583.
-	- Expected behavior [Bug]: A token goes only to its account's host, per design.md's token table.
-	- Origin: dec04c, examined while fixing 2026120317325583, read only. gitsby sets GH_PATH only when the command words name one of ghGitCommands, so 'gitsby raw gh co 1' keeps gh's helper with no host. Plausible.
-	- Note: 2026120317325583's Decisions keep GH_PATH off aliases, since gitsby doesn't read gh's alias table and a shell alias or one naming an extension runs GH_PATH as gh. A fix reads 'gh alias list', or takes gh's default 'co' only.
 
 - pr create from a fork whose gh default repo is the upstream skips its own open pull request as a fork's, and gh refuses in place of gitsby
 	- ID: 2026120415311055
@@ -5553,6 +5525,158 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: stage 7's harness on gover after round 4, 2026-10-04. b26: Go tests pass, and test.bash against the universal build 1255/0. vmFreeBSD, vmDebARM64 and vm925w: Go tests pass. The Unix boxes ran Go tests only this time, since no Unix builds were passed. Their full test.bash ran earlier the same day and failed only `[db712]`, fixed since.
 	- Acceptance signoff: Self-closed: tested on every box, and its one question is answered.
 	- Closed: 20261004-190953
+
+- Under raw gh, a gh alias that 'gh alias list' prints double-quoted with a YAML-only escape, such as `\e`, is read as a shell alias and gets no GH_PATH
+	- ID: 2026120510144524
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261205-101445
+	- Opened by:
+	- Related IDs: 2026120419332699
+	- Steps to reproduce [Bug]: gh alias set `esc $'pr checkout --branch \e1'`, then in an Enterprise account's folder with a token run 'gitsby raw gh esc'.
+	- Incorrect behavior [Bug]: gh 2.96 prints the alias as `esc: "pr checkout --branch \e1"`. parseGhAliases unquotes it with Go's rules, which refuse `\e`, so it keeps the alias as a shell alias, and gitsby gives no GH_PATH, while gh runs it as pr checkout. Go's rules also refuse YAML's `\N`, `\_`, `\L`, `\P` and `\0` forms.
+	- Expected behavior [Bug]: Every double-quoted form yaml.v3 writes reads back as gh reads it, as the parser's comment and the round item's Swept row say.
+	- Reproduced [Bug]: 2026-12-05 on b23. Real gh 2.96 with its own HOME and GH_CONFIG_DIR printed `esc: "pr checkout --branch \e1"` for that alias, and an alias set the same way to `'alias list --help \e1'` ran as alias list. A Go test in a copy of dec05's src-go, fed that line through parseGhAliases and grantGhAliases, gets no GH_PATH for 'gh esc'.
+	- Origin: 9f622c2 (squash of 2026120419332699), round dec05 diff pass. yamlScalarAt's double-quoted case calls strconv.Unquote. Confirmed.
+	- Closed reason: Done
+	- Actual cause [Bug]: yamlScalarAt read a double-quoted value with Go's unquoting, which refuses YAML's own escapes and reads `\xXX` as a byte where YAML reads a code point.
+	- Actual fix [Bug]: yamlUnescape reads a double-quoted scalar with YAML's escapes, as yaml.v3 does (account.go). An escape YAML doesn't have still counts as a shell alias.
+	- Decisions: `\x`, `\u` and `\U` give a code point as in yaml.v3, so `\x80` is U+0080. YAML 1.2's `\/` is read too, though yaml.v3 never writes it.
+	- Test case: Go [dg7hd] TestParseGhAliasesYamlEscapes, with lines real gh 2.96 printed.
+	- Verified: [dg7hd] fails on the unfixed code and passes after. Real gh 2.96 printed `\a`, `\b`, `\v`, `\f`, `\e`, `\x7F`, `\x80`, `\x9F`, `\N`, `\L`, `\P`, `\uFEFF` and `\U0001F600` for aliases holding those characters, and didn't fold a 400-character value. With realtool-ghfetch-rig.bash, under 'raw gh esc 1' for an alias with an ESC in it, the unfixed build's fetch helper answered another host with the account's token, and the fixed one gave it nothing. Quick gate passed, all areas. lint and unit passed again after a bounds check gosec asked for. gosec on src-go: 34, as on dev.
+	- Swept: yamlScalarAt is the only YAML reader in src-go, and its key and value both go through yamlUnescape. No other strconv.Unquote in src-go.
+	- Acceptance signoff: Self-closed: reproduced, its test failed before the fix and passes after.
+	- Closed: 20261205-103038
+	- Branch: dec05-2026120419332699-fix
+	- Commit: 1e22352
+
+- Under raw gh, a gh alias nested under extension or skill gets no GH_PATH when typed with the group's other name, such as 'gh extension zz' for an alias 'ext zz', so gh's helper still answers any host
+	- ID: 2026120510143856
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261205-101438
+	- Opened by:
+	- Related IDs: 2026120419332699
+	- Steps to reproduce [Bug]: gh alias set 'ext zz' 'pr checkout', then in an Enterprise account's folder with a token run 'gitsby raw gh extension zz 1', or 'raw gh skill zz' for an alias 'skills zz'.
+	- Incorrect behavior [Bug]: gh 2.96 files a nested alias under the group command, so 'ext zz' runs for 'gh ext zz', 'gh extension zz' and 'gh extensions zz', and 'skills zz' for 'gh skill zz'. gitsby looks the alias up by the group word as typed, finds none, and gives no GH_PATH, so the fetch's helper answers another host with the account's token.
+	- Expected behavior [Bug]: The alias gets GH_PATH under each name gh runs it by, as the same alias typed with its own group word does.
+	- Reproduced [Bug]: 2026-12-05 on b23. Real gh 2.96 with its own HOME and GH_CONFIG_DIR: after gh alias set 'ext zl' 'alias list', both 'gh extension zl' and 'gh extensions zl' print the alias list, and 'gh skill zz' for an alias 'skills zz' reaches pr checkout's login check. A Go test in a copy of dec05's src-go, with the 'gh alias list' lines gh printed fed to grantGhAliases and parseGhAliases, gets GH_PATH for 'ext zz' and 'skills zz' but none for 'extension zz', 'extensions zz' or 'skill zz'.
+	- Origin: 9f622c2 (squash of 2026120419332699), round dec05 diff pass. ghAliasAt builds the name from the typed group word, and parseGhAliases keys it as written. Confirmed.
+	- Sweep: the alias key in parseGhAliases and the name ghAliasAt builds, for every group in ghBuiltins that has another name (extension: ext, extensions; skill: skills).
+	- Closed reason: Done
+	- Actual cause [Bug]: gh files a nested alias under the group itself, but gitsby named it by the group word as typed, and keyed it as 'gh alias list' wrote it.
+	- Actual fix [Bug]: parseGhAliases keys a nested alias, and ghAliasAt names one, by the group's own name (ghGroup and ghGroupNames in account.go), so 'ext zz', 'extension zz' and 'extensions zz' are one alias. ghGitCommands and ghBuiltins list each group once, under that name.
+	- Decisions: Two names for one alias that say different things count as a shell alias and get no GH_PATH. Only a hand edit of gh's config makes them, and gh 2.96 runs either one as it picks. Tried on gh 2.96: 'gh alias set' refuses 'extension zz' once 'ext zz' is set, and with both written in by hand, 'gh ext zz' ran one or the other across 6 runs.
+	- Test case: Go [dg7hc] TestGhNestedAliasUnderEachGroupName.
+	- Verified: [dg7hc] fails on the unfixed code (6 errors) and passes after. Real gh 2.96 with realtool-ghfetch-rig.bash, made-up tokens: under 'raw gh extension zz 1' for an alias 'ext zz', the unfixed build's fetch helper answered another host with the account's token, and the fixed one passed gitsby as the helper and gave that host nothing. Quick gate passed, all areas. lint and unit passed again after a bounds check gosec asked for. gosec on src-go: 34, as on dev.
+	- Swept: the alias key in parseGhAliases and the name ghAliasAt builds, for extension (ext, extensions) and skill (skills), the only groups in ghBuiltins with another name. ghStartsGit reads the same table, and ghMayBeAlias goes through ghAliasAt.
+	- Acceptance signoff: Self-closed: reproduced, its test failed before the fix and passes after.
+	- Closed: 20261205-103038
+	- Branch: dec05-2026120419332699-fix
+	- Commit: 1e22352
+
+- Go [dg6b0] runs its 2 git inits without the shared kit's Isolate, so the user's global git config is read and its hooks run
+	- ID: 2026120504351601
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261205-043516
+	- Opened by:
+	- Related IDs: 2026120500001597, 2026120500001581
+	- Target OS: All
+	- Steps to reproduce [Bug]: Run the Go tests with a global git config that sets hooks.
+	- Incorrect behavior [Bug]: TestOtherGitLeavesThisRepo runs git init twice at exec_test.go:373 under the caller's own HOME and global config, so that config's hooks run during the test.
+	- Expected behavior [Bug]: The test reads only its own repos' config, like every test that calls the shared kit's Isolate.
+	- Reproduced [Bug]: 2026-12-05 on b23, in a full Go test run under a planted global git config, during the review of the kit-catchup change. The tests that call Isolate didn't run any hook or gpg.
+	- Note: Isolate also skips a test where git isn't on PATH, so calling it first may fix 2026120500001597 too.
+	- Origin: 966da1e (round dec04b), which added the test, so it's already on dev. Found in the review of the shared kit change on branch kit-catchup, not committed yet. Confirmed (reproduced).
+	- Closed reason: Done
+	- Closed: 2026-12-05, fixed in af2b890 with 2026120500001581, since [dg6b0] now calls the kit's Isolate
+	- Test case: [dg6b0]
+	- Acceptance signoff: 2026-12-05, closed by the round on the check below
+	- Verified: 2026-12-05 on b23, with HOME holding a .gitconfig git can't parse: [dg6b0] failed at git init on dev and passed on af2b890, so the global config isn't read.
+	- Commit: af2b890
+
+- Go [dg6b0] runs git init under Wine, where there is no git, so stage 7 fails on vmDebARM64
+	- ID: 2026120500001597
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261205-000015
+	- Opened by:
+	- Target OS: Windows
+	- Incorrect behavior [Bug]: TestOtherGitLeavesThisRepo fails at exec_test.go:374 with git init ... Not found in path: git.
+	- Expected behavior [Bug]: The test skips with a SKIP line where git isn't on PATH, as the other git tests under Wine do. b29w, a real Windows box, passed it.
+	- Reproduced [Bug]: 2026-12-04, run log /mnt/ext/wip2/wip/tmp/gitsby/20261204-214432_002/run.log line 13648.
+	- Origin: full run on 1e39624 (2026-12-04), stage 7, vmDebARM64 windows/arm64 under Wine. From 966da1e (round dec04b), before round dec04c. Same fault as 2026120323403936 had for [dg4zs] and [dg4zt].
+	- Closed reason: Done
+	- Actual cause [Bug]: [dg6b0] ran git init with no check that git is there, and Wine on vmDebARM64 has none.
+	- Actual fix [Bug]: [dg6b0] calls the shared kit's gittest.Isolate first, which skips the test with 'no git' where git isn't on PATH. It also keeps the user's global and system git config out of the test's git runs.
+	- Verified: under Wine on vmDebARM64 (windows/arm64) and on b23 (windows/amd64), dec05's test fails at exec_test.go:374 with Not found in path: git, and the fixed one prints SKIP no git. On b23 with a HOME whose .gitconfig git can't parse, dec05's test fails at git init and the fixed one passes.
+	- Test case: Go [dg6b0] TestOtherGitLeavesThisRepo, which skips where git is missing.
+	- Swept: Go tests that run git with no Isolate, gittest.Repo or toolPath check first, by a scan of *_test.go. The rest use gittest.Repo, a fake git, or a helper whose callers skip. Only [dg6b0] failed under Wine in the 2026-12-04 full run.
+	- Branch: dec05-2026120500001581
+	- Acceptance signoff: Self-closed: its test failed under Wine before the fix and skips after.
+	- Closed: 20261205-094841
+	- Commit: af2b890
+
+- On git 2.39, otherGit leaves GIT_INTERNAL_SUPER_PREFIX set for the other repo, and Go [dg6b0] fails on vmKt6m
+	- ID: 2026120500001581
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261205-000015
+	- Opened by:
+	- Target OS: macOS
+	- Incorrect behavior [Bug]: TestOtherGitLeavesThisRepo [dg6b0] fails with repoEnvVars lacks GIT_INTERNAL_SUPER_PREFIX, since git 2.39's rev-parse --local-env-vars still lists it.
+	- Expected behavior [Bug]: repoEnvVars covers every variable any supported git lists, or the check reads the git it runs against. Decide whether a nested submodule run on git 2.39 can leak it to the other repo.
+	- Reproduced [Bug]: 2026-12-04, run log /mnt/ext/wip2/wip/tmp/gitsby/20261204-214432_002/run.log line 7242. Every other box passed it.
+	- Origin: full run on 1e39624 (2026-12-04), stage 7 on vmKt6m, Apple git 2.39.5. From 966da1e (round dec04b), before round dec04c: that round's full run stopped at the fuzz step, so stage 7 never ran on it.
+	- Closed reason: Done
+	- Actual cause [Bug]: repoEnvVars was taken from git 2.51's list. git before 2.40 also lists GIT_INTERNAL_SUPER_PREFIX, and with it set git refuses every command but read-tree, submodule--helper and 2 internal ones. So on git 2.39 a caller's GIT_INTERNAL_SUPER_PREFIX made every otherGit call fail.
+	- Actual fix [Bug]: repoEnvVars drops GIT_INTERNAL_SUPER_PREFIX too. [dg6b0] reads git's list before it sets the variable, fails when the list lacks GIT_DIR, and runs its otherGit calls with the variable set. design.md's otherGit bullet says so.
+	- Decisions: The list stays fixed in the code, per 2026120313540140. A nested submodule run on git 2.39 doesn't pass it on: git clears it for a foreach command and for hooks in nested submodules. So it reaches gitsby only when the caller sets it, and then plain git in this repo refuses too. No changelog line, since the 2026-12-04 GIT_DIR entry covers otherGit.
+	- Verified: on vmKt6m with Apple git 2.39.5, [dg6b0] fails on dec05 with repoEnvVars lacks GIT_INTERNAL_SUPER_PREFIX, and the new test with the old list fails 4 ways, otherGit reading nothing among them. With the fix it passes. A probe there showed the variable unset in foreach commands and post-checkout hooks of nested submodules under submodule update --recursive. On b23, git 2.51, the new test fails with the old list on the withoutRepoEnv case and passes with the fix. Quick gate with every area passed: test.bash 2539/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
+	- Test case: Go [dg6b0] TestOtherGitLeavesThisRepo.
+	- Swept: every hard-coded list of git variables in src-go outside tests, by grep for GIT_INDEX_FILE and GIT_COMMON_DIR: repoEnvVars is the only one.
+	- Branch: dec05-2026120500001581
+	- Acceptance signoff: Self-closed: reproduced on vmKt6m, its test failed before the fix and passes after.
+	- Closed: 20261205-094841
+	- Commit: af2b890
+
+- Under raw gh, a gh alias for a command that fetches, such as gh's default 'co' for pr checkout, still sends the token to any host through gh's helper
+	- ID: 2026120419332699
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261204-193326
+	- Opened by:
+	- Related IDs: 2026120317325583
+	- Steps to reproduce [Bug]: In an Enterprise account's folder with a token, run 'gitsby raw gh co 1' where the fetch asks another host for a login.
+	- Incorrect behavior [Bug]: gh's helper answers the other host with the account's token, as raw gh pr checkout did before 2026120317325583.
+	- Expected behavior [Bug]: A token goes only to its account's host, per design.md's token table.
+	- Origin: dec04c, examined while fixing 2026120317325583, read only. gitsby sets GH_PATH only when the command words name one of ghGitCommands, so 'gitsby raw gh co 1' keeps gh's helper with no host. Plausible.
+	- Note: 2026120317325583's Decisions keep GH_PATH off aliases, since gitsby doesn't read gh's alias table and a shell alias or one naming an extension runs GH_PATH as gh. A fix reads 'gh alias list', or takes gh's default 'co' only.
+	- Closed reason: Done
+	- Reproduced [Bug]: 2026-12-05 on b23. Real gh 2.96 under 'raw gh co 1' in an Enterprise account's folder, made-up tokens and a local listener: gh's helper answered another host with the account's token. The token walk's co case fails on the unfixed build. Confirmed.
+	- Actual cause [Bug]: gitsby matched the command words against ghGitCommands and never expanded a gh alias, so 'co' kept gh's helper with no host.
+	- Actual fix [Bug]: raw gh reads 'gh alias list' when a command word isn't one of gh's own, keeps the aliases with the run's grant, and grantEnv expands an alias as gh 2.96 does before it checks ghGitCommands (readGhAliases, parseGhAliases, ghExpandAliases and ghBuiltins in account.go). design.md's token text, accounts.md and the changelog line for 2026120317325583 say so.
+	- Decisions: Read 'gh alias list' rather than take 'co' alone, so a user's alias and a changed 'co' count. Read only when a command word isn't one of gh 2.96's own (ghBuiltins), so 'raw gh pr list' and 'raw gh api' start gh no more than before; a command gh adds later costs one read. A nested alias such as 'pr c' is looked for under repo, pr, issue, gist, extension and skill only. A shell alias, a block value, a chain past 8 and one with a $N left over get no GH_PATH. gitsby's own gh calls don't read aliases, since they name gh's commands.
+	- Test case: Go [dg7gj] TestGhPathThroughAliases, [dg7gk] TestParseGhAliases, [dg7gm] TestGhAliasesReadOnlyWhenOneMayRun. test.bash [dfh5s] and [dfh5t] cases 'a git raw gh co starts'.
+	- Verified: the [dfh5s] co case fails on the unfixed build (walk alone 51/1) and passes after (52/0). [dg7gj] and [dg7gm] fail with the expansion taken out, [dg7gm] with the alias read made unconditional, and [dg7gk] with the splitter's comment rule taken out. Real gh 2.96 under 'raw gh co 1', as above: another host got the account's token before the fix and nothing after, and the account's host still got it. Quick gate passed, all areas: test.bash 2541/0, fuzz 310/0, parity 32/0. gosec on src-go: 34, as on dev.
+	- Swept: both spawn sites that hand gh its environment, named() and handover, go through grantEnv, which expands. gitsby's own gh calls name gh's commands. Each form gh 2.96 writes an alias in: plain, single and double quoted, and block.
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261205-100424
+	- Branch: dec05-2026120419332699
+	- Commit: 9f622c2, 1e22352
 
 - A caller helper key with padding in the old 'key=value' form is moved untrimmed, and every git under gitsby fails
 	- ID: 2026120419500486

@@ -45,8 +45,8 @@ func runOK(name string, args ...string) bool {
 	return toolCmd(name, args...).Run() == nil
 }
 
-// repoEnvVars are the variables that tie git to one repo, as 'git rev-parse --local-env-vars' lists them, less the -c settings, which git keeps for a submodule too.
-var repoEnvVars = []string{"GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE", "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX", "GIT_SHALLOW_FILE", "GIT_COMMON_DIR"}
+// repoEnvVars are the variables that tie git to one repo, as 'git rev-parse --local-env-vars' lists them, less the -c settings, which git keeps for a submodule too. GIT_INTERNAL_SUPER_PREFIX is on the list before git 2.40, and there git refuses most commands while it's set (2026120500001581).
+var repoEnvVars = []string{"GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE", "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX", "GIT_INTERNAL_SUPER_PREFIX", "GIT_SHALLOW_FILE", "GIT_COMMON_DIR"}
 
 // otherGit is git run in the repo at dir, such as a submodule or a clone target, rather than this one. -C doesn't beat a GIT_DIR a hook or the caller exported, so those come off, as git does when it runs in a submodule (2026120313540140).
 func otherGit(dir string, args ...string) *exec.Cmd {
