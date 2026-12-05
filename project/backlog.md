@@ -33,6 +33,36 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- Under gitsby nested in gitsby, the inner account's email beats a caller's -c user.email given ahead of a helper or include
+	- ID: 2026120420452606
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261204-204526
+	- Opened by:
+	- Target OS: All
+	- Steps to reproduce [Bug]: git -c user.email=caller@x.test -c include.path=<empty file> with an alias running gitsby raw git in account a's folder, whose git runs a nested gitsby raw git config user.email in account b's folder on the same host. Both accounts have a token and an email.
+	- Incorrect behavior [Bug]: The inner git reads b's email at exit 0, where plain git, each run alone and e466d21 give caller@x.test.
+	- Expected behavior [Bug]: A caller's pair beats every gitsby run's identity keys, at any depth.
+	- Reproduced [Bug]: 2026-12-04 on b23 by the third diff pass, this build against its parent, git 2.51.
+	- Origin: dec04c third diff pass on a4319e3's fix commit, before the merge. Regression from 2026120420180277: the outer run moves the caller's user.email into GIT_CONFIG_COUNT, and the inner run then adds its own identity keys by count after it (src-go/account.go:893 and 899).
+
+- A bare -c pair ahead of a valued copy of the same key and a helper is now read last, so the bare one wins
+	- ID: 2026120420452589
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261204-204525
+	- Opened by:
+	- Target OS: All
+	- Steps to reproduce [Bug]: git -c core.quotepath -c core.quotepath=false -c credential.helper=x with an alias that runs gitsby raw git config --get --type=bool core.quotepath, in an account folder with a token.
+	- Incorrect behavior [Bug]: true at exit 0, where plain git and e466d21 give false.
+	- Expected behavior [Bug]: Every key reads as plain git reads the caller's pairs.
+	- Reproduced [Bug]: 2026-12-04 on b23 by the third diff pass, this build against its parent, git 2.51.
+	- Origin: dec04c third diff pass on a4319e3's fix commit, before the merge. Regression from 2026120420180277: paramsWithoutHelpers (src-go/account.go:485) leaves a pair with no value in GIT_CONFIG_PARAMETERS while the pairs around it move to GIT_CONFIG_COUNT. Also affects helperOnlyOurs.
+
 - Moving a caller's -c include.path ahead of its other -c pairs changes which value wins, the account's email included
 	- ID: 2026120420180277
 	- Type: Bug
