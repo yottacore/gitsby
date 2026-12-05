@@ -33,24 +33,6 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
-- Code Review 20261203 follow-up: gh may pass an unscoped credential helper on fetch, pull and push, read after gitsby's reset
-	- ID: 2026120317325583
-	- Type: Bug
-	- Status: Stalled
-		- Held for gh scoping its helper on fetch, pull and push, per the upstream draft.
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261203-173255
-	- Opened by:
-	- Origin: dec03 diff pass, read only, twin of 2026120313540420. Clone scopes gh's helper to the host; fetch, pull and push may not. Reproduce with real gh against a stand-in API first, or close as Could not reproduce.
-	- Target version: v3.0.0-rc.1
-	- Reproduced [Bug]: 2026-12-04 on b23, real gh 2.96 against a local stand-in API, made-up tokens. gh repo sync and gh pr checkout pass -c credential.helper= and then gh's helper with no host to their fetch, and that helper answered another host with GH_ENTERPRISE_TOKEN. Under raw gh repo sync in an Enterprise account's folder it answered with the account's token. Confirmed.
-	- Actual cause [Bug]: gh's Fetch, Pull and Push (git/client.go) use AllMatchingCredentialsPattern, so its helper names no host. Only Clone was scoped in 2.63. gitsby can't put anything after a -c pair the tool passes.
-	- Decisions: No workaround in gitsby. A gh config folder of gitsby's own, with only the account's host, would scope gh's helper but drop the user's gh config. Turning off submodule recursion for gh's git changes what gh's commands do and covers only one way to reach another host. design.md's token table and accounts.md say so. Check: entry in questions.md.
-	- Test case: None in the suites, since the leak is in gh. private/claude_simple/tools/realtool-ghfetch-rig.bash shows it against real gh.
-	- Note: Upstream draft, issue text and patch sketch, not filed: private/claude_simple/upstream/2026120317325583/.
-	- Note: gitsby's own `gh repo create --push` (repo.go) goes through gh's Push too. Read only, not run.
-	- Commit: 95bac93
-
 - Under a git -c caller, an older gitsby nested inside this build gets the outer account's token for the same host
 	- ID: 2026120415311022
 	- Type: Bug
@@ -72,6 +54,46 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Opened by:
 	- Reproduced [Bug]: 2026-12-04 on b23 by the diff pass, with a test build and ssh -F ~/.ssh/work_config: the alias stayed unresolved, and the same file given by absolute path resolved to github.com.
 	- Origin: dec04b diff pass on c8dd3ec..dec04b, before the merge. Regression from 2026120313540184: sshConfigArgs (src-go/remote.go:193-202) passes the words of core.sshCommand or GIT_SSH_COMMAND to ssh -G, and ssh doesn't expand ~ in -F. git's shell does, so git connects to github.com while gitsby reads the alias as unresolved: the Git host line goes to tea, remoteOwner is empty, and the SSH line is gone. Plain ssh -G resolved it on c8dd3ec when -F named the default file.
+
+- Flat conversion keeps a '#' from a value that starts with '#' and has a comment after it
+	- ID: 2026120418223033
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261204-182230
+	- Opened by:
+	- Related IDs: 2026120415050301, 2026120317325635
+	- Target OS: All
+	- Steps to reproduce [Bug]: A flat config with the line `account.w.name = # #`. Run any command that reads it, so it's converted.
+	- Incorrect behavior [Bug]: The converted file has the name `#`.
+	- Expected behavior [Bug]: An empty name, as v2.1.0 reads it.
+	- Reproduced [Bug]: 2026-12-04, the full run on c55febd. FuzzOldFlatWholeFile [dg533] found it in 3 seconds and stopped the run at step 3. The input is in private/claude_simple/fuzz/FuzzOldFlatWholeFile_4c8696b728d2ba9c. Confirmed.
+	- Possible cause [Bug]: splitFlatValue in config.go cuts at the first ' #' before it checks for a leading '#', so '# #' keeps '#'. v2.1.0's fpLoadConfig cuts the comment first, then empties a value that still starts with '#'.
+	- Origin: Found once [dg533] read v2.1.0's own reader (2026120317325635, round dec04b). Same class as 2026120415050301: the flat reader against v2.1.0's.
+	- Note: Every full run stops at the fuzz step until this is fixed, so it goes in the next round. The fix keeps its input under testdata/fuzz/, as 2026120306543200 did.
+
+- Code Review 20261203 follow-up: gh may pass an unscoped credential helper on fetch, pull and push, read after gitsby's reset
+	- ID: 2026120317325583
+	- Type: Bug
+	- Status: Queued
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261203-173255
+	- Opened by:
+	- Origin: dec03 diff pass, read only, twin of 2026120313540420. Clone scopes gh's helper to the host; fetch, pull and push may not. Reproduce with real gh against a stand-in API first, or close as Could not reproduce.
+	- Target version: v3.0.0-rc.1
+	- Reproduced [Bug]: 2026-12-04 on b23, real gh 2.96 against a local stand-in API, made-up tokens. gh repo sync and gh pr checkout pass -c credential.helper= and then gh's helper with no host to their fetch, and that helper answered another host with GH_ENTERPRISE_TOKEN. Under raw gh repo sync in an Enterprise account's folder it answered with the account's token. Confirmed.
+	- Actual cause [Bug]: gh's Fetch, Pull and Push (git/client.go) use AllMatchingCredentialsPattern, so its helper names no host. Only Clone was scoped in 2.63. gitsby can't put anything after a -c pair the tool passes.
+	- Decisions: Answered 2026-12-04: work around it in gitsby, don't file it with gh, and rc.1 doesn't wait on it. This replaces the round's call of no workaround.
+		- gitsby sets GH_PATH to its own binary for a gh run, and answers gh's `auth git-credential get` only for the grant's host, with the same check as its own helper. gh builds its helper from GH_PATH, so the git it starts on fetch, pull and push asks gitsby. The token then stays on the account's host by any route, not only a submodule. It keeps 2026120313540420's rule that a git gh starts gets no helper but gitsby's.
+		- Tried 2026-12-04 on gh 2.96 with a logging stub as GH_PATH: gh repo sync and gh pr checkout passed the stub as their helper, it was asked for the other host and gave nothing, and gh's API calls were unchanged. Rig: private/claude_simple/tools/realtool-ghpath-rig.bash.
+		- Only for gh's own commands that start such a git, such as repo sync, clone, fork and create, pr checkout and create, and gitsby's own `gh repo create --push`. The full list comes from gh's source. Not for auth, since `auth setup-git` writes the path into the git config, and not for an extension or alias, since go-gh runs GH_PATH as gh. gitsby has no `auth` command, so `auth git-credential` can't be read as one of its own.
+		- Dropped: a gh config folder of gitsby's own, which puts the token in a file and loses the user's gh config writes; and turning off submodule recursion, which changes what gh does and covers one route.
+		- design.md's token table and accounts.md drop the line that gitsby can't scope gh's helper.
+	- Test case: None yet. private/claude_simple/tools/realtool-ghfetch-rig.bash shows the leak against real gh.
+	- Note: The upstream draft in private/claude_simple/upstream/2026120317325583/ is not to be filed (answered 2026-12-04).
+	- Note: gitsby's own `gh repo create --push` (repo.go) goes through gh's Push too. Read only, not run.
+	- Commit: 95bac93
 
 - pr create from a fork whose gh default repo is the upstream skips its own open pull request as a fork's, and gh refuses in place of gitsby
 	- ID: 2026120415311055
@@ -5451,6 +5473,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: raw's line named the login the account would have used whenever the account was configured or asked for. It never read the two flags the identity block reads for an account whose host isn't origin's, or that has no token.
 	- Actual fix [Bug]: raw's line reads those flags. When no token of the account's is used it says "not acting as <login>: no access token used for <host>", in the identity block's words, and names the SSH key or commit identity that still applied (rawUnappliedText in show.go). accounts.md and the changelog say so.
 	- Decisions: A "not acting as" line rather than no line, since the account's SSH key and commit identity can still apply. The login is the one on the account's own host, as the identity block names it. Only for a configured or asked-for account, as before. So a github.com account with no user, in a GitLab repo, now gets this line where it got none.
+		- Answered 2026-12-04: the call stands. raw's line is there to say what gitsby did to the run, and an account the user set up that didn't apply is the case most worth one line. Saying nothing there leaves the user to think it applied. whoami's identity block already says the same for that case, so the 2 now agree. With no user the line names the account block, as the identity block does. -q and --any-identity still print nothing.
 	- Branch: dec04b-2026120313540119
 	- Test case: test.bash [dg693] to [dg696].
 	- Verified: [dg693] to [dg696] fail on the unfixed build (test.bash 2525/4) and pass after. By hand, the line names the SSH key and commit identity when both applied, and -q and --any-identity print nothing. Quick gate passed, all areas: test.bash 2530/0, fuzz 310/0, parity 32/0. gosec on src-go: 34, as on dev.
@@ -5566,6 +5589,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: absDir folded the typed path the way a config rule is spelled before filepath.Abs. A rooted path whose first name is one letter became that drive, as MSYS spells it, and a leading `~`, `${HOME}` or `%USERPROFILE%` became the home folder. git does neither, so the account came from another folder than the clone.
 	- Actual fix [Bug]: absDir and the clone's File line both take the folder from typedAbs, which is filepath.Abs of the path as typed. absDir folds it for the rules only after that.
 	- Decisions: The home forms go with the one-letter case, since they are the same fold and git expands none of them. A quoted `~/x` clones into `./~/x` with git on Linux. A shell that expands `~` first still hands gitsby the expanded path, as before.
+		- Answered 2026-12-04: the call stands. gitsby hands the folder to git as typed, so the account has to come from the folder git makes, per 2026112214033583. Expanding `~` for the account and not for git was the bug. Expanding it for both would make repo clone differ from git clone and gh repo clone, which take the folder as given. Every Unix shell expands an unquoted `~` before gitsby sees it, and cmd expands `%USERPROFILE%` itself, so the change only reaches a `~` the shell left alone. There git makes a `~` folder too, and the plan's File line shows the full folder before the clone runs.
 	- Test case: Go [dfnff] TestAbsDirFollowsChdir, with new cases for `\j\x`, `/j/x` and `\j`, and for a leading `~`, `${HOME}` and `%USERPROFILE%`.
 	- Verified: [dfnff] in the Windows test build under wine failed 6 cases before the fix and passes after: the 3 one-letter paths went to drive J, and the 3 home forms to HOME. On Linux its `~` and `${HOME}` cases failed before and pass after. Quick run of every area passed: test.bash 2537/0, fuzz 310/0, parity 32/0. gosec 34, as on dev. 2026-12-04 on vm925w, from a Windows test build of dec04b: [dfnff] passed. From cmd there, `gitsby -q repo clone <origin> ~\x` named the work folder's account, planned `.\~\x`, and cloned there, and `${HOME}\y` did the same. Nothing was made under the home folder.
 	- Swept: absDir's one caller, repo clone's account in settleAccount. The clone's File line, cloneDirShown, now reads typedAbs too. raw's -C moves for real in enterToolRepo, so the account follows where git goes. The other canonPath and expandHome sites fold config values or paths git printed, where the fold is meant.
@@ -5592,6 +5616,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Origin: branchcmd.go:111 from e8f30aa (nov21, item 24) and mutate.go:205 from 177f700 (nov22, 2026112118464455). Missed twins of item 34, whose sweep grep missed the indented form. Fourth time for this class.
 	- Decisions: Answered 2026-12-03: fixed through enhancement 3 (2026120313540462) as one change.
 		- Against: 2026112017135532 and 2026112118464455 quoted the folder with shellQuote, as Fix lines quoted a path then. Item 34's call, which this item's expected behavior names, takes typedArg, so a plain folder off Windows loses its quotes.
+		- Answered 2026-12-04: the call stands. Every paste line now comes from pasteLine, which quotes a word only when a shell would read it. Quoting these 2 lines always would make them the only exceptions, against item 34's call and [dg678]. It's also how git's own hints and a shell's `%q` print a folder. A plain folder pastes the same in sh, zsh and pwsh, and one with a space or a quote still gets quotes.
 		- 2026-12-04: test.bash [dfnay]'s add-line pattern takes the folder with or without quotes. It wanted quotes always. [dfkyq] is unchanged, since its folder has a space.
 	- Actual cause [Bug]: As read. The worktree unlock line and the submodule add line quoted the folder with shellQuote, sh's spelling, on every platform.
 	- Actual fix [Bug]: Both lines are built by pasteLine (enhancement 3), which spells the folder through typedArg. Off Windows a folder with nothing a shell reads prints bare, as in other paste lines. The changelog says so.
@@ -6446,6 +6471,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Possible cause [Bug]: The warning in cmdCommit (mutate.go) was written for the pull case only.
 	- Decisions: Answered 2026-11-21: keep leaving it out, and name the way through. Committing a move back without a word is the High bug 2026112112175066 fixed, and the two cases can't be told apart once a run has ended. Goes with 2026112118463121, at the same site.
 		- The add names the folder by its full path, quoted as other Fix lines are, so it works from any folder. The first sentence of the warning is kept, so [dfkzy] still holds.
+		- Superseded 2026-12-04 by 2026120313540314: the folder is quoted only when a shell would read it, as in every other paste line.
 	- Origin: 2cdbb74, the fix of 2026112112175066. Confirmed. Found while answering its Check: entry.
 	- Closed reason: Done
 	- Actual cause [Bug]: The warning was written for the pull case. It named only 'git submodule update', which undoes a move back made on purpose, and said the commit would have undone 'that move'.
@@ -7054,6 +7080,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: [dfkyq] and [dfkyp] fail on the build before the fix and pass with it. [dfkyr] passes on both, and runs the 2 named commands. Quick gate as on 2026112017151559.
 	- Swept: the one site that names prune, by grep for 'worktree prune' in src-go. The checked-out, rebasing and bisecting refusals all reach it, since the lock is looked up by folder.
 	- Decisions: The unlock line quotes the folder with shellQuote, as other Fix lines quote a path. An unlocked worktree's refusal is unchanged.
+		- Superseded 2026-12-04 by 2026120313540314: the folder is quoted only when a shell would read it, as in every other paste line.
 	- Branch: nov21-2026112017151559
 	- Commit: e8f30aa
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
