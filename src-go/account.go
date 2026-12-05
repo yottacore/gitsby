@@ -465,17 +465,24 @@ func setGrantHelper(host string) error {
 	return gitConfigEnv(helperKey(host), grantHelper)
 }
 
-// paramsWithoutHelpers is the pairs in params, which is GIT_CONFIG_PARAMETERS, that can bring in a credential helper, as key and value in order, and the rest of params with the other pairs' bytes as they were. Nil and params when there's none. Those are the helpers themselves and the includes, whose file is read where the pair sits (2026120419500469).
+// paramsWithoutHelpers is the pairs in params, which is GIT_CONFIG_PARAMETERS, up to the last that can bring in a credential helper, as key and value in order, and the rest of params with the other pairs' bytes as they were. Nil and params when there's none. Those are the helpers themselves and the includes, whose file is read where the pair sits (2026120419500469).
 // Why: that's where a git above this run, such as one running an alias or a hook, left its -c pairs, and git reads it after every GIT_CONFIG_COUNT key. A helper there outlasted gitsby's clear and was asked to store the grant's token (2026120317325559). gitsby's own keys can't go there instead: a nested build up to v3.0.0-beta.1 adds its helper only by count, so it got this run's token for the same host (2026120415311022). So the caller's helpers move to the count keys, read after the files and the caller's own count keys, where git would read them, and ahead of every clear gitsby or a nested run adds.
-// A helper with no value, which git refuses, stays. A pair git couldn't read leaves params as it was, since git stops on it before asking any helper.
+// The pairs before the last helper or include move with it, so git still reads the caller's pairs in their order, and a file's key doesn't lose to a pair given before the include (2026120420180277). The pairs after it stay put, read last as before, and none of them can bring in a helper.
+// A pair with no value, git's implicit true, has no count form, so it stays, read after the moved ones. A helper or include with no value is refused by git. A pair git couldn't read leaves params as it was, since git stops on it before asking any helper.
 func paramsWithoutHelpers(params string) (moved [][2]string, rest string) {
 	pairs, ok := splitConfigParams(params)
 	if !ok {
 		return nil, params
 	}
+	last := -1
+	for i, p := range pairs {
+		if p.hasValue && (isHelperKey(p.key) || isIncludeKey(p.key)) {
+			last = i
+		}
+	}
 	var kept []string
-	for _, p := range pairs {
-		if !p.hasValue || !isHelperKey(p.key) && !isIncludeKey(p.key) {
+	for i, p := range pairs {
+		if !p.hasValue || i > last {
 			kept = append(kept, p.raw)
 			continue
 		}
@@ -801,7 +808,7 @@ func (a *app) selectAccount(skipGhProbe bool) error {
 	// account's token is any use at all and which host the helper gets written for.
 	credHost := a.authHost()
 	a.acct.credHost = credHost
-	token, source, tokenFile := "", tokenNone, ""
+	token, source, tokenFile, grantHelperHost := "", tokenNone, "", ""
 	if a.accountServesHost(credHost) {
 		token, source, tokenFile = a.accountToken(credHost)
 	}
@@ -848,15 +855,11 @@ func (a *app) selectAccount(skipGhProbe bool) error {
 				a.acct.checkTokenWho = true
 			}
 		}
-		// The token also lets git push over https. The empty value clears other helpers
-		// first. Token and login go through the environment, since git hands this to a
-		// shell.
+		// The token also lets git push over https, through the helper set at the end. The empty value clears other helpers first. Token and login go through the environment, since git hands this to a shell.
 		if err := setEnv(userEnvVar, a.accountLogin()); err != nil {
 			return err
 		}
-		if err := setGrantHelper(credHost); err != nil {
-			return err
-		}
+		grantHelperHost = credHost
 		a.acct.usedHTTPSAuth = true
 	case (a.acct.explicit || a.acct.name != "") && !a.accountServesHost(credHost):
 		// The account we resolved banks somewhere else, so none of its credentials
@@ -898,6 +901,10 @@ func (a *app) selectAccount(skipGhProbe bool) error {
 			}
 			a.acct.usedIdentity = true
 		}
+	}
+	// After the identity keys: the caller's -c pairs it moves to the count keys still win over them, as from GIT_CONFIG_PARAMETERS (2026120420180277).
+	if grantHelperHost != "" {
+		return setGrantHelper(grantHelperHost)
 	}
 	return nil
 }

@@ -36,7 +36,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Moving a caller's -c include.path ahead of its other -c pairs changes which value wins, the account's email included
 	- ID: 2026120420180277
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
 	- Opened: 20261204-201802
@@ -47,7 +47,21 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: The caller's pairs keep their order among themselves and still win over gitsby's identity keys, as at e466d21. Only gitsby's clear and helper come after them.
 	- Reproduced [Bug]: 2026-12-04 on b23 by the second diff pass, comparing this build with one from before the fix commit, made-up token.
 	- Decisions: Round dec04c call, by the objectives: keep e466d21's meaning for every caller pair, and keep 2026120415311022's fix for an older nested build. Moving every caller pair, in order, after gitsby's identity keys and ahead of the clear does both. A pair with no value has no count form; keep it where git reads it and say why at the site.
+		- Departs from the call's wording: only the pairs up to the last helper or include move, in order, rather than every pair. The order and the win over the identity keys hold either way. A caller with neither keeps every pair where it was, nested runs included, and a git before 2.31, which ignores the count keys, loses only the moved ones.
+		- Cost taken: a pair with no value stays in GIT_CONFIG_PARAMETERS, read after the moved ones. Where it sets the same key as a pair given after it that moved, it now wins.
+		- Cost taken: a gitsby nested in this run adds its account's identity after the moved pairs, so it wins over a caller -c user.email given before a helper or include.
 	- Origin: dec04c second diff pass on 33fda38's fix commit, before the merge. Regression from 2026120419500469: the include pair moves to GIT_CONFIG_COUNT, which git reads before GIT_CONFIG_PARAMETERS, so the included file is read before every caller pair left in PARAMETERS, and before gitsby's own user.name and user.email (selectAccount, account.go:890 and 896).
+	- Closed reason: Done
+	- Actual cause [Bug]: git reads the count keys before GIT_CONFIG_PARAMETERS. Moving only the include there had git read its file ahead of the caller's pairs left behind. And selectAccount set the helper, with the move, before the account's user.name and user.email, so those were read after the include too.
+	- Actual fix [Bug]: paramsWithoutHelpers moves every pair up to the last helper or include, in order, and leaves the rest in place. selectAccount sets the helper last, after the identity keys, so the moved pairs still win over them (account.go). design.md's token text says so.
+	- Against: 2026120419500469's Decisions, "Cost taken: the included file is now read ahead of the caller's other -c pairs". Reversed by the round's call.
+	- Branch: dec04c-2026120420180277
+	- Test case: Go [dg6q7] TestCallerParamsKeepTheirOrder. test.bash [dg6q8] to [dg6qa].
+		- 20261204: [dg69z]'s pairs left in GIT_CONFIG_PARAMETERS went from the alias, advice.detachedHead and core.abbrev=12 to advice.detachedHead alone. [dg6m3]'s moved values gained the pairs given before the last helper, the alias and core.abbrev, and its kept list lost core.abbrev. Both as this item asks.
+	- Verified: [dg6q7] fails on the unfixed build (core.abbrev read as 12 then 7 where git read 7 then 12) and passes after. [dg6q8] and [dg6q9] fail on the unfixed build and pass after, and [dg6qa] passes on both, so the token path ran. With only selectAccount's order put back, the shape [dg6q9] runs reads the account's email again. Built binaries under git -c core.abbrev=7 -c include.path=<file> running an alias that runs raw git config: the unfixed one read 7 and the account's email, the fixed one 12 and the include's email, as plain git. tools/nested-older-rig.bash with v3.0.0-beta.1 and this build nested, with no caller pair, a caller helper, a caller include and a plain pair: each inner run got its own token. tools/callerparams-rig.bash: no leak in either case. [dg6m2], [dg6m3], [dg69z], [dg6pa], [dg6pb], [dg6p9] and [dfh5s] pass. Quick gate passed, all areas: test.bash 2542/0, fuzz 310/0, parity 32/0. gosec on src-go: 34, as on dev.
+	- Swept: both readers of GIT_CONFIG_PARAMETERS in src-go, setGrantHelper and helperOnlyOurs, through paramsWithoutHelpers. selectAccount is the only caller of setGrantHelper, and the identity keys are the only other count keys it adds.
+	- Acceptance signoff: Self-closed: reproduced with real builds, its tests failed before the fix and pass after.
+	- Closed: 20261204-203138
 
 - A caller helper key with padding in the old 'key=value' form is moved untrimmed, and every git under gitsby fails
 	- ID: 2026120419500486
@@ -94,6 +108,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual fix [Bug]: include.path and includeIf.<condition>.path pairs move from GIT_CONFIG_PARAMETERS to the count keys with the helpers, ahead of the clear (isIncludeKey, used by paramsWithoutHelpers, so both setGrantHelper and helperOnlyOurs). design.md's token text and table and the changelog line for 2026120317325559 say so.
 	- Decisions: Move the 2 include forms with the helpers. They are the only pairs git reads a file from, so the only others that can bring a helper in. Matched as git_config_include matches them: section and name in any case, and includeIf only with a condition. A condition reads the same from a count key, checked with hasconfig:remote.*.url on git 2.51.
 		- Cost taken: the included file is now read ahead of the caller's other -c pairs. Where such a pair given before the include sets the same key as the file, the pair now wins.
+			- Replaced by 2026120420180277's call: the caller's pairs given before the include now move with it, in order, so the file is read where it was given.
 		- Dropped: moving every caller pair to the count keys, which keeps the order whole. A pair given no value, git's implicit true, has no count key form, and it would reverse the line Against names. Dropped: removing the include, which loses its other keys and its helper for other hosts.
 	- Against: 2026120415311022's Decisions, "Only helper keys move". Widened to the pairs that can bring a helper in. The other pairs still keep their bytes and place.
 	- Branch: dec04c-2026120419500452-fix
