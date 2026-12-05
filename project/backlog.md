@@ -53,7 +53,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Go [dg6b0] runs its 2 git inits without the shared kit's Isolate, so the user's global git config is read and its hooks run
 	- ID: 2026120504351601
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261205-043516
@@ -66,6 +66,12 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Reproduced [Bug]: 2026-12-05 on b23, in a full Go test run under a planted global git config, during the review of the kit-catchup change. The tests that call Isolate didn't run any hook or gpg.
 	- Note: Isolate also skips a test where git isn't on PATH, so calling it first may fix 2026120500001597 too.
 	- Origin: 966da1e (round dec04b), which added the test, so it's already on dev. Found in the review of the shared kit change on branch kit-catchup, not committed yet. Confirmed (reproduced).
+	- Closed reason: Done
+	- Closed: 2026-12-05, fixed in af2b890 with 2026120500001581, since [dg6b0] now calls the kit's Isolate
+	- Test case: [dg6b0]
+	- Acceptance signoff: 2026-12-05, closed by the round on the check below
+	- Verified: 2026-12-05 on b23, with HOME holding a .gitconfig git can't parse: [dg6b0] failed at git init on dev and passed on af2b890, so the global config isn't read.
+	- Commit: af2b890
 
 - Go [dg6b0] runs git init under Wine, where there is no git, so stage 7 fails on vmDebARM64
 	- ID: 2026120500001597
@@ -89,6 +95,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Branch: dec05-2026120500001581
 	- Acceptance signoff: Self-closed: its test failed under Wine before the fix and skips after.
 	- Closed: 20261205-094841
+	- Commit: af2b890
 
 - On git 2.39, otherGit leaves GIT_INTERNAL_SUPER_PREFIX set for the other repo, and Go [dg6b0] fails on vmKt6m
 	- ID: 2026120500001581
@@ -113,6 +120,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Branch: dec05-2026120500001581
 	- Acceptance signoff: Self-closed: reproduced on vmKt6m, its test failed before the fix and passes after.
 	- Closed: 20261205-094841
+	- Commit: af2b890
 
 - Under raw gh, a gh alias for a command that fetches, such as gh's default 'co' for pr checkout, still sends the token to any host through gh's helper
 	- ID: 2026120419332699
