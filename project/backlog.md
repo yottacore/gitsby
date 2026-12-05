@@ -57,6 +57,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Acceptance signoff: Self-closed: reproduced, its test failed before the fix and passes after.
 	- Closed: 20261205-103038
 	- Branch: dec05-2026120419332699-fix
+	- Commit: 1e22352
 
 - Under raw gh, a gh alias nested under extension or skill gets no GH_PATH when typed with the group's other name, such as 'gh extension zz' for an alias 'ext zz', so gh's helper still answers any host
 	- ID: 2026120510143856
@@ -83,6 +84,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Acceptance signoff: Self-closed: reproduced, its test failed before the fix and passes after.
 	- Closed: 20261205-103038
 	- Branch: dec05-2026120419332699-fix
+	- Commit: 1e22352
 
 - With 2 letters of the shared kit's build-number alphabet swapped, every Go build-number test still passes, and [dbsj0]'s length check can't fail
 	- ID: 2026120504351731
@@ -198,7 +200,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
 	- Closed: 20261205-100424
 	- Branch: dec05-2026120419332699
-	- Commit: 9f622c2
+	- Commit: 9f622c2, 1e22352
 
 - pr create from a fork whose gh default repo is the upstream skips its own open pull request as a fork's, and gh refuses in place of gitsby
 	- ID: 2026120415311055
