@@ -33,6 +33,20 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- Moving a caller's -c pairs into GIT_CONFIG_COUNT for an older nested gitsby keeps changing what git reads or who gets the token
+	- ID: 2026120421261663
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261204-212616
+	- Opened by:
+	- Target OS: All
+	- Origin: round dec04c, the failed try at 2026120415311022. Its fix and 3 fix rounds were reverted before the merge. The last tree is on wip/dec04c-2026120415311022 (27e0f58).
+	- Note: What was tried: gitsby stopped writing GIT_CONFIG_PARAMETERS and moved a caller's helper pairs into GIT_CONFIG_COUNT, then include pairs too (2026120419500469), then every caller pair up to the last helper or include (2026120420180277), then bare pairs as true and a GITSBY_OWN_CONFIG_KEYS mark so a nested run lays its keys in its parent's slots (2026120420452589, 2026120420452606). Each diff pass found new wrong values at exit 0.
+	- Note 2: Still open on the wip tree, found by the fourth diff pass and reproduced on git 2.51: (1) High, under raw glab a nested gitsby drops helperOnlyOurs' bare clear, so a glab-style file helper answers another host with GITLAB_TOKEN (account.go:487); (2) with an older build between 2 runs of this build, the middle run's identity wins (account.go:472); (3) Avg, a stale mark lets a nested run drop a tool's own helper clear (account.go:536).
+	- Note 3: Needs a design that leaves every caller pair where git reads it, or a call that a nested pre-release build under a git -c caller isn't supported. The cut waits on this only while 2026120415311022 stays open.
+
 - Under gitsby nested in gitsby, the inner account's email beats a caller's -c user.email given ahead of a helper or include
 	- ID: 2026120420452606
 	- Type: Bug
@@ -57,9 +71,10 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: [dg6r8] fails on the unfixed build (the item's own shape at depth 2: user.email read as `b@acct.test` where plain git read `caller@x.test`) and passes after. It fails with the mark ignored (5 times: the inner account's name and email over the caller's), and with the pairs moved only by a run with a grant (14 times: under an inner account with no token, a caller's helper stored the outer run's token). tools/nested-older-rig.bash with v3.0.0-beta.1 and this build nested, with no caller pair, a caller helper, a caller include and a pair with no value: each inner run got its own token. The tests the first item lists pass, and so does the same quick gate.
 	- Swept: every place gitsby adds count keys, setConfigKeys from selectAccount and helperOnlyOurs, both through layCountKeys. gitConfigEnv, the only other writer, is gone.
 	- Acceptance signoff: Self-closed: reproduced with real builds, its test failed before the fix and passes after.
-	- Closed reason: Done
+	- Closed reason: Moot
 	- Closed: 20261204-210431
 	- Commit: 27e0f58
+	- Moot 2026-12-04: the code this fixed was reverted with 2026120415311022's chain before the merge. The fix is on wip/dec04c-2026120415311022. See 2026120421261663.
 
 - A bare -c pair ahead of a valued copy of the same key and a helper is now read last, so the bare one wins
 	- ID: 2026120420452589
@@ -87,9 +102,10 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: [dg6r8] fails on the unfixed build (the item's own shape at depth 1: git under gitsby read core.quotepath as false then true, where plain git read true then false) and passes after. With the pair left in place it fails again, 10 times. [dg6m2], [dg6m3], [dg69z], [dg6pa], [dg6pb], [dg6p9], [dg6q7] and the whole Go suite pass. tools/callerparams-rig.bash: no leak in either case. Quick gate passed, all areas: test.bash 2542/0, fuzz 310/0, parity 32/0. gosec on src-go: 34, as on dev.
 	- Swept: both callers of paramsWithoutHelpers, setConfigKeys from selectAccount and helperOnlyOurs, through layCountKeys. splitConfigParams is the only reader of a pair, and each pair with no value is now moved as true or kept as a helper or include.
 	- Acceptance signoff: Self-closed: reproduced with a real build, its test failed before the fix and passes after.
-	- Closed reason: Done
+	- Closed reason: Moot
 	- Closed: 20261204-210431
 	- Commit: 27e0f58
+	- Moot 2026-12-04: the code this fixed was reverted with 2026120415311022's chain before the merge. The fix is on wip/dec04c-2026120415311022. See 2026120421261663.
 
 - Moving a caller's -c include.path ahead of its other -c pairs changes which value wins, the account's email included
 	- ID: 2026120420180277
@@ -109,7 +125,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 		- Cost taken: a pair with no value stays in GIT_CONFIG_PARAMETERS, read after the moved ones. Where it sets the same key as a pair given after it that moved, it now wins.
 		- Cost taken: a gitsby nested in this run adds its account's identity after the moved pairs, so it wins over a caller -c user.email given before a helper or include.
 	- Origin: dec04c second diff pass on 33fda38's fix commit, before the merge. Regression from 2026120419500469: the include pair moves to GIT_CONFIG_COUNT, which git reads before GIT_CONFIG_PARAMETERS, so the included file is read before every caller pair left in PARAMETERS, and before gitsby's own user.name and user.email (selectAccount, account.go:890 and 896).
-	- Closed reason: Done
+	- Closed reason: Moot
 	- Actual cause [Bug]: git reads the count keys before GIT_CONFIG_PARAMETERS. Moving only the include there had git read its file ahead of the caller's pairs left behind. And selectAccount set the helper, with the move, before the account's user.name and user.email, so those were read after the include too.
 	- Actual fix [Bug]: paramsWithoutHelpers moves every pair up to the last helper or include, in order, and leaves the rest in place. selectAccount sets the helper last, after the identity keys, so the moved pairs still win over them (account.go). design.md's token text says so.
 	- Against: 2026120419500469's Decisions, "Cost taken: the included file is now read ahead of the caller's other -c pairs". Reversed by the round's call.
@@ -121,6 +137,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Acceptance signoff: Self-closed: reproduced with real builds, its tests failed before the fix and pass after.
 	- Closed: 20261204-203138
 	- Commit: 1d4da53
+	- Moot 2026-12-04: the code this fixed was reverted with 2026120415311022's chain before the merge. The fix is on wip/dec04c-2026120415311022. See 2026120421261663.
 
 - A caller helper key with padding in the old 'key=value' form is moved untrimmed, and every git under gitsby fails
 	- ID: 2026120419500486
@@ -136,7 +153,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: The key is trimmed as git reads it, and git runs.
 	- Reproduced [Bug]: 2026-12-04 on b23 by the diff pass, the same probe test in copies of dec04c and e466d21. e466d21 worked.
 	- Origin: dec04c diff pass on e466d21..dec04c, before the merge. Regression from 2026120415311022: paramsWithoutHelpers (src-go/account.go, about line 482) writes the key as read to GIT_CONFIG_KEY_n. git trims a key in the old form, but doesn't trim count keys.
-	- Closed reason: Done
+	- Closed reason: Moot
 	- Actual cause [Bug]: git trims the key of a pair in the older 'key=value' form, but not a count key. isHelperKey matched the padded key, and it was written to GIT_CONFIG_KEY_n as read.
 	- Actual fix [Bug]: splitConfigParams trims an older-form key as git_config_parse_parameter does, and isHelperKey no longer trims, so a key is matched and moved as git reads it (account.go).
 	- Decisions: Trim with git's own space set, space, tab, LF and CR. The gap between pairs takes the same set: \v and \f were read as gaps, which git refuses as bogus, so a pair list git refuses is now left alone. A key in the newer form isn't trimmed, as git doesn't, so a padded one stays where it is and git refuses it as before.
@@ -147,6 +164,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Acceptance signoff: Self-closed: reproduced with a real build, its test failed before the fix and passes after.
 	- Closed: 20261204-195918
 	- Commit: ac38497
+	- Moot 2026-12-04: the code this fixed was reverted with 2026120415311022's chain before the merge. The fix is on wip/dec04c-2026120415311022. See 2026120421261663.
 
 - A helper pulled in through a caller's -c include.path is read after gitsby's clear, so the grant token can be stored
 	- ID: 2026120419500469
@@ -162,7 +180,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: No helper but gitsby's sees the grant, as at e466d21.
 	- Reproduced [Bug]: 2026-12-04 on b23 by the diff pass, a probe test calling setGrantHelper then git credential approve on git 2.51, in copies of dec04c and e466d21. The leak file was written only on dec04c.
 	- Origin: dec04c diff pass on e466d21..dec04c, before the merge. Regression from 2026120415311022: setGrantHelper (src-go/account.go:446) and helperOnlyOurs (account.go:423) put the clear only in GIT_CONFIG_COUNT keys, which git reads before GIT_CONFIG_PARAMETERS. At e466d21 the clear went after the caller's pairs.
-	- Closed reason: Done
+	- Closed reason: Moot
 	- Actual cause [Bug]: git reads the file an include.path or includeIf.<condition>.path names where the pair sits. In GIT_CONFIG_PARAMETERS that is after every count key, so after gitsby's clear, and only the helper keys there were moved ahead of it.
 	- Actual fix [Bug]: include.path and includeIf.<condition>.path pairs move from GIT_CONFIG_PARAMETERS to the count keys with the helpers, ahead of the clear (isIncludeKey, used by paramsWithoutHelpers, so both setGrantHelper and helperOnlyOurs). design.md's token text and table and the changelog line for 2026120317325559 say so.
 	- Decisions: Move the 2 include forms with the helpers. They are the only pairs git reads a file from, so the only others that can bring a helper in. Matched as git_config_include matches them: section and name in any case, and includeIf only with a condition. A condition reads the same from a count key, checked with hasconfig:remote.*.url on git 2.51.
@@ -177,6 +195,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Acceptance signoff: Self-closed: reproduced with a real build, its test failed before the fix and passes after.
 	- Closed: 20261204-195918
 	- Commit: ac38497
+	- Moot 2026-12-04: the code this fixed was reverted with 2026120415311022's chain before the merge. The fix is on wip/dec04c-2026120415311022. See 2026120421261663.
 
 - gitsby answers gh's auth git-credential get for an http remote, so the grant token goes out in cleartext
 	- ID: 2026120419500452
@@ -222,7 +241,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Under a git -c caller, an older gitsby nested inside this build gets the outer account's token for the same host
 	- ID: 2026120415311022
 	- Type: Bug
-	- Status: Closed
+	- Status: Queued
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
 	- Opened: 20261204-153110
@@ -238,10 +257,9 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 		- 20261204: [dg69z]'s check that the caller's pairs come first, then gitsby's, in GIT_CONFIG_PARAMETERS, now checks that only the caller's other pairs are left there, as written. Its read-back of the 2 quoting forms gitsby wrote is commented out, since gitsby writes none. [dg6m3] reads both forms back through real git instead.
 	- Verified: [dg6m2] fails on the unfixed build (tok_grant for both older helpers, with and without a caller helper) and passes after. [dg6m2], [dg6m3] or [dg69z] fail with the move taken out of setGrantHelper, out of helperOnlyOurs, with the quote escapes not read, with the key matched in one case only, and with gitsby's keys put back in GIT_CONFIG_PARAMETERS. Real builds of v3.0.0-beta.1, c8dd3ec and dec04c, nested under this one in a git -c alias, each get their own token, with and without a caller helper. The unfixed outer gave beta.1 and c8dd3ec the outer token. Rig: private/claude_simple/tools/nested-older-rig.bash. Quick gate passed, all areas: test.bash 2537/0, fuzz 310/0, parity 32/0. gosec on src-go: 34, as on dev.
 	- Swept: every write of GIT_CONFIG_PARAMETERS in src-go: setGrantHelper and helperOnlyOurs, the only 2. gitConfigEnv's other keys, user.name and user.email, add by count and leave the caller's pairs alone. otherGit keeps both variables, as git does for a submodule.
-	- Acceptance signoff: Self-closed: reproduced with real older builds, its tests failed before the fix and pass after.
-	- Closed: 20261204-185436
-	- Closed reason: Done
 	- Commit: a2cd7e8
+	- Prereq IDs: 2026120421261663
+	- Re-opened 2026-12-04 in round dec04c: the fix and its 3 fix rounds were reverted before the merge, per the round's one-try rule. The tree is on wip/dec04c-2026120415311022. See 2026120421261663.
 
 - The ssh -G read takes the ssh command's words without a shell, so a -F path written with a leading ~/ isn't found and an aliased remote reads as the wrong host
 	- ID: 2026120415311005
