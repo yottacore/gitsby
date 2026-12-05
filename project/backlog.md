@@ -33,6 +33,51 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- A caller helper key with padding in the old 'key=value' form is moved untrimmed, and every git under gitsby fails
+	- ID: 2026120419500486
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261204-195004
+	- Opened by:
+	- Target OS: All
+	- Steps to reproduce [Bug]: GIT_CONFIG_PARAMETERS="'credential.helper =store --file=X'", from a hand-set variable or a git before 2.31. Run any gitsby command that holds a grant.
+	- Incorrect behavior [Bug]: git fails with error: invalid key: credential.helper and exit 128.
+	- Expected behavior [Bug]: The key is trimmed as git reads it, and git runs.
+	- Reproduced [Bug]: 2026-12-04 on b23 by the diff pass, the same probe test in copies of dec04c and e466d21. e466d21 worked.
+	- Origin: dec04c diff pass on e466d21..dec04c, before the merge. Regression from 2026120415311022: paramsWithoutHelpers (src-go/account.go, about line 482) writes the key as read to GIT_CONFIG_KEY_n. git trims a key in the old form, but doesn't trim count keys.
+
+- A helper pulled in through a caller's -c include.path is read after gitsby's clear, so the grant token can be stored
+	- ID: 2026120419500469
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261204-195004
+	- Opened by:
+	- Target OS: All
+	- Steps to reproduce [Bug]: GIT_CONFIG_PARAMETERS="'include.path=/abs/inc.cfg'", where inc.cfg sets credential.helper = store --file=/x/leak, as git -c include.path=... with an alias that runs gitsby gives. Then any gitsby git that succeeds with the grant.
+	- Incorrect behavior [Bug]: git calls store on the included helper, and the grant token is written to /x/leak.
+	- Expected behavior [Bug]: No helper but gitsby's sees the grant, as at e466d21.
+	- Reproduced [Bug]: 2026-12-04 on b23 by the diff pass, a probe test calling setGrantHelper then git credential approve on git 2.51, in copies of dec04c and e466d21. The leak file was written only on dec04c.
+	- Origin: dec04c diff pass on e466d21..dec04c, before the merge. Regression from 2026120415311022: setGrantHelper (src-go/account.go:446) and helperOnlyOurs (account.go:423) put the clear only in GIT_CONFIG_COUNT keys, which git reads before GIT_CONFIG_PARAMETERS. At e466d21 the clear went after the caller's pairs.
+
+- gitsby answers gh's auth git-credential get for an http remote, so the grant token goes out in cleartext
+	- ID: 2026120419500452
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: High
+	- Opened: 20261204-195004
+	- Opened by:
+	- Target OS: All
+	- Steps to reproduce [Bug]: With a grant for host H, a gh command that fetches, pulls or pushes http://H/... passes gh's unscoped helper, now gitsby through GH_PATH, and git asks it with protocol=http.
+	- Incorrect behavior [Bug]: gitsby answers with the grant token, and git sends it in cleartext.
+	- Expected behavior [Bug]: Answer only for protocol=https, as gh's own helper does.
+	- Reproduced [Bug]: 2026-12-04 on b23 by the diff pass: git -c credential.helper= -c credential.helper=<gitsby> auth git-credential fetch against a local http listener answering 401, made-up token. The listener logged the token.
+	- Origin: dec04c diff pass on e466d21..dec04c, before the merge. Regression from 2026120317325583: ghCredential (src-go/account.go:390) doesn't read protocol=. Real gh's helper refuses anything but https, and gitsby's own helper is scoped to credential.https://<host>.helper.
+
 - Under raw gh, a gh alias for a command that fetches, such as gh's default 'co' for pr checkout, still sends the token to any host through gh's helper
 	- ID: 2026120419332699
 	- Type: Bug
