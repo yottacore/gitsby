@@ -1155,6 +1155,73 @@ func TestParseGhAliases(t *testing.T) { // [dg7gk]
 	}
 }
 
+// gh 2.96 files a nested alias under its group, so one set as 'ext zz' runs for each of the group's names, and gets GH_PATH under each as gh runs it. Two names for one alias that say different things run either one as gh picks, so neither gets GH_PATH (2026120510143856).
+func TestGhNestedAliasUnderEachGroupName(t *testing.T) { // [dg7hc]
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GH_PATH", "")
+	testGrant(t, "ghe.example.test", "tok_grant")
+	aliases := parseGhAliases("ext zz: pr checkout\nskills zs: repo sync\nextensions zl: pr list\next dup: pr checkout\nextension dup: '!echo x'\next same: pr checkout\nextensions  same: pr checkout\n")
+	want := map[string]string{"extension zz": "pr checkout", "skill zs": "repo sync", "extension zl": "pr list", "extension dup": "!", "extension same": "pr checkout"}
+	if !maps.Equal(aliases, want) {
+		t.Errorf("parseGhAliases:\n got %q\nwant %q", aliases, want)
+	}
+	grantGhAliases(aliases)
+	takes := [][]string{{"ext", "zz", "1"}, {"extension", "zz", "1"}, {"extensions", "zz"}, {"-R", "o/r", "extensions", "zz"}, {"skill", "zs"}, {"skills", "zs"}, {"extension", "same"}, {"ext", "same"}}
+	for _, args := range takes {
+		if !ghMayBeAlias(args) {
+			t.Errorf("gh %q: not read as an alias", args)
+		}
+		if got := envValue(toolEnv("gh", args...), "GH_PATH"); got != self {
+			t.Errorf("gh %q: GH_PATH %q, want %q", args, got, self)
+		}
+	}
+	for _, args := range [][]string{{"ext", "zl"}, {"extensions", "zl"}, {"ext", "dup"}, {"extension", "dup"}, {"skills", "zz"}, {"ext", "ls"}, {"skills", "list"}} {
+		if got := envValue(toolEnv("gh", args...), "GH_PATH"); got != "" {
+			t.Errorf("gh %q: GH_PATH %q, want none", args, got)
+		}
+	}
+}
+
+// gh 2.96 writes an alias double-quoted with yaml.v3's escapes, such as \e, \N and \x80 for U+0080, and runs it as yaml.v3 reads it back, so gitsby reads it the same way. An escape YAML doesn't have counts as a shell alias. The first four lines are what gh printed (2026120510144524).
+func TestParseGhAliasesYamlEscapes(t *testing.T) { // [dg7hd]
+	list := `esc: "pr checkout --branch \e1"
+e2: "version x\a\b\v\f\e\x7F\uFEFF\U0001F600\x9F"
+e3: "version x\\y \"q\" \tt"
+skills q: "version \x80\N \L \P M \x01"
+nul: "pr \0\_\/\	x\ y"
+"k\x41y": repo sync
+bad: "pr checkout \q"
+short: "pr \x4"
+sur: "pr \uD800"
+big: "pr \U00110000"
+end: "pr \"
+`
+	got := parseGhAliases(list)
+	want := map[string]string{
+		"esc": "pr checkout --branch \x1b1", "e2": "version x\a\b\v\f\x1b\x7f\ufeff\U0001F600\u009f", "e3": "version x\\y \"q\" \tt", "skill q": "version \u0080\u0085 \u2028 \u2029 M \x01", "nul": "pr \x00\u00a0/\tx y",
+		"kAy": "repo sync", "bad": "!", "short": "!", "sur": "!", "big": "!", "end": "!",
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("parseGhAliases:\n got %q\nwant %q", got, want)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GH_PATH", "")
+	testGrant(t, "ghe.example.test", "tok_grant")
+	grantGhAliases(got)
+	if got := envValue(toolEnv("gh", "esc"), "GH_PATH"); got != self {
+		t.Errorf("gh esc: GH_PATH %q, want %q", got, self)
+	}
+	if got := envValue(toolEnv("gh", "bad"), "GH_PATH"); got != "" {
+		t.Errorf("gh bad: GH_PATH %q, want none", got)
+	}
+}
+
 // raw gh reads gh's aliases only while it holds a grant, and only for a command word that isn't one of gh's own, so 'raw gh pr list' and 'raw gh api' cost no extra start of gh.
 func TestGhAliasesReadOnlyWhenOneMayRun(t *testing.T) { // [dg7gm]
 	logFile := logCalls(t, "gh", `[ "$1 $2" = "alias list" ] && echo 'co: pr checkout'`)

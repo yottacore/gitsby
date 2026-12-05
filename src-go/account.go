@@ -23,6 +23,7 @@ import (
 	"strings"
 	"sync"
 	"unicode"
+	"unicode/utf8"
 )
 
 // resolveAccount works out who 'dir' says to act as: GITSBY_ACCOUNT, then
@@ -338,21 +339,29 @@ func grantEnv(tool string, args ...string) []string {
 // ghGitCommands are gh's commands that start a git clone, fetch, pull or push with gh's own helper, from the callers of Clone, Fetch, Pull, Push and AuthenticatedCommand in gh 2.96's source, with cobra's aliases for them.
 // Why: gh passes '-c credential.helper= -c credential.helper=!"<GH_PATH>" auth git-credential' on a fetch, pull or push, with no host, after every clear gitsby can give, and that helper answers any host but github.com with GH_ENTERPRISE_TOKEN. With GH_PATH naming gitsby, ghCredential answers instead, for the grant's host only. Not 'auth', whose setup-git writes GH_PATH into the git config, nor an extension, codespace or alias, which run GH_PATH as gh. Backlog 2026120317325583.
 var ghGitCommands = map[string][]string{
-	"repo":       {"sync", "clone", "fork", "create", "new"},
-	"pr":         {"checkout", "co", "create", "new", "merge"},
-	"issue":      {"develop"},
-	"gist":       {"clone"},
-	"extension":  {"install", "upgrade"},
-	"extensions": {"install", "upgrade"},
-	"ext":        {"install", "upgrade"},
-	"skill":      {"publish"},
-	"skills":     {"publish"},
+	"repo":      {"sync", "clone", "fork", "create", "new"},
+	"pr":        {"checkout", "co", "create", "new", "merge"},
+	"issue":     {"develop"},
+	"gist":      {"clone"},
+	"extension": {"install", "upgrade"},
+	"skill":     {"publish"},
 }
 
 // ghStartsGit is whether gh args name one of ghGitCommands.
 func ghStartsGit(args []string) bool {
 	at := ghCommandWords(args)
-	return len(at) == 2 && slices.Contains(ghGitCommands[args[at[0]]], args[at[1]])
+	return len(at) == 2 && slices.Contains(ghGitCommands[ghGroup(args[at[0]])], args[at[1]])
+}
+
+// ghGroupNames are cobra's other names for a group in ghGitCommands or ghBuiltins, which list each group under the name gh 2.96 gives it. gh files a nested alias under the group itself, so 'ext zz' runs for 'gh ext zz', 'gh extension zz' and 'gh extensions zz' alike.
+var ghGroupNames = map[string]string{"ext": "extension", "extensions": "extension", "skills": "skill"}
+
+// ghGroup is the name gh gives the group a command word names, or the word itself.
+func ghGroup(word string) string {
+	if group, ok := ghGroupNames[word]; ok {
+		return group
+	}
+	return word
 }
 
 // ghCommandWords is where the first 2 command words sit in gh args. Flags before them are skipped, -R and --repo with their value, as cobra finds the command.
@@ -372,21 +381,18 @@ func ghCommandWords(args []string) []int {
 	return at
 }
 
-// ghBuiltins are gh 2.96's own command words with cobra's aliases for them, the top level under "" and the subcommands of the groups ghGitCommands names. gh refuses an alias that a built-in has the name of, so a word here is never one, and raw gh reads gh's aliases only for a word that isn't here. A command gh adds later costs that one read and nothing else.
+// ghBuiltins are gh 2.96's own command words with cobra's aliases for them, the top level under "" and the subcommands of the groups ghGitCommands names, each under the name ghGroup gives it. gh refuses an alias that a built-in has the name of, so a word here is never one, and raw gh reads gh's aliases only for a word that isn't here. A command gh adds later costs that one read and nothing else.
 var ghBuiltins = map[string][]string{
-	"":           {"accessibility", "actions", "agent", "agent-task", "agent-tasks", "agents", "alias", "api", "at", "attestation", "auth", "browse", "cache", "codespace", "completion", "config", "copilot", "cs", "discussion", "environment", "exit-codes", "ext", "extension", "extensions", "formatting", "gist", "gpg-key", "help", "issue", "label", "licenses", "mintty", "org", "pr", "preview", "project", "reference", "release", "repo", "rs", "ruleset", "run", "search", "secret", "skill", "skills", "ssh-key", "status", "telemetry", "variable", "version", "workflow"},
-	"pr":         {"checkout", "checks", "close", "co", "comment", "create", "diff", "edit", "list", "lock", "ls", "merge", "new", "ready", "reopen", "revert", "review", "status", "unlock", "update-branch", "view"},
-	"repo":       {"archive", "autolink", "clone", "create", "delete", "deploy-key", "edit", "fork", "gitignore", "license", "list", "ls", "new", "read-dir", "read-file", "rename", "set-default", "sync", "unarchive", "view"},
-	"issue":      {"close", "comment", "create", "delete", "develop", "edit", "list", "lock", "ls", "new", "pin", "reopen", "status", "transfer", "unlock", "unpin", "view"},
-	"gist":       {"clone", "create", "delete", "edit", "list", "ls", "new", "rename", "view"},
-	"extension":  {"browse", "create", "exec", "install", "list", "ls", "remove", "search", "uninstall", "upgrade"},
-	"extensions": {"browse", "create", "exec", "install", "list", "ls", "remove", "search", "uninstall", "upgrade"},
-	"ext":        {"browse", "create", "exec", "install", "list", "ls", "remove", "search", "uninstall", "upgrade"},
-	"skill":      {"add", "install", "list", "ls", "preview", "publish", "search", "show", "update"},
-	"skills":     {"add", "install", "list", "ls", "preview", "publish", "search", "show", "update"},
+	"":          {"accessibility", "actions", "agent", "agent-task", "agent-tasks", "agents", "alias", "api", "at", "attestation", "auth", "browse", "cache", "codespace", "completion", "config", "copilot", "cs", "discussion", "environment", "exit-codes", "ext", "extension", "extensions", "formatting", "gist", "gpg-key", "help", "issue", "label", "licenses", "mintty", "org", "pr", "preview", "project", "reference", "release", "repo", "rs", "ruleset", "run", "search", "secret", "skill", "skills", "ssh-key", "status", "telemetry", "variable", "version", "workflow"},
+	"pr":        {"checkout", "checks", "close", "co", "comment", "create", "diff", "edit", "list", "lock", "ls", "merge", "new", "ready", "reopen", "revert", "review", "status", "unlock", "update-branch", "view"},
+	"repo":      {"archive", "autolink", "clone", "create", "delete", "deploy-key", "edit", "fork", "gitignore", "license", "list", "ls", "new", "read-dir", "read-file", "rename", "set-default", "sync", "unarchive", "view"},
+	"issue":     {"close", "comment", "create", "delete", "develop", "edit", "list", "lock", "ls", "new", "pin", "reopen", "status", "transfer", "unlock", "unpin", "view"},
+	"gist":      {"clone", "create", "delete", "edit", "list", "ls", "new", "rename", "view"},
+	"extension": {"browse", "create", "exec", "install", "list", "ls", "remove", "search", "uninstall", "upgrade"},
+	"skill":     {"add", "install", "list", "ls", "preview", "publish", "search", "show", "update"},
 }
 
-// ghAliasAt is the alias gh args start with, as isAlias names them, and the args without its words, as gh hands them to it: a top-level one, or one under a group of ghBuiltins, such as 'pr c'. A name that a built-in has is no alias, as gh doesn't take it as one.
+// ghAliasAt is the alias gh args start with, as isAlias names them, and the args without its words, as gh hands them to it: a top-level one, or one under a group of ghBuiltins, such as 'pr c'. A nested one is named by the group's own name, as parseGhAliases keys it. A name that a built-in has is no alias, as gh doesn't take it as one.
 func ghAliasAt(args []string, isAlias func(name string) bool) (name string, rest []string, ok bool) {
 	at := ghCommandWords(args)
 	if len(at) == 0 {
@@ -394,11 +400,12 @@ func ghAliasAt(args []string, isAlias func(name string) bool) (name string, rest
 	}
 	first := args[at[0]]
 	if slices.Contains(ghBuiltins[""], first) {
-		subs, group := ghBuiltins[first]
-		if !group || len(at) < 2 || slices.Contains(subs, args[at[1]]) {
+		group := ghGroup(first)
+		subs, isGroup := ghBuiltins[group]
+		if !isGroup || len(at) < 2 || slices.Contains(subs, args[at[1]]) {
 			return "", nil, false
 		}
-		name = first + " " + args[at[1]]
+		name = group + " " + args[at[1]]
 	} else {
 		name, at = first, at[:1]
 	}
@@ -543,9 +550,16 @@ func parseGhAliases(out string) map[string]string {
 		if !ok || after != "" {
 			value = "!"
 		}
-		// gh splits a name as it does an alias, so 'pr c' and 'pr  c' are one name.
+		// gh splits a name as it does an alias, so 'pr c' and 'pr  c' are one name, and files a nested one under its group, so 'ext c' and 'extension c' are too. Two such names run either one as gh picks, so they count as a shell alias unless both say the same.
 		if words, ok := ghSplitWords(key); ok && len(words) > 0 {
-			aliases[strings.Join(words, " ")] = value
+			if len(words) > 1 {
+				words[0] = ghGroup(words[0])
+			}
+			name := strings.Join(words, " ")
+			if had, twice := aliases[name]; twice && had != value {
+				value = "!"
+			}
+			aliases[name] = value
 		}
 	}
 	return aliases
@@ -579,8 +593,7 @@ func yamlScalarAt(line string, key bool) (value, rest string, ok bool) {
 		if end >= len(line) {
 			return "", "", false
 		}
-		var err error
-		if value, err = strconv.Unquote(line[:end+1]); err != nil {
+		if value, ok = yamlUnescape(line[1:end]); !ok {
 			return "", "", false
 		}
 		rest = line[end+1:]
@@ -605,6 +618,38 @@ func yamlScalarAt(line string, key bool) (value, rest string, ok bool) {
 		return "", "", false
 	}
 	return value, rest[1:], true
+}
+
+// yamlEscapes are the one-letter escapes of a YAML double-quoted scalar, as yaml.v3 reads them. yaml.v3 writes \e for ESC and \N, \_, \L and \P for U+0085, U+00A0, U+2028 and U+2029, which Go's unquoting refuses.
+var yamlEscapes = map[byte]string{'0': "\x00", 'a': "\a", 'b': "\b", 't': "\t", '\t': "\t", 'n': "\n", 'v': "\v", 'f': "\f", 'r': "\r", 'e': "\x1b", ' ': " ", '"': "\"", '/': "/", '\\': "\\", 'N': "\u0085", '_': "\u00a0", 'L': "\u2028", 'P': "\u2029"}
+
+// yamlUnescape reads the inside of a one-line YAML double-quoted scalar as yaml.v3 does. \x, \u and \U give a code point, so \x80 is U+0080 rather than a byte. False on an escape YAML doesn't have.
+func yamlUnescape(s string) (string, bool) {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] != '\\' {
+			b.WriteByte(s[i])
+			continue
+		}
+		if i++; i == len(s) {
+			return "", false
+		}
+		if out, ok := yamlEscapes[s[i]]; ok {
+			b.WriteString(out)
+			continue
+		}
+		digits := map[byte]int{'x': 2, 'u': 4, 'U': 8}[s[i]]
+		if digits == 0 || i+digits >= len(s) {
+			return "", false
+		}
+		code, err := strconv.ParseUint(s[i+1:i+1+digits], 16, 32)
+		if err != nil || code > unicode.MaxRune || !utf8.ValidRune(rune(code)) {
+			return "", false
+		}
+		b.WriteRune(rune(code))
+		i += digits
+	}
+	return b.String(), true
 }
 
 // ghCredential answers gh's 'auth git-credential <op>' when GH_PATH names this binary, which only grantEnv sets, so a git that gh started on a fetch, pull or push asks gitsby rather than gh. It answers get as grantHelper does: only for https and the host in grantHostVar. Anything else gets nothing. False when argv isn't that call.

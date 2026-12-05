@@ -36,7 +36,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Under raw gh, a gh alias that 'gh alias list' prints double-quoted with a YAML-only escape, such as `\e`, is read as a shell alias and gets no GH_PATH
 	- ID: 2026120510144524
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261205-101445
@@ -47,11 +47,21 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: Every double-quoted form yaml.v3 writes reads back as gh reads it, as the parser's comment and the round item's Swept row say.
 	- Reproduced [Bug]: 2026-12-05 on b23. Real gh 2.96 with its own HOME and GH_CONFIG_DIR printed `esc: "pr checkout --branch \e1"` for that alias, and an alias set the same way to `'alias list --help \e1'` ran as alias list. A Go test in a copy of dec05's src-go, fed that line through parseGhAliases and grantGhAliases, gets no GH_PATH for 'gh esc'.
 	- Origin: 9f622c2 (squash of 2026120419332699), round dec05 diff pass. yamlScalarAt's double-quoted case calls strconv.Unquote. Confirmed.
+	- Closed reason: Done
+	- Actual cause [Bug]: yamlScalarAt read a double-quoted value with Go's unquoting, which refuses YAML's own escapes and reads `\xXX` as a byte where YAML reads a code point.
+	- Actual fix [Bug]: yamlUnescape reads a double-quoted scalar with YAML's escapes, as yaml.v3 does (account.go). An escape YAML doesn't have still counts as a shell alias.
+	- Decisions: `\x`, `\u` and `\U` give a code point as in yaml.v3, so `\x80` is U+0080. YAML 1.2's `\/` is read too, though yaml.v3 never writes it.
+	- Test case: Go [dg7hd] TestParseGhAliasesYamlEscapes, with lines real gh 2.96 printed.
+	- Verified: [dg7hd] fails on the unfixed code and passes after. Real gh 2.96 printed `\a`, `\b`, `\v`, `\f`, `\e`, `\x7F`, `\x80`, `\x9F`, `\N`, `\L`, `\P`, `\uFEFF` and `\U0001F600` for aliases holding those characters, and didn't fold a 400-character value. With realtool-ghfetch-rig.bash, under 'raw gh esc 1' for an alias with an ESC in it, the unfixed build's fetch helper answered another host with the account's token, and the fixed one gave it nothing. Quick gate passed, all areas. lint and unit passed again after a bounds check gosec asked for. gosec on src-go: 34, as on dev.
+	- Swept: yamlScalarAt is the only YAML reader in src-go, and its key and value both go through yamlUnescape. No other strconv.Unquote in src-go.
+	- Acceptance signoff: Self-closed: reproduced, its test failed before the fix and passes after.
+	- Closed: 20261205-103038
+	- Branch: dec05-2026120419332699-fix
 
 - Under raw gh, a gh alias nested under extension or skill gets no GH_PATH when typed with the group's other name, such as 'gh extension zz' for an alias 'ext zz', so gh's helper still answers any host
 	- ID: 2026120510143856
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261205-101438
@@ -63,6 +73,16 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Reproduced [Bug]: 2026-12-05 on b23. Real gh 2.96 with its own HOME and GH_CONFIG_DIR: after gh alias set 'ext zl' 'alias list', both 'gh extension zl' and 'gh extensions zl' print the alias list, and 'gh skill zz' for an alias 'skills zz' reaches pr checkout's login check. A Go test in a copy of dec05's src-go, with the 'gh alias list' lines gh printed fed to grantGhAliases and parseGhAliases, gets GH_PATH for 'ext zz' and 'skills zz' but none for 'extension zz', 'extensions zz' or 'skill zz'.
 	- Origin: 9f622c2 (squash of 2026120419332699), round dec05 diff pass. ghAliasAt builds the name from the typed group word, and parseGhAliases keys it as written. Confirmed.
 	- Sweep: the alias key in parseGhAliases and the name ghAliasAt builds, for every group in ghBuiltins that has another name (extension: ext, extensions; skill: skills).
+	- Closed reason: Done
+	- Actual cause [Bug]: gh files a nested alias under the group itself, but gitsby named it by the group word as typed, and keyed it as 'gh alias list' wrote it.
+	- Actual fix [Bug]: parseGhAliases keys a nested alias, and ghAliasAt names one, by the group's own name (ghGroup and ghGroupNames in account.go), so 'ext zz', 'extension zz' and 'extensions zz' are one alias. ghGitCommands and ghBuiltins list each group once, under that name.
+	- Decisions: Two names for one alias that say different things count as a shell alias and get no GH_PATH. Only a hand edit of gh's config makes them, and gh 2.96 runs either one as it picks. Tried on gh 2.96: 'gh alias set' refuses 'extension zz' once 'ext zz' is set, and with both written in by hand, 'gh ext zz' ran one or the other across 6 runs.
+	- Test case: Go [dg7hc] TestGhNestedAliasUnderEachGroupName.
+	- Verified: [dg7hc] fails on the unfixed code (6 errors) and passes after. Real gh 2.96 with realtool-ghfetch-rig.bash, made-up tokens: under 'raw gh extension zz 1' for an alias 'ext zz', the unfixed build's fetch helper answered another host with the account's token, and the fixed one passed gitsby as the helper and gave that host nothing. Quick gate passed, all areas. lint and unit passed again after a bounds check gosec asked for. gosec on src-go: 34, as on dev.
+	- Swept: the alias key in parseGhAliases and the name ghAliasAt builds, for extension (ext, extensions) and skill (skills), the only groups in ghBuiltins with another name. ghStartsGit reads the same table, and ghMayBeAlias goes through ghAliasAt.
+	- Acceptance signoff: Self-closed: reproduced, its test failed before the fix and passes after.
+	- Closed: 20261205-103038
+	- Branch: dec05-2026120419332699-fix
 
 - With 2 letters of the shared kit's build-number alphabet swapped, every Go build-number test still passes, and [dbsj0]'s length check can't fail
 	- ID: 2026120504351731
