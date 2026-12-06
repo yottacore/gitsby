@@ -427,6 +427,20 @@ fLabelsCapitalized(){ local f="" line="" word="" n=0 bad=0
 	done < <(cd "${root}" && git ls-files -- 'cicd/*.bash' 'cicd/*.ps1' install.bash install.ps1 ':!cicd/test.bash')
 	((n > 0 && bad == 0))
 }
+## Succeeds when every git read of commit text in the pipeline scripts and installers turns log.showSignature off, and the walk found at least one. Under the setting a signed commit puts "No signature" ahead of the value read. test.bash is left out, since its fixtures read their own repos.
+fSigReadsPinned(){ local f="" line="" n=0 bad=0
+	local re='(^|[^[:alnum:]_.-])git([[:space:]]+-[Cc][[:space:]]+("[^"]*"|[^[:space:]]+))*[[:space:]]+(log|whatchanged|shortlog|show[[:space:]][^|;]*(-s|--format|--pretty|--no-patch))([[:space:]]|\)|$)'
+	while IFS= read -r f; do
+		while IFS= read -r line; do
+			[[ "${line}" =~ ^[[:space:]]*# ]] && continue
+			[[ "${line}" =~ ${re} ]] || continue
+			n=$((n + 1))
+			[[ "${line}" == *log.showSignature=false* ]] && continue
+			echo "read without log.showSignature=false: ${f}: ${line#"${line%%[![:space:]]*}"}"; bad=1
+		done < "${root}/${f}"
+	done < <(cd "${root}" && git ls-files -- 'cicd/*.bash' 'cicd/*.sh' 'cicd/*.ps1' install.bash install.ps1 ':!cicd/test.bash')
+	((n > 0 && bad == 0))
+}
 ## Succeeds when every fDie message in the pipeline scripts, and every error a utility script
 ## prints after its own name, starts with a capital. fDie adds its label inside, so this reads
 ## the callers. Skip and fail helpers in the utilities count too. A tool's, script's or option's
@@ -4008,20 +4022,22 @@ case "$1 $2" in
 	               ## FAKE_GH_HEAD lets a check merge a PR whose branch isn't the one we're standing on.
 	               ## It merges what ORIGIN has, not the local branch - the whole point of the
 	               ## unpushed-commit guard - and deletes the local copy too, with -D, like gh does.
+	               ## gh 2.96 skips the local delete when -R names the repo, and so does this.
 	               prBranch="${FAKE_GH_HEAD:-$(git branch --show-current)}"
+	               prLocal=1; [[ " $* " == *" -R "* ]] && prLocal=0
 	               ## A fork's PR is merged from the refs/pull/<n>/head GitHub keeps on origin. gh skips
 	               ## the git host's delete for it, and with --delete-branch still takes ours of that name.
 	               if [[ -n "${FAKE_GH_FORK:-}" ]]; then
 	                 prKeep="$(git ls-remote origin "refs/pull/$3/head")"
 	                 git push --quiet origin "${prKeep%%[[:space:]]*}:refs/heads/${FAKE_GH_BASE:-dev}"
-	                 [[ " $* " == *" --delete-branch "* && "${prBranch}" != "$(git branch --show-current)" ]] && git branch -D "${prBranch}" >/dev/null
+	                 [[ "${prLocal}" == 1 && " $* " == *" --delete-branch "* && "${prBranch}" != "$(git branch --show-current)" ]] && git branch -D "${prBranch}" >/dev/null
 	                 exit 0
 	               fi
 	               prKeep="$(git rev-parse "refs/remotes/origin/${prBranch}")"
 	               git push --quiet origin "${prKeep}:refs/heads/${FAKE_GH_BASE:-dev}"
 	               git push --quiet origin --delete "${prBranch}"
 	               git update-ref "refs/remotes/origin/${prBranch}" "${prKeep}"
-	               [[ "${prBranch}" != "$(git branch --show-current)" ]] && git branch -D "${prBranch}" >/dev/null
+	               [[ "${prLocal}" == 1 && "${prBranch}" != "$(git branch --show-current)" ]] && git branch -D "${prBranch}" >/dev/null
 	               ## Real gh exits 1 after a merge that went through when its local delete fails.
 	               exit "${FAKE_GH_MERGEEXIT:-0}" ;;
 	"repo create") git init --quiet --bare -b main "${FAKE_GH_REMOTE}"
@@ -4888,6 +4904,22 @@ GHEOF
 		bash -c "cd '${idc}' && ${idEnv} FAKE_SSH_NOISE=1 FAKE_GH_LOGIN=alice FAKE_SSH_LOGIN=bob '${gitsby}' -q -NoFetch pr create 'T'"
 	fAssertOut  "[daepm] and it still names both accounts"  "acts as 'alice'.*authenticates as 'bob'" \
 		bash -c "cd '${idc}' && ${idEnv} FAKE_SSH_NOISE=1 FAKE_GH_LOGIN=alice FAKE_SSH_LOGIN=bob '${gitsby}' -q -NoFetch pr create 'T' 2>&1 || true"
+	## gh 2.96 skips its local delete when -R names the repo, as every gh call does on a GitHub origin, so
+	## pr ok kept the merged branch here with its upstream gone. It deletes it itself now, as for glab.
+	local prr="${id}/prr"
+	git init --quiet --bare -b main "${prr}/origin.git"
+	git clone --quiet "${prr}/origin.git" "${prr}/c" 2>/dev/null
+	(
+		cd "${prr}/c" || exit 1
+		echo base > base.txt && git add --all && git commit --quiet -m init && git push --quiet -u origin main
+		git checkout --quiet -b dev && git push --quiet -u origin dev
+		git checkout --quiet -b rfeat && echo r > r.txt && git add --all && git commit --quiet -m r && git push --quiet -u origin rfeat
+		git remote set-url origin git@github_test:x/y.git
+	)
+	fAssert     "[dg87d] pr ok on a GitHub origin runs the local branch delete it plans" \
+		fPlanRan '^ +git branch -D rfeat' bash -c "cd '${prr}/c' && PATH='${idp}' FAKE_SSH_REPO='${prr}/origin.git' FAKE_GH_LOGIN=same FAKE_SSH_LOGIN=same FAKE_GH_BASE=dev FAKE_GH_LOG='${prr}/gh.log' '${gitsby}' -q pr ok 7"
+	fAssert     "[dg87e] and the branch is gone here, after a merge that named origin" \
+		bash -c "! git -C '${prr}/c' show-ref --verify --quiet refs/heads/rfeat && [[ \"\$(git -C '${prr}/c' branch --show-current)\" == dev ]] && grep -q '^pr merge 7 --merge --delete-branch -R github.com/x/y ' '${prr}/gh.log'"
 
 	## repo create has no origin yet, but gh's is knowable: 'git@github.com:owner/name.git'. Run
 	## from a plain folder, so a stale exit status can't stand in for the login. ssh protocol, or
@@ -8049,6 +8081,15 @@ LGEOF
 	# shellcheck disable=SC2016  ## the inner shell does the expanding.
 	fAssert "[dg84a] release.bash reads the last tag's date as digits alone under log.showSignature" \
 		bash -c '[[ "$1" == 20[0-9][0-9][0-9][0-9][0-9][0-9] ]]' _ "${relSigGot}"
+	## The 2 build-epoch reads missed that pin, so on a signed commit go build's -X took "No signature" and the epoch, and failed.
+	local relEpochReads=""
+	relEpochReads="$(grep -oE 'fpCrossBuild "\$\(git [^)]*\)"' "${relBash}" | sed -E 's/^fpCrossBuild "(.*)"$/printf "%s|" "\1"/')"
+	printf '%s\n' "root='${relSigDir}'" 'version=v9.9.9' "${relEpochReads}" > "${relSigDir}-epoch.sh"
+	relSigGot="$(cd "${relSigDir}" && GIT_CONFIG_GLOBAL="${relSigDir}.gitconfig" bash "${relSigDir}-epoch.sh")"
+	# shellcheck disable=SC2016  ## the inner shell does the expanding.
+	fAssert "[dg87f] release.bash reads both build epochs as digits alone under log.showSignature" \
+		bash -c '[[ "$1" =~ ^[0-9]+\|[0-9]+\|$ ]]' _ "${relSigGot}"
+	fAssert "[dg87g] and every git read of commit text in the pipeline and installers turns it off"  fSigReadsPinned
 	local relFootRe=""
 	relFootRe="$(sed -n "s/^[[:space:]]*newest=\"\$(grep -oE '\([^']*\)'.*/\1/p" "${relBash}")"
 	# shellcheck disable=SC2016  ## the inner shell does the expanding.

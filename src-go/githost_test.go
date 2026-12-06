@@ -272,8 +272,7 @@ func TestPrCreateDispFlags(t *testing.T) { // [dfnbg]
 	}
 }
 
-// glab's merge deletes only the git host's copy of the branch, so pr ok deletes
-// ours after it. gh's merge and tea's clean already take both.
+// glab's merge deletes only the git host's copy of the branch, and so does gh's once -R names the repo, so pr ok deletes ours after it. tea's clean, and gh with no repo to name, take both.
 func TestPrLocalCleanArgs(t *testing.T) { // [dfnbh]
 	_, clone := gittest.Repo(t)
 	gittest.Git(t, clone, "checkout", "-q", "-b", "feat")
@@ -300,6 +299,11 @@ func TestPrLocalCleanArgs(t *testing.T) { // [dfnbh]
 	gittest.Git(t, clone, "checkout", "-q", "feat")
 	gittest.Git(t, clone, "branch", "-q", "--set-upstream-to", "origin/other")
 	try("glab, staying on it", toolGlab, "feat", nil)
+	// gh 2.96 skips the local delete when -R is given, which ghArgs gives for a GitHub origin.
+	gittest.Git(t, clone, "remote", "set-url", "origin", "git@github.com:me/proj.git")
+	try("gh on GitHub, staying on it", toolGh, "feat", nil)
+	gittest.Git(t, clone, "checkout", "-q", "main")
+	try("gh on GitHub, from elsewhere", toolGh, "feat", []string{"branch", "-D", "feat"})
 }
 
 // A fork's PR proposes the fork's branch, which shares at most a name with ours,

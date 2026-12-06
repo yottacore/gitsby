@@ -33,10 +33,24 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- The README's build line fails on a signed commit under log.showSignature
+	- ID: 2026120522180881
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261205-221808
+	- Opened by:
+	- Related IDs: 2026120522014579
+	- Steps to reproduce [Bug]: Set log.showSignature=true, check out a signed commit, and run the README's CGO_ENABLED=0 ... go build line under How to develop.
+	- Incorrect behavior [Bug]: Its $(git log -1 --format=%ct) reads 'No signature' and the epoch on 2 lines, so the -X main.buildEpoch flag gets both, as release.bash's epoch reads did in 2026120522014579.
+	- Expected behavior [Bug]: The line reads the epoch with log.showSignature off, such as git -c log.showSignature=false log -1 --format=%ct, and test.bash's fReadmeRecipeMatches matches the new form.
+	- Origin: Found in the sweep for 2026120522014579, which covers cicd/ and the installers only. The git read was run under the setting on a signed commit; the build was not. Plausible.
+
 - release.bash's 2 build-epoch reads miss the log.showSignature pin, so a release cross-build fails on a signed commit
 	- ID: 2026120522014579
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
 	- Opened: 20261205-220145
@@ -47,11 +61,21 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: Both reads take 'git -c log.showSignature=false', as cicd.bash's fGoBuildEpoch and the tagDate read do.
 	- Reproduced [Bug]: 2026-12-05 on b23, the read on a gpgsig commit gave 'No signature' then the epoch, and go build with that value exited 1. Confirmed.
 	- Origin: ff016b0 (fix of 2026120401294679), round dec05b diff pass, a missed twin. Confirmed.
+	- Closed reason: Done
+	- Actual cause [Bug]: The sweep for 2026120401294679 pinned cicd.bash's and fuzz.bash's reads and release.bash's tagDate read, and missed release.bash's 2 epoch reads handed to fpCrossBuild.
+	- Actual fix [Bug]: Both reads take git -c log.showSignature=false. History entry added.
+	- Branch: dec05b-fix
+	- Test case: test.bash [dg87f], which runs release.bash's own 2 epoch reads in a repo with a signed commit under log.showSignature, and [dg87g], which walks every git log, whatchanged, shortlog and formatted show line in cicd/ and the installers for the pin.
+	- Verified: Run by hand with the same code as the 2 checks, on the old release.bash: [dg87f] read 'No signature' ahead of each epoch and failed, and [dg87g] failed naming the 2 epoch lines and no others. Both pass after, and in the quick gate, which passed with every area: test.bash 2552/0, fuzz 310/0, parity 32/0.
+	- Swept: every git log, show, whatchanged and shortlog line in cicd/, install.bash and install.ps1, which [dg87g] now walks. Only the 2 epoch reads lacked the pin. git show of a file at a commit reads no commit text. The README's build line reads the epoch the same way, filed as 2026120522180881.
+	- Decisions: [dg87g] leaves out test.bash, whose fixtures read their own repos under the suite's own config.
+	- Acceptance signoff: Self-closed: mechanical, and both checks fail on the old lines.
+	- Closed: 20261205-221827
 
 - pr ok on GitHub keeps the local branch it merged, since gh's pr merge skips the local delete when -R is given
 	- ID: 2026120522014558
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
 	- Opened: 20261205-220145
@@ -62,6 +86,16 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: The local branch goes too, as before 46e35b3, and the plan names that step.
 	- Reproduced [Bug]: 2026-12-05 on b23, real gh 2.96 against a local stand-in API with a sealed HOME: with GH_REPO the local branch was deleted, with -R it was kept, same API calls. Confirmed.
 	- Origin: 46e35b3 (fix of 2026120415311055), round dec05b diff pass. Confirmed.
+	- Closed reason: Done
+	- Actual cause [Bug]: gh 2.96 runs pr merge's local delete only when no repo flag is given, and 46e35b3 put -R on every gh pr call. prLocalCleanArgs gave the local delete to glab alone, and test.bash's fake gh deleted the local branch whatever its arguments.
+	- Actual fix [Bug]: prLocalCleanArgs runs git branch -D for gh too whenever -R names origin, so the plan names the step and the run checks again before the delete, as for glab. ghRepoArg gives the -R value to both. With no host and path in origin's URL, gh still deletes ours itself. The fake gh skips the local delete when -R is given. design.md's pr ok line says so. No changelog line, since 46e35b3 isn't released.
+	- Branch: dec05b-fix
+	- Test case: test.bash [dg87d] [dg87e]; Go TestPrLocalCleanArgs [dfnbh], with 2 gh cases on a GitHub origin.
+	- Verified: [dg87d] and [dg87e] fail on the build before the fix, the only 2 of test.bash's 2551 that do, and pass after. [dfnbh]'s new gh case fails with the local delete limited to glab, and passes after. The quick gate passed with every area: test.bash 2552/0, fuzz 310/0, parity 32/0. gosec reports 34, as dev does.
+	- Swept: every branch delete in pr ok: prMergeArgs, prCleanArgs, prLocalCleanArgs, and the plan in previewPr, which reads prLocalCleanArgs. refuseProtectedPrHead's message says pr ok deletes the branch on the git host and here, which holds again, so it stays. prMergeArgs' fork comment holds for gh with no -R. design.md's older line that gh pr merge --delete-branch removes both copies, under the unpushed-commit refusal, is left as written.
+	- Decisions: The local delete is gitsby's own git branch -D rather than GH_REPO, so -R stays on every gh call as 2026120415311055 decided, and the plan names the delete. gh with no -R keeps its own local delete, since gitsby's delete after it would find no branch and warn.
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed: 20261205-221827
 
 - test-id.bash's alphabet has no check of its order, so a swap of 2 letters still passes the suite
 	- ID: 2026120521192640

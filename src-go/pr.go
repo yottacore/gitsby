@@ -117,11 +117,19 @@ func (a *app) glabArgs(args ...string) []string {
 
 // ghArgs adds origin as the repo. Left to itself gh picks the remote 'gh repo set-default' marked, or with none its first by name, upstream ahead of origin, so a fork's clone listed and opened pull requests on the repo it was forked from (2026120415311055). With no host or path to name, gh does its own lookup.
 func (a *app) ghArgs(args ...string) []string {
+	if repo := a.ghRepoArg(); repo != "" {
+		return append(args, "-R", repo)
+	}
+	return args
+}
+
+// ghRepoArg is origin as ghArgs names it, or nothing when origin's URL has no host and path to give.
+func (a *app) ghRepoArg() string {
 	ref := a.originRef()
 	if ref.host == "" || ref.owner == "" || ref.name == "" {
-		return args
+		return ""
 	}
-	return append(args, "-R", ref.host+"/"+ref.owner+"/"+ref.name)
+	return ref.host + "/" + ref.owner + "/" + ref.name
 }
 
 func (a *app) prListArgs() []string {
@@ -206,15 +214,11 @@ func (a *app) prCleanArgs() []string {
 	return nil
 }
 
-// prLocalCleanArgs is the local half of the branch delete, for the tool whose merge
-// takes only the git host's copy: glab's --remove-source-branch leaves ours, where
-// gh's --delete-branch and tea's clean take both. -D as gh does it, since the
-// preflight refused a branch with commits origin's copy lacks, and the run asks
-// again just before. Not while pr ok stays on that branch, which git won't delete,
-// and not for a fork's PR, whose branch only shares a name with ours.
+// prLocalCleanArgs is the local half of the branch delete, for a merge that takes only the git host's copy: glab's --remove-source-branch, and gh's --delete-branch once -R names the repo, since gh then skips its local delete (gh 2.96). tea's clean, and gh left to find the repo itself, take both. -D as gh does it, since the preflight refused a branch with commits origin's copy lacks, and the run asks again just before. Not while pr ok stays on that branch, which git won't delete, and not for a fork's PR, whose branch only shares a name with ours.
 func (a *app) prLocalCleanArgs() []string {
 	head := a.pr.headBranch
-	if a.pr.tool != toolGlab || a.pr.fork || !a.branchExistsLocal(head) || (head == a.currentBranch() && !a.prOkMoves()) {
+	hostOnly := a.pr.tool == toolGlab || (a.pr.tool == toolGh && a.ghRepoArg() != "")
+	if !hostOnly || a.pr.fork || !a.branchExistsLocal(head) || (head == a.currentBranch() && !a.prOkMoves()) {
 		return nil
 	}
 	return []string{"branch", "-D", head}
