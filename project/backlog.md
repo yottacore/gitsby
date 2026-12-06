@@ -321,12 +321,26 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Stage 7 can't be rerun on one box: a box another session held is skipped, and covering it means running every box again
 	- ID: 2026120411234977
 	- Type: Enhancement
-	- Status: Queued
+	- Status: Waiting on automated testing
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261204-112349
 	- Opened by:
 	- Origin: Stage 7 rerun 2026-12-04 on dev 9d575c3 skipped vmDebARM64, held by another session. The host lists are fixed in cicd/config.bash, and remote-tests.bash has no host option.
+	- Needs external testing: Go tests on one box through the host lock, with remote-tests.bash narrowed by the new option, such as `bash cicd/remote-tests.bash --host vmFreeBSD`. It should take only that box, and print the note naming it.
+	- Requirements [Feature]: Run stage 7 on chosen boxes only, so a box skipped as held can be covered without running every box again.
+	- Progress log: 2026-12-05: remote-tests.bash takes `--host <name>`, and cicd.bash takes `--remote-host <name>`, each given again for more boxes. cicd.bash passes the names on, and builds only what those boxes use. contributing.md and both scripts' help say so.
+	- Decisions:
+		- `--host` on remote-tests.bash, and `--remote-host` on cicd.bash, where a bare `--host` could mean origin.
+		- A name matches a box's lock name in config.bash, in any case. An ssh name isn't taken. A name config.bash lacks exits 2 and lists the boxes.
+		- The lock is still told every box in config.bash, so a narrowed run takes a box the same way a full run does.
+		- Of the Windows boxes named, the first free one runs, as without the option.
+		- cicd.bash refuses it beside `--no-remote` or `--quick`, and `--backlog-run-quick` refuses it as a stage option.
+	- Verified: the stage 7 harness block alone passed 54/0, and [dg863] to [dg865] failed against remote-tests.bash at HEAD. `--backlog-run-quick suite` with cicd.bash from HEAD failed only [dg866] and [dg867]. `--backlog-run-quick` passed with every area, test.bash 2548/0. No real box was reached.
+	- Swept: the stage 7 host lists are read only by cicd.bash, remote-tests.bash, config.bash and test.bash.
+	- Branch: dec05b
+	- Test case: test.bash [dg863], [dg864] and [dg865] for remote-tests.bash, and [dg866] and [dg867] for cicd.bash.
+	- Estimated effort: Low
 
 - Code Review 20261203 enhancement 5: Drop net/url from the URL host read, which adds 98 KB to the release binary
 	- ID: 2026120313540504

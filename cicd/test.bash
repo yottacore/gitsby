@@ -887,6 +887,15 @@ fGateHandsOffRefuses(){
 	fGateSays 2 'never publishes, so it takes no -m' --merge-gate -m hi && fGateSays 2 'takes no --quick' --ci --quick \
 		&& fGateSays 2 'separate runs' --merge-gate --backlog-run-full && fGateSays 2 'separate runs' --gate --merge-gate
 }
+## --remote-host refuses a box config.bash lacks, and any run without stage 7, before a step starts.
+fGateRemoteHostRefuses(){
+	fGateSays 2 "^--remote-host: no box named 'vmNope' in config\.bash\. Boxes: b26 vmFreeBSD vmDebARM64 b29w vm925w\$" -y --no-container --remote-host vmNope \
+		&& fGateSays 2 'skips the remote tests, so it takes no --remote-host' -y --no-container --no-remote --remote-host vmDebARM64 \
+		&& fGateSays 2 'runs no remote tests, so it takes no --remote-host' -y --no-container --quick --remote-host vmDebARM64 \
+		&& fGateSays 2 'takes no stage options \(got: --remote-host\)' --backlog-run-quick --remote-host vmDebARM64 \
+		&& fGateSays 2 'needs a box name' -y --remote-host --no-sync \
+		&& [[ ! -s "${gateCalls}" ]]
+}
 fGateLong(){
 	local s
 	for s in --long --slow; do
@@ -10040,6 +10049,10 @@ sys.exit(0 if 0 < ms < 120000 else 1)' "${root}/assets/demo.gif"
 		rm -f -- "${gateFail:?}/remote-tests"
 		fAssert "[ddg85] and a failure there stops the run, with the build still removed" \
 			bash -c "[[ '${gateRc}' == 1 && ! -e '${gateDir}/src-go/gitsby-darwin-universal' ]] && grep -qF 'Remote tests failed' '${gateOut}'"
+		fGateOnly remote --remote-host VMDEBARM64
+		fAssert "[dg866] --remote-host hands the harness the box it names, as config.bash spells it, with only the build that box uses" \
+			bash -c "[[ '${gateRc}' == 0 && ! -e '${gateDir}/src-go/gitsby-linux-arm64' ]] && grep -qxF 'remote-tests.bash --bin linux/arm64 ${gateDir}/src-go/gitsby-linux-arm64 --host vmDebARM64' '${gateCalls}' && ! grep -q '^macho-universal' '${gateCalls}' && ! grep -qE '^go build .*gitsby-(darwin|freebsd)' '${gateCalls}' && grep -qxF 'Remote tests ........: cicd/remote-tests.bash (only vmDebARM64, from --remote-host)' '${gateOut}'"
+		fAssert "[dg867] and refuses a box config.bash lacks, or a run with no remote tests, before any step"  fGateRemoteHostRefuses
 		fGateOnly publish -m 'hands off'
 		fAssert "[dd5fy] -m hands its message to the publisher"  fGateRanCalling 0 '^n8git_backup-and-publish --quiet -m hands off$'
 		fGateOnly publish --message='hands off'
@@ -10696,6 +10709,16 @@ sys.exit(0 if 0 < ms < 120000 else 1)' "${root}/assets/demo.gif"
 		fRemoteConfig
 		fAssert "[ddgm8] a Unix box with no target set stops the run before anything is reached" \
 			bash -c "[[ '${rtRc}' == 2 ]] && grep -qF 'REMOTE_UNIX_TARGETS has no target like freebsd/amd64 for vmOther' '${rtOut}' && [[ ! -s '${rtLog}' ]]"
+		## --host, so a box skipped as held can be run again alone.
+		fRemoteRun "${rtBins[@]}" --host vmdebarm64
+		fAssert "[dg863] --host runs only the box it names, in any case, with the lock told of every box, and builds only that box's tests" \
+			bash -c "[[ '${rtRc}' == 0 ]] && grep -qxF '  note: only the boxes --host names: vmDebARM64' '${rtOut}' && [[ \$(grep -c '^lock wrap ' '${rtLog}') == 1 ]] && grep -qE '^lock wrap vmDebARM64 --wait 0 .* win=b29w vm925w other=b26 vmFreeBSD vmDebARM64 session=unset\$' '${rtLog}' && ! grep -qE '^ssh (b26|b29w|vm925wa?|bsdtest@vmFreeBSD) ' '${rtLog}' && grep -q '^go test -c .*/unix-linux-arm64/' '${rtLog}' && ! grep -qE '^go test -c .*/(mac|win|unix-freebsd-amd64)/' '${rtLog}' && grep -qxF '  passed on: vmDebARM64' '${rtOut}'"
+		fRemoteRun "${rtBins[@]}" --host vm925w --host b26
+		fAssert "[dg864] of the Windows boxes only the ones it names are tried, and every box it names runs" \
+			bash -c "[[ '${rtRc}' == 0 ]] && grep -qE '^lock wrap vm925w ' '${rtLog}' && grep -qE '^lock wrap b26 ' '${rtLog}' && ! grep -qE '^lock wrap (b29w|vmFreeBSD|vmDebARM64) ' '${rtLog}' && grep -qxF '  passed on: b26 vm925w' '${rtOut}'"
+		fRemoteRun "${rtBins[@]}" --host vmNope
+		fAssert "[dg865] a --host name config.bash lacks stops the run before anything is reached, and lists the boxes" \
+			bash -c "[[ '${rtRc}' == 2 ]] && grep -qxF -- \"--host: no box named 'vmNope' in config.bash. Boxes: b26 vmFreeBSD vmDebARM64 b29w vm925w\" '${rtOut}' && [[ ! -s '${rtLog}' ]]"
 
 		fAssert "[dedp8] Windows tries b29w before vm925w, by that name only, and vmKt6m runs beside b26" \
 			bash -c "grep -qxF 'REMOTE_WINDOWS_HOSTS=(\"b29w\" \"vm925w\")' '${root}/cicd/config.bash' && ! grep -q 'b29w-wif' '${root}/cicd/config.bash' && grep -qE '^REMOTE_MAC_HOSTS=\(\"b26\" \"vmKt6m:vmkt6m\"\)\$' '${root}/cicd/config.bash'"
