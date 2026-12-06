@@ -33,6 +33,36 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- release.bash's 2 build-epoch reads miss the log.showSignature pin, so a release cross-build fails on a signed commit
+	- ID: 2026120522014579
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261205-220145
+	- Opened by:
+	- Related IDs: 2026120401294679
+	- Steps to reproduce [Bug]: Set log.showSignature=true and sign the release commit, then cut a release. release.bash passes 'git log -1 --format=%ct' for HEAD and for the version's commit to fpCrossBuild.
+	- Incorrect behavior [Bug]: The read returns 'No signature' and the epoch on 2 lines, and go build fails on the -X buildEpoch flag with 'usage: link'. Phase 1 stops, or phase 3 stops after the tag is pushed when only the bump commit is signed.
+	- Expected behavior [Bug]: Both reads take 'git -c log.showSignature=false', as cicd.bash's fGoBuildEpoch and the tagDate read do.
+	- Reproduced [Bug]: 2026-12-05 on b23, the read on a gpgsig commit gave 'No signature' then the epoch, and go build with that value exited 1. Confirmed.
+	- Origin: ff016b0 (fix of 2026120401294679), round dec05b diff pass, a missed twin. Confirmed.
+
+- pr ok on GitHub keeps the local branch it merged, since gh's pr merge skips the local delete when -R is given
+	- ID: 2026120522014558
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261205-220145
+	- Opened by:
+	- Related IDs: 2026120415311055
+	- Steps to reproduce [Bug]: On a GitHub origin, on dev with a local feat branch and its open pull request, run 'gitsby pr ok <n>'. gitsby now runs 'gh pr merge <n> --merge --delete-branch -R <origin>'.
+	- Incorrect behavior [Bug]: gh 2.96 sets CanDeleteLocalBranch only when the repo flag isn't given, so with -R it deletes only the remote branch. pr ok exits 0 with the local feat still here and its upstream gone. The prLocalCleanArgs comment, refuseProtectedPrHead's message and design.md's pr ok line still say both copies go. test.bash's fake gh deletes the local branch whatever its arguments, so the suite can't see it.
+	- Expected behavior [Bug]: The local branch goes too, as before 46e35b3, and the plan names that step.
+	- Reproduced [Bug]: 2026-12-05 on b23, real gh 2.96 against a local stand-in API with a sealed HOME: with GH_REPO the local branch was deleted, with -R it was kept, same API calls. Confirmed.
+	- Origin: 46e35b3 (fix of 2026120415311055), round dec05b diff pass. Confirmed.
+
 - test-id.bash's alphabet has no check of its order, so a swap of 2 letters still passes the suite
 	- ID: 2026120521192640
 	- Type: Bug
