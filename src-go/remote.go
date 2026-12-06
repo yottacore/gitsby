@@ -228,7 +228,7 @@ func sshDest(url string) []string {
 	return []string{"--", target}
 }
 
-// sshConfigArgs is the 'ssh -G' read about dest, with the ssh command's own words, such as -F and -o, so they shape the answer as they shape git's connection. The program is PATH's ssh, since one named in GIT_SSH or the command may not answer -G, as git's own probe of an unknown program allows. None of the words for a program that takes no OpenSSH options, such as PuTTY's, which reads no ssh_config anyway. Nothing when dest is nothing.
+// sshConfigArgs is the 'ssh -G' read about dest, with the ssh command's own words less those that only pick a key (sshConfigWords), such as -F and -o, so they shape the answer as they shape git's connection. The program is PATH's ssh, since one named in GIT_SSH or the command may not answer -G, as git's own probe of an unknown program allows. None of the words for a program that takes no OpenSSH options, such as PuTTY's, which reads no ssh_config anyway. Nothing when dest is nothing.
 func sshConfigArgs(sshCmd, dest []string) []string {
 	if len(dest) == 0 {
 		return nil
@@ -236,7 +236,38 @@ func sshConfigArgs(sshCmd, dest []string) []string {
 	if len(sshCmd) == 0 || !sshTakesOptions(sshCmd[0]) {
 		sshCmd = []string{"ssh"}
 	}
-	return slices.Concat([]string{"ssh"}, sshCmd[1:], []string{"-G"}, dest)
+	return slices.Concat([]string{"ssh"}, sshConfigWords(sshCmd[1:]), []string{"-G"}, dest)
+}
+
+// sshArgOptions are the ssh options that take the next word as their argument.
+const sshArgOptions = "BbcDEeFIiJLlmOoPpQRSWw"
+
+// sshConfigWords is an ssh command's words less '-i <file>' and '-o IdentitiesOnly=...', which change nothing an 'ssh -G' read is for: the host, the user, and a key the SSH line takes from '-i' itself. An account's sshKey adds both once the account is picked, so the alias lookup that picks it and the SSH line after it each ran 'ssh -G'.
+func sshConfigWords(words []string) []string {
+	var out []string
+	for i := 0; i < len(words); i++ {
+		word, next := words[i], ""
+		if i+1 < len(words) {
+			next = words[i+1]
+		}
+		switch {
+		case word == "-i" && next != "", word == "-o" && identitiesOnlyOption(next):
+			i++
+		case strings.HasPrefix(word, "-o") && identitiesOnlyOption(word[2:]):
+		case len(word) == 2 && word[0] == '-' && strings.IndexByte(sshArgOptions, word[1]) >= 0 && next != "":
+			out = append(out, word, next)
+			i++
+		default:
+			out = append(out, word)
+		}
+	}
+	return out
+}
+
+// identitiesOnlyOption: an '-o' argument that sets IdentitiesOnly, whose name ssh reads in any case.
+func identitiesOnlyOption(arg string) bool {
+	name, _, _ := strings.Cut(arg, "=")
+	return strings.EqualFold(name, "IdentitiesOnly")
 }
 
 // gitSSHCommand is the ssh command git would run, so probes ask as the key git pushes

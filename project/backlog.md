@@ -150,13 +150,23 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - whoami on an aliased ssh remote with an account sshKey runs ssh -G twice, since the cache key now has the ssh command's words
 	- ID: 2026120415311038
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261204-153110
 	- Opened by:
 	- Reproduced [Bug]: 2026-12-04 on b23 by the diff pass, with a logging fake ssh: 2 ssh -G calls on dec04b, 1 on c8dd3ec.
 	- Origin: dec04b diff pass on c8dd3ec..dec04b. From 2026120313540184: the account is picked before selectAccount sets the sshKey GIT_SSH_COMMAND, so originRef or the SSH line reads again with -i and -o IdentitiesOnly=yes. src-go/githost.go:161, src-go/account.go:76. The spawn baselines don't cover this case.
+	- Closed reason: Done
+	- Actual cause [Bug]: The ssh -G read took every word of git's ssh command. The account is picked by the alias lookup before selectAccount sets the account's sshKey command, so the SSH line's read added -i and -o IdentitiesOnly=yes, missed the cache, and ran ssh again.
+	- Actual fix [Bug]: sshConfigArgs leaves out '-i <file>' and '-o IdentitiesOnly=...' (sshConfigWords in remote.go). Neither changes the host or user, and the SSH line takes the key from -i itself. The login probe keeps every word.
+	- Decisions: Only the key words go, so -F, -o User= and the like still shape the read, as 2026120313540184 decided. An option's argument is read as its argument, so '-l -i' keeps both words.
+	- Branch: dec05b-2026120415311038
+	- Test case: Go [dg83w] TestSSHConfigAskedOnceWithAccountKey.
+	- Verified: [dg83w] fails with the words passed through, 2 ssh -G reads, and passes after. whoami in a folder with an account sshKey and an aliased remote, with a logging fake ssh: 2 reads on the old build, 1 on the new, output byte for byte the same. Quick gate passed, all areas: test.bash 2542/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
+	- Swept: every ssh -G read goes through sshConfigArgs, from resolveSSHHost and showSSHLine. The login probe needs the key and keeps it.
+	- Acceptance signoff: Self-closed: its test failed before the fix and passes after.
+	- Closed: 20261205-202436
 
 - account set says to run it again when an old accounts file on a read-only mount can't be converted
 	- ID: 2026120414334415
