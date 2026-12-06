@@ -236,7 +236,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - account unset's plan leaves out a line that repeats an earlier value
 	- ID: 2026120402331271
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261204-023312
@@ -249,6 +249,16 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Reproduced [Bug]: 2026-12-04 on b23. Confirmed.
 	- Possible cause [Bug]: shcl folds a line into an earlier one with the same value, so the file can't be saved line for line. The plan of a rewrite compares canonical text, which has no folded line.
 	- Origin: The plan's rewrite branch, read on 2026120313535905. Not seen by a round.
+	- Closed reason: Done
+	- Actual cause [Bug]: As guessed. A save that rewrites the file writes the module's own text, which has no folded line, so every folded line goes, of any key. The unset plan compared the module's text before and after, and set's plan named only the key's own line. A file that was in the save's layout but for a folded line also got the also: layout line.
+	- Actual fix [Bug]: `foldedLines` in accountcmd.go finds every folded line in the file with `allBindings`, the swap and parse loop under `everyBinding`, over every line that gives a value. A rewrite's plan names each one: set as remove: lines under was and becomes, unset among its removes. A file in the save's layout but for those lines is compared as it is, and gets no also: line. A save that keeps lines is compared as before, so a fold it keeps isn't named. accounts.md and the changelog say so.
+	- Decisions: Every key's folds are named, not only the edited key's, since a rewrite for another reason, such as a key added under a dotted line, drops them too. Set's remove: lines give the file's line numbers, since its header already gives one; unset's rewrite lines stay unnumbered, as every rewrite plan does. A file not in the save's layout gets its folded lines after the compare's lines rather than in file order.
+	- Test case: Go [dg839] TestUnsetPlanNamesAFoldedRepeat, [dg83a] TestSetPlanNamesAFoldedRepeat.
+	- Verified: [dg839] and [dg83a] fail with `foldedLines` giving back nothing, which is the plan code before the fix, and pass with it. Quick gate, every area: test.bash 2542/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
+	- Swept: src-go writes the module's text in 2 places only: `SaveFileKeepLines` in account set and unset, whose plans now name the folds, and `createNew` for a file not there yet. The flat conversion and the earlier module's re-spelling write text of their own; the conversion keeps a repeated line, checked on a flat file with one. A rewrite that drops another key's fold is covered in both tests.
+	- Branch: dec05b-2026120402331271
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261205-201011
 
 - With log.showSignature set, release.bash warns that every changed script lacks a history entry
 	- ID: 2026120401294679

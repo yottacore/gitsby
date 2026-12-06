@@ -53,6 +53,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- The plans of `account set` and `account unset` name each line that only repeats an earlier line's key and value, when the save rewrites the file and drops it. The save took it out without a word: for `email: a@x`, `email: b@x`, `email: a@x`, unset showed 2 lines and removed 3.
+
 - On Windows, file lists are cut to the console's width. They were cut at 100 columns whatever the width, so in a narrower console each long line wrapped.
 
 - After the PowerShell installer adds gitsby to PATH on Windows, a new PowerShell or Command Prompt opened from the Start menu or taskbar finds it. It used to need a sign-out first, since the installer changed PATH without telling Windows.

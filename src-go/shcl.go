@@ -175,6 +175,11 @@ func everyBinding(text string, found []binding, find func(*shcl.Document) []bind
 	if !slices.ContainsFunc(found, func(b binding) bool { return b.value != found[0].value }) {
 		return found
 	}
+	return allBindings(text, found, find)
+}
+
+// allBindings is everyBinding's search, made whatever the values, for a caller that needs the folded lines themselves, such as a save that drops them.
+func allBindings(text string, found []binding, find func(*shcl.Document) []binding) []binding {
 	out := slices.Clone(found)
 	lines := strings.Split(text, "\n")
 	for len(found) > 0 {
@@ -208,6 +213,22 @@ func bindings(doc *shcl.Document, path, disp string) []binding {
 	out := make([]binding, 0, len(lines))
 	for j := range doc.Count(path) {
 		out = append(out, binding{doc.GetStringOr(fmt.Sprintf("%s(%d)", path, j), ""), disp, lines[j]})
+	}
+	return out
+}
+
+// leafBindings is every line giving a value, in any block, for finding the lines the module folded. A key with keys under it is left alone, so what sat under it still reads as before. Values aren't read, since a fold is found by its line.
+func leafBindings(doc *shcl.Document) []binding {
+	var out []binding
+	for _, p := range doc.Paths() {
+		if strings.Contains(p, strings.TrimSuffix(foldProbe, ":")) || len(doc.Children(p)) > 0 {
+			continue
+		}
+		for _, n := range doc.Lines(p) {
+			if n > 0 {
+				out = append(out, binding{line: n})
+			}
+		}
 	}
 	return out
 }
