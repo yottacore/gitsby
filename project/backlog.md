@@ -47,56 +47,6 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: The line reads the epoch with log.showSignature off, such as git -c log.showSignature=false log -1 --format=%ct, and test.bash's fReadmeRecipeMatches matches the new form.
 	- Origin: Found in the sweep for 2026120522014579, which covers cicd/ and the installers only. The git read was run under the setting on a signed commit; the build was not. Plausible.
 
-- release.bash's 2 build-epoch reads miss the log.showSignature pin, so a release cross-build fails on a signed commit
-	- ID: 2026120522014579
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
-	- Opened: 20261205-220145
-	- Opened by:
-	- Related IDs: 2026120401294679
-	- Steps to reproduce [Bug]: Set log.showSignature=true and sign the release commit, then cut a release. release.bash passes 'git log -1 --format=%ct' for HEAD and for the version's commit to fpCrossBuild.
-	- Incorrect behavior [Bug]: The read returns 'No signature' and the epoch on 2 lines, and go build fails on the -X buildEpoch flag with 'usage: link'. Phase 1 stops, or phase 3 stops after the tag is pushed when only the bump commit is signed.
-	- Expected behavior [Bug]: Both reads take 'git -c log.showSignature=false', as cicd.bash's fGoBuildEpoch and the tagDate read do.
-	- Reproduced [Bug]: 2026-12-05 on b23, the read on a gpgsig commit gave 'No signature' then the epoch, and go build with that value exited 1. Confirmed.
-	- Origin: ff016b0 (fix of 2026120401294679), round dec05b diff pass, a missed twin. Confirmed.
-	- Closed reason: Done
-	- Actual cause [Bug]: The sweep for 2026120401294679 pinned cicd.bash's and fuzz.bash's reads and release.bash's tagDate read, and missed release.bash's 2 epoch reads handed to fpCrossBuild.
-	- Actual fix [Bug]: Both reads take git -c log.showSignature=false. History entry added.
-	- Branch: dec05b-fix
-	- Test case: test.bash [dg87f], which runs release.bash's own 2 epoch reads in a repo with a signed commit under log.showSignature, and [dg87g], which walks every git log, whatchanged, shortlog and formatted show line in cicd/ and the installers for the pin.
-	- Verified: Run by hand with the same code as the 2 checks, on the old release.bash: [dg87f] read 'No signature' ahead of each epoch and failed, and [dg87g] failed naming the 2 epoch lines and no others. Both pass after, and in the quick gate, which passed with every area: test.bash 2552/0, fuzz 310/0, parity 32/0.
-	- Swept: every git log, show, whatchanged and shortlog line in cicd/, install.bash and install.ps1, which [dg87g] now walks. Only the 2 epoch reads lacked the pin. git show of a file at a commit reads no commit text. The README's build line reads the epoch the same way, filed as 2026120522180881.
-	- Decisions: [dg87g] leaves out test.bash, whose fixtures read their own repos under the suite's own config.
-	- Acceptance signoff: Self-closed: mechanical, and both checks fail on the old lines.
-	- Closed: 20261205-221827
-
-- pr ok on GitHub keeps the local branch it merged, since gh's pr merge skips the local delete when -R is given
-	- ID: 2026120522014558
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
-	- Opened: 20261205-220145
-	- Opened by:
-	- Related IDs: 2026120415311055
-	- Steps to reproduce [Bug]: On a GitHub origin, on dev with a local feat branch and its open pull request, run 'gitsby pr ok <n>'. gitsby now runs 'gh pr merge <n> --merge --delete-branch -R <origin>'.
-	- Incorrect behavior [Bug]: gh 2.96 sets CanDeleteLocalBranch only when the repo flag isn't given, so with -R it deletes only the remote branch. pr ok exits 0 with the local feat still here and its upstream gone. The prLocalCleanArgs comment, refuseProtectedPrHead's message and design.md's pr ok line still say both copies go. test.bash's fake gh deletes the local branch whatever its arguments, so the suite can't see it.
-	- Expected behavior [Bug]: The local branch goes too, as before 46e35b3, and the plan names that step.
-	- Reproduced [Bug]: 2026-12-05 on b23, real gh 2.96 against a local stand-in API with a sealed HOME: with GH_REPO the local branch was deleted, with -R it was kept, same API calls. Confirmed.
-	- Origin: 46e35b3 (fix of 2026120415311055), round dec05b diff pass. Confirmed.
-	- Closed reason: Done
-	- Actual cause [Bug]: gh 2.96 runs pr merge's local delete only when no repo flag is given, and 46e35b3 put -R on every gh pr call. prLocalCleanArgs gave the local delete to glab alone, and test.bash's fake gh deleted the local branch whatever its arguments.
-	- Actual fix [Bug]: prLocalCleanArgs runs git branch -D for gh too whenever -R names origin, so the plan names the step and the run checks again before the delete, as for glab. ghRepoArg gives the -R value to both. With no host and path in origin's URL, gh still deletes ours itself. The fake gh skips the local delete when -R is given. design.md's pr ok line says so. No changelog line, since 46e35b3 isn't released.
-	- Branch: dec05b-fix
-	- Test case: test.bash [dg87d] [dg87e]; Go TestPrLocalCleanArgs [dfnbh], with 2 gh cases on a GitHub origin.
-	- Verified: [dg87d] and [dg87e] fail on the build before the fix, the only 2 of test.bash's 2551 that do, and pass after. [dfnbh]'s new gh case fails with the local delete limited to glab, and passes after. The quick gate passed with every area: test.bash 2552/0, fuzz 310/0, parity 32/0. gosec reports 34, as dev does.
-	- Swept: every branch delete in pr ok: prMergeArgs, prCleanArgs, prLocalCleanArgs, and the plan in previewPr, which reads prLocalCleanArgs. refuseProtectedPrHead's message says pr ok deletes the branch on the git host and here, which holds again, so it stays. prMergeArgs' fork comment holds for gh with no -R. design.md's older line that gh pr merge --delete-branch removes both copies, under the unpushed-commit refusal, is left as written.
-	- Decisions: The local delete is gitsby's own git branch -D rather than GH_REPO, so -R stays on every gh call as 2026120415311055 decided, and the plan names the delete. gh with no -R keeps its own local delete, since gitsby's delete after it would find no branch and warn.
-	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
-	- Closed: 20261205-221827
-
 - test-id.bash's alphabet has no check of its order, so a swap of 2 letters still passes the suite
 	- ID: 2026120521192640
 	- Type: Bug
@@ -142,269 +92,6 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Reproduced [Bug]: 2026-12-05 on b23, git 2.51 with a logging stand-in for ssh. Confirmed.
 	- Origin: Plausible for gitsby's side, read only. Found while working 2026120414055627.
 	- Sweep: sshRemote, splitRemoteURL, isLocalPath, and anything that tests for an ssh:// prefix.
-
-- Under raw gh, a nested alias gets GH_PATH though another of its group's names is a shell alias that 'gh alias list' prints in the long-key form, which gh may run
-	- ID: 2026120510381511
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261205-103815
-	- Opened by:
-	- Related IDs: 2026120510143856
-	- Steps to reproduce [Bug]: Write 'ext W: pr checkout' and "extensions W: '!echo SHELL'" into gh's config.yml by hand, with W a 124-character word. Then in an Enterprise account's folder with a token run 'gitsby raw gh extensions W'.
-	- Incorrect behavior [Bug]: gh prints a key over 128 characters as a '? key' line and a ': value' line, which parseGhAliases skips. It sees only 'extension W: pr checkout' and gives GH_PATH, while gh runs the shell alias some of the time, and that alias runs GH_PATH as gh.
-	- Expected behavior [Bug]: The long-key form is read, so the two names count as a shell alias and get no GH_PATH, per 2026120510143856's Decisions.
-	- Reproduced [Bug]: 2026-12-05 on b23. Real gh 2.96 with its own HOME and GH_CONFIG_DIR and no token printed `? extensions W` and `: '!echo SHELL'`, and with the expansion 'alias list' for 'ext W', 'gh ext W' ran the shell alias 5 of 20 times and 'gh extensions W' 3 of 20. A Go test in a copy of dec05's src-go, fed what 'gh alias list' printed, gets GH_PATH for 'ext W' and 'extensions W'. On 9f622c2 'ext W' got it too and 'extensions W' didn't.
-	- Origin: 1e22352 (fix of 2026120510143856 and 2026120510144524), round dec05 second diff pass. The new rule for two names reads only the lines parseGhAliases parses. Confirmed.
-	- Note: Only a hand edit of gh's config makes two names for one alias.
-	- Decisions: Answered 2026-12-05: stays Low for v3.0.0-rc.1. Before working it, re-evaluate whether a fix is worth it, since only a hand edit of gh's config reaches it, and a fix adds more alias-reading code that can bring new bugs of its own.
-	- Closed reason: Won't fix
-	- Closed: 20261205
-	- Acceptance signoff: Re-evaluated 2026-12-05 per Decisions: Won't fix.
-	- Test case: None. Won't fix.
-	- Re-evaluated 2026-12-05: not worth a fix. It needs a hand edit of gh's config with a name over 124 characters, which 'gh alias set' doesn't write. A fix means reading gh's long-key YAML form in parseGhAliases, more alias-reading code of the kind whose last 2 diff passes each filed new defects. The shell alias it reaches is one written by hand that calls GH_PATH itself, and gitsby then answers a credential only for the grant's host.
-
-- Under raw gh, a nested alias kept under two of its group's names gets no GH_PATH when gh only ever runs a fetching command for it, so gh's helper still answers any host
-	- ID: 2026120510380807
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261205-103808
-	- Opened by:
-	- Related IDs: 2026120510143856
-	- Steps to reproduce [Bug]: Write 'ext dd: pr checkout' and 'extensions dd: pr  checkout' (two spaces) into gh's config.yml by hand, or 'ext zz: pr checkout' and 'extensions zz: nosuchcmd'. Then in an Enterprise account's folder with a token run 'gitsby raw gh ext dd 1' or 'gitsby raw gh ext zz 1'.
-	- Incorrect behavior [Bug]: parseGhAliases counts two names for one alias as a shell alias whenever their text differs, so neither gets GH_PATH. gh runs pr checkout every time, since both expansions split to the same words, and gh 2.96 drops an alias whose expansion names no command. 9f622c2 gave 'raw gh ext dd' and 'raw gh ext zz' GH_PATH.
-	- Expected behavior [Bug]: The two names count as a shell alias only where gh may run either one, as 2026120510143856's Decisions give the reason: expansions gh splits to the same words are one, and a name gh drops doesn't count.
-	- Reproduced [Bug]: 2026-12-05 on b23. Real gh 2.96 with its own HOME and GH_CONFIG_DIR and no token: 'gh extension zz' ran alias list 20 of 20 times with 'ext zz: alias list' and 'extensions zz: nosuchcmd', and 'gh ext zz' with only the second is an unknown command. 'gh ext dd' ran alias list 20 of 20 times with 'alias list' and 'alias  list'. A Go test in a copy of dec05's src-go, fed what 'gh alias list' printed for each config, gets no GH_PATH for 'ext zz 1', 'extensions zz 1', 'ext dd 1' or 'extensions dd 1'. The same test on 9f622c2 gets GH_PATH for all but 'extensions zz 1'.
-	- Origin: 1e22352 (fix of 2026120510143856 and 2026120510144524), round dec05 second diff pass. parseGhAliases compares the two values as text. Confirmed.
-	- Note: Only a hand edit of gh's config makes two names for one alias. 2026120510143856's Decisions stand.
-	- Decisions: Answered 2026-12-05: stays Low for v3.0.0-rc.1. Before working it, re-evaluate whether a fix is worth it, since only a hand edit of gh's config reaches it, and a fix adds more alias-reading code that can bring new bugs of its own.
-	- Closed reason: Won't fix
-	- Closed: 20261205
-	- Acceptance signoff: Re-evaluated 2026-12-05 per Decisions: Won't fix.
-	- Test case: None. Won't fix.
-	- Re-evaluated 2026-12-05: not worth a fix. It needs two names for one alias, which only a hand edit of gh's config makes. A fix means copying gh's word splitting and its rule for dropping an alias into parseGhAliases, more alias-reading code of the kind whose last 2 diff passes each filed new defects. The failure leaves gh's own helper in place for that alias, as before 2026120317325583, the same as for an alias nested under another group, which design.md says isn't looked for.
-
-- With 2 letters of the shared kit's build-number alphabet swapped, every Go build-number test still passes, and [dbsj0]'s length check can't fail
-	- ID: 2026120504351731
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261205-043517
-	- Opened by:
-	- Target OS: All
-	- Steps to reproduce [Bug]: In a copy of src-go, swap q and r in the alphabet in the shared kit's buildinfo.go, then run the tests in version_test.go.
-	- Incorrect behavior [Bug]: All 6 tests pass, though that copy gives a wrong build number for any minute whose number has a q or r in it.
-	- Expected behavior [Bug]: [dbsj0] fails unless the alphabet it reads back is exactly `0123456789abcdefghjkmnpqrstvwxyz`.
-	- Reproduced [Bug]: 2026-12-05 on b23, in a temp copy of the kit-catchup worktree's src-go.
-	- Actual cause [Bug]: [dbsj0] builds the alphabet from 32 build numbers, one character from each, so it's always 32 long. It checks only that i, l, o, and u are missing. The expected values in [dbshz], [dbsj1], and the versionText tests use 15 of the 32 characters.
-	- Note: The deleted [dbsj0] read the alphabet constant itself, so its length check could fail. The shared kit keeps that constant private.
-	- Origin: The shared kit change on branch kit-catchup, not committed yet, which brought back [dbsj0] through the kit's BuildNumber. The swap gap is older, since the deleted test didn't compare the whole alphabet either. Confirmed (reproduced).
-	- Actual fix [Bug]: [dbsj0] compares the alphabet it reads back with 0123456789abcdefghjkmnpqrstvwxyz, and wants each build number for minutes 32 to 63 to be 2 characters starting with 1, which checks the base. That replaces the length check, which couldn't fail.
-	- Decisions: The check stays in gitsby's version_test.go, reading the alphabet through BuildNumber, since the kit keeps its constant private and only its non-test files are copied in. The shared kit needs no change.
-	- Test case: Go [dbsj0].
-	- Verified: 2026-12-05, in a temp copy of src-go with q and r swapped in the kit's alphabet, [dbsj0] fails with the fix and the old test passes. Both pass on the real alphabet. --backlog-run-quick lint unit passed, and gosec's count is 34, the same as dev.
-	- Swept: The other copies of the alphabet are in test-id.bash, which looks to have the same gap, filed as 2026120521192640. No other Go code builds a build number.
-	- Branch: dec05b-2026120504351731
-	- Acceptance signoff: Self-closed: its test failed on the swapped alphabet and passes on the real one.
-	- Closed: 20261205-212030
-	- Closed reason: Done
-
-- pr create from a fork whose gh default repo is the upstream skips its own open pull request as a fork's, and gh refuses in place of gitsby
-	- ID: 2026120415311055
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261204-153110
-	- Opened by:
-	- Origin: dec04b diff pass on c8dd3ec..dec04b, read only. From 2026120313540098: openPrForBranch (src-go/pr.go:637) passes no -R, so gh lists the base repo it resolves. With origin a fork and gh's default the upstream, the branch's own pull request has isCrossRepository true and is skipped. Nothing is lost: gh refuses with its own already-exists error. Plausible: only if gitsby supports that setup.
-	- Reproduced [Bug]: 2026-12-05, pinned rather than run against GitHub. gh's BaseRepo in context/context.go, read on its trunk, takes a remote marked by 'gh repo set-default', and with none and no terminal its first remote, sorted upstream, github, origin (context/remote.go). gitsby captures gh's output, so a fork's clone with an upstream remote gets upstream even with no default set. TestGhNamesOrigin [dg81x] fails on the build before the fix, where no gh call named a repo. Confirmed by reading and the pinning test.
-	- Actual cause [Bug]: No gh call named a repo, so gh used its own pick, upstream ahead of origin, while gitsby pushed to and read origin. Every pr command on GitHub acted on that repo, not only the open-PR check.
-	- Actual fix [Bug]: ghArgs adds -R <host>/<owner>/<name> from origin to every gh pr call: list, view, diff, create, review, merge, and the reads in openPrForBranch and readPr, as glabArgs does for glab. With no host or path in origin's URL, gh does its own lookup as before. design.md and the changelog say so.
-	- Branch: dec05b-2026120415311055
-	- Test case: Go TestGhNamesOrigin [dg81x].
-		- 20261205: TestPrViewArgsPerTool [dd5ga] runs in an empty temp folder, since its gh calls now read origin and the test ran in this repo. What it checks is unchanged.
-	- Verified: [dg81x] fails with ghArgs naming nothing, all 7 built calls and both reads without -R, and passes with the fix. TestPrViewArgsPerTool [dd5ga], TestPrArgsPerTool [dbg64], TestPrCreateDispFlags [dfnbg] and TestOwnOpenPr [dg689] pass.
-	- Swept: every gh call in src-go. The pr list, view, diff, create, review and merge builders and the 2 direct reads now name origin. repo view and repo create name their target, and auth, config, alias and api user aren't about a repo. raw gh passes the user's own words. Every glab mr call already goes through glabArgs. tea picks its repo the same way, filed as 2026120519113980.
-	- Decisions: Every gh pr call names origin, not only the open-PR check, since gitsby's PR commands act on origin (2026111910223203) and a list on one repo with a create on another would disagree. The plan's review and merge lines show the -R, as glab's do. The host is always given, so an Enterprise origin goes to its own host.
-	- Acceptance signoff: Self-closed: pinned by a test that fails before the fix and passes after, matches the recorded decision that PR commands act on origin, and the sweep is answered.
-	- Closed reason: Done
-	- Closed: 20261205-191226
-
-- whoami on an aliased ssh remote with an account sshKey runs ssh -G twice, since the cache key now has the ssh command's words
-	- ID: 2026120415311038
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261204-153110
-	- Opened by:
-	- Reproduced [Bug]: 2026-12-04 on b23 by the diff pass, with a logging fake ssh: 2 ssh -G calls on dec04b, 1 on c8dd3ec.
-	- Origin: dec04b diff pass on c8dd3ec..dec04b. From 2026120313540184: the account is picked before selectAccount sets the sshKey GIT_SSH_COMMAND, so originRef or the SSH line reads again with -i and -o IdentitiesOnly=yes. src-go/githost.go:161, src-go/account.go:76. The spawn baselines don't cover this case.
-	- Closed reason: Done
-	- Actual cause [Bug]: The ssh -G read took every word of git's ssh command. The account is picked by the alias lookup before selectAccount sets the account's sshKey command, so the SSH line's read added -i and -o IdentitiesOnly=yes, missed the cache, and ran ssh again.
-	- Actual fix [Bug]: sshConfigArgs leaves out '-i <file>' and '-o IdentitiesOnly=...' (sshConfigWords in remote.go). Neither changes the host or user, and the SSH line takes the key from -i itself. The login probe keeps every word.
-	- Decisions: Only the key words go, so -F, -o User= and the like still shape the read, as 2026120313540184 decided. An option's argument is read as its argument, so '-l -i' keeps both words.
-	- Branch: dec05b-2026120415311038
-	- Test case: Go [dg83w] TestSSHConfigAskedOnceWithAccountKey.
-	- Verified: [dg83w] fails with the words passed through, 2 ssh -G reads, and passes after. whoami in a folder with an account sshKey and an aliased remote, with a logging fake ssh: 2 reads on the old build, 1 on the new, output byte for byte the same. Quick gate passed, all areas: test.bash 2542/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
-	- Swept: every ssh -G read goes through sshConfigArgs, from resolveSSHHost and showSSHLine. The login probe needs the key and keeps it.
-	- Acceptance signoff: Self-closed: its test failed before the fix and passes after.
-	- Closed: 20261205-202436
-
-- account set says to run it again when an old accounts file on a read-only mount can't be converted
-	- ID: 2026120414334415
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261204-143344
-	- Opened by:
-	- Related IDs: 2026120313540250
-	- Target OS: Linux, BSD, macOS
-	- Steps to reproduce [Bug]: A 2.x accounts file on a read-only mount. Run gitsby account set.
-	- Incorrect behavior [Bug]: The lock fails with a read-only file system error, which isn't a permissions error, so the conversion gets no Fix and account set says to run it again, which fails the same way.
-	- Expected behavior [Bug]: The Fix names the read-only mount, or the folder.
-	- Reproduced [Bug]: Yes, 2026-12-05 on b23, with the folder bound read-only in a user namespace. The notice had no Fix and account set's refusal said to run it again, for a 2.x, a flat and an earlier SHCL 3 file. Confirmed.
-	- Origin: Found while fixing 2026120313540250, whose fix covered permissions errors only. Confirmed.
-	- Closed reason: Done
-	- Actual cause [Bug]: replaceOldFormat gave a Fix only for a permissions error. A read-only filesystem refuses the lock with EROFS, which isn't one, so the conversion had a Why and no Fix, and account set fell back to saying to run it again.
-	- Actual fix [Bug]: conversionFix in cfgformat.go gives the Fix for the lock, the old copy and the rename. A read-only filesystem gets "Make the filesystem it is on writable, then run this again.", a permissions error keeps the folder Fix, and any other reason still gets none. The Why already named the read-only file system.
-	- Decisions: The Fix names the filesystem rather than the folder, since chmod on the folder doesn't help there. Windows reports write-protected media as its own error, not EROFS, and is left as it was, per the item's Target OS.
-	- Test case: Go [dg82p] TestConversionFixByCause, the Fix for EROFS bare and wrapped, a permissions error, and other reasons. [dg82q] TestOldFormatReadOnlyMountFix, a 2.x, a flat and an earlier SHCL 3 file on a read-only bind mount give the read-only Fix in the notice and in account set's refusal, and the file is left as it was. It runs itself again under unshare -rm, so it skips off Linux and where user namespaces are refused, such as the quick gate's container.
-	- Verified: [dg82q] fails on the cfgformat.go before the fix, with the run-again Fix for all 3 kinds, and passes after, run on the box. [dg82p] passes, and [dg6c7] still passes. gosec gives 34, as on dev, none on a changed line.
-	- Swept: every Fix set in replaceOldFormat. The lock, the old copy and the rename all go through conversionFix now. The read again, the Stat and the copy's time follow a create that just worked in the same folder. lockBeside's own refusal for account set's save names the read-only file system in Why and says to run it again once that is fixed, which is right there, since that Why names it.
-	- Acceptance signoff: Self-closed: reproduced, and its test fails before the fix and passes after.
-	- Closed: 20261205-194735
-	- Branch: dec05b-2026120414334415
-
-- An ssh:// origin with a '?@' or '#@' in its authority shows one host while git's ssh connects to another
-	- ID: 2026120414055627
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261204-140556
-	- Opened by:
-	- Related IDs: 2026112017135807, 2026120313540184
-	- Target OS: All
-	- Steps to reproduce [Bug]: Point origin at `ssh://git@host.test?@github.com/acme/proj.git`. Run gitsby status.
-	- Incorrect behavior [Bug]: splitRemoteURL reads the host as host.test, so status and the account checks treat it as a Gitea host. git hands ssh `git@host.test?@github.com`, and ssh takes the user up to the last '@', so it connects to github.com. The ssh probe and the -G read go to github.com too, through sshDest.
-	- Expected behavior [Bug]: For an ssh:// remote, the host gitsby shows and checks is the one git's ssh connects to.
-	- Reproduced [Bug]: 2026-12-04 on b23, git 2.51 with a logging stand-in for ssh. Confirmed.
-	- Origin: 58a3654 (2026112017135807), which made splitURLForm end the host at '?' and '#' for every scheme. git's connect.c ends an ssh:// host only at '/'. Found while working 2026120313540184.
-	- Against: 2026112017135807, 'The host ends at the first /, ? or #, as net/url and git read it'. [dfjxd] pins host.test for this URL.
-	- Closed reason: Done
-	- Actual cause [Bug]: splitRemoteURL read an ssh:// host as net/url does, ending it at the first '/', '?' or '#'. git's connect.c ends an ssh:// host part only at '/', and decodes the URL's %XX escapes before it splits it, which sshRemote didn't do either.
-	- Actual fix [Bug]: A new sshURLParts in remote.go splits an ssh:// URL as git does: the escapes decoded first, then the host part up to the first '/' past any brackets. sshRemote and splitRemoteURL both take it, so the host shown and checked is the one sshDest hands ssh. splitURLForm now reads only the other schemes.
-	- Decisions: 2026112017135807's rule, that the host ends at the first '/', '?' or '#', holds for every scheme but ssh://, whose host git reads only to '/'. The ssh:// path is what git hands the remote: decoded, and with any '?' or '#' kept, rather than cut there as before.
-	- Branch: dec05b-2026120414055627
-	- Test case: Go [dg6bb] TestSSHDestGoesWhereGitGoes, 12 new spellings with '?@', '#@', '?' alone, and %XX escapes; Go [dfjxd] TestSplitRemoteURLHostEnds, its ssh:// '?@' and '#@' rows.
-		- 20261205: [dfjxd]'s row 'ssh://git@host.test?@github.com/acme/proj.git' expects host github.com and path acme/proj.git, where it expected host.test and no path. Its other rows are as they were.
-	- Verified: [dg6bb] fails on HEAD's remote.go and githost.go for 9 of the new spellings, and [dfjxd] for both ssh:// rows. Both pass after.
-	- Swept: every reader of an ssh:// host or path: sshRemote (sshTarget, sshConnectTarget, sshPort, sshDest) and splitRemoteURL (parseRemoteText, glabURLHost, glabHostName, glabRepoArg). The scp-like form isn't decoded by git, and already ends its host at the first ':' past any brackets. git+ssh:// and ssh+git://, which git also reads as ssh, are filed as 2026120518363525.
-	- Acceptance signoff: Self-closed: reproduced against real git, its tests failed before the fix and pass after, and the sweep is answered.
-	- Closed: 20261205-183654
-
-- fStashPopIndex's read-tree clears skip-worktree bits in a sparse checkout, so files outside it show as deleted
-	- ID: 2026120403354222
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261204-033542
-	- Opened by:
-	- Origin: dec04 diff pass on 98a201e..461b51c, after the merge. From 2026120313535991, cicd/utility/include/stash-pop.bash:32. Ran: git ls-files -t lists them as H, not S, until git sparse-checkout reapply.
-	- Closed reason: Done
-	- Reproduced [Bug]: 2026-12-05 on b23, git 2.51. After the restore, git ls-files -t lists the file outside the checkout as H, and git status shows it deleted. Confirmed.
-	- Actual cause [Bug]: A plain read-tree builds the index from the tree alone, so every entry lost its skip-worktree bit.
-	- Actual fix [Bug]: The index is set with read-tree -m -i, a one-tree merge. It keeps each entry the merge didn't change as it was, bit included, and moves the bit to the new entry where the merge changed one. -i, since the tree holds the unstaged edits.
-	- Test case: test.bash [dg81j].
-	- Verified: [dg81j] fails with the include before the fix and passes with it. In a sparse checkout, the index, status and tree after the restore match git's own stash pop --index, for a staged edit edited again, a new staged file, a staged delete, and all three at once. The quick gate's lint and suite areas passed: test.bash 2542/0.
-	- Swept: this is the only read-tree in the repo, by grep. Stage 0's fSyncMerge and the publisher's fStashPop both restore through this one function.
-	- Decisions: A one-tree merge rather than a sparse-checkout reapply afterward, since reapply writes to the tree and a one-tree merge touches only the index. A file outside the checkout, written back with its bit cleared, and with a staged edit and a later edit, comes back in the tree with both edits, as before the fix. git's own pop --index sets the bit again there and drops the later edit.
-	- Branch: dec05b-2026120403354222
-	- Acceptance signoff: Self-closed: reproduced, its test failed before the fix and passes after, and the sweep is answered.
-	- Closed: 20261205-190507
-
-- account unset's plan leaves out a line that repeats an earlier value
-	- ID: 2026120402331271
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261204-023312
-	- Opened by:
-	- Related IDs: 2026120313535905
-	- Target OS: All
-	- Steps to reproduce [Bug]: An account with `email: a@x`, `email: b@x`, `email: a@x`. Run `gitsby account unset <name> email`.
-	- Incorrect behavior [Bug]: The plan lists 2 lines to remove, and the save removes all 3. With `email: a@x` twice, `account set` writes the new value and drops the second line, and its plan doesn't name it.
-	- Expected behavior [Bug]: The plan names every line the save removes.
-	- Reproduced [Bug]: 2026-12-04 on b23. Confirmed.
-	- Possible cause [Bug]: shcl folds a line into an earlier one with the same value, so the file can't be saved line for line. The plan of a rewrite compares canonical text, which has no folded line.
-	- Origin: The plan's rewrite branch, read on 2026120313535905. Not seen by a round.
-	- Closed reason: Done
-	- Actual cause [Bug]: As guessed. A save that rewrites the file writes the module's own text, which has no folded line, so every folded line goes, of any key. The unset plan compared the module's text before and after, and set's plan named only the key's own line. A file that was in the save's layout but for a folded line also got the also: layout line.
-	- Actual fix [Bug]: `foldedLines` in accountcmd.go finds every folded line in the file with `allBindings`, the swap and parse loop under `everyBinding`, over every line that gives a value. A rewrite's plan names each one: set as remove: lines under was and becomes, unset among its removes. A file in the save's layout but for those lines is compared as it is, and gets no also: line. A save that keeps lines is compared as before, so a fold it keeps isn't named. accounts.md and the changelog say so.
-	- Decisions: Every key's folds are named, not only the edited key's, since a rewrite for another reason, such as a key added under a dotted line, drops them too. Set's remove: lines give the file's line numbers, since its header already gives one; unset's rewrite lines stay unnumbered, as every rewrite plan does. A file not in the save's layout gets its folded lines after the compare's lines rather than in file order.
-	- Test case: Go [dg839] TestUnsetPlanNamesAFoldedRepeat, [dg83a] TestSetPlanNamesAFoldedRepeat.
-	- Verified: [dg839] and [dg83a] fail with `foldedLines` giving back nothing, which is the plan code before the fix, and pass with it. Quick gate, every area: test.bash 2542/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
-	- Swept: src-go writes the module's text in 2 places only: `SaveFileKeepLines` in account set and unset, whose plans now name the folds, and `createNew` for a file not there yet. The flat conversion and the earlier module's re-spelling write text of their own; the conversion keeps a repeated line, checked on a flat file with one. A rewrite that drops another key's fold is covered in both tests.
-	- Branch: dec05b-2026120402331271
-	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
-	- Closed: 20261205-201011
-
-- With log.showSignature set, release.bash warns that every changed script lacks a history entry
-	- ID: 2026120401294679
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261204-012946
-	- Opened by:
-	- Related IDs: 2026120313540441
-	- Target OS: All
-	- Steps to reproduce [Bug]: Sign the last release's commit, set log.showSignature=true, change a pipeline script with a dated history footer, and run cicd/release.bash to its footer check.
-	- Incorrect behavior [Bug]: The tag's date is read with git log, which puts the signature check ahead of the date, so the date compare at release.bash:376 fails and the warning names every changed script.
-	- Expected behavior [Bug]: Only a script with no entry since the last tag is named.
-	- Reproduced [Bug]: 2026-12-05. git log -1 under log.showSignature on a gpgsig commit prints 2 lines ahead of the date, and release.bash's compare took them for it.
-	- Possible cause [Bug]: release.bash:368 runs git log -1 --format=%cd; git show -s --no-show-signature or rev-list's --no-commit-header --format reads past it.
-	- Origin: Found in the sweep for 2026120313540441, which covers src-go only. Same class.
-	- Closed reason: Done
-	- Actual fix [Bug]: release.bash reads the tag's date with git -c log.showSignature=false, as pinnedRead does in Go. History entry added.
-	- Test case: test.bash [dg84a], which runs release.bash's own tagDate line in a repo with a signed tag, under log.showSignature.
-	- Verified: [dg84a] passes after. Run by hand on release.bash's own tagDate line, signed tag, log.showSignature set: the line from the parent commit gave 'No signature' and the date on 2 lines, and the check failed on it; the fixed line gave 8 digits, and it passed. The first form of the check took any matching line, so it passed on the old code too; it now compares the whole value. Quick run passed with the first form: test.bash 2543/0, fuzz 310/0, parity 32/0. The lint and suite areas re-run with the whole-value check passed: test.bash 2543/0, with [dg84a] passing.
-	- Swept: every git log, show, tag and branch call under cicd/ and install.bash that reads commit text. Fixed the same way: cicd.bash's fGoBuildEpoch and demo epoch reads, and fuzz.bash's recorded subject. The rest read refs or branch names.
-	- Acceptance signoff: Self-closed: mechanical, and its test fails on the old call.
-	- Closed: 20261205-203500
-
-- Stage 7 can't be rerun on one box: a box another session held is skipped, and covering it means running every box again
-	- ID: 2026120411234977
-	- Type: Enhancement
-	- Status: Waiting on automated testing
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261204-112349
-	- Opened by:
-	- Origin: Stage 7 rerun 2026-12-04 on dev 9d575c3 skipped vmDebARM64, held by another session. The host lists are fixed in cicd/config.bash, and remote-tests.bash has no host option.
-	- Needs external testing: Go tests on one box through the host lock, with remote-tests.bash narrowed by the new option, such as `bash cicd/remote-tests.bash --host vmFreeBSD`. It should take only that box, and print the note naming it.
-	- Requirements [Feature]: Run stage 7 on chosen boxes only, so a box skipped as held can be covered without running every box again.
-	- Progress log: 2026-12-05: remote-tests.bash takes `--host <name>`, and cicd.bash takes `--remote-host <name>`, each given again for more boxes. cicd.bash passes the names on, and builds only what those boxes use. contributing.md and both scripts' help say so.
-	- Decisions:
-		- `--host` on remote-tests.bash, and `--remote-host` on cicd.bash, where a bare `--host` could mean origin.
-		- A name matches a box's lock name in config.bash, in any case. An ssh name isn't taken. A name config.bash lacks exits 2 and lists the boxes.
-		- The lock is still told every box in config.bash, so a narrowed run takes a box the same way a full run does.
-		- Of the Windows boxes named, the first free one runs, as without the option.
-		- cicd.bash refuses it beside `--no-remote` or `--quick`, and `--backlog-run-quick` refuses it as a stage option.
-	- Verified: the stage 7 harness block alone passed 54/0, and [dg863] to [dg865] failed against remote-tests.bash at HEAD. `--backlog-run-quick suite` with cicd.bash from HEAD failed only [dg866] and [dg867]. `--backlog-run-quick` passed with every area, test.bash 2548/0. No real box was reached.
-	- Swept: the stage 7 host lists are read only by cicd.bash, remote-tests.bash, config.bash and test.bash.
-	- Branch: dec05b
-	- Test case: test.bash [dg863], [dg864] and [dg865] for remote-tests.bash, and [dg866] and [dg867] for cicd.bash.
-	- Estimated effort: Low
 
 - Code Review 20261203 enhancement 5: Drop net/url from the URL host read, which adds 98 KB to the release binary
 	- ID: 2026120313540504
@@ -2318,6 +2005,58 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept (2026-10-05, `pr create` and `release`): every step after their commit. In release.go the pulls of `dev` and the default branch, both checkouts, the merge and its back-out, the tag, both pushes, and the fast-forward of `dev`. Its nothing-new check read the whole tree as work to release, and now reads the index under the flag. In pr.go the push and the `gh` or `tea` call. `pr ok` reads the whole tree to refuse, and refuses the flag. The line above about pr.go and release.go held only while they refused the flag.
 	- Acceptance signoff: 2026-10-05, all 3 choices answered.
 	- Closed: 2026-10-05
+
+- release.bash's 2 build-epoch reads miss the log.showSignature pin, so a release cross-build fails on a signed commit
+	- ID: 2026120522014579
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261205-220145
+	- Opened by:
+	- Related IDs: 2026120401294679
+	- Steps to reproduce [Bug]: Set log.showSignature=true and sign the release commit, then cut a release. release.bash passes 'git log -1 --format=%ct' for HEAD and for the version's commit to fpCrossBuild.
+	- Incorrect behavior [Bug]: The read returns 'No signature' and the epoch on 2 lines, and go build fails on the -X buildEpoch flag with 'usage: link'. Phase 1 stops, or phase 3 stops after the tag is pushed when only the bump commit is signed.
+	- Expected behavior [Bug]: Both reads take 'git -c log.showSignature=false', as cicd.bash's fGoBuildEpoch and the tagDate read do.
+	- Reproduced [Bug]: 2026-12-05 on b23, the read on a gpgsig commit gave 'No signature' then the epoch, and go build with that value exited 1. Confirmed.
+	- Origin: ff016b0 (fix of 2026120401294679), round dec05b diff pass, a missed twin. Confirmed.
+	- Closed reason: Done
+	- Actual cause [Bug]: The sweep for 2026120401294679 pinned cicd.bash's and fuzz.bash's reads and release.bash's tagDate read, and missed release.bash's 2 epoch reads handed to fpCrossBuild.
+	- Actual fix [Bug]: Both reads take git -c log.showSignature=false. History entry added.
+	- Branch: dec05b-fix
+	- Test case: test.bash [dg87f], which runs release.bash's own 2 epoch reads in a repo with a signed commit under log.showSignature, and [dg87g], which walks every git log, whatchanged, shortlog and formatted show line in cicd/ and the installers for the pin.
+	- Verified: Run by hand with the same code as the 2 checks, on the old release.bash: [dg87f] read 'No signature' ahead of each epoch and failed, and [dg87g] failed naming the 2 epoch lines and no others. Both pass after, and in the quick gate, which passed with every area: test.bash 2552/0, fuzz 310/0, parity 32/0.
+	- Swept: every git log, show, whatchanged and shortlog line in cicd/, install.bash and install.ps1, which [dg87g] now walks. Only the 2 epoch reads lacked the pin. git show of a file at a commit reads no commit text. The README's build line reads the epoch the same way, filed as 2026120522180881.
+	- Decisions: [dg87g] leaves out test.bash, whose fixtures read their own repos under the suite's own config.
+	- Acceptance signoff: Self-closed: mechanical, and both checks fail on the old lines.
+	- Closed: 20261205-221827
+	- Commit: e05e742
+
+- pr ok on GitHub keeps the local branch it merged, since gh's pr merge skips the local delete when -R is given
+	- ID: 2026120522014558
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261205-220145
+	- Opened by:
+	- Related IDs: 2026120415311055
+	- Steps to reproduce [Bug]: On a GitHub origin, on dev with a local feat branch and its open pull request, run 'gitsby pr ok <n>'. gitsby now runs 'gh pr merge <n> --merge --delete-branch -R <origin>'.
+	- Incorrect behavior [Bug]: gh 2.96 sets CanDeleteLocalBranch only when the repo flag isn't given, so with -R it deletes only the remote branch. pr ok exits 0 with the local feat still here and its upstream gone. The prLocalCleanArgs comment, refuseProtectedPrHead's message and design.md's pr ok line still say both copies go. test.bash's fake gh deletes the local branch whatever its arguments, so the suite can't see it.
+	- Expected behavior [Bug]: The local branch goes too, as before 46e35b3, and the plan names that step.
+	- Reproduced [Bug]: 2026-12-05 on b23, real gh 2.96 against a local stand-in API with a sealed HOME: with GH_REPO the local branch was deleted, with -R it was kept, same API calls. Confirmed.
+	- Origin: 46e35b3 (fix of 2026120415311055), round dec05b diff pass. Confirmed.
+	- Closed reason: Done
+	- Actual cause [Bug]: gh 2.96 runs pr merge's local delete only when no repo flag is given, and 46e35b3 put -R on every gh pr call. prLocalCleanArgs gave the local delete to glab alone, and test.bash's fake gh deleted the local branch whatever its arguments.
+	- Actual fix [Bug]: prLocalCleanArgs runs git branch -D for gh too whenever -R names origin, so the plan names the step and the run checks again before the delete, as for glab. ghRepoArg gives the -R value to both. With no host and path in origin's URL, gh still deletes ours itself. The fake gh skips the local delete when -R is given. design.md's pr ok line says so. No changelog line, since 46e35b3 isn't released.
+	- Branch: dec05b-fix
+	- Test case: test.bash [dg87d] [dg87e]; Go TestPrLocalCleanArgs [dfnbh], with 2 gh cases on a GitHub origin.
+	- Verified: [dg87d] and [dg87e] fail on the build before the fix, the only 2 of test.bash's 2551 that do, and pass after. [dfnbh]'s new gh case fails with the local delete limited to glab, and passes after. The quick gate passed with every area: test.bash 2552/0, fuzz 310/0, parity 32/0. gosec reports 34, as dev does.
+	- Swept: every branch delete in pr ok: prMergeArgs, prCleanArgs, prLocalCleanArgs, and the plan in previewPr, which reads prLocalCleanArgs. refuseProtectedPrHead's message says pr ok deletes the branch on the git host and here, which holds again, so it stays. prMergeArgs' fork comment holds for gh with no -R. design.md's older line that gh pr merge --delete-branch removes both copies, under the unpushed-commit refusal, is left as written.
+	- Decisions: The local delete is gitsby's own git branch -D rather than GH_REPO, so -R stays on every gh call as 2026120415311055 decided, and the plan names the delete. gh with no -R keeps its own local delete, since gitsby's delete after it would find no branch and warn.
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed: 20261205-221827
+	- Commit: e05e742
 
 - Moving a caller's -c pairs into GIT_CONFIG_COUNT for an older nested gitsby keeps changing what git reads or who gets the token
 	- ID: 2026120421261663
@@ -5741,6 +5480,253 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: stage 7's harness on gover after round 4, 2026-10-04. b26: Go tests pass, and test.bash against the universal build 1255/0. vmFreeBSD, vmDebARM64 and vm925w: Go tests pass. The Unix boxes ran Go tests only this time, since no Unix builds were passed. Their full test.bash ran earlier the same day and failed only `[db712]`, fixed since.
 	- Acceptance signoff: Self-closed: tested on every box, and its one question is answered.
 	- Closed: 20261004-190953
+
+- Under raw gh, a nested alias gets GH_PATH though another of its group's names is a shell alias that 'gh alias list' prints in the long-key form, which gh may run
+	- ID: 2026120510381511
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261205-103815
+	- Opened by:
+	- Related IDs: 2026120510143856
+	- Steps to reproduce [Bug]: Write 'ext W: pr checkout' and "extensions W: '!echo SHELL'" into gh's config.yml by hand, with W a 124-character word. Then in an Enterprise account's folder with a token run 'gitsby raw gh extensions W'.
+	- Incorrect behavior [Bug]: gh prints a key over 128 characters as a '? key' line and a ': value' line, which parseGhAliases skips. It sees only 'extension W: pr checkout' and gives GH_PATH, while gh runs the shell alias some of the time, and that alias runs GH_PATH as gh.
+	- Expected behavior [Bug]: The long-key form is read, so the two names count as a shell alias and get no GH_PATH, per 2026120510143856's Decisions.
+	- Reproduced [Bug]: 2026-12-05 on b23. Real gh 2.96 with its own HOME and GH_CONFIG_DIR and no token printed `? extensions W` and `: '!echo SHELL'`, and with the expansion 'alias list' for 'ext W', 'gh ext W' ran the shell alias 5 of 20 times and 'gh extensions W' 3 of 20. A Go test in a copy of dec05's src-go, fed what 'gh alias list' printed, gets GH_PATH for 'ext W' and 'extensions W'. On 9f622c2 'ext W' got it too and 'extensions W' didn't.
+	- Origin: 1e22352 (fix of 2026120510143856 and 2026120510144524), round dec05 second diff pass. The new rule for two names reads only the lines parseGhAliases parses. Confirmed.
+	- Note: Only a hand edit of gh's config makes two names for one alias.
+	- Decisions: Answered 2026-12-05: stays Low for v3.0.0-rc.1. Before working it, re-evaluate whether a fix is worth it, since only a hand edit of gh's config reaches it, and a fix adds more alias-reading code that can bring new bugs of its own.
+	- Closed reason: Won't fix
+	- Closed: 20261205
+	- Acceptance signoff: Re-evaluated 2026-12-05 per Decisions: Won't fix.
+	- Test case: None. Won't fix.
+	- Re-evaluated 2026-12-05: not worth a fix. It needs a hand edit of gh's config with a name over 124 characters, which 'gh alias set' doesn't write. A fix means reading gh's long-key YAML form in parseGhAliases, more alias-reading code of the kind whose last 2 diff passes each filed new defects. The shell alias it reaches is one written by hand that calls GH_PATH itself, and gitsby then answers a credential only for the grant's host.
+
+- Under raw gh, a nested alias kept under two of its group's names gets no GH_PATH when gh only ever runs a fetching command for it, so gh's helper still answers any host
+	- ID: 2026120510380807
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261205-103808
+	- Opened by:
+	- Related IDs: 2026120510143856
+	- Steps to reproduce [Bug]: Write 'ext dd: pr checkout' and 'extensions dd: pr  checkout' (two spaces) into gh's config.yml by hand, or 'ext zz: pr checkout' and 'extensions zz: nosuchcmd'. Then in an Enterprise account's folder with a token run 'gitsby raw gh ext dd 1' or 'gitsby raw gh ext zz 1'.
+	- Incorrect behavior [Bug]: parseGhAliases counts two names for one alias as a shell alias whenever their text differs, so neither gets GH_PATH. gh runs pr checkout every time, since both expansions split to the same words, and gh 2.96 drops an alias whose expansion names no command. 9f622c2 gave 'raw gh ext dd' and 'raw gh ext zz' GH_PATH.
+	- Expected behavior [Bug]: The two names count as a shell alias only where gh may run either one, as 2026120510143856's Decisions give the reason: expansions gh splits to the same words are one, and a name gh drops doesn't count.
+	- Reproduced [Bug]: 2026-12-05 on b23. Real gh 2.96 with its own HOME and GH_CONFIG_DIR and no token: 'gh extension zz' ran alias list 20 of 20 times with 'ext zz: alias list' and 'extensions zz: nosuchcmd', and 'gh ext zz' with only the second is an unknown command. 'gh ext dd' ran alias list 20 of 20 times with 'alias list' and 'alias  list'. A Go test in a copy of dec05's src-go, fed what 'gh alias list' printed for each config, gets no GH_PATH for 'ext zz 1', 'extensions zz 1', 'ext dd 1' or 'extensions dd 1'. The same test on 9f622c2 gets GH_PATH for all but 'extensions zz 1'.
+	- Origin: 1e22352 (fix of 2026120510143856 and 2026120510144524), round dec05 second diff pass. parseGhAliases compares the two values as text. Confirmed.
+	- Note: Only a hand edit of gh's config makes two names for one alias. 2026120510143856's Decisions stand.
+	- Decisions: Answered 2026-12-05: stays Low for v3.0.0-rc.1. Before working it, re-evaluate whether a fix is worth it, since only a hand edit of gh's config reaches it, and a fix adds more alias-reading code that can bring new bugs of its own.
+	- Closed reason: Won't fix
+	- Closed: 20261205
+	- Acceptance signoff: Re-evaluated 2026-12-05 per Decisions: Won't fix.
+	- Test case: None. Won't fix.
+	- Re-evaluated 2026-12-05: not worth a fix. It needs two names for one alias, which only a hand edit of gh's config makes. A fix means copying gh's word splitting and its rule for dropping an alias into parseGhAliases, more alias-reading code of the kind whose last 2 diff passes each filed new defects. The failure leaves gh's own helper in place for that alias, as before 2026120317325583, the same as for an alias nested under another group, which design.md says isn't looked for.
+
+- With 2 letters of the shared kit's build-number alphabet swapped, every Go build-number test still passes, and [dbsj0]'s length check can't fail
+	- ID: 2026120504351731
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261205-043517
+	- Opened by:
+	- Target OS: All
+	- Steps to reproduce [Bug]: In a copy of src-go, swap q and r in the alphabet in the shared kit's buildinfo.go, then run the tests in version_test.go.
+	- Incorrect behavior [Bug]: All 6 tests pass, though that copy gives a wrong build number for any minute whose number has a q or r in it.
+	- Expected behavior [Bug]: [dbsj0] fails unless the alphabet it reads back is exactly `0123456789abcdefghjkmnpqrstvwxyz`.
+	- Reproduced [Bug]: 2026-12-05 on b23, in a temp copy of the kit-catchup worktree's src-go.
+	- Actual cause [Bug]: [dbsj0] builds the alphabet from 32 build numbers, one character from each, so it's always 32 long. It checks only that i, l, o, and u are missing. The expected values in [dbshz], [dbsj1], and the versionText tests use 15 of the 32 characters.
+	- Note: The deleted [dbsj0] read the alphabet constant itself, so its length check could fail. The shared kit keeps that constant private.
+	- Origin: The shared kit change on branch kit-catchup, not committed yet, which brought back [dbsj0] through the kit's BuildNumber. The swap gap is older, since the deleted test didn't compare the whole alphabet either. Confirmed (reproduced).
+	- Actual fix [Bug]: [dbsj0] compares the alphabet it reads back with 0123456789abcdefghjkmnpqrstvwxyz, and wants each build number for minutes 32 to 63 to be 2 characters starting with 1, which checks the base. That replaces the length check, which couldn't fail.
+	- Decisions: The check stays in gitsby's version_test.go, reading the alphabet through BuildNumber, since the kit keeps its constant private and only its non-test files are copied in. The shared kit needs no change.
+	- Test case: Go [dbsj0].
+	- Verified: 2026-12-05, in a temp copy of src-go with q and r swapped in the kit's alphabet, [dbsj0] fails with the fix and the old test passes. Both pass on the real alphabet. --backlog-run-quick lint unit passed, and gosec's count is 34, the same as dev.
+	- Swept: The other copies of the alphabet are in test-id.bash, which looks to have the same gap, filed as 2026120521192640. No other Go code builds a build number.
+	- Branch: dec05b-2026120504351731
+	- Acceptance signoff: Self-closed: its test failed on the swapped alphabet and passes on the real one.
+	- Closed: 20261205-212030
+	- Closed reason: Done
+	- Commit: 11289dc
+
+- pr create from a fork whose gh default repo is the upstream skips its own open pull request as a fork's, and gh refuses in place of gitsby
+	- ID: 2026120415311055
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261204-153110
+	- Opened by:
+	- Origin: dec04b diff pass on c8dd3ec..dec04b, read only. From 2026120313540098: openPrForBranch (src-go/pr.go:637) passes no -R, so gh lists the base repo it resolves. With origin a fork and gh's default the upstream, the branch's own pull request has isCrossRepository true and is skipped. Nothing is lost: gh refuses with its own already-exists error. Plausible: only if gitsby supports that setup.
+	- Reproduced [Bug]: 2026-12-05, pinned rather than run against GitHub. gh's BaseRepo in context/context.go, read on its trunk, takes a remote marked by 'gh repo set-default', and with none and no terminal its first remote, sorted upstream, github, origin (context/remote.go). gitsby captures gh's output, so a fork's clone with an upstream remote gets upstream even with no default set. TestGhNamesOrigin [dg81x] fails on the build before the fix, where no gh call named a repo. Confirmed by reading and the pinning test.
+	- Actual cause [Bug]: No gh call named a repo, so gh used its own pick, upstream ahead of origin, while gitsby pushed to and read origin. Every pr command on GitHub acted on that repo, not only the open-PR check.
+	- Actual fix [Bug]: ghArgs adds -R <host>/<owner>/<name> from origin to every gh pr call: list, view, diff, create, review, merge, and the reads in openPrForBranch and readPr, as glabArgs does for glab. With no host or path in origin's URL, gh does its own lookup as before. design.md and the changelog say so.
+	- Branch: dec05b-2026120415311055
+	- Test case: Go TestGhNamesOrigin [dg81x].
+		- 20261205: TestPrViewArgsPerTool [dd5ga] runs in an empty temp folder, since its gh calls now read origin and the test ran in this repo. What it checks is unchanged.
+	- Verified: [dg81x] fails with ghArgs naming nothing, all 7 built calls and both reads without -R, and passes with the fix. TestPrViewArgsPerTool [dd5ga], TestPrArgsPerTool [dbg64], TestPrCreateDispFlags [dfnbg] and TestOwnOpenPr [dg689] pass.
+	- Swept: every gh call in src-go. The pr list, view, diff, create, review and merge builders and the 2 direct reads now name origin. repo view and repo create name their target, and auth, config, alias and api user aren't about a repo. raw gh passes the user's own words. Every glab mr call already goes through glabArgs. tea picks its repo the same way, filed as 2026120519113980.
+	- Decisions: Every gh pr call names origin, not only the open-PR check, since gitsby's PR commands act on origin (2026111910223203) and a list on one repo with a create on another would disagree. The plan's review and merge lines show the -R, as glab's do. The host is always given, so an Enterprise origin goes to its own host.
+	- Acceptance signoff: Self-closed: pinned by a test that fails before the fix and passes after, matches the recorded decision that PR commands act on origin, and the sweep is answered.
+	- Closed reason: Done
+	- Closed: 20261205-191226
+	- Commit: 46e35b3
+
+- whoami on an aliased ssh remote with an account sshKey runs ssh -G twice, since the cache key now has the ssh command's words
+	- ID: 2026120415311038
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261204-153110
+	- Opened by:
+	- Reproduced [Bug]: 2026-12-04 on b23 by the diff pass, with a logging fake ssh: 2 ssh -G calls on dec04b, 1 on c8dd3ec.
+	- Origin: dec04b diff pass on c8dd3ec..dec04b. From 2026120313540184: the account is picked before selectAccount sets the sshKey GIT_SSH_COMMAND, so originRef or the SSH line reads again with -i and -o IdentitiesOnly=yes. src-go/githost.go:161, src-go/account.go:76. The spawn baselines don't cover this case.
+	- Closed reason: Done
+	- Actual cause [Bug]: The ssh -G read took every word of git's ssh command. The account is picked by the alias lookup before selectAccount sets the account's sshKey command, so the SSH line's read added -i and -o IdentitiesOnly=yes, missed the cache, and ran ssh again.
+	- Actual fix [Bug]: sshConfigArgs leaves out '-i <file>' and '-o IdentitiesOnly=...' (sshConfigWords in remote.go). Neither changes the host or user, and the SSH line takes the key from -i itself. The login probe keeps every word.
+	- Decisions: Only the key words go, so -F, -o User= and the like still shape the read, as 2026120313540184 decided. An option's argument is read as its argument, so '-l -i' keeps both words.
+	- Branch: dec05b-2026120415311038
+	- Test case: Go [dg83w] TestSSHConfigAskedOnceWithAccountKey.
+	- Verified: [dg83w] fails with the words passed through, 2 ssh -G reads, and passes after. whoami in a folder with an account sshKey and an aliased remote, with a logging fake ssh: 2 reads on the old build, 1 on the new, output byte for byte the same. Quick gate passed, all areas: test.bash 2542/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
+	- Swept: every ssh -G read goes through sshConfigArgs, from resolveSSHHost and showSSHLine. The login probe needs the key and keeps it.
+	- Acceptance signoff: Self-closed: its test failed before the fix and passes after.
+	- Closed: 20261205-202436
+	- Commit: 9931e61
+
+- account set says to run it again when an old accounts file on a read-only mount can't be converted
+	- ID: 2026120414334415
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261204-143344
+	- Opened by:
+	- Related IDs: 2026120313540250
+	- Target OS: Linux, BSD, macOS
+	- Steps to reproduce [Bug]: A 2.x accounts file on a read-only mount. Run gitsby account set.
+	- Incorrect behavior [Bug]: The lock fails with a read-only file system error, which isn't a permissions error, so the conversion gets no Fix and account set says to run it again, which fails the same way.
+	- Expected behavior [Bug]: The Fix names the read-only mount, or the folder.
+	- Reproduced [Bug]: Yes, 2026-12-05 on b23, with the folder bound read-only in a user namespace. The notice had no Fix and account set's refusal said to run it again, for a 2.x, a flat and an earlier SHCL 3 file. Confirmed.
+	- Origin: Found while fixing 2026120313540250, whose fix covered permissions errors only. Confirmed.
+	- Closed reason: Done
+	- Actual cause [Bug]: replaceOldFormat gave a Fix only for a permissions error. A read-only filesystem refuses the lock with EROFS, which isn't one, so the conversion had a Why and no Fix, and account set fell back to saying to run it again.
+	- Actual fix [Bug]: conversionFix in cfgformat.go gives the Fix for the lock, the old copy and the rename. A read-only filesystem gets "Make the filesystem it is on writable, then run this again.", a permissions error keeps the folder Fix, and any other reason still gets none. The Why already named the read-only file system.
+	- Decisions: The Fix names the filesystem rather than the folder, since chmod on the folder doesn't help there. Windows reports write-protected media as its own error, not EROFS, and is left as it was, per the item's Target OS.
+	- Test case: Go [dg82p] TestConversionFixByCause, the Fix for EROFS bare and wrapped, a permissions error, and other reasons. [dg82q] TestOldFormatReadOnlyMountFix, a 2.x, a flat and an earlier SHCL 3 file on a read-only bind mount give the read-only Fix in the notice and in account set's refusal, and the file is left as it was. It runs itself again under unshare -rm, so it skips off Linux and where user namespaces are refused, such as the quick gate's container.
+	- Verified: [dg82q] fails on the cfgformat.go before the fix, with the run-again Fix for all 3 kinds, and passes after, run on the box. [dg82p] passes, and [dg6c7] still passes. gosec gives 34, as on dev, none on a changed line.
+	- Swept: every Fix set in replaceOldFormat. The lock, the old copy and the rename all go through conversionFix now. The read again, the Stat and the copy's time follow a create that just worked in the same folder. lockBeside's own refusal for account set's save names the read-only file system in Why and says to run it again once that is fixed, which is right there, since that Why names it.
+	- Acceptance signoff: Self-closed: reproduced, and its test fails before the fix and passes after.
+	- Closed: 20261205-194735
+	- Branch: dec05b-2026120414334415
+	- Commit: 672e570
+
+- An ssh:// origin with a '?@' or '#@' in its authority shows one host while git's ssh connects to another
+	- ID: 2026120414055627
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261204-140556
+	- Opened by:
+	- Related IDs: 2026112017135807, 2026120313540184
+	- Target OS: All
+	- Steps to reproduce [Bug]: Point origin at `ssh://git@host.test?@github.com/acme/proj.git`. Run gitsby status.
+	- Incorrect behavior [Bug]: splitRemoteURL reads the host as host.test, so status and the account checks treat it as a Gitea host. git hands ssh `git@host.test?@github.com`, and ssh takes the user up to the last '@', so it connects to github.com. The ssh probe and the -G read go to github.com too, through sshDest.
+	- Expected behavior [Bug]: For an ssh:// remote, the host gitsby shows and checks is the one git's ssh connects to.
+	- Reproduced [Bug]: 2026-12-04 on b23, git 2.51 with a logging stand-in for ssh. Confirmed.
+	- Origin: 58a3654 (2026112017135807), which made splitURLForm end the host at '?' and '#' for every scheme. git's connect.c ends an ssh:// host only at '/'. Found while working 2026120313540184.
+	- Against: 2026112017135807, 'The host ends at the first /, ? or #, as net/url and git read it'. [dfjxd] pins host.test for this URL.
+	- Closed reason: Done
+	- Actual cause [Bug]: splitRemoteURL read an ssh:// host as net/url does, ending it at the first '/', '?' or '#'. git's connect.c ends an ssh:// host part only at '/', and decodes the URL's %XX escapes before it splits it, which sshRemote didn't do either.
+	- Actual fix [Bug]: A new sshURLParts in remote.go splits an ssh:// URL as git does: the escapes decoded first, then the host part up to the first '/' past any brackets. sshRemote and splitRemoteURL both take it, so the host shown and checked is the one sshDest hands ssh. splitURLForm now reads only the other schemes.
+	- Decisions: 2026112017135807's rule, that the host ends at the first '/', '?' or '#', holds for every scheme but ssh://, whose host git reads only to '/'. The ssh:// path is what git hands the remote: decoded, and with any '?' or '#' kept, rather than cut there as before.
+	- Branch: dec05b-2026120414055627
+	- Test case: Go [dg6bb] TestSSHDestGoesWhereGitGoes, 12 new spellings with '?@', '#@', '?' alone, and %XX escapes; Go [dfjxd] TestSplitRemoteURLHostEnds, its ssh:// '?@' and '#@' rows.
+		- 20261205: [dfjxd]'s row 'ssh://git@host.test?@github.com/acme/proj.git' expects host github.com and path acme/proj.git, where it expected host.test and no path. Its other rows are as they were.
+	- Verified: [dg6bb] fails on HEAD's remote.go and githost.go for 9 of the new spellings, and [dfjxd] for both ssh:// rows. Both pass after.
+	- Swept: every reader of an ssh:// host or path: sshRemote (sshTarget, sshConnectTarget, sshPort, sshDest) and splitRemoteURL (parseRemoteText, glabURLHost, glabHostName, glabRepoArg). The scp-like form isn't decoded by git, and already ends its host at the first ':' past any brackets. git+ssh:// and ssh+git://, which git also reads as ssh, are filed as 2026120518363525.
+	- Acceptance signoff: Self-closed: reproduced against real git, its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed: 20261205-183654
+	- Commit: 08cd9f5
+
+- fStashPopIndex's read-tree clears skip-worktree bits in a sparse checkout, so files outside it show as deleted
+	- ID: 2026120403354222
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261204-033542
+	- Opened by:
+	- Origin: dec04 diff pass on 98a201e..461b51c, after the merge. From 2026120313535991, cicd/utility/include/stash-pop.bash:32. Ran: git ls-files -t lists them as H, not S, until git sparse-checkout reapply.
+	- Closed reason: Done
+	- Reproduced [Bug]: 2026-12-05 on b23, git 2.51. After the restore, git ls-files -t lists the file outside the checkout as H, and git status shows it deleted. Confirmed.
+	- Actual cause [Bug]: A plain read-tree builds the index from the tree alone, so every entry lost its skip-worktree bit.
+	- Actual fix [Bug]: The index is set with read-tree -m -i, a one-tree merge. It keeps each entry the merge didn't change as it was, bit included, and moves the bit to the new entry where the merge changed one. -i, since the tree holds the unstaged edits.
+	- Test case: test.bash [dg81j].
+	- Verified: [dg81j] fails with the include before the fix and passes with it. In a sparse checkout, the index, status and tree after the restore match git's own stash pop --index, for a staged edit edited again, a new staged file, a staged delete, and all three at once. The quick gate's lint and suite areas passed: test.bash 2542/0.
+	- Swept: this is the only read-tree in the repo, by grep. Stage 0's fSyncMerge and the publisher's fStashPop both restore through this one function.
+	- Decisions: A one-tree merge rather than a sparse-checkout reapply afterward, since reapply writes to the tree and a one-tree merge touches only the index. A file outside the checkout, written back with its bit cleared, and with a staged edit and a later edit, comes back in the tree with both edits, as before the fix. git's own pop --index sets the bit again there and drops the later edit.
+	- Branch: dec05b-2026120403354222
+	- Acceptance signoff: Self-closed: reproduced, its test failed before the fix and passes after, and the sweep is answered.
+	- Closed: 20261205-190507
+	- Commit: 8747516
+
+- account unset's plan leaves out a line that repeats an earlier value
+	- ID: 2026120402331271
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261204-023312
+	- Opened by:
+	- Related IDs: 2026120313535905
+	- Target OS: All
+	- Steps to reproduce [Bug]: An account with `email: a@x`, `email: b@x`, `email: a@x`. Run `gitsby account unset <name> email`.
+	- Incorrect behavior [Bug]: The plan lists 2 lines to remove, and the save removes all 3. With `email: a@x` twice, `account set` writes the new value and drops the second line, and its plan doesn't name it.
+	- Expected behavior [Bug]: The plan names every line the save removes.
+	- Reproduced [Bug]: 2026-12-04 on b23. Confirmed.
+	- Possible cause [Bug]: shcl folds a line into an earlier one with the same value, so the file can't be saved line for line. The plan of a rewrite compares canonical text, which has no folded line.
+	- Origin: The plan's rewrite branch, read on 2026120313535905. Not seen by a round.
+	- Closed reason: Done
+	- Actual cause [Bug]: As guessed. A save that rewrites the file writes the module's own text, which has no folded line, so every folded line goes, of any key. The unset plan compared the module's text before and after, and set's plan named only the key's own line. A file that was in the save's layout but for a folded line also got the also: layout line.
+	- Actual fix [Bug]: `foldedLines` in accountcmd.go finds every folded line in the file with `allBindings`, the swap and parse loop under `everyBinding`, over every line that gives a value. A rewrite's plan names each one: set as remove: lines under was and becomes, unset among its removes. A file in the save's layout but for those lines is compared as it is, and gets no also: line. A save that keeps lines is compared as before, so a fold it keeps isn't named. accounts.md and the changelog say so.
+	- Decisions: Every key's folds are named, not only the edited key's, since a rewrite for another reason, such as a key added under a dotted line, drops them too. Set's remove: lines give the file's line numbers, since its header already gives one; unset's rewrite lines stay unnumbered, as every rewrite plan does. A file not in the save's layout gets its folded lines after the compare's lines rather than in file order.
+	- Test case: Go [dg839] TestUnsetPlanNamesAFoldedRepeat, [dg83a] TestSetPlanNamesAFoldedRepeat.
+	- Verified: [dg839] and [dg83a] fail with `foldedLines` giving back nothing, which is the plan code before the fix, and pass with it. Quick gate, every area: test.bash 2542/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
+	- Swept: src-go writes the module's text in 2 places only: `SaveFileKeepLines` in account set and unset, whose plans now name the folds, and `createNew` for a file not there yet. The flat conversion and the earlier module's re-spelling write text of their own; the conversion keeps a repeated line, checked on a flat file with one. A rewrite that drops another key's fold is covered in both tests.
+	- Branch: dec05b-2026120402331271
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261205-201011
+	- Commit: 645ec49
+
+- With log.showSignature set, release.bash warns that every changed script lacks a history entry
+	- ID: 2026120401294679
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261204-012946
+	- Opened by:
+	- Related IDs: 2026120313540441
+	- Target OS: All
+	- Steps to reproduce [Bug]: Sign the last release's commit, set log.showSignature=true, change a pipeline script with a dated history footer, and run cicd/release.bash to its footer check.
+	- Incorrect behavior [Bug]: The tag's date is read with git log, which puts the signature check ahead of the date, so the date compare at release.bash:376 fails and the warning names every changed script.
+	- Expected behavior [Bug]: Only a script with no entry since the last tag is named.
+	- Reproduced [Bug]: 2026-12-05. git log -1 under log.showSignature on a gpgsig commit prints 2 lines ahead of the date, and release.bash's compare took them for it.
+	- Possible cause [Bug]: release.bash:368 runs git log -1 --format=%cd; git show -s --no-show-signature or rev-list's --no-commit-header --format reads past it.
+	- Origin: Found in the sweep for 2026120313540441, which covers src-go only. Same class.
+	- Closed reason: Done
+	- Actual fix [Bug]: release.bash reads the tag's date with git -c log.showSignature=false, as pinnedRead does in Go. History entry added.
+	- Test case: test.bash [dg84a], which runs release.bash's own tagDate line in a repo with a signed tag, under log.showSignature.
+	- Verified: [dg84a] passes after. Run by hand on release.bash's own tagDate line, signed tag, log.showSignature set: the line from the parent commit gave 'No signature' and the date on 2 lines, and the check failed on it; the fixed line gave 8 digits, and it passed. The first form of the check took any matching line, so it passed on the old code too; it now compares the whole value. Quick run passed with the first form: test.bash 2543/0, fuzz 310/0, parity 32/0. The lint and suite areas re-run with the whole-value check passed: test.bash 2543/0, with [dg84a] passing.
+	- Swept: every git log, show, tag and branch call under cicd/ and install.bash that reads commit text. Fixed the same way: cicd.bash's fGoBuildEpoch and demo epoch reads, and fuzz.bash's recorded subject. The rest read refs or branch names.
+	- Acceptance signoff: Self-closed: mechanical, and its test fails on the old call.
+	- Closed: 20261205-203500
+	- Commit: ff016b0
 
 - Under raw gh, a gh alias that 'gh alias list' prints double-quoted with a YAML-only escape, such as `\e`, is read as a shell alias and gets no GH_PATH
 	- ID: 2026120510144524
@@ -10914,6 +10900,35 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Test case: [ddf4q] and [ddf4r] in test.bash.
 	- Acceptance signoff: Self-closed: the intent was clear, and its tests fail before and pass after.
 	- Closed: 20261003-145130
+
+- Stage 7 can't be rerun on one box: a box another session held is skipped, and covering it means running every box again
+	- ID: 2026120411234977
+	- Type: Enhancement
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261204-112349
+	- Opened by:
+	- Origin: Stage 7 rerun 2026-12-04 on dev 9d575c3 skipped vmDebARM64, held by another session. The host lists are fixed in cicd/config.bash, and remote-tests.bash has no host option.
+	- Needs external testing: No. Passed on vmFreeBSD 20261205.
+	- Requirements [Feature]: Run stage 7 on chosen boxes only, so a box skipped as held can be covered without running every box again.
+	- Progress log: 2026-12-05: remote-tests.bash takes `--host <name>`, and cicd.bash takes `--remote-host <name>`, each given again for more boxes. cicd.bash passes the names on, and builds only what those boxes use. contributing.md and both scripts' help say so.
+	- Decisions:
+		- `--host` on remote-tests.bash, and `--remote-host` on cicd.bash, where a bare `--host` could mean origin.
+		- A name matches a box's lock name in config.bash, in any case. An ssh name isn't taken. A name config.bash lacks exits 2 and lists the boxes.
+		- The lock is still told every box in config.bash, so a narrowed run takes a box the same way a full run does.
+		- Of the Windows boxes named, the first free one runs, as without the option.
+		- cicd.bash refuses it beside `--no-remote` or `--quick`, and `--backlog-run-quick` refuses it as a stage option.
+	- Verified: the stage 7 harness block alone passed 54/0, and [dg863] to [dg865] failed against remote-tests.bash at HEAD. `--backlog-run-quick suite` with cicd.bash from HEAD failed only [dg866] and [dg867]. `--backlog-run-quick` passed with every area, test.bash 2548/0. No real box was reached.
+	- Verified: 20261205 on e05e742, cicd.bash with --remote-host vmFreeBSD and every other step off took only vmFreeBSD, printed the note naming it, and its Go tests and test.bash passed (2022/0).
+	- Swept: the stage 7 host lists are read only by cicd.bash, remote-tests.bash, config.bash and test.bash.
+	- Branch: dec05b
+	- Test case: test.bash [dg863], [dg864] and [dg865] for remote-tests.bash, and [dg866] and [dg867] for cicd.bash.
+	- Estimated effort: Low
+	- Closed reason: Done
+	- Closed: 20261205
+	- Acceptance signoff: Self-closed: its checks failed before the change and pass after, and the real-box run passed.
+	- Commit: fdb94b8
 
 - Code Review 20261203 enhancement 3: One helper builds every pasted command line, and a source test fails on shellQuote outside the Unix-only fixes
 	- ID: 2026120313540462
