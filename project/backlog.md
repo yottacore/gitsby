@@ -33,6 +33,23 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- A git+ssh:// or ssh+git:// origin reads as not ssh, while git connects to it over ssh
+	- ID: 2026120518363525
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261205-183635
+	- Opened by:
+	- Related IDs: 2026120414055627
+	- Target OS: All
+	- Steps to reproduce [Bug]: Point origin at `git+ssh://git@host.test:2222/o/r.git`, or the `ssh+git://` spelling. Run gitsby status.
+	- Incorrect behavior [Bug]: sshRemote and splitRemoteURL take only ssh:// as ssh, so there is no ssh probe, no alias lookup, no SSH line and no port. git's connect.c counts git+ssh and ssh+git as ssh, and git 2.51 hands ssh `-p 2222 git@host.test`.
+	- Expected behavior [Bug]: Read both spellings as ssh://, as git does.
+	- Reproduced [Bug]: 2026-12-05 on b23, git 2.51 with a logging stand-in for ssh. Confirmed.
+	- Origin: Plausible for gitsby's side, read only. Found while working 2026120414055627.
+	- Sweep: sshRemote, splitRemoteURL, isLocalPath, and anything that tests for an ssh:// prefix.
+
 - Under raw gh, a nested alias gets GH_PATH though another of its group's names is a shell alias that 'gh alias list' prints in the long-key form, which gh may run
 	- ID: 2026120510381511
 	- Type: Bug
@@ -134,7 +151,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - An ssh:// origin with a '?@' or '#@' in its authority shows one host while git's ssh connects to another
 	- ID: 2026120414055627
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261204-140556
@@ -147,6 +164,17 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Reproduced [Bug]: 2026-12-04 on b23, git 2.51 with a logging stand-in for ssh. Confirmed.
 	- Origin: 58a3654 (2026112017135807), which made splitURLForm end the host at '?' and '#' for every scheme. git's connect.c ends an ssh:// host only at '/'. Found while working 2026120313540184.
 	- Against: 2026112017135807, 'The host ends at the first /, ? or #, as net/url and git read it'. [dfjxd] pins host.test for this URL.
+	- Closed reason: Done
+	- Actual cause [Bug]: splitRemoteURL read an ssh:// host as net/url does, ending it at the first '/', '?' or '#'. git's connect.c ends an ssh:// host part only at '/', and decodes the URL's %XX escapes before it splits it, which sshRemote didn't do either.
+	- Actual fix [Bug]: A new sshURLParts in remote.go splits an ssh:// URL as git does: the escapes decoded first, then the host part up to the first '/' past any brackets. sshRemote and splitRemoteURL both take it, so the host shown and checked is the one sshDest hands ssh. splitURLForm now reads only the other schemes.
+	- Decisions: 2026112017135807's rule, that the host ends at the first '/', '?' or '#', holds for every scheme but ssh://, whose host git reads only to '/'. The ssh:// path is what git hands the remote: decoded, and with any '?' or '#' kept, rather than cut there as before.
+	- Branch: dec05b-2026120414055627
+	- Test case: Go [dg6bb] TestSSHDestGoesWhereGitGoes, 12 new spellings with '?@', '#@', '?' alone, and %XX escapes; Go [dfjxd] TestSplitRemoteURLHostEnds, its ssh:// '?@' and '#@' rows.
+		- 20261205: [dfjxd]'s row 'ssh://git@host.test?@github.com/acme/proj.git' expects host github.com and path acme/proj.git, where it expected host.test and no path. Its other rows are as they were.
+	- Verified: [dg6bb] fails on HEAD's remote.go and githost.go for 9 of the new spellings, and [dfjxd] for both ssh:// rows. Both pass after.
+	- Swept: every reader of an ssh:// host or path: sshRemote (sshTarget, sshConnectTarget, sshPort, sshDest) and splitRemoteURL (parseRemoteText, glabURLHost, glabHostName, glabRepoArg). The scp-like form isn't decoded by git, and already ends its host at the first ':' past any brackets. git+ssh:// and ssh+git://, which git also reads as ssh, are filed as 2026120518363525.
+	- Acceptance signoff: Self-closed: reproduced against real git, its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed: 20261205-183654
 
 - fStashPopIndex's read-tree clears skip-worktree bits in a sparse checkout, so files outside it show as deleted
 	- ID: 2026120403354222

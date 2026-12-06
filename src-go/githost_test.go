@@ -1509,9 +1509,7 @@ func TestOlderBuildNestedKeepsTokens(t *testing.T) { // [dg6a0]
 	}
 }
 
-// The host ends at the first '/', '?' or '#', as net/url and git read it, so a '?@'
-// or '#@' can't put the account's host where the token check reads it
-// (2026112017135807).
+// The host ends at the first '/', '?' or '#', as net/url and git read it, so a '?@' or '#@' can't put the account's host where the token check reads it (2026112017135807). An ssh:// host ends only at '/', as git's connect.c reads it, so there the '?@' names the host git's ssh connects to (2026120414055627).
 func TestSplitRemoteURLHostEnds(t *testing.T) { // [dfjxd]
 	for _, c := range []struct{ in, host, path string }{
 		{"http://127.0.0.1:8080?@ghe.example.test/x", "127.0.0.1", ""},
@@ -1523,7 +1521,8 @@ func TestSplitRemoteURLHostEnds(t *testing.T) { // [dfjxd]
 		{"https://github.com/acme/proj.git?x=1#y", "github.com", "acme/proj.git"},
 		{"ssh://git@[::1]:22/acme/proj.git", "::1", "acme/proj.git"},
 		{"ssh://git@host.test:owner/proj.git", "host.test", "proj.git"},
-		{"ssh://git@host.test?@github.com/acme/proj.git", "host.test", ""},
+		{"ssh://git@host.test?@github.com/acme/proj.git", "github.com", "acme/proj.git"},
+		{"ssh://git@host.test#@github.com/acme/proj.git", "github.com", "acme/proj.git"},
 		{"git@github.com:acme/proj.git", "github.com", "acme/proj.git"},
 	} {
 		if host, path, _ := splitRemoteURL(c.in); host != c.host || path != c.path {

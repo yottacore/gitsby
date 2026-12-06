@@ -84,11 +84,14 @@ func parseRemoteText(url string) (ref remoteRef, viaSSH bool) {
 func splitRemoteURL(url string) (host, path string, viaSSH bool) {
 	switch {
 	case strings.HasPrefix(url, "ssh://"):
-		return splitURLForm(url)
+		hostPort, rest := sshURLParts(url)
+		_, host, _ = splitSSHHostPort(hostPort)
+		return hostOrNothing(host, strings.TrimPrefix(rest, "/"), true)
 	case isDrivePath(url):
 		return "", "", false // a Windows drive path, not 'host:path'
 	case len(url) > 0 && isLetter(url[0]) && strings.Contains(url, "://"):
-		return splitURLForm(url)
+		host, path = splitURLForm(url)
+		return hostOrNothing(host, path, false)
 	default:
 		// scp-like '[user@]host:path', where the path starts after a bracketed host's ']', as git reads it. A colon at position zero is not a host.
 		colon := sshHostEnd(url, ':')
@@ -100,13 +103,8 @@ func splitRemoteURL(url string) (host, path string, viaSSH bool) {
 	}
 }
 
-// splitURLForm is splitRemoteURL for a '<scheme>://' URL. The host is net/url's,
-// which ends it at the first '/', '?' or '#', as git and curl do, so a '?@' or '#@'
-// can't put another host where the host check reads it (2026112017135807). The path
-// is the text after the host up to any query, as written. One net/url won't parse,
-// such as a port that isn't a number, gets its host cut at the same places.
-func splitURLForm(url string) (host, path string, viaSSH bool) {
-	viaSSH = strings.HasPrefix(url, "ssh://")
+// splitURLForm is splitRemoteURL for a '<scheme>://' URL other than ssh://, whose host git's connect.c reads instead. The host is net/url's, which ends it at the first '/', '?' or '#', as git's http side and curl do, so a '?@' or '#@' can't put another host where the host check reads it (2026112017135807). The path is the text after the host up to any query, as written. One net/url won't parse, such as a port that isn't a number, gets its host cut at the same places.
+func splitURLForm(url string) (host, path string) {
 	rest := url[strings.Index(url, "://")+3:]
 	authority := rest
 	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
@@ -115,10 +113,7 @@ func splitURLForm(url string) (host, path string, viaSSH bool) {
 	if end := strings.IndexAny(path, "?#"); end >= 0 {
 		path = path[:end]
 	}
-	if viaSSH && sshBracket(authority) >= 0 {
-		// git's brackets, not a URL's: '[git@host:2222]' is host on port 2222.
-		_, host, _ = splitSSHHostPort(authority)
-	} else if u, err := neturl.Parse(url); err == nil && u.Host == authority[strings.LastIndex(authority, "@")+1:] {
+	if u, err := neturl.Parse(url); err == nil && u.Host == authority[strings.LastIndex(authority, "@")+1:] {
 		host = u.Hostname()
 	} else {
 		host = authority[strings.LastIndex(authority, "@")+1:]
@@ -127,7 +122,7 @@ func splitURLForm(url string) (host, path string, viaSSH bool) {
 		}
 		host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
 	}
-	return hostOrNothing(host, strings.TrimPrefix(path, "/"), viaSSH)
+	return host, strings.TrimPrefix(path, "/")
 }
 
 // hostOrNothing refuses a "host" no host could be: whitespace means some other

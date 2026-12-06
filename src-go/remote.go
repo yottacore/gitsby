@@ -63,11 +63,7 @@ func sshRemote(url string) (user, host, port string) {
 	var hostPort string
 	switch {
 	case strings.HasPrefix(url, "ssh://"):
-		rest := url[len("ssh://"):]
-		hostPort = rest
-		if end := sshHostEnd(rest, '/'); end >= 0 {
-			hostPort = rest[:end]
-		}
+		hostPort, _ = sshURLParts(url)
 	case strings.Contains(url, "://"): // https/git/file: no ssh identity involved
 		return "", "", ""
 	case isDrivePath(url): // a Windows drive path, not 'host:path'
@@ -80,6 +76,48 @@ func sshRemote(url string) (user, host, port string) {
 		hostPort = url[:end]
 	}
 	return splitSSHHostPort(hostPort)
+}
+
+// sshURLParts splits an ssh:// URL as git's connect.c does: its %XX escapes decoded first, then the '[user@]host[:port]' part up to the first '/' past any bracketed host, and the path from that '/' on. A '?' or '#' ends neither, so 'ssh://git@host.test?@github.com/o/r' connects to github.com (2026120414055627).
+func sshURLParts(url string) (hostPort, path string) {
+	rest := gitURLDecode(strings.TrimPrefix(url, "ssh://"))
+	if end := sshHostEnd(rest, '/'); end >= 0 {
+		return rest[:end], rest[end:]
+	}
+	return rest, ""
+}
+
+// gitURLDecode is git's url_decode: each '%' and 2 hex digits is that byte, except '%00', and anything else stays as written.
+func gitURLDecode(s string) string {
+	if !strings.Contains(s, "%") {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '%' && i+2 < len(s) && isHexDigit(s[i+1]) && isHexDigit(s[i+2]) {
+			if v := hexValue(s[i+1])<<4 | hexValue(s[i+2]); v != 0 {
+				b.WriteByte(v)
+				i += 2
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+func isHexDigit(c byte) bool {
+	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+}
+
+func hexValue(c byte) byte {
+	switch {
+	case c >= 'a':
+		return c - 'a' + 10
+	case c >= 'A':
+		return c - 'A' + 10
+	}
+	return c - '0'
 }
 
 // sshHostEnd is where git ends an ssh remote's host and port: the first sep after the ']' of a bracketed host, as git's host_end finds one, or the first sep at all. -1 for none.
