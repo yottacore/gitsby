@@ -36,7 +36,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Under raw gh, a nested alias gets GH_PATH though another of its group's names is a shell alias that 'gh alias list' prints in the long-key form, which gh may run
 	- ID: 2026120510381511
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261205-103815
@@ -49,11 +49,16 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Origin: 1e22352 (fix of 2026120510143856 and 2026120510144524), round dec05 second diff pass. The new rule for two names reads only the lines parseGhAliases parses. Confirmed.
 	- Note: Only a hand edit of gh's config makes two names for one alias.
 	- Decisions: Answered 2026-12-05: stays Low for v3.0.0-rc.1. Before working it, re-evaluate whether a fix is worth it, since only a hand edit of gh's config reaches it, and a fix adds more alias-reading code that can bring new bugs of its own.
+	- Closed reason: Won't fix
+	- Closed: 20261205
+	- Acceptance signoff: Re-evaluated 2026-12-05 per Decisions: Won't fix.
+	- Test case: None. Won't fix.
+	- Re-evaluated 2026-12-05: not worth a fix. It needs a hand edit of gh's config with a name over 124 characters, which 'gh alias set' doesn't write. A fix means reading gh's long-key YAML form in parseGhAliases, more alias-reading code of the kind whose last 2 diff passes each filed new defects. The shell alias it reaches is one written by hand that calls GH_PATH itself, and gitsby then answers a credential only for the grant's host.
 
 - Under raw gh, a nested alias kept under two of its group's names gets no GH_PATH when gh only ever runs a fetching command for it, so gh's helper still answers any host
 	- ID: 2026120510380807
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261205-103808
@@ -66,6 +71,11 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Origin: 1e22352 (fix of 2026120510143856 and 2026120510144524), round dec05 second diff pass. parseGhAliases compares the two values as text. Confirmed.
 	- Note: Only a hand edit of gh's config makes two names for one alias. 2026120510143856's Decisions stand.
 	- Decisions: Answered 2026-12-05: stays Low for v3.0.0-rc.1. Before working it, re-evaluate whether a fix is worth it, since only a hand edit of gh's config reaches it, and a fix adds more alias-reading code that can bring new bugs of its own.
+	- Closed reason: Won't fix
+	- Closed: 20261205
+	- Acceptance signoff: Re-evaluated 2026-12-05 per Decisions: Won't fix.
+	- Test case: None. Won't fix.
+	- Re-evaluated 2026-12-05: not worth a fix. It needs two names for one alias, which only a hand edit of gh's config makes. A fix means copying gh's word splitting and its rule for dropping an alias into parseGhAliases, more alias-reading code of the kind whose last 2 diff passes each filed new defects. The failure leaves gh's own helper in place for that alias, as before 2026120317325583, the same as for an alias nested under another group, which design.md says isn't looked for.
 
 - With 2 letters of the shared kit's build-number alphabet swapped, every Go build-number test still passes, and [dbsj0]'s length check can't fail
 	- ID: 2026120504351731
