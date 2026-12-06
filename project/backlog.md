@@ -48,6 +48,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Reproduced [Bug]: 2026-12-05 on b23. Real gh 2.96 with its own HOME and GH_CONFIG_DIR and no token printed `? extensions W` and `: '!echo SHELL'`, and with the expansion 'alias list' for 'ext W', 'gh ext W' ran the shell alias 5 of 20 times and 'gh extensions W' 3 of 20. A Go test in a copy of dec05's src-go, fed what 'gh alias list' printed, gets GH_PATH for 'ext W' and 'extensions W'. On 9f622c2 'ext W' got it too and 'extensions W' didn't.
 	- Origin: 1e22352 (fix of 2026120510143856 and 2026120510144524), round dec05 second diff pass. The new rule for two names reads only the lines parseGhAliases parses. Confirmed.
 	- Note: Only a hand edit of gh's config makes two names for one alias.
+	- Decisions: Answered 2026-12-05: stays Low for v3.0.0-rc.1. Before working it, re-evaluate whether a fix is worth it, since only a hand edit of gh's config reaches it, and a fix adds more alias-reading code that can bring new bugs of its own.
 
 - Under raw gh, a nested alias kept under two of its group's names gets no GH_PATH when gh only ever runs a fetching command for it, so gh's helper still answers any host
 	- ID: 2026120510380807
@@ -64,6 +65,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Reproduced [Bug]: 2026-12-05 on b23. Real gh 2.96 with its own HOME and GH_CONFIG_DIR and no token: 'gh extension zz' ran alias list 20 of 20 times with 'ext zz: alias list' and 'extensions zz: nosuchcmd', and 'gh ext zz' with only the second is an unknown command. 'gh ext dd' ran alias list 20 of 20 times with 'alias list' and 'alias  list'. A Go test in a copy of dec05's src-go, fed what 'gh alias list' printed for each config, gets no GH_PATH for 'ext zz 1', 'extensions zz 1', 'ext dd 1' or 'extensions dd 1'. The same test on 9f622c2 gets GH_PATH for all but 'extensions zz 1'.
 	- Origin: 1e22352 (fix of 2026120510143856 and 2026120510144524), round dec05 second diff pass. parseGhAliases compares the two values as text. Confirmed.
 	- Note: Only a hand edit of gh's config makes two names for one alias. 2026120510143856's Decisions stand.
+	- Decisions: Answered 2026-12-05: stays Low for v3.0.0-rc.1. Before working it, re-evaluate whether a fix is worth it, since only a hand edit of gh's config reaches it, and a fix adds more alias-reading code that can bring new bugs of its own.
 
 - With 2 letters of the shared kit's build-number alphabet swapped, every Go build-number test still passes, and [dbsj0]'s length check can't fail
 	- ID: 2026120504351731
