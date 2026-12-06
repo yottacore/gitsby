@@ -9834,6 +9834,19 @@ sys.exit(0 if 0 < ms < 120000 else 1)' "${root}/assets/demo.gif"
 		fAssert "[dg5p0] and on a git before 2.40, that one stops the run with the stash kept, as a staged clash" \
 			bash -c "[[ '${pubRc}' != 0 && \"\$(git -C '${pubDir}/repo' rev-parse HEAD)\" == \"\$(git -C '${pubDir}/origin.git' rev-parse main)\" && \"\$(git -C '${pubDir}/repo' show 'stash@{0}^2:n.txt' | sed -n 18p)\" == mine && \"\$(git -C '${pubDir}/repo' stash list --format=%s)\" == 'On main: auto-stash' ]] && grep -qF 'staged edits clash with what the pull brought in' '${pubDir}/out'"
 		git -C "${pubDir}/repo" stash drop --quiet
+		## In a sparse checkout, a file outside it keeps its skip-worktree bit through the restore. A plain read-tree cleared every bit, so it showed as deleted.
+		local spDir="${work}/stashpop-sparse" spRc=0
+		git init --quiet --bare -b main "${spDir}/origin.git"
+		git init --quiet -b main "${spDir}/repo"
+		mkdir "${spDir}/repo/in" "${spDir}/repo/out"; seq 1 20 > "${spDir}/repo/in/n.txt"; echo o > "${spDir}/repo/out/o.txt"
+		git -C "${spDir}/repo" add in out && git -C "${spDir}/repo" commit --quiet -m init && git -C "${spDir}/repo" remote add origin "${spDir}/origin.git" && git -C "${spDir}/repo" push --quiet -u origin main 2>/dev/null
+		git clone --quiet "${spDir}/origin.git" "${spDir}/other" 2>/dev/null
+		git -C "${spDir}/repo" sparse-checkout set --cone in
+		sed -i 's/^10$/theirs/' "${spDir}/other/in/n.txt" && git -C "${spDir}/other" commit --quiet -m theirs -- in/n.txt && git -C "${spDir}/other" push --quiet 2>/dev/null
+		sed -i 's/^12$/mine/' "${spDir}/repo/in/n.txt" && git -C "${spDir}/repo" add in/n.txt && echo later >> "${spDir}/repo/in/n.txt"
+		( cd "${spDir}/repo" || exit 1; git stash push --quiet && git pull --quiet --ff-only && source "${root}/cicd/utility/include/stash-pop.bash" && fStashPopIndex -q ) >/dev/null 2>&1 || spRc=$?
+		fAssert "[dg81j] the stash restore leaves a sparse checkout's file outside it skipped, not deleted, with the staged edit staged" \
+			bash -c "[[ '${spRc}' == 0 && \"\$(git -C '${spDir}/repo' ls-files -t out/o.txt)\" == 'S out/o.txt' && \"\$(git -C '${spDir}/repo' status --porcelain)\" == 'MM in/n.txt' && \"\$(git -C '${spDir}/repo' show :in/n.txt | sed -n '10p;12p' | paste -sd ' ' -)\" == 'theirs mine' && \"\$(tail -n 1 '${spDir}/repo/in/n.txt')\" == later && -z \"\$(git -C '${spDir}/repo' stash list)\" ]]"
 		## An untracked file in the way of a pulled one also fails the pop with the tracked files
 		## untouched. With nothing staged, that's not the clash above.
 		echo mine > "${pubDir}/repo/u.txt"
@@ -12210,3 +12223,4 @@ fEcho_Clean "passed: ${pass}, failed: ${fail}, skipped: ${skips}"
 ##		- 20261204 JC: Staged edits near what the publisher's pull and stage 0 bring in come back staged, and a git before 2.40 stops as before, [dg5p1], [dg5nz], [dg5p0], [dg5p2] to [dg5p4].
 ##		- 20261204 JC: With GIT_DIR exported, pullcom commits a submodule moved forward and leaves out a dropped one's folder, repo connect takes an empty bare target, and repo clone checks out dev, [dg6av] to [dg6az].
 ##		- 20261204 JC: raw in a repo on another host than the account's, or with no token for it, says it isn't acting as the account, [dg693] to [dg696].
+##		- 20261205 JC: The stash restore keeps a sparse checkout's skip-worktree bits, [dg81j].

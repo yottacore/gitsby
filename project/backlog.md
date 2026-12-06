@@ -179,12 +179,23 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - fStashPopIndex's read-tree clears skip-worktree bits in a sparse checkout, so files outside it show as deleted
 	- ID: 2026120403354222
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261204-033542
 	- Opened by:
 	- Origin: dec04 diff pass on 98a201e..461b51c, after the merge. From 2026120313535991, cicd/utility/include/stash-pop.bash:32. Ran: git ls-files -t lists them as H, not S, until git sparse-checkout reapply.
+	- Closed reason: Done
+	- Reproduced [Bug]: 2026-12-05 on b23, git 2.51. After the restore, git ls-files -t lists the file outside the checkout as H, and git status shows it deleted. Confirmed.
+	- Actual cause [Bug]: A plain read-tree builds the index from the tree alone, so every entry lost its skip-worktree bit.
+	- Actual fix [Bug]: The index is set with read-tree -m -i, a one-tree merge. It keeps each entry the merge didn't change as it was, bit included, and moves the bit to the new entry where the merge changed one. -i, since the tree holds the unstaged edits.
+	- Test case: test.bash [dg81j].
+	- Verified: [dg81j] fails with the include before the fix and passes with it. In a sparse checkout, the index, status and tree after the restore match git's own stash pop --index, for a staged edit edited again, a new staged file, a staged delete, and all three at once. The quick gate's lint and suite areas passed: test.bash 2542/0.
+	- Swept: this is the only read-tree in the repo, by grep. Stage 0's fSyncMerge and the publisher's fStashPop both restore through this one function.
+	- Decisions: A one-tree merge rather than a sparse-checkout reapply afterward, since reapply writes to the tree and a one-tree merge touches only the index. A file outside the checkout, written back with its bit cleared, and with a staged edit and a later edit, comes back in the tree with both edits, as before the fix. git's own pop --index sets the bit again there and drops the later edit.
+	- Branch: dec05b-2026120403354222
+	- Acceptance signoff: Self-closed: reproduced, its test failed before the fix and passes after, and the sweep is answered.
+	- Closed: 20261205-190507
 
 - account unset's plan leaves out a line that repeats an earlier value
 	- ID: 2026120402331271
