@@ -356,6 +356,46 @@ func TestOwnOpenPr(t *testing.T) { // [dg689]
 	}
 }
 
+// Every gh pull request call names origin. gh's own pick is upstream in a fork's clone, where origin's own pull request is a cross-repository one there, and the open-PR check passed over it.
+func TestGhNamesOrigin(t *testing.T) { // [dg81x]
+	_, clone := gittest.Repo(t)
+	t.Chdir(clone)
+	gittest.Git(t, clone, "remote", "set-url", "origin", "git@github.com:me/proj.git")
+	gittest.Git(t, clone, "remote", "add", "upstream", "https://github.com/them/proj.git")
+	gittest.Git(t, clone, "config", "remote.upstream.gh-resolved", "base")
+	ghLog := logCalls(t, "gh", `case "$1 $2" in "pr list") echo '[{"number":5,"isCrossRepository":false}]' ;; "pr view") printf 'feat\ndev\nOPEN\nfalse\n' ;; esac`)
+	a := newApp(newPrinter())
+	a.pr.tool, a.pr.cli, a.pr.sub, a.pr.num, a.pr.headBranch, a.pr.title = toolGh, "gh", "create", "5", "feat", "T"
+	a.git.mergeTarget.set("dev")
+	calls := map[string][]string{"list": a.prListArgs(), "create": a.prCreateArgs(), "approve": a.prApproveArgs(), "merge": a.prMergeArgs()}
+	for i, view := range a.prViewArgs() {
+		calls[fmt.Sprint("view ", i)] = view
+	}
+	a.pr.fork = true
+	calls["fork merge"] = a.prMergeArgs()
+	for label, args := range calls {
+		if !slices.Equal(args[len(args)-2:], []string{"-R", "github.com/me/proj"}) {
+			t.Errorf("%s: gh %q doesn't name origin", label, args)
+		}
+	}
+	if got := a.openPrForBranch("feat"); got != "5" {
+		t.Errorf("openPrForBranch = %q, want 5", got)
+	}
+	if head, _, _, _, ok := a.readPr(); !ok || head != "feat" {
+		t.Errorf("readPr = %q, %v", head, ok)
+	}
+	if n, all := callsTo(t, ghLog, " -R github.com/me/proj"), callsTo(t, ghLog, ""); n != 2 || all != 2 {
+		t.Errorf("%d of %d gh reads named origin, want 2 of 2", n, all)
+	}
+	// Nothing to name: gh does its own lookup, as before.
+	gittest.Git(t, clone, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "o.git"))
+	a = newApp(newPrinter())
+	a.pr.tool, a.pr.num = toolGh, "5"
+	if got := a.prApproveArgs(); slices.Contains(got, "-R") {
+		t.Errorf("a local origin gave gh %q", got)
+	}
+}
+
 // The state block names the PR's branch and its base, since the merge line
 // names neither. pr create's plan line names its base already.
 func TestPrOkLine(t *testing.T) { // [dfq5d]
@@ -381,6 +421,7 @@ func TestPrOkLine(t *testing.T) { // [dfq5d]
 // 'pr <n>' is the PR and its diff. gh takes a call for each; tea's detail view
 // has the diff in one.
 func TestPrViewArgsPerTool(t *testing.T) { // [dd5ga]
+	t.Chdir(t.TempDir()) // gh's -R reads origin, and this repo's isn't the test's
 	for _, tc := range []struct {
 		name string
 		tool hostTool
@@ -405,6 +446,7 @@ func TestCmdPrViewRunsEachCall(t *testing.T) { // [dd5gb]
 	if !inPath("true") {
 		t.Skip("no 'true' to stand in for gh")
 	}
+	t.Chdir(t.TempDir()) // gh's -R reads origin, and this repo's isn't the test's
 	p, out, _ := testPrinter()
 	a := newApp(p)
 	a.pr.tool, a.pr.num, a.pr.cli = toolGh, "7", "true"

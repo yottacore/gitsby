@@ -33,6 +33,20 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- pr commands on Gitea act on upstream rather than origin in a clone with an upstream remote
+	- ID: 2026120519113980
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261205-191139
+	- Opened by:
+	- Related IDs: 2026120415311055
+	- Steps to reproduce [Bug]: In a fork's clone with remotes origin and upstream, where main tracks upstream/main, run gitsby pr or pr create on a Gitea origin.
+	- Incorrect behavior [Bug]: tea picks its repo from main's remote, then upstream, then origin, so pr, pr <n>, pr create and pr ok act on upstream while gitsby pushes to and reads origin.
+	- Expected behavior [Bug]: Every tea call names origin, as gh's and glab's do with -R.
+	- Origin: The tea path's first port; no round saw it. Plausible: read in tea's modules/context/context_repo.go on main, 2026-12-05, not run. Whether every pulls subcommand takes --remote is unchecked.
+
 - A git+ssh:// or ssh+git:// origin reads as not ssh, while git connects to it over ssh
 	- ID: 2026120518363525
 	- Type: Bug
@@ -114,12 +128,24 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - pr create from a fork whose gh default repo is the upstream skips its own open pull request as a fork's, and gh refuses in place of gitsby
 	- ID: 2026120415311055
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261204-153110
 	- Opened by:
 	- Origin: dec04b diff pass on c8dd3ec..dec04b, read only. From 2026120313540098: openPrForBranch (src-go/pr.go:637) passes no -R, so gh lists the base repo it resolves. With origin a fork and gh's default the upstream, the branch's own pull request has isCrossRepository true and is skipped. Nothing is lost: gh refuses with its own already-exists error. Plausible: only if gitsby supports that setup.
+	- Reproduced [Bug]: 2026-12-05, pinned rather than run against GitHub. gh's BaseRepo in context/context.go, read on its trunk, takes a remote marked by 'gh repo set-default', and with none and no terminal its first remote, sorted upstream, github, origin (context/remote.go). gitsby captures gh's output, so a fork's clone with an upstream remote gets upstream even with no default set. TestGhNamesOrigin [dg81x] fails on the build before the fix, where no gh call named a repo. Confirmed by reading and the pinning test.
+	- Actual cause [Bug]: No gh call named a repo, so gh used its own pick, upstream ahead of origin, while gitsby pushed to and read origin. Every pr command on GitHub acted on that repo, not only the open-PR check.
+	- Actual fix [Bug]: ghArgs adds -R <host>/<owner>/<name> from origin to every gh pr call: list, view, diff, create, review, merge, and the reads in openPrForBranch and readPr, as glabArgs does for glab. With no host or path in origin's URL, gh does its own lookup as before. design.md and the changelog say so.
+	- Branch: dec05b-2026120415311055
+	- Test case: Go TestGhNamesOrigin [dg81x].
+		- 20261205: TestPrViewArgsPerTool [dd5ga] runs in an empty temp folder, since its gh calls now read origin and the test ran in this repo. What it checks is unchanged.
+	- Verified: [dg81x] fails with ghArgs naming nothing, all 7 built calls and both reads without -R, and passes with the fix. TestPrViewArgsPerTool [dd5ga], TestPrArgsPerTool [dbg64], TestPrCreateDispFlags [dfnbg] and TestOwnOpenPr [dg689] pass.
+	- Swept: every gh call in src-go. The pr list, view, diff, create, review and merge builders and the 2 direct reads now name origin. repo view and repo create name their target, and auth, config, alias and api user aren't about a repo. raw gh passes the user's own words. Every glab mr call already goes through glabArgs. tea picks its repo the same way, filed as 2026120519113980.
+	- Decisions: Every gh pr call names origin, not only the open-PR check, since gitsby's PR commands act on origin (2026111910223203) and a list on one repo with a create on another would disagree. The plan's review and merge lines show the -R, as glab's do. The host is always given, so an Enterprise origin goes to its own host.
+	- Acceptance signoff: Self-closed: pinned by a test that fails before the fix and passes after, matches the recorded decision that PR commands act on origin, and the sweep is answered.
+	- Closed reason: Done
+	- Closed: 20261205-191226
 
 - whoami on an aliased ssh remote with an account sshKey runs ssh -G twice, since the cache key now has the ssh command's words
 	- ID: 2026120415311038
