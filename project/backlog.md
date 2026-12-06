@@ -161,7 +161,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - account set says to run it again when an old accounts file on a read-only mount can't be converted
 	- ID: 2026120414334415
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261204-143344
@@ -171,8 +171,18 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Steps to reproduce [Bug]: A 2.x accounts file on a read-only mount. Run gitsby account set.
 	- Incorrect behavior [Bug]: The lock fails with a read-only file system error, which isn't a permissions error, so the conversion gets no Fix and account set says to run it again, which fails the same way.
 	- Expected behavior [Bug]: The Fix names the read-only mount, or the folder.
-	- Reproduced [Bug]: No. Read from cfgformat.go, where only fs.ErrPermission gets the folder Fix.
-	- Origin: Found while fixing 2026120313540250. Plausible.
+	- Reproduced [Bug]: Yes, 2026-12-05 on b23, with the folder bound read-only in a user namespace. The notice had no Fix and account set's refusal said to run it again, for a 2.x, a flat and an earlier SHCL 3 file. Confirmed.
+	- Origin: Found while fixing 2026120313540250, whose fix covered permissions errors only. Confirmed.
+	- Closed reason: Done
+	- Actual cause [Bug]: replaceOldFormat gave a Fix only for a permissions error. A read-only filesystem refuses the lock with EROFS, which isn't one, so the conversion had a Why and no Fix, and account set fell back to saying to run it again.
+	- Actual fix [Bug]: conversionFix in cfgformat.go gives the Fix for the lock, the old copy and the rename. A read-only filesystem gets "Make the filesystem it is on writable, then run this again.", a permissions error keeps the folder Fix, and any other reason still gets none. The Why already named the read-only file system.
+	- Decisions: The Fix names the filesystem rather than the folder, since chmod on the folder doesn't help there. Windows reports write-protected media as its own error, not EROFS, and is left as it was, per the item's Target OS.
+	- Test case: Go [dg82p] TestConversionFixByCause, the Fix for EROFS bare and wrapped, a permissions error, and other reasons. [dg82q] TestOldFormatReadOnlyMountFix, a 2.x, a flat and an earlier SHCL 3 file on a read-only bind mount give the read-only Fix in the notice and in account set's refusal, and the file is left as it was. It runs itself again under unshare -rm, so it skips off Linux and where user namespaces are refused, such as the quick gate's container.
+	- Verified: [dg82q] fails on the cfgformat.go before the fix, with the run-again Fix for all 3 kinds, and passes after, run on the box. [dg82p] passes, and [dg6c7] still passes. gosec gives 34, as on dev, none on a changed line.
+	- Swept: every Fix set in replaceOldFormat. The lock, the old copy and the rename all go through conversionFix now. The read again, the Stat and the copy's time follow a create that just worked in the same folder. lockBeside's own refusal for account set's save names the read-only file system in Why and says to run it again once that is fixed, which is right there, since that Why names it.
+	- Acceptance signoff: Self-closed: reproduced, and its test fails before the fix and passes after.
+	- Closed: 20261205-194735
+	- Branch: dec05b-2026120414334415
 
 - An ssh:// origin with a '?@' or '#@' in its authority shows one host while git's ssh connects to another
 	- ID: 2026120414055627
