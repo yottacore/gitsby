@@ -8022,6 +8022,24 @@ LGEOF
 	# shellcheck disable=SC2016  ## the inner shell does the expanding.
 	fAssert "[dd5ek] release.bash checks the history footer of every pipeline and installer script" \
 		grep -qF 'git diff --name-only "${lastTag}" HEAD -- cicd install.bash install.ps1)' "${relBash}"
+	## git log put log.showSignature's check ahead of the tag's date, so every changed script was named. A gpgsig header git can't check still prints "No signature".
+	local relTagLine="" relSigDir="${work}/relsig" relSigGot=""
+	# shellcheck disable=SC2016  ## the inner shell does the expanding.
+	relTagLine="$(grep -F 'tagDate="$(git ' "${relBash}")"
+	mkdir -p "${relSigDir}"
+	(
+		cd "${relSigDir}" || exit 1
+		git init --quiet -b main . && echo a > a.txt && git add --all && git commit --quiet -m one
+		git cat-file commit HEAD | awk '{ print } /^committer / { print "gpgsig -----BEGIN SSH SIGNATURE-----"; print " U1NIU0lH"; print " -----END SSH SIGNATURE-----" }' > "${relSigDir}.commit"
+		git update-ref HEAD "$(git hash-object -t commit -w "${relSigDir}.commit")" && git tag v9.9.9
+	)
+	printf '[log]\n\tshowSignature = true\n' > "${relSigDir}.gitconfig"
+	# shellcheck disable=SC2016  ## the inner shell does the expanding.
+	printf '%s\n' 'lastTag=v9.9.9' "${relTagLine}" 'printf "%s" "${tagDate}"' > "${relSigDir}.sh"
+	relSigGot="$(cd "${relSigDir}" && GIT_CONFIG_GLOBAL="${relSigDir}.gitconfig" bash "${relSigDir}.sh")"
+	# shellcheck disable=SC2016  ## the inner shell does the expanding.
+	fAssert "[dg84a] release.bash reads the last tag's date as digits alone under log.showSignature" \
+		bash -c '[[ "$1" == 20[0-9][0-9][0-9][0-9][0-9][0-9] ]]' _ "${relSigGot}"
 	local relFootRe=""
 	relFootRe="$(sed -n "s/^[[:space:]]*newest=\"\$(grep -oE '\([^']*\)'.*/\1/p" "${relBash}")"
 	# shellcheck disable=SC2016  ## the inner shell does the expanding.

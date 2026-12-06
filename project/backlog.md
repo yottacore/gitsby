@@ -273,7 +273,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - With log.showSignature set, release.bash warns that every changed script lacks a history entry
 	- ID: 2026120401294679
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261204-012946
@@ -283,9 +283,16 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Steps to reproduce [Bug]: Sign the last release's commit, set log.showSignature=true, change a pipeline script with a dated history footer, and run cicd/release.bash to its footer check.
 	- Incorrect behavior [Bug]: The tag's date is read with git log, which puts the signature check ahead of the date, so the date compare at release.bash:376 fails and the warning names every changed script.
 	- Expected behavior [Bug]: Only a script with no entry since the last tag is named.
-	- Reproduced [Bug]: No. Read only, Plausible. git log -1 printing the check under the setting was confirmed 2026-12-04 on b23.
+	- Reproduced [Bug]: 2026-12-05. git log -1 under log.showSignature on a gpgsig commit prints 2 lines ahead of the date, and release.bash's compare took them for it.
 	- Possible cause [Bug]: release.bash:368 runs git log -1 --format=%cd; git show -s --no-show-signature or rev-list's --no-commit-header --format reads past it.
 	- Origin: Found in the sweep for 2026120313540441, which covers src-go only. Same class.
+	- Closed reason: Done
+	- Actual fix [Bug]: release.bash reads the tag's date with git -c log.showSignature=false, as pinnedRead does in Go. History entry added.
+	- Test case: test.bash [dg84a], which runs release.bash's own tagDate line in a repo with a signed tag, under log.showSignature.
+	- Verified: [dg84a] passes after. Run by hand on release.bash's own tagDate line, signed tag, log.showSignature set: the line from the parent commit gave 'No signature' and the date on 2 lines, and the check failed on it; the fixed line gave 8 digits, and it passed. The first form of the check took any matching line, so it passed on the old code too; it now compares the whole value. Quick run passed with the first form: test.bash 2543/0, fuzz 310/0, parity 32/0. The lint and suite areas re-run with the whole-value check passed: test.bash 2543/0, with [dg84a] passing.
+	- Swept: every git log, show, tag and branch call under cicd/ and install.bash that reads commit text. Fixed the same way: cicd.bash's fGoBuildEpoch and demo epoch reads, and fuzz.bash's recorded subject. The rest read refs or branch names.
+	- Acceptance signoff: Self-closed: mechanical, and its test fails on the old call.
+	- Closed: 20261205-203500
 
 - Stage 7 can't be rerun on one box: a box another session held is skipped, and covering it means running every box again
 	- ID: 2026120411234977

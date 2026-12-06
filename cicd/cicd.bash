@@ -654,7 +654,7 @@ fGoVersion(){ git describe --tags --always --dirty --match 'v*' 2>/dev/null || e
 ## this only hands it the seconds. Taken from the commit rather than the clock so the same
 ## source builds to the same bytes; a wall-clock stamp would mean nobody, including us,
 ## could ever rebuild a published asset to its published checksum.
-fGoBuildEpoch(){ git log -1 --format=%ct 2>/dev/null || echo 0 ;}
+fGoBuildEpoch(){ git -c log.showSignature=false log -1 --format=%ct 2>/dev/null || echo 0 ;}
 ## The native build, which the suites run against. They take whatever sits at that path, so
 ## each step that runs one builds first, unless an earlier step in this run already did.
 nativeBuilt=0
@@ -1399,7 +1399,7 @@ else
 	demoTag="${demoTags%%$'\n'*}"
 	if fIsReleaseVersion "${demoTag}"; then
 		demoVersion="${demoTag#v}"
-		demoBuildEpoch="$(git log -1 --format=%ct "${demoTag}^{commit}" 2>/dev/null || true)"
+		demoBuildEpoch="$(git -c log.showSignature=false log -1 --format=%ct "${demoTag}^{commit}" 2>/dev/null || true)"
 	elif [[ -n "${demoTag}" ]]; then
 		fEcho "WARNING: The newest v* tag '${demoTag}' is not a version, so the demo build is stamped 0.0.0"
 	fi
@@ -1585,3 +1585,4 @@ fEcho_Clean
 ##		- 2026-11-23 JC: In the container, the run's uid gets a passwd entry through nss_wrapper, so ssh starts there.
 ##		- 2026-11-24 JC: Warnings start with a capital after their label.
 ##		- 2026-12-04 JC: Stage 0 puts its stash back through fStashPopIndex, shared with the publisher, so a staged edit near a change from origin no longer stops the run as a clash.
+##	- 20261205 JC: The commit-time reads (build epoch, demo epoch) turn log.showSignature off, since its check printed ahead of the value.
