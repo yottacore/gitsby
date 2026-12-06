@@ -33,6 +33,21 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- test-id.bash's alphabet has no check of its order, so a swap of 2 letters still passes the suite
+	- ID: 2026120521192640
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261205-211926
+	- Opened by:
+	- Related IDs: 2026120504351731
+	- Target OS: All
+	- Steps to reproduce [Bug]: Swap q and r in the digits string in cicd/utility/test-id.bash, then run test.bash.
+	- Incorrect behavior [Bug]: [ddc2j] checks only the character set, and the minted IDs that [dd5kt], [defpd] and [defpe] check, 10 and decp9 to decpc, have no q or r. Unverified, found by reading during 2026120504351731.
+	- Expected behavior [Bug]: A test.bash check fails unless test-id.bash mints from exactly 0123456789abcdefghjkmnpqrstvwxyz, in that order.
+	- Origin: Older than round dec05b. Found while sweeping 2026120504351731. Plausible (read only).
+
 - pr commands on Gitea act on upstream rather than origin in a clone with an upstream remote
 	- ID: 2026120519113980
 	- Type: Bug
@@ -111,7 +126,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - With 2 letters of the shared kit's build-number alphabet swapped, every Go build-number test still passes, and [dbsj0]'s length check can't fail
 	- ID: 2026120504351731
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261205-043517
@@ -124,6 +139,15 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: [dbsj0] builds the alphabet from 32 build numbers, one character from each, so it's always 32 long. It checks only that i, l, o, and u are missing. The expected values in [dbshz], [dbsj1], and the versionText tests use 15 of the 32 characters.
 	- Note: The deleted [dbsj0] read the alphabet constant itself, so its length check could fail. The shared kit keeps that constant private.
 	- Origin: The shared kit change on branch kit-catchup, not committed yet, which brought back [dbsj0] through the kit's BuildNumber. The swap gap is older, since the deleted test didn't compare the whole alphabet either. Confirmed (reproduced).
+	- Actual fix [Bug]: [dbsj0] compares the alphabet it reads back with 0123456789abcdefghjkmnpqrstvwxyz, and wants each build number for minutes 32 to 63 to be 2 characters starting with 1, which checks the base. That replaces the length check, which couldn't fail.
+	- Decisions: The check stays in gitsby's version_test.go, reading the alphabet through BuildNumber, since the kit keeps its constant private and only its non-test files are copied in. The shared kit needs no change.
+	- Test case: Go [dbsj0].
+	- Verified: 2026-12-05, in a temp copy of src-go with q and r swapped in the kit's alphabet, [dbsj0] fails with the fix and the old test passes. Both pass on the real alphabet. --backlog-run-quick lint unit passed, and gosec's count is 34, the same as dev.
+	- Swept: The other copies of the alphabet are in test-id.bash, which looks to have the same gap, filed as 2026120521192640. No other Go code builds a build number.
+	- Branch: dec05b-2026120504351731
+	- Acceptance signoff: Self-closed: its test failed on the swapped alphabet and passes on the real one.
+	- Closed: 20261205-212030
+	- Closed reason: Done
 
 - pr create from a fork whose gh default repo is the upstream skips its own open pull request as a fork's, and gh refuses in place of gitsby
 	- ID: 2026120415311055
