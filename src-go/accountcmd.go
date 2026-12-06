@@ -1106,6 +1106,7 @@ type accountSetTarget struct {
 	unset    bool   // 'account unset': the key comes out rather than going in
 	gone     []goneLine
 	added    []goneLine // lines the unset's save writes that the file doesn't have, such as the blocks of a dotted key line
+	folded   []goneLine // repeats of the key the module folded into an earlier line with the same value, which a rewrite drops
 	unlisted bool       // the save may change more lines than gone names; too much differs to list them
 }
 
@@ -1487,8 +1488,9 @@ func (a *app) accountSetPlan() (accountSetTarget, error) {
 	} else if err := a.loadForEdit(&t); err != nil {
 		return t, err
 	}
-	// Taken before the edit, so only what the save changes besides the key counts.
-	tidy := t.doc.ToCanonical() == t.read
+	t.folded = foldedLines(t.src, t.doc)
+	// Taken before the edit, so only what the save changes besides the key counts. A folded line isn't layout: the plan names it.
+	tidy := t.doc.ToCanonical() == withoutLines(t.read, t.folded)
 	// One account can be in pieces: blocks whose names differ only in case, or
 	// dotted lines beside a block. The key is edited in whichever piece has it,
 	// and added to the first when none does. Editing the first regardless left a
@@ -1546,6 +1548,12 @@ func (a *app) accountSetPlan() (accountSetTarget, error) {
 	}
 	if !kept && !tidy && !t.creates && !t.converts {
 		t.reshapes = true
+	}
+	// A rewrite drops every folded line, any key's, since its text has none. A save that keeps lines is asked which it lost, the key's own line known to change.
+	if kept && len(t.folded) > 0 {
+		if gone, _, ok := lineChanges(t.src, after, []int{t.lineNum}); ok {
+			t.folded = slices.DeleteFunc(t.folded, func(f goneLine) bool { return !slices.Contains(gone, f) })
+		}
 	}
 	// The module keeps the line's own key, quotes and comment, so the plan reads
 	// the line back rather than building it (2026111016332021).
@@ -1675,7 +1683,6 @@ func (a *app) accountUnsetPlan() (t accountSetTarget, done bool, err error) {
 		return t, false, err
 	}
 	before := t.doc.ToCanonical()
-	tidy := before == t.read
 	var paths, names []string
 	blocks, _ := acctBlocks(t.doc)
 	for _, b := range blocks {
@@ -1725,6 +1732,12 @@ func (a *app) accountUnsetPlan() (t accountSetTarget, done bool, err error) {
 		a.out.clean("")
 		return t, true, nil
 	}
+	sure := make([]int, 0, len(keys))
+	for _, k := range keys {
+		sure = append(sure, k.num)
+	}
+	t.folded = foldedLines(t.src, t.doc)
+	tidy := before == withoutLines(t.read, t.folded)
 	for _, p := range paths {
 		t.doc.Remove(p)
 	}
@@ -1732,21 +1745,29 @@ func (a *app) accountUnsetPlan() (t accountSetTarget, done bool, err error) {
 	if err := lostRefusal(t, kept); err != nil {
 		return t, false, err
 	}
-	// The module takes a key's comments and the lines under it along with it, and
-	// a key on a dotted line leaves its blocks behind as lines of their own, so the
-	// plan is read off the text the save writes rather than the key lines. A
-	// rewrite has no file line numbers to give, so it compares layouts.
+	// The module takes a key's comments and the lines under it along with it, and a key on a dotted line leaves its blocks behind as lines of their own, so the plan is read off the text the save writes rather than the key lines. A rewrite has no file line numbers to give, so it compares layouts. The module's layout has no folded line, so a file in it but for those is compared as it is, and one that isn't gets them named after the rest.
 	var ok bool
-	if kept {
-		sure := make([]int, 0, len(keys))
-		for _, k := range keys {
-			sure = append(sure, k.num)
+	switch {
+	case kept:
+		t.gone, t.added, ok = lineChanges(t.read, after, sure)
+	case len(t.folded) > 0 && tidy && !t.converts:
+		for _, f := range t.folded {
+			sure = append(sure, f.num)
 		}
 		t.gone, t.added, ok = lineChanges(t.read, after, sure)
-	} else if t.gone, t.added, ok = lineChanges(before, after, nil); ok {
+	default:
+		if t.gone, t.added, ok = lineChanges(before, after, nil); ok {
+			t.gone = append(t.gone, t.folded...)
+		}
+	}
+	if ok && !kept {
 		for i := range t.gone {
 			t.gone[i].num = 0
 		}
+	}
+	if !kept {
+		keys = append(keys, t.folded...)
+		slices.SortStableFunc(keys, func(x, y goneLine) int { return cmp.Compare(x.num, y.num) })
 	}
 	if !ok || len(t.gone) == 0 {
 		t.gone, t.added, t.unlisted = keys, nil, true
@@ -1755,6 +1776,35 @@ func (a *app) accountUnsetPlan() (t accountSetTarget, done bool, err error) {
 		t.reshapes = true
 	}
 	return t, false, nil
+}
+
+// foldedLines are the lines of text, any key's, that the module folded into an earlier line with the same value, as the file spells them, in file order. Its text has no such line, so a save that rewrites the file drops them.
+func foldedLines(text string, doc *shcl.Document) []goneLine {
+	found := leafBindings(doc)
+	if len(found) == 0 {
+		return nil
+	}
+	var out []goneLine
+	for _, b := range allBindings(text, found, leafBindings)[len(found):] {
+		out = append(out, goneLine{b.line, lineAt(text, b.line)})
+	}
+	slices.SortFunc(out, func(x, y goneLine) int { return cmp.Compare(x.num, y.num) })
+	return out
+}
+
+// withoutLines is text with the numbered lines taken out.
+func withoutLines(text string, drop []goneLine) string {
+	if len(drop) == 0 {
+		return text
+	}
+	lines := strings.Split(text, "\n")
+	out := make([]string, 0, len(lines))
+	for i, l := range lines {
+		if !slices.ContainsFunc(drop, func(g goneLine) bool { return g.num == i+1 }) {
+			out = append(out, l)
+		}
+	}
+	return strings.Join(out, "\n")
 }
 
 // lineChanges lists the non-blank lines of before that after doesn't have, and

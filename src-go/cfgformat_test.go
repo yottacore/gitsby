@@ -7,11 +7,16 @@ package main
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
+	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -725,6 +730,108 @@ func TestOldFormatUnwritableFolderFix(t *testing.T) { // [dg6c7]
 				t.Error("set wrote the file")
 			}
 		})
+	}
+}
+
+// A read-only filesystem refuses a conversion the same way every run, so it gets its own Fix, and a permissions error keeps the folder one. Any other reason gets none, for account set to say run it again.
+func TestConversionFixByCause(t *testing.T) { // [dg82p]
+	wrapped := &shcl.WriteError{Err: fmt.Errorf("couldn't save: %w", &fs.PathError{Op: "open", Path: "x", Err: syscall.EROFS})}
+	for _, c := range []struct {
+		err  error
+		want string
+	}{
+		{&fs.PathError{Op: "open", Path: "x", Err: syscall.EROFS}, readOnlyFix},
+		{wrapped, readOnlyFix},
+		{&usageError{msg: "lock", cause: &fs.PathError{Op: "open", Path: "x", Err: syscall.EROFS}}, readOnlyFix},
+		{&fs.PathError{Op: "open", Path: "x", Err: syscall.EACCES}, "perm"},
+		{&fs.PathError{Op: "open", Path: "x", Err: syscall.ENOSPC}, ""},
+		{errors.New("other"), ""},
+	} {
+		if got := conversionFix(c.err, "perm"); got != c.want {
+			t.Errorf("%v: %q, want %q", c.err, got, c.want)
+		}
+	}
+}
+
+// On a read-only mount, every kind of old file gets the read-only Fix in the notice and in account set's refusal, never the run-again one, and the file is left as it was. Runs itself again in a user and mount namespace, where the folder is bound read-only.
+func TestOldFormatReadOnlyMountFix(t *testing.T) { // [dg82q]
+	const env = "GITSBY_TEST_READONLY_DIR"
+	kinds := []struct {
+		name, body string
+		old        bool
+	}{{"2x", shcl2Body, false}, {"flat", flatBody, false}, {"oldpin", oldPinBody, true}}
+	if root := os.Getenv(env); root != "" {
+		if f, err := os.Create(filepath.Join(root, "probe")); err == nil || !errors.Is(err, syscall.EROFS) {
+			if f != nil {
+				_ = f.Close()
+			}
+			t.Fatalf("folder isn't read-only: %v", err)
+		}
+		for _, c := range kinds {
+			t.Run(c.name, func(t *testing.T) {
+				dir := filepath.Join(root, c.name)
+				file := filepath.Join(dir, "config.shcl")
+				var stderr bytes.Buffer
+				p := newPrinter()
+				p.out, p.err = &bytes.Buffer{}, &stderr
+				a := newApp(p)
+				a.opt.configFile, a.opt.configGiven, a.opt.quiet = file, true, true
+				if err := a.resolveAccount(dir, ""); err != nil {
+					t.Fatal(err)
+				}
+				// Notes wrap at the terminal's width.
+				flat := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+				if !strings.Contains(flat(stderr.String()), readOnlyFix) {
+					t.Errorf("notice: %q", stderr.String())
+				}
+				a.cmd = command{name: "account-set", arg: "w", arg2: "name", arg3: "Bob", mutating: true}
+				err := a.cmdAccountSet()
+				if err == nil || !strings.Contains(flat(err.Error()), readOnlyFix) || strings.Contains(flat(err.Error()), "next run") {
+					t.Errorf("set: %v", err)
+				}
+				if readBack(t, file) != c.body {
+					t.Error("set wrote the file")
+				}
+			})
+		}
+		return
+	}
+	if runtime.GOOS != "linux" {
+		t.Skip("needs unshare, which is Linux only")
+	}
+	if err := exec.Command("unshare", "-rm", "true").Run(); err != nil {
+		t.Skipf("needs unprivileged user namespaces: %v", err)
+	}
+	root := t.TempDir()
+	for _, c := range kinds {
+		dir := filepath.Join(root, c.name)
+		file := filepath.Join(dir, "config.shcl")
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(c.body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if c.old {
+			was := oldPinCutover.Add(-time.Hour)
+			if err := os.Chtimes(file, was, was); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("unshare", "-rm", "sh", "-c", `mount --bind "$1" "$1" && mount -o remount,bind,ro "$1" && exec "$2" -test.run='^TestOldFormatReadOnlyMountFix$' -test.count=1`, "sh", root, self) // #nosec G204 -- the test binary and its own temp folder
+	cmd.Env = append(os.Environ(), env+"="+root)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Errorf("%v\n%s", err, out)
+	}
+	for _, c := range kinds {
+		if readBack(t, filepath.Join(root, c.name, "config.shcl")) != c.body {
+			t.Errorf("%s: file changed", c.name)
+		}
 	}
 }
 

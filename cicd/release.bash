@@ -365,7 +365,7 @@ fi
 ## release; a footer's dates are written 20260819 or 2026-08-19, after ## or the .ps1 files'
 ## one #. A script with no footer at all is warned about too; a Dockerfile or data file isn't.
 if [[ -n "${lastTag}" ]]; then
-	tagDate="$(git log -1 --format=%cd --date=format:%Y%m%d "${lastTag}" 2>/dev/null || echo 0)"
+	tagDate="$(git -c log.showSignature=false log -1 --format=%cd --date=format:%Y%m%d "${lastTag}" 2>/dev/null || echo 0)"
 	while IFS= read -r f; do
 		[[ -f "${f}" ]] || continue
 		newest="$(grep -oE '^#+[[:space:]]+- 20[0-9]{2}-?[0-9]{2}-?[0-9]{2}' "${f}" | grep -oE '20[0-9-]+' | tr -d - | sort | tail -n 1 || true)"
@@ -438,7 +438,7 @@ elif ! fWould "cross-build ${#RELEASE_TARGETS[@]} targets at ${version}"; then
 	## 2 regenerates it for real, on the release branch, next to the changelog edit.
 	"${winres[@]}" -q "${version}" || fDie "Couldn't stamp the Windows resource; nothing has been changed."
 	built=0
-	fpCrossBuild "$(git -C "${root}" log -1 --format=%ct)" "${root}" || built=$?
+	fpCrossBuild "$(git -C "${root}" -c log.showSignature=false log -1 --format=%ct)" "${root}" || built=$?
 	## Put the stamp back whether that worked or not, so 'nothing has been changed' stays true
 	## of the failure path as well.
 	git -C "${root}" checkout -q -- "${GO_MODULE_DIR}"/*.syso || fDie "Couldn't restore the Windows resource; check 'git status'."
@@ -539,7 +539,7 @@ if ! fWould "rebuild ${#RELEASE_TARGETS[@]} targets from the ${version} commit";
 	tagTree="$(mktemp -d "${safeTmp}/gitsby-tag.XXXXXX")"
 	git -C "${root}" archive "${version}^{commit}" | tar -x -C "${tagTree}" \
 		|| fDie "Couldn't export ${version} to build from; the tag is pushed but nothing is published."
-	fpCrossBuild "$(git -C "${root}" log -1 --format=%ct "${version}^{commit}")" "${tagTree}" \
+	fpCrossBuild "$(git -C "${root}" -c log.showSignature=false log -1 --format=%ct "${version}^{commit}")" "${tagTree}" \
 		|| fDie "Couldn't rebuild or checksum ${crossBuildFailed:-the release assets}; the tag is pushed but nothing is published."
 	fEcho_Clean "built: $(cd "${assets}" && echo *)"
 fi
@@ -691,3 +691,5 @@ echo
 ##		- 20261119 JC: A suffix after a dot, as in v3.0.0.rc1, makes a pre-release and promotes to its plain version, as a dash does. Only a dash did, so that one published as a full release.
 ##		- 20261120 JC: The tag scan is fReleaseTags, so v3.0.0.rc1 no longer reads as newer than v3.0.0. The default branch is read from origin/HEAD's full ref; --short read a tag named origin/main as the branch, and the check on origin's main was skipped. The current branch comes from branch --show-current, since a tag named dev made it heads/dev and the run refused.
 ##		- 20261124 JC: Warnings start with a capital after their label.
+##	- 20261205 JC: The last tag's date is read with log.showSignature off. Under the setting git log printed its signature check ahead of the date, so the compare failed and every changed script was named.
+##		- 20261205 JC: The 2 build-epoch reads take log.showSignature off too. On a signed commit they read the signature check ahead of the epoch, and the cross-build failed on it.

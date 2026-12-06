@@ -29,7 +29,8 @@ fStashPopIndex(){
 		*) git stash pop "${quiet[@]}" --index; return ;;
 	esac
 	git stash apply "${quiet[@]}" || return 1
-	git read-tree "${idx%%$'\n'*}" || return 1
+	## -m keeps each entry the merge didn't change, skip-worktree bit and all, so a sparse checkout's files outside it don't show as deleted. -i, since the tree holds the unstaged edits.
+	git read-tree -m -i "${idx%%$'\n'*}" || return 1
 	git update-index -q --refresh >/dev/null || true
 	git stash drop "${quiet[@]}"
 }
@@ -37,3 +38,4 @@ fStashPopIndex(){
 
 ##	History:
 ##		- 2026-12-04 JC: Created, one stash restore for stage 0 and the publisher, so a staged edit near a pulled change comes back rather than stopping the run.
+##		- 2026-12-05 JC: Index set with a one-tree merge, so a sparse checkout keeps its skip-worktree bits.

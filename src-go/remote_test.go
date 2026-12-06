@@ -1005,7 +1005,7 @@ func hasEnv(env []string, want string) bool {
 	return false
 }
 
-// Where git's own ssh connects is the answer, read from what git hands a stand-in ssh, rather than a copy of git's rules: the port and the '[user@]host' sshDest gives every ssh gitsby runs about a remote. A bracketed scp-like host, or one with its port inside the brackets, went somewhere else (2026120313540184).
+// Where git's own ssh connects is the answer, read from what git hands a stand-in ssh, rather than a copy of git's rules: the port and the '[user@]host' sshDest gives every ssh gitsby runs about a remote. A bracketed scp-like host, or one with its port inside the brackets, went somewhere else (2026120313540184). So did an ssh:// URL with a '?@' or '#@', or a %XX escape, in its host part (2026120414055627).
 func TestSSHDestGoesWhereGitGoes(t *testing.T) { // [dg6bb]
 	gittest.Isolate(t)
 	if runtime.GOOS == "windows" {
@@ -1025,6 +1025,10 @@ func TestSSHDestGoesWhereGitGoes(t *testing.T) { // [dg6bb]
 		"ssh://[git@host:2222]/o/r.git", "ssh://git@[host:2222]/o/r.git", "ssh://[git@host:2222]:3333/o/r.git",
 		"ssh://git@[::1]:2222/o/r.git", "ssh://[::1]/o/r.git", "ssh://git@[::1]:/o/r.git",
 		"git@host:o/r.git", "host:o/r.git", "ssh://git@host:2222/o/r.git", "ssh://host/o/r.git",
+		"ssh://git@host.test?@github.com/o/r.git", "ssh://git@host.test#@github.com/o/r.git", "ssh://host.test?x/o/r.git",
+		"ssh://git@[::1]?@github.com/o/r.git", "git@host.test?@github.com:o/r.git",
+		"ssh://git@host%2etest/o/r.git", "ssh://git%40x@github.com/o/r.git", "ssh://git@host.test%3F@github.com/o/r.git",
+		"ssh://h%2F@github.com/o/r.git", "ssh://git@%5B::1%5D%3A2222/o/r.git", "ssh://git@host%00x/o/r.git", "ssh://git@host%2/o/r.git",
 	} {
 		if err := os.Remove(logFile); err != nil && !os.IsNotExist(err) {
 			t.Fatal(err)

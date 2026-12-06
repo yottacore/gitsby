@@ -63,11 +63,7 @@ func sshRemote(url string) (user, host, port string) {
 	var hostPort string
 	switch {
 	case strings.HasPrefix(url, "ssh://"):
-		rest := url[len("ssh://"):]
-		hostPort = rest
-		if end := sshHostEnd(rest, '/'); end >= 0 {
-			hostPort = rest[:end]
-		}
+		hostPort, _ = sshURLParts(url)
 	case strings.Contains(url, "://"): // https/git/file: no ssh identity involved
 		return "", "", ""
 	case isDrivePath(url): // a Windows drive path, not 'host:path'
@@ -80,6 +76,48 @@ func sshRemote(url string) (user, host, port string) {
 		hostPort = url[:end]
 	}
 	return splitSSHHostPort(hostPort)
+}
+
+// sshURLParts splits an ssh:// URL as git's connect.c does: its %XX escapes decoded first, then the '[user@]host[:port]' part up to the first '/' past any bracketed host, and the path from that '/' on. A '?' or '#' ends neither, so 'ssh://git@host.test?@github.com/o/r' connects to github.com (2026120414055627).
+func sshURLParts(url string) (hostPort, path string) {
+	rest := gitURLDecode(strings.TrimPrefix(url, "ssh://"))
+	if end := sshHostEnd(rest, '/'); end >= 0 {
+		return rest[:end], rest[end:]
+	}
+	return rest, ""
+}
+
+// gitURLDecode is git's url_decode: each '%' and 2 hex digits is that byte, except '%00', and anything else stays as written.
+func gitURLDecode(s string) string {
+	if !strings.Contains(s, "%") {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '%' && i+2 < len(s) && isHexDigit(s[i+1]) && isHexDigit(s[i+2]) {
+			if v := hexValue(s[i+1])<<4 | hexValue(s[i+2]); v != 0 {
+				b.WriteByte(v)
+				i += 2
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+func isHexDigit(c byte) bool {
+	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+}
+
+func hexValue(c byte) byte {
+	switch {
+	case c >= 'a':
+		return c - 'a' + 10
+	case c >= 'A':
+		return c - 'A' + 10
+	}
+	return c - '0'
 }
 
 // sshHostEnd is where git ends an ssh remote's host and port: the first sep after the ']' of a bracketed host, as git's host_end finds one, or the first sep at all. -1 for none.
@@ -190,7 +228,7 @@ func sshDest(url string) []string {
 	return []string{"--", target}
 }
 
-// sshConfigArgs is the 'ssh -G' read about dest, with the ssh command's own words, such as -F and -o, so they shape the answer as they shape git's connection. The program is PATH's ssh, since one named in GIT_SSH or the command may not answer -G, as git's own probe of an unknown program allows. None of the words for a program that takes no OpenSSH options, such as PuTTY's, which reads no ssh_config anyway. Nothing when dest is nothing.
+// sshConfigArgs is the 'ssh -G' read about dest, with the ssh command's own words less those that only pick a key (sshConfigWords), such as -F and -o, so they shape the answer as they shape git's connection. The program is PATH's ssh, since one named in GIT_SSH or the command may not answer -G, as git's own probe of an unknown program allows. None of the words for a program that takes no OpenSSH options, such as PuTTY's, which reads no ssh_config anyway. Nothing when dest is nothing.
 func sshConfigArgs(sshCmd, dest []string) []string {
 	if len(dest) == 0 {
 		return nil
@@ -198,7 +236,38 @@ func sshConfigArgs(sshCmd, dest []string) []string {
 	if len(sshCmd) == 0 || !sshTakesOptions(sshCmd[0]) {
 		sshCmd = []string{"ssh"}
 	}
-	return slices.Concat([]string{"ssh"}, sshCmd[1:], []string{"-G"}, dest)
+	return slices.Concat([]string{"ssh"}, sshConfigWords(sshCmd[1:]), []string{"-G"}, dest)
+}
+
+// sshArgOptions are the ssh options that take the next word as their argument.
+const sshArgOptions = "BbcDEeFIiJLlmOoPpQRSWw"
+
+// sshConfigWords is an ssh command's words less '-i <file>' and '-o IdentitiesOnly=...', which change nothing an 'ssh -G' read is for: the host, the user, and a key the SSH line takes from '-i' itself. An account's sshKey adds both once the account is picked, so the alias lookup that picks it and the SSH line after it each ran 'ssh -G'.
+func sshConfigWords(words []string) []string {
+	var out []string
+	for i := 0; i < len(words); i++ {
+		word, next := words[i], ""
+		if i+1 < len(words) {
+			next = words[i+1]
+		}
+		switch {
+		case word == "-i" && next != "", word == "-o" && identitiesOnlyOption(next):
+			i++
+		case strings.HasPrefix(word, "-o") && identitiesOnlyOption(word[2:]):
+		case len(word) == 2 && word[0] == '-' && strings.IndexByte(sshArgOptions, word[1]) >= 0 && next != "":
+			out = append(out, word, next)
+			i++
+		default:
+			out = append(out, word)
+		}
+	}
+	return out
+}
+
+// identitiesOnlyOption: an '-o' argument that sets IdentitiesOnly, whose name ssh reads in any case.
+func identitiesOnlyOption(arg string) bool {
+	name, _, _ := strings.Cut(arg, "=")
+	return strings.EqualFold(name, "IdentitiesOnly")
 }
 
 // gitSSHCommand is the ssh command git would run, so probes ask as the key git pushes

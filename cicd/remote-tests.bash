@@ -34,12 +34,15 @@
 ##		  hold the stage.
 ##		- The Go tests are built with the image's Go when cicd.bash runs this with the image, and
 ##		  with this box's otherwise.
-##		- The boxes, the lock and the paths are in config.bash, under stage 7.
+##		- The boxes, the lock and the paths are in config.bash, under stage 7. --host runs only the
+##		  boxes it names, so one skipped as held can be run again alone.
 ##	Syntax:
-##		cicd/remote-tests.bash [--mac-bin FILE] [--bin GOOS/GOARCH FILE]...
+##		cicd/remote-tests.bash [--mac-bin FILE] [--bin GOOS/GOARCH FILE]... [--host NAME]...
 ##		  --mac-bin FILE  the universal build test.bash runs against on each Mac. Without it the
 ##		                  Macs run the Go tests only.
 ##		  --bin T FILE    the same for the Unix boxes whose target is T, such as freebsd/amd64.
+##		  --host NAME     only the box of that name in config.bash, in any case, such as vmDebARM64.
+##		                  Give it again for more. Of the Windows boxes named, the first free one runs.
 ##		  (--held is how the script calls itself under the lock, and is not for use by hand.)
 ##	Exit: 0 nothing failed, skipped boxes included; 1 a test failed, or a box could not be set
 ##	      up for one; 2 bad usage.
@@ -70,13 +73,14 @@ source "${here}/utility/include/safe-rm.bash"
 
 fUsage(){ printf '%s\n' "$*" >&2; exit 2; }
 
-macBin=""; held=()
+macBin=""; held=(); hostsAsked=()
 declare -A unixBin=()
 while (($#)); do case "$1" in
 	--mac-bin) [[ -n "${2:-}" ]] || fUsage "--mac-bin needs a file"; macBin="$2"; shift 2 ;;
 	--bin)     [[ "${2:-}" == */* && -n "${3:-}" ]] || fUsage "--bin needs a target like freebsd/amd64, then a file"
 	           [[ -f "$3" ]] || fUsage "--bin: no such file: $3"
 	           unixBin["$2"]="$3"; shift 3 ;;
+	--host)    [[ -n "${2:-}" ]] || fUsage "--host needs a box name, such as vmDebARM64"; hostsAsked+=("$2"); shift 2 ;;
 	--held)    (($# >= 4)) || fUsage "--held needs a kind, a lock name and an ssh name"; held=("$2" "$3" "$4"); shift 4 ;;
 	-h|--help) sed -n '/^##	Purpose:/,/^##	History:/p' "${BASH_SOURCE[0]}" | sed '$d; s/^##	\{0,1\}//'; exit 0 ;;
 	*)         fUsage "unknown option: $1 (try --help)" ;;
@@ -93,6 +97,21 @@ wineTestFlags="-test.timeout=${REMOTE_GO_TEST_TIMEOUT_WINE}s -test.v"
 for name in "${!REMOTE_UNIX_WINE[@]}"; do
 	[[ "${REMOTE_UNIX_WINE[${name}]}" == windows/* ]] || fUsage "config.bash: REMOTE_UNIX_WINE for ${name} is not a target like windows/arm64"
 done
+## The boxes --host names, spelled as config.bash spells them. The lock still gets every box.
+declare -A hostOnly=()
+hostNames=()
+if ((${#hostsAsked[@]})); then
+	allSpecs=("${REMOTE_MAC_HOSTS[@]}" "${REMOTE_UNIX_HOSTS[@]}" "${REMOTE_WINDOWS_HOSTS[@]}")
+	for asked in "${hostsAsked[@]}"; do
+		found=""
+		for spec in "${allSpecs[@]}"; do
+			name="${spec%%:*}"
+			if [[ "${name,,}" == "${asked,,}" ]]; then found="${name}"; fi
+		done
+		[[ -n "${found}" ]] || fUsage "--host: no box named '${asked}' in config.bash. Boxes: ${allSpecs[*]%%:*}"
+		if [[ -z "${hostOnly[${found}]:-}" ]]; then hostOnly["${found}"]=1; hostNames+=("${found}"); fi
+	done
+fi
 
 fEcho_Clean(){ printf '%s\n' "$*"; }
 
@@ -393,18 +412,24 @@ fCandidate(){
 	fEcho_Clean "  SKIP: ${lockName}, not reachable over ssh (tried $(fSshNames "$1"))"
 	fResult "${lockName}" skip
 }
+## True for a box --host named, or for every box without it.
+fAsked(){ ((${#hostOnly[@]} == 0)) || [[ -n "${hostOnly[$1]:-}" ]] ;}
+if ((${#hostNames[@]})); then fEcho_Clean "  note: only the boxes --host names: ${hostNames[*]}"; fi
 declare -a macRun=() unixRun=() winRun=()
 declare -A unixTargets=()
 candidate=""
 for spec in "${REMOTE_MAC_HOSTS[@]}"; do
+	fAsked "$(fLockName "${spec}")" || continue
 	fCandidate "${spec}"; [[ -z "${candidate}" ]] || macRun+=("${candidate}")
 done
 for spec in "${REMOTE_UNIX_HOSTS[@]}"; do
+	fAsked "$(fLockName "${spec}")" || continue
 	fCandidate "${spec}"; [[ -n "${candidate}" ]] || continue
 	unixRun+=("${candidate}")
 	unixTargets["${REMOTE_UNIX_TARGETS[$(fLockName "${spec}")]}"]=1
 done
 for spec in "${REMOTE_WINDOWS_HOSTS[@]}"; do
+	fAsked "$(fLockName "${spec}")" || continue
 	fCandidate "${spec}"; [[ -z "${candidate}" ]] || winRun+=("${candidate}")
 done
 
@@ -554,3 +579,4 @@ if ((${#failed[@]})); then exit 1; fi
 ##		- 2026-11-24 JC: Every Go test run takes -test.timeout from REMOTE_GO_TEST_TIMEOUT, and the Wine limit is 300 s above it.
 ##		- 2026-11-24 JC: The run under Wine takes its own limit, REMOTE_GO_TEST_TIMEOUT_WINE.
 ##		- 2026-11-24 JC: SKIP and FAIL lines start with a capital after their label.
+##		- 2026-12-05 JC: --host runs only the boxes it names, so a box skipped as held can be run again alone.

@@ -50,6 +50,8 @@
 ##	   --no-dogfood        skip installing the build(s) locally
 ##	   --no-demogif        skip regenerating the demo gif
 ##	   --no-remote         skip the remote tests
+##	   --remote-host NAME  run the remote tests on that box only, named as in config.bash, such as
+##	                       vmDebARM64; give it again for more
 ##	   --no-publish        skip the git backup + publish stage
 ##	   --quick             what fits in about 10 minutes, and no host but origin: skips govulncheck, pip-audit, CodeQL, the demo gif and the remote tests
 ##	   --leakcheck         run every leak check even under --quick or --no-fuzz: a soak test of the everyday commands, and CodeQL over the Go code and its vendored dependencies for each release OS and over the pipeline's Python and the libraries it imports, with the heap profiles and CodeQL's reports kept in cicd/artifacts/leakcheck/
@@ -156,7 +158,7 @@ fUsage(){ fEcho_Clean "$*" >&2; exit 2; }
 
 ## Parse options. cliArgs keeps them for the move into the memory scope.
 cliArgs=("$@")
-assumeYes=0; quiet=0; quick=0; leakcheck=0; leakOpt=""; doSync=1; doLint=1; doTest=1; doFuzz=1; doParity=1; doRemote=1; noRemote=0; cliMessage=""
+assumeYes=0; quiet=0; quick=0; leakcheck=0; leakOpt=""; doSync=1; doLint=1; doTest=1; doFuzz=1; doParity=1; doRemote=1; noRemote=0; cliMessage=""; remoteHosts=()
 gate=0; installHook=0; stageOpts=(); containerOpt=""; gateAreas=(); handsOff=""; aliasNote=""; keepTemp=0; listOnly=0
 while (($#)); do case "$1" in
 	-q|--quiet)               quiet=1; assumeYes=1; shift ;;   ## quiet + unattended; publish runs quiet too
@@ -169,6 +171,8 @@ while (($#)); do case "$1" in
 	--no-dogfood)             DOGFOOD_TARGETS=(); stageOpts+=("$1"); shift ;;
 	--no-demogif)             DO_DEMOGIF=0; stageOpts+=("$1"); shift ;;
 	--no-remote)              doRemote=0; noRemote=1; stageOpts+=("$1"); shift ;;
+	--remote-host)            [[ -n "${2:-}" && "$2" != -* ]] || fUsage "--remote-host needs a box name, such as vmDebARM64"
+	                          remoteHosts+=("$2"); stageOpts+=("$1"); shift 2 ;;
 	--no-publish)             GIT_PUBLISH=(); stageOpts+=("$1"); shift ;;
 	## What fits in about 10 minutes, and reaches no host but origin. Every cross-build is a few
 	## seconds, so they all stay. Sync and publish stay too, since origin is the repo's own host.
@@ -236,6 +240,21 @@ if ((${#stageOpts[@]})); then
 		fUsage "--install-hook installs the hook and takes no stage options (got: ${stageOpts[*]})"
 	fi
 fi
+## --remote-host names a box stage 7 knows, spelled here as config.bash spells it, and needs a
+## run that has stage 7.
+if ((${#remoteHosts[@]})); then
+	((! noRemote)) || fUsage "--no-remote skips the remote tests, so it takes no --remote-host."
+	((! quick))    || fUsage "--quick runs no remote tests, so it takes no --remote-host."
+	remoteBoxes=(); for spec in "${REMOTE_MAC_HOSTS[@]}" "${REMOTE_UNIX_HOSTS[@]}" "${REMOTE_WINDOWS_HOSTS[@]}"; do remoteBoxes+=("${spec%%:*}"); done
+	for i in "${!remoteHosts[@]}"; do
+		found=""
+		for name in "${remoteBoxes[@]}"; do if [[ "${name,,}" == "${remoteHosts[i],,}" ]]; then found="${name}"; fi; done
+		[[ -n "${found}" ]] || fUsage "--remote-host: no box named '${remoteHosts[i]}' in config.bash. Boxes: ${remoteBoxes[*]}"
+		remoteHosts[i]="${found}"
+	done
+fi
+## True for a box --remote-host named, or for every box without it.
+fRemoteAsked(){ ((${#remoteHosts[@]} == 0)) || [[ " ${remoteHosts[*]} " == *" $1 "* ]] ;}
 if [[ -n "${containerOpt}" ]] && ((installHook)); then fUsage "${containerOpt} goes with a run, not --install-hook."; fi
 if ((installHook && (keepTemp || listOnly))); then
 	other="--keep-temp"; ((listOnly)) && other="--list"
@@ -654,7 +673,7 @@ fGoVersion(){ git describe --tags --always --dirty --match 'v*' 2>/dev/null || e
 ## this only hands it the seconds. Taken from the commit rather than the clock so the same
 ## source builds to the same bytes; a wall-clock stamp would mean nobody, including us,
 ## could ever rebuild a published asset to its published checksum.
-fGoBuildEpoch(){ git log -1 --format=%ct 2>/dev/null || echo 0 ;}
+fGoBuildEpoch(){ git -c log.showSignature=false log -1 --format=%ct 2>/dev/null || echo 0 ;}
 ## The native build, which the suites run against. They take whatever sits at that path, so
 ## each step that runs one builds first, unless an earlier step in this run already did.
 nativeBuilt=0
@@ -1056,7 +1075,9 @@ elif ((DO_DEMOGIF)); then
 else
 	fEcho_Clean "Demo gif ............: $(fOffWhy demogif)"
 fi
-if ((doRemote)) && [[ -f "${REMOTE_TEST_CMD[0]:-}" ]]; then
+if ((doRemote)) && [[ -f "${REMOTE_TEST_CMD[0]:-}" ]] && ((${#remoteHosts[@]})); then
+	fEcho_Clean "Remote tests ........: ${REMOTE_TEST_CMD[*]} (only ${remoteHosts[*]}, from --remote-host)"
+elif ((doRemote)) && [[ -f "${REMOTE_TEST_CMD[0]:-}" ]]; then
 	fEcho_Clean "Remote tests ........: ${REMOTE_TEST_CMD[*]} (${REMOTE_MAC_HOSTS[*]%%:*} ${REMOTE_UNIX_HOSTS[*]%%:*}; first free of ${REMOTE_WINDOWS_HOSTS[*]%%:*})"
 elif ((doRemote)); then
 	fEcho_Clean "Remote tests ........: (no harness yet: ${REMOTE_TEST_CMD[0]:-cicd/remote-tests.bash})"
@@ -1090,7 +1111,8 @@ if ((listOnly)); then
 	((! doParity)) || [[ ! -f "${PARITY_CMD[0]:-}" ]] || fListTests "$(fStepOf parity)  Backwards compatibility" "${PARITY_CMD[0]}"
 	if ((doRemote)) && [[ -f "${REMOTE_TEST_CMD[0]:-}" ]]; then
 		fEcho_Clean
-		fEcho_Clean "$(fStepOf remote)  Remote tests: the Go unit tests above on every box, and the regression tests on ${REMOTE_MAC_HOSTS[*]%%:*} ${REMOTE_UNIX_HOSTS[*]%%:*}"
+		if ((${#remoteHosts[@]})); then fEcho_Clean "$(fStepOf remote)  Remote tests: the Go unit tests above, and the regression tests where the box runs them, on ${remoteHosts[*]} only"
+		else fEcho_Clean "$(fStepOf remote)  Remote tests: the Go unit tests above on every box, and the regression tests on ${REMOTE_MAC_HOSTS[*]%%:*} ${REMOTE_UNIX_HOSTS[*]%%:*}"; fi
 	fi
 	fEcho_Clean
 	exit 0
@@ -1399,7 +1421,7 @@ else
 	demoTag="${demoTags%%$'\n'*}"
 	if fIsReleaseVersion "${demoTag}"; then
 		demoVersion="${demoTag#v}"
-		demoBuildEpoch="$(git log -1 --format=%ct "${demoTag}^{commit}" 2>/dev/null || true)"
+		demoBuildEpoch="$(git -c log.showSignature=false log -1 --format=%ct "${demoTag}^{commit}" 2>/dev/null || true)"
 	elif [[ -n "${demoTag}" ]]; then
 		fEcho "WARNING: The newest v* tag '${demoTag}' is not a version, so the demo build is stamped 0.0.0"
 	fi
@@ -1474,18 +1496,25 @@ if ((! doRemote)); then
 elif [[ ! -f "${REMOTE_TEST_CMD[0]:-}" ]]; then
 	fEcho_Clean "no remote test harness (${REMOTE_TEST_CMD[0]:-cicd/remote-tests.bash})"
 else
-	remoteBin="${root}/${GO_MODULE_DIR}/${EXE_NAME}-darwin-universal"
-	fCrossBuild darwin/universal "${remoteBin}"
-	remoteArgs=(--mac-bin "${remoteBin}"); remoteBins=("${remoteBin}")
+	## Only the builds the boxes --remote-host names will use.
+	remoteArgs=(); remoteBins=(); macAsked=0; unixAsked=" "
+	for spec in "${REMOTE_MAC_HOSTS[@]}"; do if fRemoteAsked "${spec%%:*}"; then macAsked=1; fi; done
+	for spec in "${REMOTE_UNIX_HOSTS[@]}"; do if fRemoteAsked "${spec%%:*}"; then unixAsked+="${REMOTE_UNIX_TARGETS[${spec%%:*}]:-} "; fi; done
+	if ((macAsked)); then
+		remoteBin="${root}/${GO_MODULE_DIR}/${EXE_NAME}-darwin-universal"
+		fCrossBuild darwin/universal "${remoteBin}"
+		remoteArgs=(--mac-bin "${remoteBin}"); remoteBins=("${remoteBin}")
+	fi
 	for t in "${remoteTargets[@]}"; do
-		[[ -n "${t}" ]] || continue
+		[[ -n "${t}" && "${unixAsked}" == *" ${t} "* ]] || continue
 		remoteBins+=("${root}/${GO_MODULE_DIR}/${EXE_NAME}-${t/\//-}")
 		fCrossBuild "${t}" "${remoteBins[-1]}"
 		remoteArgs+=(--bin "${t}" "${remoteBins[-1]}")
 	done
+	for name in "${remoteHosts[@]}"; do remoteArgs+=(--host "${name}"); done
 	remoteRc=0
-	"${REMOTE_TEST_CMD[@]}" "${remoteArgs[@]}" || remoteRc=$?
-	rm -f -- "${remoteBins[@]}"
+	"${REMOTE_TEST_CMD[@]}" ${remoteArgs[@]+"${remoteArgs[@]}"} || remoteRc=$?
+	((${#remoteBins[@]} == 0)) || rm -f -- "${remoteBins[@]}"
 	((remoteRc == 0)) || fDie "Remote tests failed (see above)"
 fi
 fStepEnd
@@ -1585,3 +1614,5 @@ fEcho_Clean
 ##		- 2026-11-23 JC: In the container, the run's uid gets a passwd entry through nss_wrapper, so ssh starts there.
 ##		- 2026-11-24 JC: Warnings start with a capital after their label.
 ##		- 2026-12-04 JC: Stage 0 puts its stash back through fStashPopIndex, shared with the publisher, so a staged edit near a change from origin no longer stops the run as a clash.
+##	- 20261205 JC: The commit-time reads (build epoch, demo epoch) turn log.showSignature off, since its check printed ahead of the value.
+##		- 2026-12-05 JC: --remote-host runs stage 7 on the boxes it names only, with only the builds they use.

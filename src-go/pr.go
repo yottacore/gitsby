@@ -115,6 +115,23 @@ func (a *app) glabArgs(args ...string) []string {
 	return append(args, "-R", a.glabRepoArg())
 }
 
+// ghArgs adds origin as the repo. Left to itself gh picks the remote 'gh repo set-default' marked, or with none its first by name, upstream ahead of origin, so a fork's clone listed and opened pull requests on the repo it was forked from (2026120415311055). With no host or path to name, gh does its own lookup.
+func (a *app) ghArgs(args ...string) []string {
+	if repo := a.ghRepoArg(); repo != "" {
+		return append(args, "-R", repo)
+	}
+	return args
+}
+
+// ghRepoArg is origin as ghArgs names it, or nothing when origin's URL has no host and path to give.
+func (a *app) ghRepoArg() string {
+	ref := a.originRef()
+	if ref.host == "" || ref.owner == "" || ref.name == "" {
+		return ""
+	}
+	return ref.host + "/" + ref.owner + "/" + ref.name
+}
+
 func (a *app) prListArgs() []string {
 	if a.pr.tool == toolGlab {
 		return a.glabArgs("mr", "list")
@@ -122,7 +139,7 @@ func (a *app) prListArgs() []string {
 	if a.pr.tool == toolTea {
 		return []string{"pulls", "list"}
 	}
-	return []string{"pr", "list"}
+	return a.ghArgs("pr", "list")
 }
 
 // prViewArgs is a list of calls, not one: what gh needs two commands for, tea does
@@ -134,7 +151,7 @@ func (a *app) prViewArgs() [][]string {
 	if a.pr.tool == toolTea {
 		return [][]string{{"pulls", a.pr.num, "--fields", teaDetailFields}}
 	}
-	return [][]string{{"pr", "view", a.pr.num}, {"pr", "diff", a.pr.num}}
+	return [][]string{a.ghArgs("pr", "view", a.pr.num), a.ghArgs("pr", "diff", a.pr.num)}
 }
 
 func (a *app) prCreateArgs() []string {
@@ -145,7 +162,7 @@ func (a *app) prCreateArgs() []string {
 	if a.pr.tool == toolTea {
 		return []string{"pulls", "create", a.prBaseFlag(), base, "--head", a.pr.headBranch, "--title", a.pr.title}
 	}
-	return []string{"pr", "create", a.prBaseFlag(), base, "--head", a.pr.headBranch, "--title", a.pr.title, "--body", ""}
+	return a.ghArgs("pr", "create", a.prBaseFlag(), base, "--head", a.pr.headBranch, "--title", a.pr.title, "--body", "")
 }
 
 // prBaseFlag is how each tool names the branch a new PR goes into. The plan line
@@ -164,7 +181,7 @@ func (a *app) prApproveArgs() []string {
 	if a.pr.tool == toolTea {
 		return []string{"pulls", "approve", a.pr.num}
 	}
-	return []string{"pr", "review", a.pr.num, "--approve"}
+	return a.ghArgs("pr", "review", a.pr.num, "--approve")
 }
 
 // prMergeArgs deletes the PR's branch with the merge, except for a fork's: that
@@ -181,9 +198,9 @@ func (a *app) prMergeArgs() []string {
 		return []string{"pulls", "merge", a.pr.num, "--style", "merge"}
 	}
 	if a.pr.fork {
-		return []string{"pr", "merge", a.pr.num, "--merge"}
+		return a.ghArgs("pr", "merge", a.pr.num, "--merge")
 	}
-	return []string{"pr", "merge", a.pr.num, "--merge", "--delete-branch"}
+	return a.ghArgs("pr", "merge", a.pr.num, "--merge", "--delete-branch")
 }
 
 // prCleanArgs is the branch delete gh folds into its own merge and tea does not.
@@ -197,15 +214,11 @@ func (a *app) prCleanArgs() []string {
 	return nil
 }
 
-// prLocalCleanArgs is the local half of the branch delete, for the tool whose merge
-// takes only the git host's copy: glab's --remove-source-branch leaves ours, where
-// gh's --delete-branch and tea's clean take both. -D as gh does it, since the
-// preflight refused a branch with commits origin's copy lacks, and the run asks
-// again just before. Not while pr ok stays on that branch, which git won't delete,
-// and not for a fork's PR, whose branch only shares a name with ours.
+// prLocalCleanArgs is the local half of the branch delete, for a merge that takes only the git host's copy: glab's --remove-source-branch, and gh's --delete-branch once -R names the repo, since gh then skips its local delete (gh 2.96). tea's clean, and gh left to find the repo itself, take both. -D as gh does it, since the preflight refused a branch with commits origin's copy lacks, and the run asks again just before. Not while pr ok stays on that branch, which git won't delete, and not for a fork's PR, whose branch only shares a name with ours.
 func (a *app) prLocalCleanArgs() []string {
 	head := a.pr.headBranch
-	if a.pr.tool != toolGlab || a.pr.fork || !a.branchExistsLocal(head) || (head == a.currentBranch() && !a.prOkMoves()) {
+	hostOnly := a.pr.tool == toolGlab || (a.pr.tool == toolGh && a.ghRepoArg() != "")
+	if !hostOnly || a.pr.fork || !a.branchExistsLocal(head) || (head == a.currentBranch() && !a.prOkMoves()) {
 		return nil
 	}
 	return []string{"branch", "-D", head}
@@ -634,7 +647,7 @@ func (a *app) openPrForBranch(prBranch string) string {
 	case toolTea:
 		out, ok = runOutOK(a.pr.cli, "pulls", "list", "--state", "open", "--fields", "index,head", "--output", "tsv")
 	default:
-		out, ok = runOutOK("gh", "pr", "list", "--head", prBranch, "--state", "open", "--json", "number,isCrossRepository")
+		out, ok = runOutOK("gh", a.ghArgs("pr", "list", "--head", prBranch, "--state", "open", "--json", "number,isCrossRepository")...)
 	}
 	if !ok {
 		return ""
@@ -693,7 +706,7 @@ func (a *app) readPr() (head, base, state string, fork, ok bool) {
 		head = records[0]["head"]
 		return headBranchName(head), records[0]["base"], records[0]["state"], strings.Contains(head, ":"), true
 	}
-	info, ran := runOutOK("gh", "pr", "view", a.pr.num, "--json", "headRefName,baseRefName,state,isCrossRepository", "--jq", ".headRefName, .baseRefName, .state, .isCrossRepository")
+	info, ran := runOutOK("gh", a.ghArgs("pr", "view", a.pr.num, "--json", "headRefName,baseRefName,state,isCrossRepository", "--jq", ".headRefName, .baseRefName, .state, .isCrossRepository")...)
 	fields := splitLines(info)
 	if !ran || len(fields) != 4 || (fields[3] != "true" && fields[3] != "false") {
 		return "", "", "", false, false

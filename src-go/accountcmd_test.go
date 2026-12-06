@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -1598,6 +1599,96 @@ func TestAccountUnsetPlanNamesEveryLineThatGoes(t *testing.T) { // [dfg0h]
 	plan, _, err := a.accountUnsetPlan()
 	if err != nil || !plan.reshapes || !slices.Contains(plan.gone, goneLine{0, "# again"}) {
 		t.Errorf("rewrite: reshapes = %v, gone = %v, err = %v; want the comment, unnumbered", plan.reshapes, plan.gone, err)
+	}
+}
+
+// The module folds a line into an earlier one with the same value, and the save that follows rewrites the file without it. The plans named only the lines the module kept, so A, B, A listed 2 lines and the save took 3.
+func TestUnsetPlanNamesAFoldedRepeat(t *testing.T) { // [dg839]
+	cases := []struct {
+		body    string
+		gone    []string
+		reshape bool
+		saved   string
+	}{
+		{"account: work\n\temail: a@x\n\temail: b@x\n\temail: a@x\n\tname: N\n", []string{"email: a@x", "email: a@x", "email: b@x"}, false, ""},
+		{"account: work\n\temail: a@x\n\temail: a@x\n\tname: N\n", []string{"email: a@x", "email: a@x"}, false, ""},
+		// Not in the save's layout, so the folded line comes after the compare's.
+		{"account: work\n    email: a@x\n    email: b@x\n    email: a@x\n    name: N\n", []string{"email: a@x", "email: a@x", "email: b@x"}, true, ""},
+		// Another key's fold goes in the same rewrite.
+		{"account: work\n\temail: a@x\n\temail: b@x\n\temail: a@x\n\tname: N\nprotocol: ssh\nprotocol: ssh\n", []string{"email: a@x", "email: a@x", "email: b@x", "protocol: ssh"}, false, "protocol: ssh\n"},
+	}
+	for _, c := range cases {
+		a, file := unsetApp(t, c.body, "work", "email")
+		plan, done, err := a.accountUnsetPlan()
+		if err != nil || done || plan.unlisted || plan.reshapes != c.reshape {
+			t.Fatalf("%q: done = %v, unlisted = %v, reshapes = %v, err = %v", c.body, done, plan.unlisted, plan.reshapes, err)
+		}
+		if !slices.Equal(texts(plan.gone), c.gone) || len(plan.added) > 0 {
+			t.Errorf("%q: plan removes %v and adds %v; want %v", c.body, plan.gone, plan.added, c.gone)
+		}
+		a.set = &plan
+		if err := a.cmdAccountSet(); err != nil {
+			t.Fatalf("unset: %v", err)
+		}
+		if got := readBack(t, file); got != "account: work\n\tname: N\n"+c.saved {
+			t.Errorf("%q: saved\n%s", c.body, got)
+		}
+	}
+	// Printed, one remove: line each.
+	a, _ := unsetApp(t, cases[0].body, "work", "email")
+	plan, _, err := a.accountUnsetPlan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, buf, _ := testPrinter()
+	a.out, a.set = p, &plan
+	a.preview("account-set")
+	out := buf.String()
+	if n := strings.Count(out, "remove:  email: a@x"); n != 2 || strings.Contains(out, "also:") {
+		t.Errorf("plan names email: a@x %d times, want 2, and no also: line:\n%s", n, out)
+	}
+}
+
+// account set over A, A writes the new value on the first line and drops the second, which the plan didn't name. A rewrite for another reason drops another key's fold too. A save that keeps lines names nothing more.
+func TestSetPlanNamesAFoldedRepeat(t *testing.T) { // [dg83a]
+	cases := []struct {
+		body, key string
+		folded    []goneLine
+		lost      []string
+		reshape   bool
+	}{
+		{"account: work\n\temail: a@x\n\tname: N\n\temail: a@x\n", "email", []goneLine{{4, "email: a@x"}}, []string{"email: a@x", "email: a@x"}, false},
+		{"account: work\n    email: a@x\n    name: N\n    email: a@x # tr\n", "email", []goneLine{{4, "email: a@x # tr"}}, nil, true},
+		{"account: work\n\temail: a@x\n\tname: N\n\temail: a@x\n", "name", nil, []string{"name: N"}, false},
+		// A key added under a dotted line rewrites the file, which drops another key's fold.
+		{"account.work.host: h\naccount.work.email: a@x\naccount.work.email: a@x\n", "name", []goneLine{{3, "account.work.email: a@x"}}, nil, true},
+	}
+	for _, c := range cases {
+		a, file := setApp(t, c.body, "work", c.key, "z@x")
+		plan, err := a.accountSetPlan()
+		if err != nil || plan.reshapes != c.reshape {
+			t.Fatalf("%q: reshapes = %v, err = %v", c.body, plan.reshapes, err)
+		}
+		if !slices.Equal(plan.folded, c.folded) {
+			t.Errorf("%q set %s: plan drops %v; want %v", c.body, c.key, plan.folded, c.folded)
+		}
+		p, buf, _ := testPrinter()
+		a.out, a.set = p, &plan
+		a.preview("account-set")
+		out := buf.String()
+		for _, f := range c.folded {
+			if want := "remove:  line " + strconv.Itoa(f.num) + ", " + f.text; !strings.Contains(out, want) {
+				t.Errorf("%q: plan has no %q:\n%s", c.body, want, out)
+			}
+		}
+		if err := a.cmdAccountSet(); err != nil {
+			t.Fatalf("set: %v", err)
+		}
+		if c.lost != nil {
+			if left := linesLeft(c.body, readBack(t, file)); !slices.Equal(texts(left), c.lost) {
+				t.Errorf("%q set %s: the file lost %v; want %v", c.body, c.key, left, c.lost)
+			}
+		}
 	}
 }
 

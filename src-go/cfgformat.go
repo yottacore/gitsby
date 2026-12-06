@@ -18,6 +18,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -558,6 +559,20 @@ func (mig *formatMigration) formatName() string {
 // folderWriteFix is the Fix where a conversion couldn't write in the file's folder.
 const folderWriteFix = "Make the folder it is in writable, then run this again."
 
+// readOnlyFix is the Fix where the file's folder is on a filesystem mounted read-only.
+const readOnlyFix = "Make the filesystem it is on writable, then run this again."
+
+// conversionFix is the Fix for a conversion step refused beside the file. A read-only filesystem and a permissions error refuse the same way every run, so each gets its own Fix; any other reason gets none, and account set says to run it again.
+func conversionFix(err error, permFix string) string {
+	switch {
+	case errors.Is(err, syscall.EROFS):
+		return readOnlyFix
+	case errors.Is(err, fs.ErrPermission):
+		return permFix
+	}
+	return ""
+}
+
 // replaceOldFormat keeps the file as read under its backup name, then writes the
 // converted text over it. Under the same lock 'account set' takes, and only while
 // the file still has what was read: another run may have converted it already.
@@ -577,7 +592,7 @@ func replaceOldFormat(file, read, converted string, mig *formatMigration) {
 			// A new file of ours, so not the held-file Fix the rename gets; without one, account set says to run it again, which fails the same way.
 			mig.why, mig.fix = "the folder it is in can't be written", folderWriteFix
 		case cause != nil:
-			mig.why = "the lock beside it couldn't be made: " + causeText(cause)
+			mig.why, mig.fix = "the lock beside it couldn't be made: "+causeText(cause), conversionFix(cause, folderWriteFix)
 		default:
 			mig.why = "another run held the lock beside it"
 		}
@@ -603,10 +618,7 @@ func replaceOldFormat(file, read, converted string, mig *formatMigration) {
 	}
 	backup := backupName(target, mig, time.Now())
 	if _, err := createNew(backup, read, fi.Mode().Perm()); err != nil {
-		mig.why = "the old copy couldn't be written: " + causeText(err)
-		if errors.Is(err, fs.ErrPermission) {
-			mig.fix = folderWriteFix
-		}
+		mig.why, mig.fix = "the old copy couldn't be written: "+causeText(err), conversionFix(err, folderWriteFix)
 		return
 	}
 	// The file's own time, so a copy moved back reads as the file did: the time is
@@ -622,9 +634,7 @@ func replaceOldFormat(file, read, converted string, mig *formatMigration) {
 		mig.why = causeText(err)
 		// A rename over the file, as the save in 'account set' is, so the same Fix:
 		// on Windows a program holding the file refuses it as a permissions error.
-		if errors.Is(err, fs.ErrPermission) {
-			mig.fix = replaceFix(runtime.GOOS, folderWriteFix)
-		}
+		mig.fix = conversionFix(err, replaceFix(runtime.GOOS, folderWriteFix))
 		return
 	}
 	mig.backup, mig.done = backup, true

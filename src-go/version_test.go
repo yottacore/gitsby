@@ -42,18 +42,19 @@ func TestCrockfordBase32(t *testing.T) { // [dbshz]
 }
 
 func TestCrockfordAlphabetOmitsAmbiguousLetters(t *testing.T) { // [dbsj0]
-	// Kit's alphabet is private. Minutes 32 to 63 end in each of its letters, in order.
+	// Kit's alphabet is private. Minutes 32 to 63 are "1" then each of its letters, in order, if the base is 32.
 	var b strings.Builder
 	for n := int64(32); n < 64; n++ {
 		s := buildinfo.BuildNumber(time.Unix(946684800+n*60, 0))
-		if s == "" {
-			t.Fatalf("buildinfo.BuildNumber(minute %d) is empty", n)
+		if len(s) != 2 || s[0] != '1' {
+			t.Fatalf("buildinfo.BuildNumber(minute %d) = %q, want \"1\" and one letter", n, s)
 		}
-		b.WriteString(s[len(s)-1:])
+		b.WriteString(s[1:])
 	}
 	crockford32 := b.String()
-	if len(crockford32) != 32 {
-		t.Fatalf("alphabet is %d characters, want 32", len(crockford32))
+	// The test IDs, past build numbers and test-id.bash all use this exact order, so a swap breaks them.
+	if want := "0123456789abcdefghjkmnpqrstvwxyz"; crockford32 != want {
+		t.Errorf("alphabet is %q, want %q", crockford32, want)
 	}
 	for _, c := range "ilou" {
 		if strings.ContainsRune(crockford32, c) {

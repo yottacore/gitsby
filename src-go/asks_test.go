@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -188,6 +189,35 @@ func TestFetchReadsOriginHeadOnce(t *testing.T) { // [ddgbq]
 	}
 	if n := callsTo(t, gitLog, "symbolic-ref"); n != 1 {
 		t.Errorf("origin/HEAD was read %d times, want 1", n)
+	}
+}
+
+// An account's sshKey sets GIT_SSH_COMMAND after the alias lookup that picks the account, so the SSH line's read carried '-i' and '-o IdentitiesOnly=yes' and asked ssh -G again (2026120415311038).
+func TestSSHConfigAskedOnceWithAccountKey(t *testing.T) { // [dg83w]
+	sshLog := logCalls(t, "ssh", `[ "$1" = -G ] && printf 'user git\nhostname github.com\nidentityfile /etc/hostname\n'`)
+	t.Setenv("GIT_SSH_COMMAND", "")
+	t.Chdir(t.TempDir())
+	url := "git@gh-work:acme/proj.git"
+	a := &app{}
+	if got := parseRemote(url, a.sshArgv).host; got != "github.com" {
+		t.Errorf("parseRemote(%q).host = %q, want the alias resolved", url, got)
+	}
+	t.Setenv("GIT_SSH_COMMAND", sshKeyCommand("/keys/work"))
+	if got := readSSHConfig(sshConfigArgs(a.sshArgv(), sshDest(url))); got.user != "git" || got.host != "github.com" {
+		t.Errorf("readSSHConfig = %+v, want git at github.com", got)
+	}
+	if n := callsTo(t, sshLog, "-G"); n != 1 {
+		t.Errorf("ssh -G was asked %d times, want 1 shared by the alias lookup and the SSH line", n)
+	}
+	// Other words still reach the read, an option's argument is never taken for '-i', and '-o' keeps any other option.
+	for _, tc := range []struct{ in, want []string }{
+		{[]string{"ssh", "-F", "/c", "-i", "/k", "-o", "identitiesonly=no", "-oIdentitiesOnly=yes"}, []string{"ssh", "-F", "/c", "-G", "--", "h"}},
+		{[]string{"ssh", "-l", "-i", "-o", "User=bob", "-v"}, []string{"ssh", "-l", "-i", "-o", "User=bob", "-v", "-G", "--", "h"}},
+		{[]string{"ssh", "-i"}, []string{"ssh", "-i", "-G", "--", "h"}},
+	} {
+		if got := sshConfigArgs(tc.in, []string{"--", "h"}); !slices.Equal(got, tc.want) {
+			t.Errorf("sshConfigArgs(%q) = %q, want %q", tc.in, got, tc.want)
+		}
 	}
 }
 

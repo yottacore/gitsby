@@ -272,8 +272,7 @@ func TestPrCreateDispFlags(t *testing.T) { // [dfnbg]
 	}
 }
 
-// glab's merge deletes only the git host's copy of the branch, so pr ok deletes
-// ours after it. gh's merge and tea's clean already take both.
+// glab's merge deletes only the git host's copy of the branch, and so does gh's once -R names the repo, so pr ok deletes ours after it. tea's clean, and gh with no repo to name, take both.
 func TestPrLocalCleanArgs(t *testing.T) { // [dfnbh]
 	_, clone := gittest.Repo(t)
 	gittest.Git(t, clone, "checkout", "-q", "-b", "feat")
@@ -300,6 +299,11 @@ func TestPrLocalCleanArgs(t *testing.T) { // [dfnbh]
 	gittest.Git(t, clone, "checkout", "-q", "feat")
 	gittest.Git(t, clone, "branch", "-q", "--set-upstream-to", "origin/other")
 	try("glab, staying on it", toolGlab, "feat", nil)
+	// gh 2.96 skips the local delete when -R is given, which ghArgs gives for a GitHub origin.
+	gittest.Git(t, clone, "remote", "set-url", "origin", "git@github.com:me/proj.git")
+	try("gh on GitHub, staying on it", toolGh, "feat", nil)
+	gittest.Git(t, clone, "checkout", "-q", "main")
+	try("gh on GitHub, from elsewhere", toolGh, "feat", []string{"branch", "-D", "feat"})
 }
 
 // A fork's PR proposes the fork's branch, which shares at most a name with ours,
@@ -356,6 +360,46 @@ func TestOwnOpenPr(t *testing.T) { // [dg689]
 	}
 }
 
+// Every gh pull request call names origin. gh's own pick is upstream in a fork's clone, where origin's own pull request is a cross-repository one there, and the open-PR check passed over it.
+func TestGhNamesOrigin(t *testing.T) { // [dg81x]
+	_, clone := gittest.Repo(t)
+	t.Chdir(clone)
+	gittest.Git(t, clone, "remote", "set-url", "origin", "git@github.com:me/proj.git")
+	gittest.Git(t, clone, "remote", "add", "upstream", "https://github.com/them/proj.git")
+	gittest.Git(t, clone, "config", "remote.upstream.gh-resolved", "base")
+	ghLog := logCalls(t, "gh", `case "$1 $2" in "pr list") echo '[{"number":5,"isCrossRepository":false}]' ;; "pr view") printf 'feat\ndev\nOPEN\nfalse\n' ;; esac`)
+	a := newApp(newPrinter())
+	a.pr.tool, a.pr.cli, a.pr.sub, a.pr.num, a.pr.headBranch, a.pr.title = toolGh, "gh", "create", "5", "feat", "T"
+	a.git.mergeTarget.set("dev")
+	calls := map[string][]string{"list": a.prListArgs(), "create": a.prCreateArgs(), "approve": a.prApproveArgs(), "merge": a.prMergeArgs()}
+	for i, view := range a.prViewArgs() {
+		calls[fmt.Sprint("view ", i)] = view
+	}
+	a.pr.fork = true
+	calls["fork merge"] = a.prMergeArgs()
+	for label, args := range calls {
+		if !slices.Equal(args[len(args)-2:], []string{"-R", "github.com/me/proj"}) {
+			t.Errorf("%s: gh %q doesn't name origin", label, args)
+		}
+	}
+	if got := a.openPrForBranch("feat"); got != "5" {
+		t.Errorf("openPrForBranch = %q, want 5", got)
+	}
+	if head, _, _, _, ok := a.readPr(); !ok || head != "feat" {
+		t.Errorf("readPr = %q, %v", head, ok)
+	}
+	if n, all := callsTo(t, ghLog, " -R github.com/me/proj"), callsTo(t, ghLog, ""); n != 2 || all != 2 {
+		t.Errorf("%d of %d gh reads named origin, want 2 of 2", n, all)
+	}
+	// Nothing to name: gh does its own lookup, as before.
+	gittest.Git(t, clone, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "o.git"))
+	a = newApp(newPrinter())
+	a.pr.tool, a.pr.num = toolGh, "5"
+	if got := a.prApproveArgs(); slices.Contains(got, "-R") {
+		t.Errorf("a local origin gave gh %q", got)
+	}
+}
+
 // The state block names the PR's branch and its base, since the merge line
 // names neither. pr create's plan line names its base already.
 func TestPrOkLine(t *testing.T) { // [dfq5d]
@@ -381,6 +425,7 @@ func TestPrOkLine(t *testing.T) { // [dfq5d]
 // 'pr <n>' is the PR and its diff. gh takes a call for each; tea's detail view
 // has the diff in one.
 func TestPrViewArgsPerTool(t *testing.T) { // [dd5ga]
+	t.Chdir(t.TempDir()) // gh's -R reads origin, and this repo's isn't the test's
 	for _, tc := range []struct {
 		name string
 		tool hostTool
@@ -405,6 +450,7 @@ func TestCmdPrViewRunsEachCall(t *testing.T) { // [dd5gb]
 	if !inPath("true") {
 		t.Skip("no 'true' to stand in for gh")
 	}
+	t.Chdir(t.TempDir()) // gh's -R reads origin, and this repo's isn't the test's
 	p, out, _ := testPrinter()
 	a := newApp(p)
 	a.pr.tool, a.pr.num, a.pr.cli = toolGh, "7", "true"
@@ -1509,9 +1555,7 @@ func TestOlderBuildNestedKeepsTokens(t *testing.T) { // [dg6a0]
 	}
 }
 
-// The host ends at the first '/', '?' or '#', as net/url and git read it, so a '?@'
-// or '#@' can't put the account's host where the token check reads it
-// (2026112017135807).
+// The host ends at the first '/', '?' or '#', as net/url and git read it, so a '?@' or '#@' can't put the account's host where the token check reads it (2026112017135807). An ssh:// host ends only at '/', as git's connect.c reads it, so there the '?@' names the host git's ssh connects to (2026120414055627).
 func TestSplitRemoteURLHostEnds(t *testing.T) { // [dfjxd]
 	for _, c := range []struct{ in, host, path string }{
 		{"http://127.0.0.1:8080?@ghe.example.test/x", "127.0.0.1", ""},
@@ -1523,7 +1567,8 @@ func TestSplitRemoteURLHostEnds(t *testing.T) { // [dfjxd]
 		{"https://github.com/acme/proj.git?x=1#y", "github.com", "acme/proj.git"},
 		{"ssh://git@[::1]:22/acme/proj.git", "::1", "acme/proj.git"},
 		{"ssh://git@host.test:owner/proj.git", "host.test", "proj.git"},
-		{"ssh://git@host.test?@github.com/acme/proj.git", "host.test", ""},
+		{"ssh://git@host.test?@github.com/acme/proj.git", "github.com", "acme/proj.git"},
+		{"ssh://git@host.test#@github.com/acme/proj.git", "github.com", "acme/proj.git"},
 		{"git@github.com:acme/proj.git", "github.com", "acme/proj.git"},
 	} {
 		if host, path, _ := splitRemoteURL(c.in); host != c.host || path != c.path {

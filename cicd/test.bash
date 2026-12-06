@@ -427,6 +427,20 @@ fLabelsCapitalized(){ local f="" line="" word="" n=0 bad=0
 	done < <(cd "${root}" && git ls-files -- 'cicd/*.bash' 'cicd/*.ps1' install.bash install.ps1 ':!cicd/test.bash')
 	((n > 0 && bad == 0))
 }
+## Succeeds when every git read of commit text in the pipeline scripts and installers turns log.showSignature off, and the walk found at least one. Under the setting a signed commit puts "No signature" ahead of the value read. test.bash is left out, since its fixtures read their own repos.
+fSigReadsPinned(){ local f="" line="" n=0 bad=0
+	local re='(^|[^[:alnum:]_.-])git([[:space:]]+-[Cc][[:space:]]+("[^"]*"|[^[:space:]]+))*[[:space:]]+(log|whatchanged|shortlog|show[[:space:]][^|;]*(-s|--format|--pretty|--no-patch))([[:space:]]|\)|$)'
+	while IFS= read -r f; do
+		while IFS= read -r line; do
+			[[ "${line}" =~ ^[[:space:]]*# ]] && continue
+			[[ "${line}" =~ ${re} ]] || continue
+			n=$((n + 1))
+			[[ "${line}" == *log.showSignature=false* ]] && continue
+			echo "read without log.showSignature=false: ${f}: ${line#"${line%%[![:space:]]*}"}"; bad=1
+		done < "${root}/${f}"
+	done < <(cd "${root}" && git ls-files -- 'cicd/*.bash' 'cicd/*.sh' 'cicd/*.ps1' install.bash install.ps1 ':!cicd/test.bash')
+	((n > 0 && bad == 0))
+}
 ## Succeeds when every fDie message in the pipeline scripts, and every error a utility script
 ## prints after its own name, starts with a capital. fDie adds its label inside, so this reads
 ## the callers. Skip and fail helpers in the utilities count too. A tool's, script's or option's
@@ -886,6 +900,15 @@ fGateAliasSays(){
 fGateHandsOffRefuses(){
 	fGateSays 2 'never publishes, so it takes no -m' --merge-gate -m hi && fGateSays 2 'takes no --quick' --ci --quick \
 		&& fGateSays 2 'separate runs' --merge-gate --backlog-run-full && fGateSays 2 'separate runs' --gate --merge-gate
+}
+## --remote-host refuses a box config.bash lacks, and any run without stage 7, before a step starts.
+fGateRemoteHostRefuses(){
+	fGateSays 2 "^--remote-host: no box named 'vmNope' in config\.bash\. Boxes: b26 vmFreeBSD vmDebARM64 b29w vm925w\$" -y --no-container --remote-host vmNope \
+		&& fGateSays 2 'skips the remote tests, so it takes no --remote-host' -y --no-container --no-remote --remote-host vmDebARM64 \
+		&& fGateSays 2 'runs no remote tests, so it takes no --remote-host' -y --no-container --quick --remote-host vmDebARM64 \
+		&& fGateSays 2 'takes no stage options \(got: --remote-host\)' --backlog-run-quick --remote-host vmDebARM64 \
+		&& fGateSays 2 'needs a box name' -y --remote-host --no-sync \
+		&& [[ ! -s "${gateCalls}" ]]
 }
 fGateLong(){
 	local s
@@ -3999,20 +4022,22 @@ case "$1 $2" in
 	               ## FAKE_GH_HEAD lets a check merge a PR whose branch isn't the one we're standing on.
 	               ## It merges what ORIGIN has, not the local branch - the whole point of the
 	               ## unpushed-commit guard - and deletes the local copy too, with -D, like gh does.
+	               ## gh 2.96 skips the local delete when -R names the repo, and so does this.
 	               prBranch="${FAKE_GH_HEAD:-$(git branch --show-current)}"
+	               prLocal=1; [[ " $* " == *" -R "* ]] && prLocal=0
 	               ## A fork's PR is merged from the refs/pull/<n>/head GitHub keeps on origin. gh skips
 	               ## the git host's delete for it, and with --delete-branch still takes ours of that name.
 	               if [[ -n "${FAKE_GH_FORK:-}" ]]; then
 	                 prKeep="$(git ls-remote origin "refs/pull/$3/head")"
 	                 git push --quiet origin "${prKeep%%[[:space:]]*}:refs/heads/${FAKE_GH_BASE:-dev}"
-	                 [[ " $* " == *" --delete-branch "* && "${prBranch}" != "$(git branch --show-current)" ]] && git branch -D "${prBranch}" >/dev/null
+	                 [[ "${prLocal}" == 1 && " $* " == *" --delete-branch "* && "${prBranch}" != "$(git branch --show-current)" ]] && git branch -D "${prBranch}" >/dev/null
 	                 exit 0
 	               fi
 	               prKeep="$(git rev-parse "refs/remotes/origin/${prBranch}")"
 	               git push --quiet origin "${prKeep}:refs/heads/${FAKE_GH_BASE:-dev}"
 	               git push --quiet origin --delete "${prBranch}"
 	               git update-ref "refs/remotes/origin/${prBranch}" "${prKeep}"
-	               [[ "${prBranch}" != "$(git branch --show-current)" ]] && git branch -D "${prBranch}" >/dev/null
+	               [[ "${prLocal}" == 1 && "${prBranch}" != "$(git branch --show-current)" ]] && git branch -D "${prBranch}" >/dev/null
 	               ## Real gh exits 1 after a merge that went through when its local delete fails.
 	               exit "${FAKE_GH_MERGEEXIT:-0}" ;;
 	"repo create") git init --quiet --bare -b main "${FAKE_GH_REMOTE}"
@@ -4879,6 +4904,22 @@ GHEOF
 		bash -c "cd '${idc}' && ${idEnv} FAKE_SSH_NOISE=1 FAKE_GH_LOGIN=alice FAKE_SSH_LOGIN=bob '${gitsby}' -q -NoFetch pr create 'T'"
 	fAssertOut  "[daepm] and it still names both accounts"  "acts as 'alice'.*authenticates as 'bob'" \
 		bash -c "cd '${idc}' && ${idEnv} FAKE_SSH_NOISE=1 FAKE_GH_LOGIN=alice FAKE_SSH_LOGIN=bob '${gitsby}' -q -NoFetch pr create 'T' 2>&1 || true"
+	## gh 2.96 skips its local delete when -R names the repo, as every gh call does on a GitHub origin, so
+	## pr ok kept the merged branch here with its upstream gone. It deletes it itself now, as for glab.
+	local prr="${id}/prr"
+	git init --quiet --bare -b main "${prr}/origin.git"
+	git clone --quiet "${prr}/origin.git" "${prr}/c" 2>/dev/null
+	(
+		cd "${prr}/c" || exit 1
+		echo base > base.txt && git add --all && git commit --quiet -m init && git push --quiet -u origin main
+		git checkout --quiet -b dev && git push --quiet -u origin dev
+		git checkout --quiet -b rfeat && echo r > r.txt && git add --all && git commit --quiet -m r && git push --quiet -u origin rfeat
+		git remote set-url origin git@github_test:x/y.git
+	)
+	fAssert     "[dg87d] pr ok on a GitHub origin runs the local branch delete it plans" \
+		fPlanRan '^ +git branch -D rfeat' bash -c "cd '${prr}/c' && PATH='${idp}' FAKE_SSH_REPO='${prr}/origin.git' FAKE_GH_LOGIN=same FAKE_SSH_LOGIN=same FAKE_GH_BASE=dev FAKE_GH_LOG='${prr}/gh.log' '${gitsby}' -q pr ok 7"
+	fAssert     "[dg87e] and the branch is gone here, after a merge that named origin" \
+		bash -c "! git -C '${prr}/c' show-ref --verify --quiet refs/heads/rfeat && [[ \"\$(git -C '${prr}/c' branch --show-current)\" == dev ]] && grep -q '^pr merge 7 --merge --delete-branch -R github.com/x/y ' '${prr}/gh.log'"
 
 	## repo create has no origin yet, but gh's is knowable: 'git@github.com:owner/name.git'. Run
 	## from a plain folder, so a stale exit status can't stand in for the login. ssh protocol, or
@@ -8022,6 +8063,33 @@ LGEOF
 	# shellcheck disable=SC2016  ## the inner shell does the expanding.
 	fAssert "[dd5ek] release.bash checks the history footer of every pipeline and installer script" \
 		grep -qF 'git diff --name-only "${lastTag}" HEAD -- cicd install.bash install.ps1)' "${relBash}"
+	## git log put log.showSignature's check ahead of the tag's date, so every changed script was named. A gpgsig header git can't check still prints "No signature".
+	local relTagLine="" relSigDir="${work}/relsig" relSigGot=""
+	# shellcheck disable=SC2016  ## the inner shell does the expanding.
+	relTagLine="$(grep -F 'tagDate="$(git ' "${relBash}")"
+	mkdir -p "${relSigDir}"
+	(
+		cd "${relSigDir}" || exit 1
+		git init --quiet -b main . && echo a > a.txt && git add --all && git commit --quiet -m one
+		git cat-file commit HEAD | awk '{ print } /^committer / { print "gpgsig -----BEGIN SSH SIGNATURE-----"; print " U1NIU0lH"; print " -----END SSH SIGNATURE-----" }' > "${relSigDir}.commit"
+		git update-ref HEAD "$(git hash-object -t commit -w "${relSigDir}.commit")" && git tag v9.9.9
+	)
+	printf '[log]\n\tshowSignature = true\n' > "${relSigDir}.gitconfig"
+	# shellcheck disable=SC2016  ## the inner shell does the expanding.
+	printf '%s\n' 'lastTag=v9.9.9' "${relTagLine}" 'printf "%s" "${tagDate}"' > "${relSigDir}.sh"
+	relSigGot="$(cd "${relSigDir}" && GIT_CONFIG_GLOBAL="${relSigDir}.gitconfig" bash "${relSigDir}.sh")"
+	# shellcheck disable=SC2016  ## the inner shell does the expanding.
+	fAssert "[dg84a] release.bash reads the last tag's date as digits alone under log.showSignature" \
+		bash -c '[[ "$1" == 20[0-9][0-9][0-9][0-9][0-9][0-9] ]]' _ "${relSigGot}"
+	## The 2 build-epoch reads missed that pin, so on a signed commit go build's -X took "No signature" and the epoch, and failed.
+	local relEpochReads=""
+	relEpochReads="$(grep -oE 'fpCrossBuild "\$\(git [^)]*\)"' "${relBash}" | sed -E 's/^fpCrossBuild "(.*)"$/printf "%s|" "\1"/')"
+	printf '%s\n' "root='${relSigDir}'" 'version=v9.9.9' "${relEpochReads}" > "${relSigDir}-epoch.sh"
+	relSigGot="$(cd "${relSigDir}" && GIT_CONFIG_GLOBAL="${relSigDir}.gitconfig" bash "${relSigDir}-epoch.sh")"
+	# shellcheck disable=SC2016  ## the inner shell does the expanding.
+	fAssert "[dg87f] release.bash reads both build epochs as digits alone under log.showSignature" \
+		bash -c '[[ "$1" =~ ^[0-9]+\|[0-9]+\|$ ]]' _ "${relSigGot}"
+	fAssert "[dg87g] and every git read of commit text in the pipeline and installers turns it off"  fSigReadsPinned
 	local relFootRe=""
 	relFootRe="$(sed -n "s/^[[:space:]]*newest=\"\$(grep -oE '\([^']*\)'.*/\1/p" "${relBash}")"
 	# shellcheck disable=SC2016  ## the inner shell does the expanding.
@@ -9834,6 +9902,19 @@ sys.exit(0 if 0 < ms < 120000 else 1)' "${root}/assets/demo.gif"
 		fAssert "[dg5p0] and on a git before 2.40, that one stops the run with the stash kept, as a staged clash" \
 			bash -c "[[ '${pubRc}' != 0 && \"\$(git -C '${pubDir}/repo' rev-parse HEAD)\" == \"\$(git -C '${pubDir}/origin.git' rev-parse main)\" && \"\$(git -C '${pubDir}/repo' show 'stash@{0}^2:n.txt' | sed -n 18p)\" == mine && \"\$(git -C '${pubDir}/repo' stash list --format=%s)\" == 'On main: auto-stash' ]] && grep -qF 'staged edits clash with what the pull brought in' '${pubDir}/out'"
 		git -C "${pubDir}/repo" stash drop --quiet
+		## In a sparse checkout, a file outside it keeps its skip-worktree bit through the restore. A plain read-tree cleared every bit, so it showed as deleted.
+		local spDir="${work}/stashpop-sparse" spRc=0
+		git init --quiet --bare -b main "${spDir}/origin.git"
+		git init --quiet -b main "${spDir}/repo"
+		mkdir "${spDir}/repo/in" "${spDir}/repo/out"; seq 1 20 > "${spDir}/repo/in/n.txt"; echo o > "${spDir}/repo/out/o.txt"
+		git -C "${spDir}/repo" add in out && git -C "${spDir}/repo" commit --quiet -m init && git -C "${spDir}/repo" remote add origin "${spDir}/origin.git" && git -C "${spDir}/repo" push --quiet -u origin main 2>/dev/null
+		git clone --quiet "${spDir}/origin.git" "${spDir}/other" 2>/dev/null
+		git -C "${spDir}/repo" sparse-checkout set --cone in
+		sed -i 's/^10$/theirs/' "${spDir}/other/in/n.txt" && git -C "${spDir}/other" commit --quiet -m theirs -- in/n.txt && git -C "${spDir}/other" push --quiet 2>/dev/null
+		sed -i 's/^12$/mine/' "${spDir}/repo/in/n.txt" && git -C "${spDir}/repo" add in/n.txt && echo later >> "${spDir}/repo/in/n.txt"
+		( cd "${spDir}/repo" || exit 1; git stash push --quiet && git pull --quiet --ff-only && source "${root}/cicd/utility/include/stash-pop.bash" && fStashPopIndex -q ) >/dev/null 2>&1 || spRc=$?
+		fAssert "[dg81j] the stash restore leaves a sparse checkout's file outside it skipped, not deleted, with the staged edit staged" \
+			bash -c "[[ '${spRc}' == 0 && \"\$(git -C '${spDir}/repo' ls-files -t out/o.txt)\" == 'S out/o.txt' && \"\$(git -C '${spDir}/repo' status --porcelain)\" == 'MM in/n.txt' && \"\$(git -C '${spDir}/repo' show :in/n.txt | sed -n '10p;12p' | paste -sd ' ' -)\" == 'theirs mine' && \"\$(tail -n 1 '${spDir}/repo/in/n.txt')\" == later && -z \"\$(git -C '${spDir}/repo' stash list)\" ]]"
 		## An untracked file in the way of a pulled one also fails the pop with the tracked files
 		## untouched. With nothing staged, that's not the clash above.
 		echo mine > "${pubDir}/repo/u.txt"
@@ -10009,6 +10090,10 @@ sys.exit(0 if 0 < ms < 120000 else 1)' "${root}/assets/demo.gif"
 		rm -f -- "${gateFail:?}/remote-tests"
 		fAssert "[ddg85] and a failure there stops the run, with the build still removed" \
 			bash -c "[[ '${gateRc}' == 1 && ! -e '${gateDir}/src-go/gitsby-darwin-universal' ]] && grep -qF 'Remote tests failed' '${gateOut}'"
+		fGateOnly remote --remote-host VMDEBARM64
+		fAssert "[dg866] --remote-host hands the harness the box it names, as config.bash spells it, with only the build that box uses" \
+			bash -c "[[ '${gateRc}' == 0 && ! -e '${gateDir}/src-go/gitsby-linux-arm64' ]] && grep -qxF 'remote-tests.bash --bin linux/arm64 ${gateDir}/src-go/gitsby-linux-arm64 --host vmDebARM64' '${gateCalls}' && ! grep -q '^macho-universal' '${gateCalls}' && ! grep -qE '^go build .*gitsby-(darwin|freebsd)' '${gateCalls}' && grep -qxF 'Remote tests ........: cicd/remote-tests.bash (only vmDebARM64, from --remote-host)' '${gateOut}'"
+		fAssert "[dg867] and refuses a box config.bash lacks, or a run with no remote tests, before any step"  fGateRemoteHostRefuses
 		fGateOnly publish -m 'hands off'
 		fAssert "[dd5fy] -m hands its message to the publisher"  fGateRanCalling 0 '^n8git_backup-and-publish --quiet -m hands off$'
 		fGateOnly publish --message='hands off'
@@ -10665,6 +10750,16 @@ sys.exit(0 if 0 < ms < 120000 else 1)' "${root}/assets/demo.gif"
 		fRemoteConfig
 		fAssert "[ddgm8] a Unix box with no target set stops the run before anything is reached" \
 			bash -c "[[ '${rtRc}' == 2 ]] && grep -qF 'REMOTE_UNIX_TARGETS has no target like freebsd/amd64 for vmOther' '${rtOut}' && [[ ! -s '${rtLog}' ]]"
+		## --host, so a box skipped as held can be run again alone.
+		fRemoteRun "${rtBins[@]}" --host vmdebarm64
+		fAssert "[dg863] --host runs only the box it names, in any case, with the lock told of every box, and builds only that box's tests" \
+			bash -c "[[ '${rtRc}' == 0 ]] && grep -qxF '  note: only the boxes --host names: vmDebARM64' '${rtOut}' && [[ \$(grep -c '^lock wrap ' '${rtLog}') == 1 ]] && grep -qE '^lock wrap vmDebARM64 --wait 0 .* win=b29w vm925w other=b26 vmFreeBSD vmDebARM64 session=unset\$' '${rtLog}' && ! grep -qE '^ssh (b26|b29w|vm925wa?|bsdtest@vmFreeBSD) ' '${rtLog}' && grep -q '^go test -c .*/unix-linux-arm64/' '${rtLog}' && ! grep -qE '^go test -c .*/(mac|win|unix-freebsd-amd64)/' '${rtLog}' && grep -qxF '  passed on: vmDebARM64' '${rtOut}'"
+		fRemoteRun "${rtBins[@]}" --host vm925w --host b26
+		fAssert "[dg864] of the Windows boxes only the ones it names are tried, and every box it names runs" \
+			bash -c "[[ '${rtRc}' == 0 ]] && grep -qE '^lock wrap vm925w ' '${rtLog}' && grep -qE '^lock wrap b26 ' '${rtLog}' && ! grep -qE '^lock wrap (b29w|vmFreeBSD|vmDebARM64) ' '${rtLog}' && grep -qxF '  passed on: b26 vm925w' '${rtOut}'"
+		fRemoteRun "${rtBins[@]}" --host vmNope
+		fAssert "[dg865] a --host name config.bash lacks stops the run before anything is reached, and lists the boxes" \
+			bash -c "[[ '${rtRc}' == 2 ]] && grep -qxF -- \"--host: no box named 'vmNope' in config.bash. Boxes: b26 vmFreeBSD vmDebARM64 b29w vm925w\" '${rtOut}' && [[ ! -s '${rtLog}' ]]"
 
 		fAssert "[dedp8] Windows tries b29w before vm925w, by that name only, and vmKt6m runs beside b26" \
 			bash -c "grep -qxF 'REMOTE_WINDOWS_HOSTS=(\"b29w\" \"vm925w\")' '${root}/cicd/config.bash' && ! grep -q 'b29w-wif' '${root}/cicd/config.bash' && grep -qE '^REMOTE_MAC_HOSTS=\(\"b26\" \"vmKt6m:vmkt6m\"\)\$' '${root}/cicd/config.bash'"
@@ -12210,3 +12305,4 @@ fEcho_Clean "passed: ${pass}, failed: ${fail}, skipped: ${skips}"
 ##		- 20261204 JC: Staged edits near what the publisher's pull and stage 0 bring in come back staged, and a git before 2.40 stops as before, [dg5p1], [dg5nz], [dg5p0], [dg5p2] to [dg5p4].
 ##		- 20261204 JC: With GIT_DIR exported, pullcom commits a submodule moved forward and leaves out a dropped one's folder, repo connect takes an empty bare target, and repo clone checks out dev, [dg6av] to [dg6az].
 ##		- 20261204 JC: raw in a repo on another host than the account's, or with no token for it, says it isn't acting as the account, [dg693] to [dg696].
+##		- 20261205 JC: The stash restore keeps a sparse checkout's skip-worktree bits, [dg81j].

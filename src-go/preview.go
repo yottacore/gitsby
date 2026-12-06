@@ -131,6 +131,13 @@ func (a *app) preview(what string) {
 		} else {
 			a.out.clean(planPad + "  add:     " + t.disp + "." + t.field + ": " + shclValue(t.value))
 		}
+		for _, g := range t.folded {
+			if t.converts {
+				a.out.clean(planPad + "  remove:  " + g.text)
+			} else {
+				a.out.clean(planPad + "  remove:  line " + strconv.Itoa(g.num) + ", " + g.text)
+			}
+		}
 		if t.reshapes {
 			a.out.clean(planPad + "  also:    the rest of the file comes out in the layout every save writes (tabs, lower-case keys)")
 		}
