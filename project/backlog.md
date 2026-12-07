@@ -74,7 +74,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - test-id.bash's alphabet has no check of its order, so a swap of 2 letters still passes the suite
 	- ID: 2026120521192640
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261205-211926
@@ -85,6 +85,15 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Incorrect behavior [Bug]: [ddc2j] checks only the character set, and the minted IDs that [dd5kt], [defpd] and [defpe] check, 10 and decp9 to decpc, have no q or r. Unverified, found by reading during 2026120504351731.
 	- Expected behavior [Bug]: A test.bash check fails unless test-id.bash mints from exactly 0123456789abcdefghjkmnpqrstvwxyz, in that order.
 	- Origin: Older than round dec05b. Found while sweeping 2026120504351731. Plausible (read only).
+	- Closed reason: Done
+	- Reproduced [Bug]: 2026-12-07. In a copy of test-id.bash with q and r swapped, [ddc2j]'s pattern and [dd5kt]'s `10` still pass. Confirmed.
+	- Actual cause [Bug]: The checks read only the character set and the IDs 10 and decp8 to decpc, which have no q or r.
+	- Actual fix [Bug]: test.bash [dg9es] mints the 32 IDs for minutes 0 to 31, each one character, and wants them joined to be 0123456789abcdefghjkmnpqrstvwxyz.
+	- Test case: test.bash [dg9es].
+	- Verified: [dg9es]'s command fails on a copy of test-id.bash with q and r swapped and passes on the real one. `--backlog-run-quick lint suite` passed.
+	- Swept: test-id.bash's alphabet is the only copy in cicd/. The Go copy is covered by [dbsj0].
+	- Acceptance signoff: Self-closed: its check fails on the swapped alphabet and passes on the real one.
+	- Closed: 20261206-191333
 
 - pr commands on Gitea act on upstream rather than origin in a clone with an upstream remote
 	- ID: 2026120519113980

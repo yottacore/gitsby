@@ -9268,6 +9268,9 @@ LGEOF
 	if date -u -d @0 >/dev/null 2>&1; then
 		fAssertOut "[dd5kt] a minted ID is whole minutes since 2000 in Crockford base 32"  '^10$' \
 			"${root}/cicd/utility/test-id.bash" --at '2000-01-01 00:32:59 UTC'
+		## The 32 single-character IDs are the digits in order, so a swap of two letters in the alphabet fails here, which the character-set check above and the 5-digit IDs below can't see.
+		fAssert "[dg9es] the alphabet is 0123456789abcdefghjkmnpqrstvwxyz, in that order" \
+			bash -c "[[ \$('${root}/cicd/utility/test-id.bash' --root '${ti}' --at '2000-01-01 00:00 UTC' -n 32 | paste -sd '' -) == 0123456789abcdefghjkmnpqrstvwxyz ]]"
 		printf '%s "[decp8] taken" true\n%s "[decpa] taken too" true\n' "${chk}" "${chk}" > "${ti}/cicd/test.bash"
 		fAssert "[defpd] a minute another test has goes to the next free one" \
 			bash -c "[[ \$('${root}/cicd/utility/test-id.bash' --root '${ti}' --at '2026-10-24 22:00:30 UTC') == decp9 ]]"
