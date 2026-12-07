@@ -55,6 +55,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: every buildEpoch= read in the repo. The README line and fReadmeRecipeMatches were the only ones left with a bare git log.
 	- Acceptance signoff: Self-closed: mechanical, and the check fails on the old line.
 	- Closed: 20261206-183815
+	- Commit: 7794b3a
 
 - test-id.bash's alphabet has no check of its order, so a swap of 2 letters still passes the suite
 	- ID: 2026120521192640
