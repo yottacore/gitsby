@@ -110,6 +110,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Decisions: --remote origin rather than --repo owner/name, since tea then finds the login from origin's URL as it did before, and --repo would need a login picked some other way. The plan's lines show --remote origin, as gh's and glab's show -R.
 	- Acceptance signoff: Self-closed: pinned by tests that fail before the fix and pass after, checked against a real tea, and the sweep is answered.
 	- Closed: 20261206-190347
+	- Commit: a981b8e
 
 - A git+ssh:// or ssh+git:// origin reads as not ssh, while git connects to it over ssh
 	- ID: 2026120518363525
