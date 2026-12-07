@@ -94,6 +94,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: test-id.bash's alphabet is the only copy in cicd/. The Go copy is covered by [dbsj0].
 	- Acceptance signoff: Self-closed: its check fails on the swapped alphabet and passes on the real one.
 	- Closed: 20261206-191333
+	- Commit: 8683d3b
 
 - pr commands on Gitea act on upstream rather than origin in a clone with an upstream remote
 	- ID: 2026120519113980
