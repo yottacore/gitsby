@@ -112,6 +112,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: every test for an ssh:// prefix in src-go: sshRemote (sshTarget, sshConnectTarget, sshPort, sshDest, urlTransport) and splitRemoteURL (parseRemoteText, glabURLHost, glabHostName, glabRepoArg). isLocalPath already takes any '://' as not local. maskURL and glabURLRE take any scheme. No cicd script or doc reads an ssh:// prefix.
 	- Acceptance signoff: Self-closed: reproduced against real git, its tests failed before the fix and pass after, and the sweep is answered.
 	- Closed: 20261206-184558
+	- Commit: 6fd17d1
 
 - Code Review 20261203 enhancement 5: Drop net/url from the URL host read, which adds 98 KB to the release binary
 	- ID: 2026120313540504
