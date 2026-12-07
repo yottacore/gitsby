@@ -11042,7 +11042,8 @@ case "$1 $2" in
                printf '"work"\t"%s"\t""\t"%s"\t"true"\n' "${FAKE_TEA_URL:-https://git.example.test}" "${FAKE_TEA_USER:-giteauser}" ;;
 "pulls list")  printf '"index"\t"head"\n' ; [[ -n "${FAKE_TEA_FORKPR:-}" ]] && printf '"%s"\t"someone:%s"\n' "${FAKE_TEA_FORKPR}" "${FAKE_TEA_HEAD:-feat}"
                [[ -n "${FAKE_TEA_EXISTING:-}" ]] && printf '"%s"\t"%s"\n' "${FAKE_TEA_EXISTING}" "${FAKE_TEA_HEAD:-feat}" ;;
-"pulls "[0-9]*) printf '"index"\t"head"\t"base"\t"state"\n"%s"\t"%s"\t"%s"\t"open"\n' "$2" "${FAKE_TEA_HEAD:-feat}" "${FAKE_TEA_BASE:-dev}" ;;
+"pulls -"*)    [[ "${*: -1}" =~ ^[0-9]+$ ]] || exit 1	## tea 0.9.2 reads no flag after the number
+               printf '"index"\t"head"\t"base"\t"state"\n"%s"\t"%s"\t"%s"\t"open"\n' "${*: -1}" "${FAKE_TEA_HEAD:-feat}" "${FAKE_TEA_BASE:-dev}" ;;
 *)             [[ -n "${FAKE_TEA_ENV:-}" ]] && echo "url=${GITEA_INSTANCE_URL:-} token=${GITEA_TOKEN:-}" ;;
 esac
 exit 0
@@ -11278,6 +11279,9 @@ GLEOF
 	## the base this clone has no copy of. tea puts the fork's owner before the branch.
 	fAssertOut "[dfq12] pr ok reads a fork's head through tea, and doesn't refuse its main"  "goes into 'tbgone', which this clone has no copy of" \
 		bash -c "cd '${fgRepo}' && PATH='${fgPath}' FAKE_TEA_HEAD=someone:main FAKE_TEA_BASE=tbgone '${gitsby}' -q -NoFetch pr ok 7 2>&1 || true"
+	## Left to itself tea takes main's remote, then upstream, ahead of origin.
+	: > "${fg}/teaorigin.log"
+	fAssert "[dg9ed] every tea call names origin"  bash -c "cd '${fgRepo}' && export PATH='${fgPath}' FAKE_TEA_LOG='${fg}/teaorigin.log' && '${gitsby}' -q -NoFetch pr >/dev/null && '${gitsby}' -q -NoFetch pr 7 >/dev/null && { '${gitsby}' -q -NoFetch pr ok 7 >/dev/null 2>&1 || true; } && [[ \"\$(grep -c '^pulls' '${fg}/teaorigin.log')\" == 3 && \"\$(grep -c '^pulls\\( list\\)\\? --remote origin\\b' '${fg}/teaorigin.log')\" == 3 ]]"
 	# shellcheck disable=SC2016  ## the inner shell does the expanding.
 	fAssertOut "[dfnbw] and through glab, where a merge request with no target_branch can't be read" "Can't read PR #7" \
 		bash -c 'cd "$1" && PATH="$2" FAKE_GLAB_VIEW="$3" "$4" -q -NoFetch pr ok 7 2>&1 || true' _ "${fgGl}" "${fgGlPath}" \

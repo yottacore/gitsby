@@ -33,6 +33,20 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- pr <n> and pr ok can't read a pull request through Debian's tea 0.9.2
+	- ID: 2026120619033412
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261206-190334
+	- Opened by:
+	- Related IDs: 2026120519113980
+	- Steps to reproduce [Bug]: With tea-cli 0.9.2, Debian's package, run gitsby pr 7 or gitsby pr ok 7 on a Gitea origin.
+	- Incorrect behavior [Bug]: tea 0.9.2's pulls <n> prints its detail view and ignores --fields and --output, so pr 7 shows the detail without the diff, and readPr gets no tsv table and pr ok refuses with Can't read PR #7.
+	- Expected behavior [Bug]: pr <n> and pr ok read the pull request on tea 0.9.2, or refuse naming the tea version they need, as raw tea does for the token.
+	- Origin: The tea path's first port. Found during 2026120519113980, 2026-12-06: tea-cli 0.9.2 against a stand-in Gitea answered pulls --remote origin --fields index,head,base,state --output tsv 7 through its detail printer, not the table, by the stack of a crash in that printer. Not checked end to end, and whether tea 0.11 and later honor --fields there is unchecked. Plausible.
+
 - The README's build line fails on a signed commit under log.showSignature
 	- ID: 2026120522180881
 	- Type: Bug
@@ -75,7 +89,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - pr commands on Gitea act on upstream rather than origin in a clone with an upstream remote
 	- ID: 2026120519113980
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261205-191139
@@ -85,6 +99,17 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Incorrect behavior [Bug]: tea picks its repo from main's remote, then upstream, then origin, so pr, pr <n>, pr create and pr ok act on upstream while gitsby pushes to and reads origin.
 	- Expected behavior [Bug]: Every tea call names origin, as gh's and glab's do with -R.
 	- Origin: The tea path's first port; no round saw it. Plausible: read in tea's modules/context/context_repo.go on main, 2026-12-05, not run. Whether every pulls subcommand takes --remote is unchecked.
+	- Closed reason: Done
+	- Actual cause [Bug]: No tea call named a remote, so tea took main's remote, then upstream, then origin, while gitsby pushed to and read origin. And tea 0.9.2 reads no flag after a pull request's number, so a --remote after it would be dropped, and the merge with --style after the number failed outright.
+	- Actual fix [Bug]: Every tea call names --remote origin, through teaArgs in pr.go: list, the detail view, create, approve, merge, clean, and the reads in openPrForBranch and readPr. The number goes after every flag. design.md and the changelog say so.
+	- Branch: dec06-2026120519113980
+	- Test case: Go TestTeaNamesOrigin [dg9ea]; test.bash [dg9ed].
+		- 20261206: TestPrViewArgsPerTool [dd5ga] expects tea's detail call as pulls --remote origin --fields <fields> 7, where it expected pulls 7 --fields <fields>. TestPrForkDeletesNothing [dfq0v] looks for the number anywhere in the merge call, where it looked at the third word. What each checks is unchanged.
+	- Verified: [dg9ea] fails on the build before the fix, with no call naming origin, and passes with it. [dg9ed]'s calls name no remote on the build before the fix, and it passes with it. tea-cli 0.9.2, in a clone whose main tracks upstream, sent each of the 8 new argument lists to origin's host, and the old order sent the detail view to upstream's. The quick gate passed with every area: test.bash 2554/0, fuzz 310/0, parity 32/0. gosec has 34 issues, as dev does.
+	- Swept: every tea call in src-go. The 6 pulls builders in pr.go and the 2 direct reads in openPrForBranch and readPr. tea logins list in githost.go isn't about a repo, and raw tea passes the user's own words. Every gh and glab pr call already names origin.
+	- Decisions: --remote origin rather than --repo owner/name, since tea then finds the login from origin's URL as it did before, and --repo would need a login picked some other way. The plan's lines show --remote origin, as gh's and glab's show -R.
+	- Acceptance signoff: Self-closed: pinned by tests that fail before the fix and pass after, checked against a real tea, and the sweep is answered.
+	- Closed: 20261206-190347
 
 - A git+ssh:// or ssh+git:// origin reads as not ssh, while git connects to it over ssh
 	- ID: 2026120518363525

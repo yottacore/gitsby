@@ -145,6 +145,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - The `pr` commands on GitHub act on origin's repo in a clone that also has an `upstream` remote, or another repo set with `gh repo set-default`. gh picked that repo, so a fork's clone listed, opened and merged pull requests on the repo it was forked from, and `pr create` missed the branch's own open pull request there.
 
+- The `pr` commands on Gitea act on origin's repo in a clone that also has an `upstream` remote, or whose `main` tracks another remote. tea picked that remote, so a fork's clone listed, opened and merged pull requests on the repo it was forked from.
+
 - The plan for `pr create` on GitLab names `--target-branch`, the flag glab runs with. It said `--base`, which glab doesn't have.
 
 - `br merge` on a branch that tracks one of another name deletes that branch from origin once it's merged. It named the current branch, so the branch it pushed to stayed on origin, and the leased delete of an older branch of that name warned that it had commits the merge didn't, which wasn't so. Where its push goes to another remote, to a ref that isn't a branch, or to `main` or `dev`, it's refused before the plan.
