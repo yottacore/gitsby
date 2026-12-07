@@ -95,6 +95,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - An `ssh://` remote with a `?` or `#` before an `@`, or a `%XX` escape before its path, is read as the host git's ssh connects to. For `ssh://git@host.test?@github.com/o/r.git` that is github.com, where the status and the account checks named host.test.
 
+- A `git+ssh://` or `ssh+git://` remote, old spellings git still reaches over ssh, is read as an `ssh://` one. Status showed no ssh line or port for it, and the ssh checks and host alias lookup skipped it.
+
 - `raw tea` in a GitHub account's folder no longer gets the GitHub token in `GH_TOKEN`. tea 0.11 and later use that one when `GITEA_INSTANCE_URL` is set and `GITEA_TOKEN` isn't.
 
 - `raw gh` and `pr` no longer hand the account's token to some other host. gh reads `GH_ENTERPRISE_TOKEN` for every Enterprise host and `GH_TOKEN` for github.com and every `*.ghe.com` host, so `raw gh auth token --hostname evil.example` printed the Enterprise token. A run that names another host, with `--hostname`, `-R`, a URL, `GH_HOST` or `GH_REPO`, now gets no token in gh's variables, and `raw gh` says so. git still gets the token for the account's own host.
@@ -142,6 +144,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `pr create` passes over a fork's open pull request from a branch of the same name when it checks for one already open. It refused as if this branch had one.
 
 - The `pr` commands on GitHub act on origin's repo in a clone that also has an `upstream` remote, or another repo set with `gh repo set-default`. gh picked that repo, so a fork's clone listed, opened and merged pull requests on the repo it was forked from, and `pr create` missed the branch's own open pull request there.
+
+- The `pr` commands on Gitea act on origin's repo in a clone that also has an `upstream` remote, or whose `main` tracks another remote. tea picked that remote, so a fork's clone listed, opened and merged pull requests on the repo it was forked from.
 
 - The plan for `pr create` on GitLab names `--target-branch`, the flag glab runs with. It said `--base`, which glab doesn't have.
 

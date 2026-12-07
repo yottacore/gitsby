@@ -33,65 +33,19 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
-- The README's build line fails on a signed commit under log.showSignature
-	- ID: 2026120522180881
+- pr <n> and pr ok can't read a pull request through Debian's tea 0.9.2
+	- ID: 2026120619033412
 	- Type: Bug
 	- Status: Queued
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261205-221808
+	- Opened: 20261206-190334
 	- Opened by:
-	- Related IDs: 2026120522014579
-	- Steps to reproduce [Bug]: Set log.showSignature=true, check out a signed commit, and run the README's CGO_ENABLED=0 ... go build line under How to develop.
-	- Incorrect behavior [Bug]: Its $(git log -1 --format=%ct) reads 'No signature' and the epoch on 2 lines, so the -X main.buildEpoch flag gets both, as release.bash's epoch reads did in 2026120522014579.
-	- Expected behavior [Bug]: The line reads the epoch with log.showSignature off, such as git -c log.showSignature=false log -1 --format=%ct, and test.bash's fReadmeRecipeMatches matches the new form.
-	- Origin: Found in the sweep for 2026120522014579, which covers cicd/ and the installers only. The git read was run under the setting on a signed commit; the build was not. Plausible.
-
-- test-id.bash's alphabet has no check of its order, so a swap of 2 letters still passes the suite
-	- ID: 2026120521192640
-	- Type: Bug
-	- Status: Queued
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261205-211926
-	- Opened by:
-	- Related IDs: 2026120504351731
-	- Target OS: All
-	- Steps to reproduce [Bug]: Swap q and r in the digits string in cicd/utility/test-id.bash, then run test.bash.
-	- Incorrect behavior [Bug]: [ddc2j] checks only the character set, and the minted IDs that [dd5kt], [defpd] and [defpe] check, 10 and decp9 to decpc, have no q or r. Unverified, found by reading during 2026120504351731.
-	- Expected behavior [Bug]: A test.bash check fails unless test-id.bash mints from exactly 0123456789abcdefghjkmnpqrstvwxyz, in that order.
-	- Origin: Older than round dec05b. Found while sweeping 2026120504351731. Plausible (read only).
-
-- pr commands on Gitea act on upstream rather than origin in a clone with an upstream remote
-	- ID: 2026120519113980
-	- Type: Bug
-	- Status: Queued
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261205-191139
-	- Opened by:
-	- Related IDs: 2026120415311055
-	- Steps to reproduce [Bug]: In a fork's clone with remotes origin and upstream, where main tracks upstream/main, run gitsby pr or pr create on a Gitea origin.
-	- Incorrect behavior [Bug]: tea picks its repo from main's remote, then upstream, then origin, so pr, pr <n>, pr create and pr ok act on upstream while gitsby pushes to and reads origin.
-	- Expected behavior [Bug]: Every tea call names origin, as gh's and glab's do with -R.
-	- Origin: The tea path's first port; no round saw it. Plausible: read in tea's modules/context/context_repo.go on main, 2026-12-05, not run. Whether every pulls subcommand takes --remote is unchecked.
-
-- A git+ssh:// or ssh+git:// origin reads as not ssh, while git connects to it over ssh
-	- ID: 2026120518363525
-	- Type: Bug
-	- Status: Queued
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261205-183635
-	- Opened by:
-	- Related IDs: 2026120414055627
-	- Target OS: All
-	- Steps to reproduce [Bug]: Point origin at `git+ssh://git@host.test:2222/o/r.git`, or the `ssh+git://` spelling. Run gitsby status.
-	- Incorrect behavior [Bug]: sshRemote and splitRemoteURL take only ssh:// as ssh, so there is no ssh probe, no alias lookup, no SSH line and no port. git's connect.c counts git+ssh and ssh+git as ssh, and git 2.51 hands ssh `-p 2222 git@host.test`.
-	- Expected behavior [Bug]: Read both spellings as ssh://, as git does.
-	- Reproduced [Bug]: 2026-12-05 on b23, git 2.51 with a logging stand-in for ssh. Confirmed.
-	- Origin: Plausible for gitsby's side, read only. Found while working 2026120414055627.
-	- Sweep: sshRemote, splitRemoteURL, isLocalPath, and anything that tests for an ssh:// prefix.
+	- Related IDs: 2026120519113980
+	- Steps to reproduce [Bug]: With tea-cli 0.9.2, Debian's package, run gitsby pr 7 or gitsby pr ok 7 on a Gitea origin.
+	- Incorrect behavior [Bug]: tea 0.9.2's pulls <n> prints its detail view and ignores --fields and --output, so pr 7 shows the detail without the diff, and readPr gets no tsv table and pr ok refuses with Can't read PR #7.
+	- Expected behavior [Bug]: pr <n> and pr ok read the pull request on tea 0.9.2, or refuse naming the tea version they need, as raw tea does for the token.
+	- Origin: The tea path's first port. Found during 2026120519113980, 2026-12-06: tea-cli 0.9.2 against a stand-in Gitea answered pulls --remote origin --fields index,head,base,state --output tsv 7 through its detail printer, not the table, by the stack of a crash in that printer. Not checked end to end, and whether tea 0.11 and later honor --fields there is unchecked. Plausible.
 
 - Code Review 20261203 enhancement 5: Drop net/url from the URL host read, which adds 98 KB to the release binary
 	- ID: 2026120313540504
@@ -5480,6 +5434,109 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: stage 7's harness on gover after round 4, 2026-10-04. b26: Go tests pass, and test.bash against the universal build 1255/0. vmFreeBSD, vmDebARM64 and vm925w: Go tests pass. The Unix boxes ran Go tests only this time, since no Unix builds were passed. Their full test.bash ran earlier the same day and failed only `[db712]`, fixed since.
 	- Acceptance signoff: Self-closed: tested on every box, and its one question is answered.
 	- Closed: 20261004-190953
+
+- The README's build line fails on a signed commit under log.showSignature
+	- ID: 2026120522180881
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261205-221808
+	- Opened by:
+	- Related IDs: 2026120522014579
+	- Steps to reproduce [Bug]: Set log.showSignature=true, check out a signed commit, and run the README's CGO_ENABLED=0 ... go build line under How to develop.
+	- Incorrect behavior [Bug]: Its $(git log -1 --format=%ct) reads 'No signature' and the epoch on 2 lines, so the -X main.buildEpoch flag gets both, as release.bash's epoch reads did in 2026120522014579.
+	- Expected behavior [Bug]: The line reads the epoch with log.showSignature off, such as git -c log.showSignature=false log -1 --format=%ct, and test.bash's fReadmeRecipeMatches matches the new form.
+	- Origin: Found in the sweep for 2026120522014579, which covers cicd/ and the installers only. The git read was run under the setting on a signed commit; the build was not. Plausible.
+	- Closed reason: Done
+	- Reproduced [Bug]: 2026-12-06. The README's epoch read, run on a gpgsig commit under log.showSignature, gave digits preceded by 'No signature' on 2 lines. Confirmed.
+	- Actual cause [Bug]: The README's build line and fReadmeRecipeMatches both used a bare git log, a twin missed by the sweep for 2026120522014579.
+	- Actual fix [Bug]: The README line reads the epoch with git -c log.showSignature=false, and fReadmeRecipeMatches matches that form.
+	- Test case: test.bash [dg9dj], which runs the README line's own epoch read in a signed-commit repo under log.showSignature, and [defqn], which matches the recipe.
+	- Verified: With the old README line put back, [dg9dj] and [defqn] fail. With the fix, both pass, and the quick run passes with every area.
+	- Swept: every buildEpoch= read in the repo. The README line and fReadmeRecipeMatches were the only ones left with a bare git log.
+	- Acceptance signoff: Self-closed: mechanical, and the check fails on the old line.
+	- Closed: 20261206-183815
+	- Commit: 7794b3a
+
+- test-id.bash's alphabet has no check of its order, so a swap of 2 letters still passes the suite
+	- ID: 2026120521192640
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261205-211926
+	- Opened by:
+	- Related IDs: 2026120504351731
+	- Target OS: All
+	- Steps to reproduce [Bug]: Swap q and r in the digits string in cicd/utility/test-id.bash, then run test.bash.
+	- Incorrect behavior [Bug]: [ddc2j] checks only the character set, and the minted IDs that [dd5kt], [defpd] and [defpe] check, 10 and decp9 to decpc, have no q or r. Unverified, found by reading during 2026120504351731.
+	- Expected behavior [Bug]: A test.bash check fails unless test-id.bash mints from exactly 0123456789abcdefghjkmnpqrstvwxyz, in that order.
+	- Origin: Older than round dec05b. Found while sweeping 2026120504351731. Plausible (read only).
+	- Closed reason: Done
+	- Reproduced [Bug]: 2026-12-07. In a copy of test-id.bash with q and r swapped, [ddc2j]'s pattern and [dd5kt]'s `10` still pass. Confirmed.
+	- Actual cause [Bug]: The checks read only the character set and the IDs 10 and decp8 to decpc, which have no q or r.
+	- Actual fix [Bug]: test.bash [dg9es] mints the 32 IDs for minutes 0 to 31, each one character, and wants them joined to be 0123456789abcdefghjkmnpqrstvwxyz.
+	- Test case: test.bash [dg9es].
+	- Verified: [dg9es]'s command fails on a copy of test-id.bash with q and r swapped and passes on the real one. `--backlog-run-quick lint suite` passed.
+	- Swept: test-id.bash's alphabet is the only copy in cicd/. The Go copy is covered by [dbsj0].
+	- Acceptance signoff: Self-closed: its check fails on the swapped alphabet and passes on the real one.
+	- Closed: 20261206-191333
+	- Commit: 8683d3b
+
+- pr commands on Gitea act on upstream rather than origin in a clone with an upstream remote
+	- ID: 2026120519113980
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261205-191139
+	- Opened by:
+	- Related IDs: 2026120415311055
+	- Steps to reproduce [Bug]: In a fork's clone with remotes origin and upstream, where main tracks upstream/main, run gitsby pr or pr create on a Gitea origin.
+	- Incorrect behavior [Bug]: tea picks its repo from main's remote, then upstream, then origin, so pr, pr <n>, pr create and pr ok act on upstream while gitsby pushes to and reads origin.
+	- Expected behavior [Bug]: Every tea call names origin, as gh's and glab's do with -R.
+	- Origin: The tea path's first port; no round saw it. Plausible: read in tea's modules/context/context_repo.go on main, 2026-12-05, not run. Whether every pulls subcommand takes --remote is unchecked.
+	- Closed reason: Done
+	- Actual cause [Bug]: No tea call named a remote, so tea took main's remote, then upstream, then origin, while gitsby pushed to and read origin. And tea 0.9.2 reads no flag after a pull request's number, so a --remote after it would be dropped, and the merge with --style after the number failed outright.
+	- Actual fix [Bug]: Every tea call names --remote origin, through teaArgs in pr.go: list, the detail view, create, approve, merge, clean, and the reads in openPrForBranch and readPr. The number goes after every flag. design.md and the changelog say so.
+	- Branch: dec06-2026120519113980
+	- Test case: Go TestTeaNamesOrigin [dg9ea]; test.bash [dg9ed].
+		- 20261206: TestPrViewArgsPerTool [dd5ga] expects tea's detail call as pulls --remote origin --fields <fields> 7, where it expected pulls 7 --fields <fields>. TestPrForkDeletesNothing [dfq0v] looks for the number anywhere in the merge call, where it looked at the third word. What each checks is unchanged.
+	- Verified: [dg9ea] fails on the build before the fix, with no call naming origin, and passes with it. [dg9ed]'s calls name no remote on the build before the fix, and it passes with it. tea-cli 0.9.2, in a clone whose main tracks upstream, sent each of the 8 new argument lists to origin's host, and the old order sent the detail view to upstream's. The quick gate passed with every area: test.bash 2554/0, fuzz 310/0, parity 32/0. gosec has 34 issues, as dev does.
+	- Swept: every tea call in src-go. The 6 pulls builders in pr.go and the 2 direct reads in openPrForBranch and readPr. tea logins list in githost.go isn't about a repo, and raw tea passes the user's own words. Every gh and glab pr call already names origin.
+	- Decisions: --remote origin rather than --repo owner/name, since tea then finds the login from origin's URL as it did before, and --repo would need a login picked some other way. The plan's lines show --remote origin, as gh's and glab's show -R.
+	- Acceptance signoff: Self-closed: pinned by tests that fail before the fix and pass after, checked against a real tea, and the sweep is answered.
+	- Closed: 20261206-190347
+	- Commit: a981b8e
+
+- A git+ssh:// or ssh+git:// origin reads as not ssh, while git connects to it over ssh
+	- ID: 2026120518363525
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261205-183635
+	- Opened by:
+	- Related IDs: 2026120414055627
+	- Target OS: All
+	- Steps to reproduce [Bug]: Point origin at `git+ssh://git@host.test:2222/o/r.git`, or the `ssh+git://` spelling. Run gitsby status.
+	- Incorrect behavior [Bug]: sshRemote and splitRemoteURL take only ssh:// as ssh, so there is no ssh probe, no alias lookup, no SSH line and no port. git's connect.c counts git+ssh and ssh+git as ssh, and git 2.51 hands ssh `-p 2222 git@host.test`.
+	- Expected behavior [Bug]: Read both spellings as ssh://, as git does.
+	- Reproduced [Bug]: 2026-12-05 on b23, git 2.51 with a logging stand-in for ssh. Confirmed.
+	- Origin: 3d22222, the first Go reader of an ssh remote, which took only an ssh:// prefix as ssh. Its later readers copied that test. Confirmed: git 2.51 hands a stand-in ssh the host and port for both spellings.
+	- Sweep: sshRemote, splitRemoteURL, isLocalPath, and anything that tests for an ssh:// prefix.
+	- Closed reason: Done
+	- Actual cause [Bug]: sshRemote and splitRemoteURL took a URL as ssh only when it started with ssh://. git's transport.c and connect.c also read git+ssh:// and ssh+git:// as ssh, case and all.
+	- Actual fix [Bug]: A new isSSHURL in remote.go takes all 3 schemes, and sshURLParts splits any of them. sshRemote and splitRemoteURL both ask it, so status, the ssh probe, the alias lookup and the port read both old spellings as ssh://.
+	- Decisions: The schemes match case and all, as git's starts_with and get_protocol do. git sends an upper-case 'SSH+GIT://' to a remote helper by that name and fails, so gitsby doesn't read it as ssh either.
+	- Branch: dec06-2026120518363525
+	- Test case: Go [dg6bb] TestSSHDestGoesWhereGitGoes, 6 new git+ssh:// and ssh+git:// spellings; Go [dfjxd] TestSplitRemoteURLHostEnds and [dfg2h] TestURLTransport, new rows for both.
+	- Verified: [dg6bb], [dfjxd] and [dfg2h] fail on 9 of the 11 new rows with only ssh:// in the scheme list, and pass after. The other 2 pass both ways: the upper-case row, and an ssh+git:// row whose host and path net/url reads the same. Quick gate passed, all areas: test.bash 2553/0, fuzz 310/0, parity 32/0. gosec on src-go: 34, as on dev.
+	- Swept: every test for an ssh:// prefix in src-go: sshRemote (sshTarget, sshConnectTarget, sshPort, sshDest, urlTransport) and splitRemoteURL (parseRemoteText, glabURLHost, glabHostName, glabRepoArg). isLocalPath already takes any '://' as not local. maskURL and glabURLRE take any scheme. No cicd script or doc reads an ssh:// prefix.
+	- Acceptance signoff: Self-closed: reproduced against real git, its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed: 20261206-184558
+	- Commit: 6fd17d1
 
 - Under raw gh, a nested alias gets GH_PATH though another of its group's names is a shell alias that 'gh alias list' prints in the long-key form, which gh may run
 	- ID: 2026120510381511

@@ -123,6 +123,11 @@ func (a *app) ghArgs(args ...string) []string {
 	return args
 }
 
+// teaArgs is a tea command naming origin as the remote it reads its repo and login from. Left to itself tea takes main's remote, then upstream, then origin, so a fork's clone acted on the repo it was forked from (2026120519113980). Callers put the PR number after every flag, since tea 0.9.2 reads no flag after it.
+func teaArgs(cmd ...string) []string {
+	return append(cmd, "--remote", "origin")
+}
+
 // ghRepoArg is origin as ghArgs names it, or nothing when origin's URL has no host and path to give.
 func (a *app) ghRepoArg() string {
 	ref := a.originRef()
@@ -137,7 +142,7 @@ func (a *app) prListArgs() []string {
 		return a.glabArgs("mr", "list")
 	}
 	if a.pr.tool == toolTea {
-		return []string{"pulls", "list"}
+		return teaArgs("pulls", "list")
 	}
 	return a.ghArgs("pr", "list")
 }
@@ -149,7 +154,7 @@ func (a *app) prViewArgs() [][]string {
 		return [][]string{a.glabArgs("mr", "view", a.pr.num), a.glabArgs("mr", "diff", a.pr.num)}
 	}
 	if a.pr.tool == toolTea {
-		return [][]string{{"pulls", a.pr.num, "--fields", teaDetailFields}}
+		return [][]string{append(teaArgs("pulls"), "--fields", teaDetailFields, a.pr.num)}
 	}
 	return [][]string{a.ghArgs("pr", "view", a.pr.num), a.ghArgs("pr", "diff", a.pr.num)}
 }
@@ -160,7 +165,7 @@ func (a *app) prCreateArgs() []string {
 		return a.glabArgs("mr", "create", a.prBaseFlag(), base, "--source-branch", a.pr.headBranch, "--title", a.pr.title, "--description", "", "--yes")
 	}
 	if a.pr.tool == toolTea {
-		return []string{"pulls", "create", a.prBaseFlag(), base, "--head", a.pr.headBranch, "--title", a.pr.title}
+		return append(teaArgs("pulls", "create"), a.prBaseFlag(), base, "--head", a.pr.headBranch, "--title", a.pr.title)
 	}
 	return a.ghArgs("pr", "create", a.prBaseFlag(), base, "--head", a.pr.headBranch, "--title", a.pr.title, "--body", "")
 }
@@ -179,7 +184,7 @@ func (a *app) prApproveArgs() []string {
 		return a.glabArgs("mr", "approve", a.pr.num)
 	}
 	if a.pr.tool == toolTea {
-		return []string{"pulls", "approve", a.pr.num}
+		return append(teaArgs("pulls", "approve"), a.pr.num)
 	}
 	return a.ghArgs("pr", "review", a.pr.num, "--approve")
 }
@@ -195,7 +200,7 @@ func (a *app) prMergeArgs() []string {
 		return a.glabArgs("mr", "merge", a.pr.num, "--remove-source-branch", "--yes")
 	}
 	if a.pr.tool == toolTea {
-		return []string{"pulls", "merge", a.pr.num, "--style", "merge"}
+		return append(teaArgs("pulls", "merge"), "--style", "merge", a.pr.num)
 	}
 	if a.pr.fork {
 		return a.ghArgs("pr", "merge", a.pr.num, "--merge")
@@ -209,7 +214,7 @@ func (a *app) prMergeArgs() []string {
 // a fork's PR, as in prMergeArgs.
 func (a *app) prCleanArgs() []string {
 	if a.pr.tool == toolTea && !a.pr.fork {
-		return []string{"pulls", "clean", a.pr.num}
+		return append(teaArgs("pulls", "clean"), a.pr.num)
 	}
 	return nil
 }
@@ -645,7 +650,7 @@ func (a *app) openPrForBranch(prBranch string) string {
 	case toolGlab:
 		out, ok = runOutOK(a.pr.cli, a.glabArgs("mr", "list", "--source-branch", prBranch, "--output", "json")...)
 	case toolTea:
-		out, ok = runOutOK(a.pr.cli, "pulls", "list", "--state", "open", "--fields", "index,head", "--output", "tsv")
+		out, ok = runOutOK(a.pr.cli, append(teaArgs("pulls", "list"), "--state", "open", "--fields", "index,head", "--output", "tsv")...)
 	default:
 		out, ok = runOutOK("gh", a.ghArgs("pr", "list", "--head", prBranch, "--state", "open", "--json", "number,isCrossRepository")...)
 	}
@@ -693,7 +698,7 @@ func (a *app) readPr() (head, base, state string, fork, ok bool) {
 		return mr.Source, mr.Target, state, mr.SourceProject != mr.TargetProject, true
 	}
 	if a.pr.tool == toolTea {
-		out, ran := runOutOK(a.pr.cli, "pulls", a.pr.num, "--fields", "index,head,base,state", "--output", "tsv")
+		out, ran := runOutOK(a.pr.cli, append(teaArgs("pulls"), "--fields", "index,head,base,state", "--output", "tsv", a.pr.num)...)
 		if !ran {
 			return "", "", "", false, false
 		}

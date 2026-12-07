@@ -323,7 +323,7 @@ func TestPrForkDeletesNothing(t *testing.T) { // [dfq0v]
 			if deleted == fork {
 				t.Errorf("tool %d, fork %v: merge %q, clean %q, local clean %q", tool, fork, merge, a.prCleanArgs(), a.prLocalCleanArgs())
 			}
-			if len(merge) < 3 || merge[2] != "7" {
+			if !slices.Contains(merge, "7") {
 				t.Errorf("tool %d, fork %v: merge %q doesn't name the PR", tool, fork, merge)
 			}
 		}
@@ -400,6 +400,38 @@ func TestGhNamesOrigin(t *testing.T) { // [dg81x]
 	}
 }
 
+// tea takes main's remote, then upstream, ahead of origin, unless told. And tea 0.9.2 reads no flag after the PR number, so that goes last.
+func TestTeaNamesOrigin(t *testing.T) { // [dg9ea]
+	teaLog := logCalls(t, "tea", `case "$1 $2 $3" in "pulls list --remote") printf '"index"\t"head"\n"5"\t"feat"\n' ;; "pulls --remote origin") printf '"index"\t"head"\t"base"\t"state"\n"5"\t"feat"\t"dev"\t"open"\n' ;; esac`)
+	a := newApp(newPrinter())
+	a.pr.tool, a.pr.cli, a.pr.sub, a.pr.num, a.pr.headBranch, a.pr.title = toolTea, "tea", "create", "5", "feat", "T"
+	a.git.mergeTarget.set("dev")
+	calls := map[string][]string{"list": a.prListArgs(), "create": a.prCreateArgs(), "approve": a.prApproveArgs(), "merge": a.prMergeArgs(), "clean": a.prCleanArgs()}
+	for i, view := range a.prViewArgs() {
+		calls[fmt.Sprint("view ", i)] = view
+	}
+	a.pr.fork = true
+	calls["fork merge"] = a.prMergeArgs()
+	for label, args := range calls {
+		at := slices.Index(args, "--remote")
+		if at < 1 || at+1 >= len(args) || args[at+1] != "origin" || slices.ContainsFunc(args[:at], func(w string) bool { return strings.HasPrefix(w, "-") || w == "5" }) {
+			t.Errorf("%s: tea %q doesn't name origin ahead of its other words", label, args)
+		}
+		if n := slices.Index(args, "5"); n >= 0 && n != len(args)-1 {
+			t.Errorf("%s: tea %q has a word after the PR number", label, args)
+		}
+	}
+	if got := a.openPrForBranch("feat"); got != "5" {
+		t.Errorf("openPrForBranch = %q, want 5", got)
+	}
+	if head, base, _, _, ok := a.readPr(); !ok || head != "feat" || base != "dev" {
+		t.Errorf("readPr = %q, %q, %v", head, base, ok)
+	}
+	if n, all := callsTo(t, teaLog, " --remote origin"), callsTo(t, teaLog, ""); n != 2 || all != 2 {
+		t.Errorf("%d of %d tea reads named origin, want 2 of 2", n, all)
+	}
+}
+
 // The state block names the PR's branch and its base, since the merge line
 // names neither. pr create's plan line names its base already.
 func TestPrOkLine(t *testing.T) { // [dfq5d]
@@ -432,7 +464,7 @@ func TestPrViewArgsPerTool(t *testing.T) { // [dd5ga]
 		want [][]string
 	}{
 		{"gh", toolGh, [][]string{{"pr", "view", "7"}, {"pr", "diff", "7"}}},
-		{"tea", toolTea, [][]string{{"pulls", "7", "--fields", teaDetailFields}}},
+		{"tea", toolTea, [][]string{{"pulls", "--remote", "origin", "--fields", teaDetailFields, "7"}}},
 	} {
 		a := newApp(newPrinter())
 		a.pr.tool, a.pr.num = tc.tool, "7"
@@ -1569,6 +1601,8 @@ func TestSplitRemoteURLHostEnds(t *testing.T) { // [dfjxd]
 		{"ssh://git@host.test:owner/proj.git", "host.test", "proj.git"},
 		{"ssh://git@host.test?@github.com/acme/proj.git", "github.com", "acme/proj.git"},
 		{"ssh://git@host.test#@github.com/acme/proj.git", "github.com", "acme/proj.git"},
+		{"git+ssh://git@host.test?@github.com/acme/proj.git", "github.com", "acme/proj.git"},
+		{"ssh+git://git@host.test:2222/acme/proj.git", "host.test", "acme/proj.git"},
 		{"git@github.com:acme/proj.git", "github.com", "acme/proj.git"},
 	} {
 		if host, path, _ := splitRemoteURL(c.in); host != c.host || path != c.path {

@@ -2029,7 +2029,7 @@ fReadmeRecipeMatches(){ local line="" both="" flags="" ld=""
 	both="$(cd "${root}" && bash -c 'source cicd/config.bash && printf "%s|%s" "${GO_BUILD_FLAGS[*]}" "${GO_LDFLAGS_COMMON}"')" || return 1
 	flags="${both%%|*}"; ld="${both#*|}"
 	line="$(grep -m1 '^CGO_ENABLED=0 GOAMD64=v1 go build ' "${root}/README.md")" || return 1
-	[[ -n "${flags}" && -n "${ld}" && "${line}" == *" build ${flags} -ldflags \"${ld} -X main.version="* && "${line}" == *' -X main.buildEpoch=$(git log -1 --format=%ct)" '* ]] ;}
+	[[ -n "${flags}" && -n "${ld}" && "${line}" == *" build ${flags} -ldflags \"${ld} -X main.version="* && "${line}" == *' -X main.buildEpoch=$(git -c log.showSignature=false log -1 --format=%ct)" '* ]] ;}
 fHelpCountsTen(){ local help="" n=""; help="$("${gitsby}" --help)"
 	n="$(awk '/^Options:/{exit} /^Common commands:/{f=1} f && /^  [a-z]/{print $1}' <<< "${help}" | sort -u | wc -l)"
 	[[ "${n// /}" == "10" ]] && grep -qF 'Gitsby has ten' "${here}/../README.md" ;}
@@ -8090,6 +8090,14 @@ LGEOF
 	fAssert "[dg87f] release.bash reads both build epochs as digits alone under log.showSignature" \
 		bash -c '[[ "$1" =~ ^[0-9]+\|[0-9]+\|$ ]]' _ "${relSigGot}"
 	fAssert "[dg87g] and every git read of commit text in the pipeline and installers turns it off"  fSigReadsPinned
+	## The README's build line reads the epoch the same way, so on a signed commit it needs the pin too.
+	local readmeEpochRead=""
+	readmeEpochRead="$(grep -m1 '^CGO_ENABLED=0 GOAMD64=v1 go build ' "${root}/README.md" | grep -oE '\$\(git [^)]*\)')"
+	printf '%s\n' "printf '%s|' \"${readmeEpochRead}\"" > "${relSigDir}-readme.sh"
+	relSigGot="$(cd "${relSigDir}" && GIT_CONFIG_GLOBAL="${relSigDir}.gitconfig" bash "${relSigDir}-readme.sh")"
+	# shellcheck disable=SC2016  ## the inner shell does the expanding.
+	fAssert "[dg9dj] the README's build line reads the epoch as digits alone under log.showSignature" \
+		bash -c '[[ "$1" =~ ^[0-9]+\|$ ]]' _ "${relSigGot}"
 	local relFootRe=""
 	relFootRe="$(sed -n "s/^[[:space:]]*newest=\"\$(grep -oE '\([^']*\)'.*/\1/p" "${relBash}")"
 	# shellcheck disable=SC2016  ## the inner shell does the expanding.
@@ -9260,6 +9268,9 @@ LGEOF
 	if date -u -d @0 >/dev/null 2>&1; then
 		fAssertOut "[dd5kt] a minted ID is whole minutes since 2000 in Crockford base 32"  '^10$' \
 			"${root}/cicd/utility/test-id.bash" --at '2000-01-01 00:32:59 UTC'
+		## The 32 single-character IDs are the digits in order, so a swap of two letters in the alphabet fails here, which the character-set check above and the 5-digit IDs below can't see.
+		fAssert "[dg9es] the alphabet is 0123456789abcdefghjkmnpqrstvwxyz, in that order" \
+			bash -c "[[ \$('${root}/cicd/utility/test-id.bash' --root '${ti}' --at '2000-01-01 00:00 UTC' -n 32 | paste -sd '' -) == 0123456789abcdefghjkmnpqrstvwxyz ]]"
 		printf '%s "[decp8] taken" true\n%s "[decpa] taken too" true\n' "${chk}" "${chk}" > "${ti}/cicd/test.bash"
 		fAssert "[defpd] a minute another test has goes to the next free one" \
 			bash -c "[[ \$('${root}/cicd/utility/test-id.bash' --root '${ti}' --at '2026-10-24 22:00:30 UTC') == decp9 ]]"
@@ -11034,7 +11045,8 @@ case "$1 $2" in
                printf '"work"\t"%s"\t""\t"%s"\t"true"\n' "${FAKE_TEA_URL:-https://git.example.test}" "${FAKE_TEA_USER:-giteauser}" ;;
 "pulls list")  printf '"index"\t"head"\n' ; [[ -n "${FAKE_TEA_FORKPR:-}" ]] && printf '"%s"\t"someone:%s"\n' "${FAKE_TEA_FORKPR}" "${FAKE_TEA_HEAD:-feat}"
                [[ -n "${FAKE_TEA_EXISTING:-}" ]] && printf '"%s"\t"%s"\n' "${FAKE_TEA_EXISTING}" "${FAKE_TEA_HEAD:-feat}" ;;
-"pulls "[0-9]*) printf '"index"\t"head"\t"base"\t"state"\n"%s"\t"%s"\t"%s"\t"open"\n' "$2" "${FAKE_TEA_HEAD:-feat}" "${FAKE_TEA_BASE:-dev}" ;;
+"pulls -"*)    [[ "${*: -1}" =~ ^[0-9]+$ ]] || exit 1	## tea 0.9.2 reads no flag after the number
+               printf '"index"\t"head"\t"base"\t"state"\n"%s"\t"%s"\t"%s"\t"open"\n' "${*: -1}" "${FAKE_TEA_HEAD:-feat}" "${FAKE_TEA_BASE:-dev}" ;;
 *)             [[ -n "${FAKE_TEA_ENV:-}" ]] && echo "url=${GITEA_INSTANCE_URL:-} token=${GITEA_TOKEN:-}" ;;
 esac
 exit 0
@@ -11270,6 +11282,9 @@ GLEOF
 	## the base this clone has no copy of. tea puts the fork's owner before the branch.
 	fAssertOut "[dfq12] pr ok reads a fork's head through tea, and doesn't refuse its main"  "goes into 'tbgone', which this clone has no copy of" \
 		bash -c "cd '${fgRepo}' && PATH='${fgPath}' FAKE_TEA_HEAD=someone:main FAKE_TEA_BASE=tbgone '${gitsby}' -q -NoFetch pr ok 7 2>&1 || true"
+	## Left to itself tea takes main's remote, then upstream, ahead of origin.
+	: > "${fg}/teaorigin.log"
+	fAssert "[dg9ed] every tea call names origin"  bash -c "cd '${fgRepo}' && export PATH='${fgPath}' FAKE_TEA_LOG='${fg}/teaorigin.log' && '${gitsby}' -q -NoFetch pr >/dev/null && '${gitsby}' -q -NoFetch pr 7 >/dev/null && { '${gitsby}' -q -NoFetch pr ok 7 >/dev/null 2>&1 || true; } && [[ \"\$(grep -c '^pulls' '${fg}/teaorigin.log')\" == 3 && \"\$(grep -c '^pulls\\( list\\)\\? --remote origin\\b' '${fg}/teaorigin.log')\" == 3 ]]"
 	# shellcheck disable=SC2016  ## the inner shell does the expanding.
 	fAssertOut "[dfnbw] and through glab, where a merge request with no target_branch can't be read" "Can't read PR #7" \
 		bash -c 'cd "$1" && PATH="$2" FAKE_GLAB_VIEW="$3" "$4" -q -NoFetch pr ok 7 2>&1 || true' _ "${fgGl}" "${fgGlPath}" \
