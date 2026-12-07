@@ -83,7 +83,7 @@ func parseRemoteText(url string) (ref remoteRef, viaSSH bool) {
 // place it can be skipped.
 func splitRemoteURL(url string) (host, path string, viaSSH bool) {
 	switch {
-	case strings.HasPrefix(url, "ssh://"):
+	case isSSHURL(url):
 		hostPort, rest := sshURLParts(url)
 		_, host, _ = splitSSHHostPort(hostPort)
 		return hostOrNothing(host, strings.TrimPrefix(rest, "/"), true)
@@ -103,7 +103,7 @@ func splitRemoteURL(url string) (host, path string, viaSSH bool) {
 	}
 }
 
-// splitURLForm is splitRemoteURL for a '<scheme>://' URL other than ssh://, whose host git's connect.c reads instead. The host is net/url's, which ends it at the first '/', '?' or '#', as git's http side and curl do, so a '?@' or '#@' can't put another host where the host check reads it (2026112017135807). The path is the text after the host up to any query, as written. One net/url won't parse, such as a port that isn't a number, gets its host cut at the same places.
+// splitURLForm is splitRemoteURL for a '<scheme>://' URL that isn't ssh, whose host git's connect.c reads instead. The host is net/url's, which ends it at the first '/', '?' or '#', as git's http side and curl do, so a '?@' or '#@' can't put another host where the host check reads it (2026112017135807). The path is the text after the host up to any query, as written. One net/url won't parse, such as a port that isn't a number, gets its host cut at the same places.
 func splitURLForm(url string) (host, path string) {
 	rest := url[strings.Index(url, "://")+3:]
 	authority := rest

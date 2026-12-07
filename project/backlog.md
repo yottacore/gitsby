@@ -89,7 +89,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - A git+ssh:// or ssh+git:// origin reads as not ssh, while git connects to it over ssh
 	- ID: 2026120518363525
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261205-183635
@@ -100,8 +100,18 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Incorrect behavior [Bug]: sshRemote and splitRemoteURL take only ssh:// as ssh, so there is no ssh probe, no alias lookup, no SSH line and no port. git's connect.c counts git+ssh and ssh+git as ssh, and git 2.51 hands ssh `-p 2222 git@host.test`.
 	- Expected behavior [Bug]: Read both spellings as ssh://, as git does.
 	- Reproduced [Bug]: 2026-12-05 on b23, git 2.51 with a logging stand-in for ssh. Confirmed.
-	- Origin: Plausible for gitsby's side, read only. Found while working 2026120414055627.
+	- Origin: 3d22222, the first Go reader of an ssh remote, which took only an ssh:// prefix as ssh. Its later readers copied that test. Confirmed: git 2.51 hands a stand-in ssh the host and port for both spellings.
 	- Sweep: sshRemote, splitRemoteURL, isLocalPath, and anything that tests for an ssh:// prefix.
+	- Closed reason: Done
+	- Actual cause [Bug]: sshRemote and splitRemoteURL took a URL as ssh only when it started with ssh://. git's transport.c and connect.c also read git+ssh:// and ssh+git:// as ssh, case and all.
+	- Actual fix [Bug]: A new isSSHURL in remote.go takes all 3 schemes, and sshURLParts splits any of them. sshRemote and splitRemoteURL both ask it, so status, the ssh probe, the alias lookup and the port read both old spellings as ssh://.
+	- Decisions: The schemes match case and all, as git's starts_with and get_protocol do. git sends an upper-case 'SSH+GIT://' to a remote helper by that name and fails, so gitsby doesn't read it as ssh either.
+	- Branch: dec06-2026120518363525
+	- Test case: Go [dg6bb] TestSSHDestGoesWhereGitGoes, 6 new git+ssh:// and ssh+git:// spellings; Go [dfjxd] TestSplitRemoteURLHostEnds and [dfg2h] TestURLTransport, new rows for both.
+	- Verified: [dg6bb], [dfjxd] and [dfg2h] fail on 9 of the 11 new rows with only ssh:// in the scheme list, and pass after. The other 2 pass both ways: the upper-case row, and an ssh+git:// row whose host and path net/url reads the same. Quick gate passed, all areas: test.bash 2553/0, fuzz 310/0, parity 32/0. gosec on src-go: 34, as on dev.
+	- Swept: every test for an ssh:// prefix in src-go: sshRemote (sshTarget, sshConnectTarget, sshPort, sshDest, urlTransport) and splitRemoteURL (parseRemoteText, glabURLHost, glabHostName, glabRepoArg). isLocalPath already takes any '://' as not local. maskURL and glabURLRE take any scheme. No cicd script or doc reads an ssh:// prefix.
+	- Acceptance signoff: Self-closed: reproduced against real git, its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed: 20261206-184558
 
 - Code Review 20261203 enhancement 5: Drop net/url from the URL host read, which adds 98 KB to the release binary
 	- ID: 2026120313540504

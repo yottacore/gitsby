@@ -1569,6 +1569,8 @@ func TestSplitRemoteURLHostEnds(t *testing.T) { // [dfjxd]
 		{"ssh://git@host.test:owner/proj.git", "host.test", "proj.git"},
 		{"ssh://git@host.test?@github.com/acme/proj.git", "github.com", "acme/proj.git"},
 		{"ssh://git@host.test#@github.com/acme/proj.git", "github.com", "acme/proj.git"},
+		{"git+ssh://git@host.test?@github.com/acme/proj.git", "github.com", "acme/proj.git"},
+		{"ssh+git://git@host.test:2222/acme/proj.git", "host.test", "acme/proj.git"},
 		{"git@github.com:acme/proj.git", "github.com", "acme/proj.git"},
 	} {
 		if host, path, _ := splitRemoteURL(c.in); host != c.host || path != c.path {

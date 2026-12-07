@@ -58,11 +58,11 @@ func identityMismatchText(cli, cliWho, sshWho string) string {
 	return cli + " acts as '" + cliWho + "', but this remote's key authenticates as '" + sshWho + "'."
 }
 
-// sshRemote reads an ssh remote the way git's connect.c does, so every ssh gitsby runs about it goes where git's own ssh goes: the user, the host and the port. Nothing for a remote that isn't ssh. git keeps everything up to the first '/' of an ssh:// URL, or the first ':' of an scp-like one, past any '[...]' starting the host or right after its '@'.
+// sshRemote reads an ssh remote the way git's connect.c does, so every ssh gitsby runs about it goes where git's own ssh goes: the user, the host and the port. Nothing for a remote that isn't ssh. git keeps everything up to the first '/' of an ssh URL, or the first ':' of an scp-like one, past any '[...]' starting the host or right after its '@'.
 func sshRemote(url string) (user, host, port string) {
 	var hostPort string
 	switch {
-	case strings.HasPrefix(url, "ssh://"):
+	case isSSHURL(url):
 		hostPort, _ = sshURLParts(url)
 	case strings.Contains(url, "://"): // https/git/file: no ssh identity involved
 		return "", "", ""
@@ -78,9 +78,18 @@ func sshRemote(url string) (user, host, port string) {
 	return splitSSHHostPort(hostPort)
 }
 
-// sshURLParts splits an ssh:// URL as git's connect.c does: its %XX escapes decoded first, then the '[user@]host[:port]' part up to the first '/' past any bracketed host, and the path from that '/' on. A '?' or '#' ends neither, so 'ssh://git@host.test?@github.com/o/r' connects to github.com (2026120414055627).
+// sshSchemes are the URL schemes git's transport.c and connect.c read as ssh, case and all: git+ssh and ssh+git are old spellings git still takes (2026120518363525).
+var sshSchemes = []string{"ssh://", "git+ssh://", "ssh+git://"}
+
+// isSSHURL says whether url is a URL git reaches over ssh, in any of sshSchemes.
+func isSSHURL(url string) bool {
+	return slices.ContainsFunc(sshSchemes, func(scheme string) bool { return strings.HasPrefix(url, scheme) })
+}
+
+// sshURLParts splits an ssh URL in any of sshSchemes as git's connect.c does: its %XX escapes decoded first, then the '[user@]host[:port]' part up to the first '/' past any bracketed host, and the path from that '/' on. A '?' or '#' ends neither, so 'ssh://git@host.test?@github.com/o/r' connects to github.com (2026120414055627).
 func sshURLParts(url string) (hostPort, path string) {
-	rest := gitURLDecode(strings.TrimPrefix(url, "ssh://"))
+	_, rest, _ := strings.Cut(url, "://")
+	rest = gitURLDecode(rest)
 	if end := sshHostEnd(rest, '/'); end >= 0 {
 		return rest[:end], rest[end:]
 	}

@@ -95,6 +95,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - An `ssh://` remote with a `?` or `#` before an `@`, or a `%XX` escape before its path, is read as the host git's ssh connects to. For `ssh://git@host.test?@github.com/o/r.git` that is github.com, where the status and the account checks named host.test.
 
+- A `git+ssh://` or `ssh+git://` remote, old spellings git still reaches over ssh, is read as an `ssh://` one. Status showed no ssh line or port for it, and the ssh checks and host alias lookup skipped it.
+
 - `raw tea` in a GitHub account's folder no longer gets the GitHub token in `GH_TOKEN`. tea 0.11 and later use that one when `GITEA_INSTANCE_URL` is set and `GITEA_TOKEN` isn't.
 
 - `raw gh` and `pr` no longer hand the account's token to some other host. gh reads `GH_ENTERPRISE_TOKEN` for every Enterprise host and `GH_TOKEN` for github.com and every `*.ghe.com` host, so `raw gh auth token --hostname evil.example` printed the Enterprise token. A run that names another host, with `--hostname`, `-R`, a URL, `GH_HOST` or `GH_REPO`, now gets no token in gh's variables, and `raw gh` says so. git still gets the token for the account's own host.
