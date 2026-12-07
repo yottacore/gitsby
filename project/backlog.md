@@ -36,7 +36,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - The README's build line fails on a signed commit under log.showSignature
 	- ID: 2026120522180881
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261205-221808
@@ -46,6 +46,15 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Incorrect behavior [Bug]: Its $(git log -1 --format=%ct) reads 'No signature' and the epoch on 2 lines, so the -X main.buildEpoch flag gets both, as release.bash's epoch reads did in 2026120522014579.
 	- Expected behavior [Bug]: The line reads the epoch with log.showSignature off, such as git -c log.showSignature=false log -1 --format=%ct, and test.bash's fReadmeRecipeMatches matches the new form.
 	- Origin: Found in the sweep for 2026120522014579, which covers cicd/ and the installers only. The git read was run under the setting on a signed commit; the build was not. Plausible.
+	- Closed reason: Done
+	- Reproduced [Bug]: 2026-12-06. The README's epoch read, run on a gpgsig commit under log.showSignature, gave digits preceded by 'No signature' on 2 lines. Confirmed.
+	- Actual cause [Bug]: The README's build line and fReadmeRecipeMatches both used a bare git log, a twin missed by the sweep for 2026120522014579.
+	- Actual fix [Bug]: The README line reads the epoch with git -c log.showSignature=false, and fReadmeRecipeMatches matches that form.
+	- Test case: test.bash [dg9dj], which runs the README line's own epoch read in a signed-commit repo under log.showSignature, and [defqn], which matches the recipe.
+	- Verified: With the old README line put back, [dg9dj] and [defqn] fail. With the fix, both pass, and the quick run passes with every area.
+	- Swept: every buildEpoch= read in the repo. The README line and fReadmeRecipeMatches were the only ones left with a bare git log.
+	- Acceptance signoff: Self-closed: mechanical, and the check fails on the old line.
+	- Closed: 20261206-183815
 
 - test-id.bash's alphabet has no check of its order, so a swap of 2 letters still passes the suite
 	- ID: 2026120521192640
