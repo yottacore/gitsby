@@ -57,7 +57,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - A 2.x line of a name with no colon and a no-break space after it keeps the file, where writing it without the space would convert
 	- ID: 2026120723364446
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261207-233644
@@ -69,6 +69,17 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: The line is written without the space, as 2.x read it, and the file converts.
 	- Reproduced [Bug]: 2026-12-07 on b23. Confirmed.
 	- Origin: FuzzOld2xWholeFile, dec08. Missed twin of 2026120313540205 and 2026120306543200, which trim Unicode spaces from a line of only them and from a value's edges.
+	- Closed reason: Done
+	- Actual cause [Bug]: 2.x trimmed every Unicode space from the end of a line, so a name with no colon and a no-break space after it bound the name with an empty value. trim2xEdges re-spelled only lines with a colon, so the line reached the new format as it was, which reads the space as part of the name. The kept file then got a Fix from keepTrailing, which also named lines where the spaces weren't the reason, such as a key with 2 star items under it.
+	- Actual fix [Bug]: bareTail2x in cfgformat.go writes such a line without the Unicode spaces after the name, or with plain ones before a '#', as 2.x read it. keepTrailing and its Fix are gone, since no file is kept for it now. design.md has a row for a name with no colon.
+	- Decisions: At the end of a line the spaces are dropped. Before a '#' they become plain spaces, so the gap before the comment stays. Spaces and tabs alone after the name are left as they were.
+		- 20261208: [dgb3j] TestOld2xKeptFixFits case for 'name' and a no-break space, which expected the Fix to take the spaces off, is commented out, since that file converts now.
+	- Test case: Go [dg5h9] TestOld2xLineKindsConvert, its case for a name with no colon. [dgb3j] TestOld2xKeptFixFits, its case for a key with a no-break space and star items.
+	- Verified: The new [dg5h9] case fails before the fix, with the file kept and the Fix to take the spaces off, and passes after. The new [dgb3j] case fails with keepTrailing in place, giving that Fix, and passes without it. FuzzOld2xWholeFile [dg532] 2.5 minutes after the fix, about 557,000 runs, found nothing. Quick gate, every area: test.bash 2600/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
+	- Swept: Every line trim2xEdges passes over: blank and comment lines stay as they are, a line with a colon or a star item goes through edges2x, and a line with none goes through bareTail2x now, a '#' before the colon included. keptAt's other kinds don't read trailing spaces.
+	- Branch: dec08b-2026120723364446
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261208-152229
 
 - An https origin on a port other than 443 gets no token, while whoami says the account applies
 	- ID: 2026120721522000

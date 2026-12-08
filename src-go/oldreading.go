@@ -121,7 +121,6 @@ const (
 	keepItems                   // '* items' under a key read as one value, so the line itself has none
 	keepSkipped                 // a line 2.x skipped and the new format reads
 	keepNameStart               // a name starting with a digit, '-' or '_', which the new format writes in quotes
-	keepTrailing                // a Unicode space after a name with no value, which 2.x trimmed and the new format keeps in the name
 	keepIndent                  // a line whose name and value read the same, under another block
 )
 
@@ -158,8 +157,6 @@ func (k kept2x) notes() (why, fix string) {
 		fix = "Put a # at the start of line %d, then run this again."
 	case keepNameStart:
 		fix = "Start each name on line %d with a letter, then run this again."
-	case keepTrailing:
-		fix = "Take the spaces off the end of line %d, then run this again."
 	case keepIndent:
 		fix = "Check the indent of line %d and of the lines above it, then run this again."
 	default:
@@ -585,8 +582,6 @@ func keptAt(text, migrated string, n int) kept2x {
 	// The new format starts a bare name with a letter, where 2.x took any of them.
 	case slices.ContainsFunc(names, func(name string) bool { return name[0] < 'a' || name[0] > 'z' }):
 		k.why = keepNameStart
-	case own == "" && strings.TrimRightFunc(line, unicode.IsSpace) != line:
-		k.why = keepTrailing
 	case own == "" && fromItems:
 		k.why = keepItems
 	case own == "":
