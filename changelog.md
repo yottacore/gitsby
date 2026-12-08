@@ -145,6 +145,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - The `pr` commands on GitHub act on origin's repo in a clone that also has an `upstream` remote, or another repo set with `gh repo set-default`. gh picked that repo, so a fork's clone listed, opened and merged pull requests on the repo it was forked from, and `pr create` missed the branch's own open pull request there.
 
+- `pr ok` on Gitea reads the pull request through tea 0.9.2, the version Debian packages. tea's detail view ignores the fields it was asked for, so `pr ok` refused every pull request with "Can't read PR". It now finds it in tea's list. With tea before 0.12.0, one older than the git host's first page is refused, naming the tea version it needs.
+
 - The `pr` commands on Gitea act on origin's repo in a clone that also has an `upstream` remote, or whose `main` tracks another remote. tea picked that remote, so a fork's clone listed, opened and merged pull requests on the repo it was forked from.
 
 - The plan for `pr create` on GitLab names `--target-branch`, the flag glab runs with. It said `--base`, which glab doesn't have.

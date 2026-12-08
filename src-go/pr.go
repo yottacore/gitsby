@@ -105,11 +105,6 @@ func (a *app) settlePrTool() error {
 // command alike - spells its operation through these, so the plan and the run
 // cannot describe different things.
 
-// teaDetailFields is what 'pr <n>' shows on Gitea. gh answers the same question
-// with two commands, view then diff; tea has the diff as a field of the detail
-// view, so one call covers both.
-const teaDetailFields = "index,title,state,author,base,head,url,body,diff"
-
 // glabArgs adds the repo, for the reason glabRepoArg gives.
 func (a *app) glabArgs(args ...string) []string {
 	return append(args, "-R", a.glabRepoArg())
@@ -147,14 +142,13 @@ func (a *app) prListArgs() []string {
 	return a.ghArgs("pr", "list")
 }
 
-// prViewArgs is a list of calls, not one: what gh needs two commands for, tea does
-// in a single detail view.
+// prViewArgs is a list of calls, not one: gh and glab view and then diff. tea has no diff in any release, and its detail view ignores --fields and --output, so it's the one call.
 func (a *app) prViewArgs() [][]string {
 	if a.pr.tool == toolGlab {
 		return [][]string{a.glabArgs("mr", "view", a.pr.num), a.glabArgs("mr", "diff", a.pr.num)}
 	}
 	if a.pr.tool == toolTea {
-		return [][]string{append(teaArgs("pulls"), "--fields", teaDetailFields, a.pr.num)}
+		return [][]string{append(teaArgs("pulls"), a.pr.num)}
 	}
 	return [][]string{a.ghArgs("pr", "view", a.pr.num), a.ghArgs("pr", "diff", a.pr.num)}
 }
@@ -681,50 +675,83 @@ func ownOpenPr(tool hostTool, out, prBranch string) string {
 // readPr asks the git host which branch a PR proposes, which one it goes into,
 // whether it's still open, and whether the branch is on another repo, such as a
 // fork. A fork's branch can share a name with one of origin's, main included, so
-// the name alone doesn't say which. ok is "we got an answer"; the caller refuses
-// on !ok, before the plan.
-func (a *app) readPr() (head, base, state string, fork, ok bool) {
+// the name alone doesn't say which. A nil error is "we got an answer"; the caller
+// refuses with the error, before the plan.
+func (a *app) readPr() (head, base, state string, fork bool, err error) {
 	if a.pr.tool == toolGlab {
 		out, ran := runOutOK(a.pr.cli, a.glabArgs("mr", "view", a.pr.num, "--output", "json")...)
 		mr, read := readGlabMR(out, false)
 		if !ran || !read || mr.Source == "" || mr.Target == "" {
-			return "", "", "", false, false
+			return "", "", "", false, a.errPrUnread()
 		}
 		// glab says 'opened' where gh and tea say open.
 		state = strings.ToLower(mr.State)
 		if state == "opened" {
 			state = "open"
 		}
-		return mr.Source, mr.Target, state, mr.SourceProject != mr.TargetProject, true
+		return mr.Source, mr.Target, state, mr.SourceProject != mr.TargetProject, nil
 	}
 	if a.pr.tool == toolTea {
-		out, ran := runOutOK(a.pr.cli, append(teaArgs("pulls"), "--fields", "index,head,base,state", "--output", "tsv", a.pr.num)...)
-		if !ran {
-			return "", "", "", false, false
-		}
-		records := parseTeaTable(out)
-		if len(records) != 1 {
-			return "", "", "", false, false
+		record, err := a.readTeaPr()
+		if err != nil {
+			return "", "", "", false, err
 		}
 		// tea puts the fork's owner before the branch, and 'delete:' for a fork
 		// that's gone. A branch name can't hold a colon.
-		head = records[0]["head"]
-		return headBranchName(head), records[0]["base"], records[0]["state"], strings.Contains(head, ":"), true
+		head = record["head"]
+		return headBranchName(head), record["base"], record["state"], strings.Contains(head, ":"), nil
 	}
 	info, ran := runOutOK("gh", a.ghArgs("pr", "view", a.pr.num, "--json", "headRefName,baseRefName,state,isCrossRepository", "--jq", ".headRefName, .baseRefName, .state, .isCrossRepository")...)
 	fields := splitLines(info)
 	if !ran || len(fields) != 4 || (fields[3] != "true" && fields[3] != "false") {
-		return "", "", "", false, false
+		return "", "", "", false, a.errPrUnread()
 	}
-	return fields[0], fields[1], fields[2], fields[3] == "true", true
+	return fields[0], fields[1], fields[2], fields[3] == "true", nil
+}
+
+func (a *app) errPrUnread() error {
+	return usagef("Can't read PR #%s; check the number, and that %s can see this repo.", a.pr.num, a.pr.cli)
+}
+
+// teaPrPage is the most a Gitea gives in one page unless its admin set MAX_RESPONSE_ITEMS higher. teaPrPages caps the walk at 5000 pull requests.
+const (
+	teaPrPage  = 50
+	teaPrPages = 100
+)
+
+// readTeaPr finds the PR in tea's list, newest first, a page at a time. tea's detail view, pulls <n>, ignores --fields and --output in every release up to 0.16.0, and 0.12.0 and later answer only json there, without the fork's owner. Before 0.12.0 tea drops --page and --limit and lists the Gitea's first page alone, so a second page that starts where the first did says so (2026120619033412).
+func (a *app) readTeaPr() (map[string]string, error) {
+	want := strings.TrimLeft(a.pr.num, "0")
+	first := ""
+	for page := 1; page <= teaPrPages; page++ {
+		out, ran := runOutOK(a.pr.cli, append(teaArgs("pulls", "list"), "--state", "all", "--fields", "index,head,base,state", "--output", "tsv", "--limit", strconv.Itoa(teaPrPage), "--page", strconv.Itoa(page))...)
+		records := parseTeaTable(out)
+		if !ran || len(records) == 0 {
+			break
+		}
+		if page == 1 {
+			first = records[0]["index"]
+		} else if records[0]["index"] == first {
+			return nil, usagef("Can't find PR #%s in the newest pull requests %s lists, and tea before 0.12.0 lists no more than those. Check the number, or update tea to 0.12.0 or later.", a.pr.num, a.pr.cli)
+		}
+		for _, record := range records {
+			if strings.TrimLeft(record["index"], "0") == want {
+				return record, nil
+			}
+		}
+	}
+	return nil, a.errPrUnread()
 }
 
 // prAcceptPreflight is 'pr ok <n>', which runs from anywhere: ask gh which branch the PR
 // proposes and whether it's still open, with no fallback to the current branch.
 func (a *app) prAcceptPreflight(prBranch string) error {
-	head, base, state, fork, ok := a.readPr()
-	if !ok || head == "" || base == "" {
-		return usagef("Can't read PR #%s; check the number, and that %s can see this repo.", a.pr.num, a.pr.cli)
+	head, base, state, fork, err := a.readPr()
+	if err != nil {
+		return err
+	}
+	if head == "" || base == "" {
+		return a.errPrUnread()
 	}
 	a.pr.headBranch, a.pr.baseBranch, a.pr.fork = head, base, fork
 	// A merge that went through on the git host, in a run that stopped or failed after
