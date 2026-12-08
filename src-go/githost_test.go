@@ -838,6 +838,42 @@ func TestGlabNamedHosts(t *testing.T) { // [df4w4]
 	}
 }
 
+// glab finds its command words as cobra does, past a flag and its value, so 'glab --page 2 repo clone host/a/b' is repo clone. Read from args[0], the host went unnamed and the warning unsaid, and 'auth status' went unscoped (2026120720544548). Checked against glab 1.53.
+func TestGlabCommandPastFlagValues(t *testing.T) { // [dgb0x]
+	for in, want := range map[string]string{
+		"--page 2 repo clone gitlab.com/a/b":  "gitlab.com",
+		"-g grp repo clone gitlab.com/a/b":    "gitlab.com",
+		"--help repo clone gitlab.com/a/b":    "gitlab.com",
+		"-v repo clone gitlab.com/a/b":        "gitlab.com",
+		"--version repo clone gitlab.com/a/b": "gitlab.com",
+		"repo --page 2 clone gitlab.com/a/b":  "gitlab.com",
+		"-x repo clone gitlab.com/a/b":        "",
+		"--page 2 mr list -R gitlab.com/a/b":  "gitlab.com",
+		"--page 2 mr list grp.sub/x/y":        "",
+	} {
+		if got := strings.Join(glabNamedHosts(strings.Fields(in)), " "); got != want {
+			t.Errorf("glabNamedHosts %q -> %q, want %q", in, got, want)
+		}
+	}
+	if got := strings.Join(glabNamedHosts([]string{"", "repo", "clone", "gitlab.com/a/b"}), " "); got != "gitlab.com" {
+		t.Errorf("glabNamedHosts with an empty word first -> %q, want gitlab.com", got)
+	}
+	h := "gitlab.example.test"
+	for in, want := range map[string]string{
+		"--show-token=true auth status":     "--show-token=true auth status --hostname gitlab.example.test",
+		"-t=true auth status":               "-t=true auth status --hostname gitlab.example.test",
+		"auth --help status":                "auth --help status --hostname gitlab.example.test",
+		"-h other.test auth status":         "-h other.test auth status",
+		"--hostname other.test auth status": "--hostname other.test auth status",
+		"--zz auth status":                  "--zz auth status",
+		"auth -x status":                    "auth -x status",
+	} {
+		if got := strings.Join(glabScopeAuth(strings.Fields(in), h), " "); got != want {
+			t.Errorf("glabScopeAuth %q -> %q, want %q", in, got, want)
+		}
+	}
+}
+
 // glab sends GITLAB_TOKEN to whatever host it's pointed at, so the token goes only
 // with the API pinned to the account's host, and not at all when pointed elsewhere.
 func TestGlabTokenEnvStaysHome(t *testing.T) { // [df4w5]
@@ -955,6 +991,10 @@ esac`)
 		{"gitea.example.test", "github.com"},
 		{"git.example.test:3000", "git.example.test:3000"},
 		{"git.example.test:3000", "git.example.test"},
+		{"gitea.example.test:443", "gitea.example.test"},
+		{"Gitea.Example.Test:443", "gitea.example.test"},
+		{"gitea.example.test:", "gitea.example.test"},
+		{"gitea.example.test:8443", "gitea.example.test"},
 		{"git.example.test", ""},
 		{"", "git.example.test"},
 	} {
@@ -1696,6 +1736,65 @@ func TestNestedRunHelperKeepsItsHost(t *testing.T) { // [dg4zt]
 	setGrant("", "")
 	if got := credFill(t, os.Environ(), "outer.example.test"); got != "password=tok_outer" {
 		t.Errorf("with no grant of its own, the outer run's helper gave %q, want the outer token", got)
+	}
+}
+
+// An https remote that names port 443, or a bare ':', matches a helper key with no port, and git sends the port in the host it asks about. Both helpers and gh's fetch helper answered nothing for it (2026120718074406). Any other port is another server.
+func TestHelpersTakeHTTPSPort(t *testing.T) { // [dgb0w]
+	credFixture(t)
+	for _, host := range []string{"ghe.example.test:443", "GHE.example.test:443", "ghe.example.test:"} {
+		if got := credFill(t, toolEnv("git"), host); got != "password=tok_grant" {
+			t.Errorf("gitsby's helper, asked for %s: %q, want the grant's token", host, got)
+		}
+	}
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	// git asks a helper only for a port its key matches, so the helper is run by hand for the rest.
+	ask := func(helper, host string, env ...string) bool {
+		cmd := exec.Command(sh, "-c", strings.TrimPrefix(helper, "!")+` "$@"`, "helper", "get")
+		cmd.Env = append(os.Environ(), env...)
+		cmd.Stdin = strings.NewReader("protocol=https\nhost=" + host + "\n\n")
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("%s: %v", host, err)
+		}
+		return strings.Contains(string(out), "password=tok_")
+	}
+	fakeTool(t, "git", `case "$*" in
+"config --global --includes --get gitsby.host") echo ghe.example.test ;;
+"config --global --includes --get gitsby.ghTokenFile") echo "$FAKE_TOKEN_FILE" ;;
+esac`)
+	file := filepath.ToSlash(filepath.Join(t.TempDir(), "tok"))
+	if err := os.WriteFile(file, []byte("tok_file\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(hostTokenVar, "tok_grant")
+	t.Setenv(grantHostVar, "ghe.example.test")
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GH_PATH", self)
+	gh := func(host string) bool {
+		var out strings.Builder
+		ghCredential([]string{"auth", "git-credential", "get"}, strings.NewReader("protocol=https\nhost="+host+"\n\n"), &out)
+		return out.String() != ""
+	}
+	for host, want := range map[string]bool{"ghe.example.test:443": true, "ghe.example.test:": true, "ghe.example.test:8443": false, "ghe.example.test:4430": false, "ghe.example.test:1443": false, "ghe.example.test:443x": false, "other.test:443": false, ":443": false} {
+		if got := ask(grantHelper, host); got != want {
+			t.Errorf("gitsby's helper, asked for %s: gave %v, want %v", host, got, want)
+		}
+		if got := ask(fragmentHelper(false), host, "FAKE_TOKEN_FILE="+file); got != want {
+			t.Errorf("the fragment helper, asked for %s: gave %v, want %v", host, got, want)
+		}
+		if got := gh(host); got != want {
+			t.Errorf("gh's fetch helper, asked for %s: gave %v, want %v", host, got, want)
+		}
+		if got := sameService(host, "ghe.example.test"); got != want {
+			t.Errorf("sameService(%s): %v, want %v", host, got, want)
+		}
 	}
 }
 

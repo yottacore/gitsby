@@ -925,7 +925,7 @@ func fragmentHelper(onGitHub bool) string {
 		`test "$1" = get || return 0`,
 		`n= t= h=`,
 		`while IFS= read -r l && test -n "$l"; do case $l in username=*) n=1 ;; host=*) h=${l#host=} ;; esac; done`,
-		`case $h in *[[:upper:]]*) h=$(printf %s "$h" | tr '[:upper:]' '[:lower:]') ;; esac`,
+		helperHost,
 		`test -n "$h" && test "$h" = "$(git config --global --includes --get gitsby.host)" || return 0`,
 	}
 	if onGitHub {

@@ -369,20 +369,23 @@ func ghGroup(word string) string {
 	return word
 }
 
-// ghCommandWords is where the first 2 command words sit in gh args, as cobra 1.10's Find reads them for gh 2.96. The second is looked for in args without the first, from the start again, as Find does one level down. The top level's bools are --help and --version, a group's only --help.
-func ghCommandWords(args []string) []int {
-	first := ghNextWord(args, -1, "help", "version")
+// ghCommandWords is where the first 2 command words sit in gh args, as cobra 1.10's Find reads them for gh 2.96, whose top level's bools are --help and --version.
+func ghCommandWords(args []string) []int { return cobraCommandWords(args, "--help", "--version") }
+
+// cobraCommandWords is where the first 2 command words sit in args, as cobra 1.10's Find reads them, with topBools the top level's bools. The second is looked for in args without the first, from the start again, as Find does one level down, where gh's and glab's groups have only --help.
+func cobraCommandWords(args []string, topBools ...string) []int {
+	first := cobraNextWord(args, -1, topBools...)
 	if first < 0 {
 		return nil
 	}
-	if second := ghNextWord(args, first, "help"); second >= 0 {
+	if second := cobraNextWord(args, first, "--help"); second >= 0 {
 		return []int{first, second}
 	}
 	return []int{first}
 }
 
-// ghNextWord is the index of the first command word in args, leaving out index gone, as cobra's stripFlags finds it: a '--name' or '-x' with no '=' takes the next word as its value, unless it's one of bools, so a flag cobra doesn't know takes one too. 'pr -b xx checkout' is checkout with -b xx, and an empty word is none. -1 for none. Backlog 2026120718074386.
-func ghNextWord(args []string, gone int, bools ...string) int {
+// cobraNextWord is the index of the first command word in args, leaving out index gone, as cobra's stripFlags finds it for gh and glab: a '--name' or '-x' with no '=' takes the next word as its value, unless it's one of bools, spelled as typed, so a flag cobra doesn't know takes one too. 'pr -b xx checkout' is checkout with -b xx, and an empty word is none. -1 for none. Backlog 2026120718074386, 2026120720544548.
+func cobraNextWord(args []string, gone int, bools ...string) int {
 	for i := 0; i < len(args); i++ {
 		if i == gone {
 			continue
@@ -394,7 +397,7 @@ func ghNextWord(args []string, gone int, bools ...string) int {
 		case !strings.HasPrefix(a, "-"):
 			return i
 		case strings.Contains(a, "="):
-		case strings.HasPrefix(a, "--") && slices.Contains(bools, a[2:]):
+		case slices.Contains(bools, a):
 		case strings.HasPrefix(a, "--") || len(a) == 2:
 			if i++; i == gone {
 				i++
@@ -689,7 +692,7 @@ func ghCredential(argv []string, stdin io.Reader, stdout io.Writer) bool {
 	// A key sent twice takes its last value, as git and gh read it.
 	for sc.Scan() && sc.Text() != "" {
 		if h, ok := strings.CutPrefix(sc.Text(), "host="); ok {
-			host = strings.ToLower(h)
+			host = noHTTPSPort(strings.ToLower(h))
 		} else if p, ok := strings.CutPrefix(sc.Text(), "protocol="); ok {
 			protocol = p
 		}
@@ -783,8 +786,11 @@ func configParamsAfter(kv ...string) string {
 // helperKey is the config key gitsby's helper goes under, so git asks it about host alone.
 func helperKey(host string) string { return "credential.https://" + host + ".helper" }
 
+// helperHost is the sh both helpers read the host git asks about with, into h: lower case, and without the https port, as noHTTPSPort. An https remote that names port 443 matches a key with no port, and git sends the port in the host (2026120718074406).
+const helperHost = `case $h in *[[:upper:]]*) h=$(printf %s "$h" | tr '[:upper:]' '[:lower:]') ;; esac; case $h in *:443|*:) h=${h%:*} ;; esac`
+
 // grantHelper is the helper gitsby sets. It answers only when git asks about the host in grantHostVar, which comes with the token, so a helper line that a gitsby run above this one left in GIT_CONFIG_* gets nothing from this run's grant. Lower case, as the fragment's helper compares. Backlog 2026120313535864.
-const grantHelper = `!f(){ test "$1" = get || return 0; h=; while IFS= read -r l && test -n "$l"; do case $l in host=*) h=${l#host=} ;; esac; done; case $h in *[[:upper:]]*) h=$(printf %s "$h" | tr '[:upper:]' '[:lower:]') ;; esac; test -n "$h" && test "$h" = "${` + grantHostVar + `}" || return 0; echo "username=${` + userEnvVar + `}"; echo "password=${` + hostTokenVar + `}"; }; f`
+const grantHelper = `!f(){ test "$1" = get || return 0; h=; while IFS= read -r l && test -n "$l"; do case $l in host=*) h=${l#host=} ;; esac; done; ` + helperHost + `; test -n "$h" && test "$h" = "${` + grantHostVar + `}" || return 0; echo "username=${` + userEnvVar + `}"; echo "password=${` + hostTokenVar + `}"; }; f`
 
 // toolEnv is the environment tool runs with, given args: this process's own, plus its part of the grant.
 func toolEnv(tool string, args ...string) []string {

@@ -33,15 +33,43 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- An https origin on a port other than 443 gets no token, while whoami says the account applies
+	- ID: 2026120721522000
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261207-215220
+	- Opened by:
+	- Related IDs: 2026120718074406, 2026111910223247
+	- Target OS: All
+	- Steps to reproduce [Bug]: In a Gitea account's folder, set origin to `https://gitea.walk.test:3000/acme/proj.git`, run account apply, then 'gitsby raw git credential fill' and plain 'git credential fill' for that URL.
+	- Incorrect behavior [Bug]: 'could not read Username' from both. whoami names the account.
+	- Expected behavior [Bug]: The account's token, or a whoami line that says the port keeps it from applying.
+	- Reproduced [Bug]: 2026-12-07 on b23, the same before and after 2026120718074406. Confirmed.
+	- Origin: The grant's host is origin's without its port, and the helper key names no port, so git never asks either helper about another port. 2026111910223247 decided that a remote on another port than the helper's gets nothing, which this would touch.
+
 - glabNamedHosts reads glab's command from args[0], so a flag with a value before the subcommand hides the other host's warning
 	- ID: 2026120720544548
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261207-205445
 	- Opened by:
 	- Origin: Twin of 2026120718074386, left alone by its fix in round dec08. glab's token stays pinned to the account's host, so only the warning is lost.
+	- Closed reason: Done
+	- Related IDs: 2026120718074386
+	- Target OS: All
+	- Actual cause [Bug]: glabNamedHosts took glab's command from args[0], and glabScopeAuth took 'auth status' from args[0] and args[1]. glab 1.53 finds its command words as cobra does, so a flag and its value before them, such as '--page 2 repo clone host/a/b', hid the command.
+	- Actual fix [Bug]: glabCommandWords (githost.go) finds them through cobraCommandWords, which ghCommandWords now shares, with glab's top-level bools, --help, --version and -v. glabNamedHosts and glabScopeAuth read it. ghNextWord is now cobraNextWord, and takes its bools as typed, so '-v' can be one. design.md says so.
+	- Decisions: glab's bools come from glab 1.53: '-v repo' and '--version repo' find repo, '-x repo' doesn't, and a group's only bool is --help ('auth --help status' finds status, 'auth -h status' doesn't).
+	- Branch: dec08-2026120718074406
+	- Test case: Go [dgb0x] TestGlabCommandPastFlagValues. test.bash [dgb0y].
+	- Verified: [dgb0x] fails with the args[0] reads put back (9 errors) and passes after. Built binaries with a fake glab, 'raw glab --page 2 repo clone gitlab.com/a/b' in a GitLab account's folder: the unfixed build gave glab the token and no warning, and the fixed one gives none and warns. Quick gate passed, all areas: test.bash 2576/0, fuzz 310/0, parity 32/0.
+	- Swept: every read of glab's arguments by place: glabNamedHosts, and glabScopeAuth, where 'raw glab --show-token=true auth status' went unscoped. raw's glab path reads nothing else from them. ghCommandWords' readers are unchanged.
+	- Acceptance signoff: Self-closed: its tests failed before the fix and pass after.
+	- Closed: 20261207-215732
 
 - Refuse finishing a release whose main push never went, when run from dev with uncommitted changes
 	- ID: 2026120720183799
@@ -438,7 +466,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261207 item 7: An https origin with an explicit :443 gets no token, while whoami says the account applies
 	- ID: 2026120718074406
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261207-180744
@@ -450,6 +478,17 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: The token, as on 56a5484, since git matched the helper key.
 	- Reproduced [Bug]: 2026-12-07 on b23. Confirmed.
 	- Origin: e147359 (Code Review 20261203 item 4). Twins: ghCredential, and account apply's fragment helper, which had the same strict compare before 56a5484. Regression.
+	- Closed reason: Done
+	- Actual cause [Bug]: git drops https's port 443, or a bare ':', when it matches a helper key that names no port, but keeps it in the host it asks about. gitsby's helper, the fragment's helper and gh's fetch helper (ghCredential) compared that host with one that has no port.
+	- Actual fix [Bug]: Both sh helpers read the host through helperHost (account.go), and ghCredential and sameService through noHTTPSPort (githost.go), which drop ':443' and a bare ':'. design.md's token text says so.
+	- Decisions: Fold only ':443' and a bare ':'. git also folds a zero-padded 443 such as ':0443', which gets no token and asks, the safe side, and keeps the sh line short. sameService folds them too, so the fragment helper still agrees with it ([dfh5x]). GITSBY_GRANT_TOKEN keeps its name, since its variables mean what they did, and a helper line from either build answers only for its own key's host. No changelog line, since the strict checks came after v3.0.0-beta.1.
+	- Against: 2026111910223247's 'compared in lower case, with the port if git gives one'. It holds for every port but https's own, which names the same server, so its aim, never the wrong token, holds.
+	- Branch: dec08-2026120718074406
+	- Test case: Go [dgb0w] TestHelpersTakeHTTPSPort, and its port cases in [dfh5x]. test.bash [dfh5t] 'raw git asked for the Gitea host on port 443, in a folder whose origin names that port' and its plain git twin, and [dfh5s] cases for port 8443.
+	- Verified: [dgb0w] fails with the port fold taken out (9 errors) and passes after. The issue's steps with built binaries, raw git and plain git after account apply: the unfixed build asks for a password for gitea.walk.test:443, and the fixed one gives the token. Port 8443 gets nothing from either. Quick gate passed, all areas: test.bash 2576/0, fuzz 310/0, parity 32/0. gosec on src-go: 34, as on dev.
+	- Swept: every host check a token answer goes through: grantHelper, fragmentHelper, ghCredential, and sameService, which tokenElsewhere, accountServesHost and ownTokenFileServes call. GITSBY_TOKEN_HOST and gitsby.host never hold a port, since an account's host can't hold ':' (hostWordOK) and originHost drops it. Left alone: an origin on another port gets no helper at all, filed as 2026120721522000.
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261207-215724
 
 - Code Review 20261207 enhancement 6: design.md's table of edits kept over the pipeline's pull has no row for an untracked file in the way
 	- ID: 2026120718074731

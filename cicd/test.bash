@@ -11272,6 +11272,8 @@ GLEOF
 		bash -c "cd '${fgGl}' && env -u GITLAB_TOKEN -u GITLAB_HOST -u GITLAB_API_HOST PATH='${fgGlPath}' FAKE_GLAB_LOG='${fg}/glab.log' '${gitsby}' -q -NoFetch --config '${fg}/gl-acct.shcl' raw glab api --hostname gitlab.com user >/dev/null && grep -qx 'api --hostname gitlab.com user api= host= token=' '${fg}/glab.log'"
 	fAssertOut "[df4w7] and says so" 'not acting as the account: glab is pointed at gitlab\.com' \
 		bash -c "cd '${fgGl}' && PATH='${fgGlPath}' '${gitsby}' -NoFetch --config '${fg}/gl-acct.shcl' raw glab api --hostname gitlab.com user 2>&1 >/dev/null"
+	fAssertOut "[dgb0y] and says so with a flag and its value before the command" 'not acting as the account: glab is pointed at gitlab\.com' \
+		bash -c "cd '${fgGl}' && PATH='${fgGlPath}' '${gitsby}' -NoFetch --config '${fg}/gl-acct.shcl' raw glab --page 2 repo clone gitlab.com/a/b 2>&1 >/dev/null"
 	: > "${fg}/glab.log"
 	fAssert "[df4w8] nor does one with -R on another host" \
 		bash -c "cd '${fgGl}' && env -u GITLAB_TOKEN -u GITLAB_HOST -u GITLAB_API_HOST PATH='${fgGlPath}' FAKE_GLAB_LOG='${fg}/glab.log' '${gitsby}' -q -NoFetch --config '${fg}/gl-acct.shcl' raw glab mr list -R gitlab.com/someone/else >/dev/null && grep -qx 'mr list -R gitlab.com/someone/else api= host= token=' '${fg}/glab.log'"
@@ -11509,9 +11511,11 @@ printf 'protocol=https\nhost=%s\n\n' "${TW_ASK}" | git credential fill >/dev/nul
 exit 1
 FSEOF
 	local twItem
-	for twItem in gh/proj gh/gt/proj ghe/proj gl/proj bad/proj loose/gh loose/gt; do git init --quiet "${tw}/trees/${twItem}"; done
+	for twItem in gh/proj gh/gt/proj gh/gt/p443 ghe/proj gl/proj bad/proj loose/gh loose/gt; do git init --quiet "${tw}/trees/${twItem}"; done
 	git -C "${tw}/trees/gh/proj" remote add origin https://github.com/acme/proj.git
 	git -C "${tw}/trees/gh/gt/proj" remote add origin https://gitea.walk.test/acme/proj.git
+	## git drops https's own port when it matches a helper's key, and keeps it in the host it asks about (2026120718074406).
+	git -C "${tw}/trees/gh/gt/p443" remote add origin https://gitea.walk.test:443/acme/proj.git
 	git -C "${tw}/trees/loose/gh" remote add origin https://github.com/acme/proj.git
 	git -C "${tw}/trees/loose/gt" remote add origin https://gitea.walk.test/acme/proj.git
 	git -C "${tw}/trees/ghe/proj" remote add origin https://ghe.walk.test/acme/proj.git
@@ -11578,10 +11582,12 @@ FSEOF
 		"a git raw gh repo sync starts, asking for a second Enterprise host through gh's fetch helper, on Enterprise"
 		"a git raw gh co starts, gh's default alias for pr checkout, asking for a second Enterprise host through gh's fetch helper, on Enterprise"
 		"a git raw gh pr -b xx checkout starts, asking for a second Enterprise host through gh's fetch helper, on Enterprise"
+		"raw git asked for the Gitea host on another port, in a folder whose origin names port 443"
+		"plain git, the same"
 	)
 	local -a twWhere=( gh/gt/proj gh/gt/proj gh/gt/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/proj gh/proj gl/proj
 		ghe/proj ghe/proj gl/feat ghe/proj ghe/proj gl/proj bad/proj bad/proj bad/proj gh/proj loose/gt loose/gh loose/gh
-		ghe/proj gl/proj gh/gt/proj gh/proj ghe/proj ghe/proj ghe/proj ghe/proj )
+		ghe/proj gl/proj gh/gt/proj gh/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/gt/p443 gh/gt/p443 )
 	local -a twRun=(
 		"printf 'protocol=https\nhost=github.com\n\n' | env ${twEnv} git credential fill"
 		"printf 'protocol=https\nhost=github.com\n\n' | ${twG} raw git credential fill"
@@ -11614,6 +11620,8 @@ FSEOF
 		"${twGhe} TW_ASK=ghe2.walk.test ${twG} raw gh repo sync"
 		"${twGhe} TW_ASK=ghe2.walk.test ${twG} raw gh co 1"
 		"${twGhe} TW_ASK=ghe2.walk.test ${twG} raw gh pr -b xx checkout 1"
+		"printf 'url=https://gitea.walk.test:8443/acme/proj.git\n\n' | ${twG} raw git credential fill"
+		"printf 'url=https://gitea.walk.test:8443/acme/proj.git\n\n' | env ${twEnv} git credential fill"
 	)
 	for twItem in "${!twRun[@]}"; do
 		fAssertNotOut "[dfh5s] no token for a host it isn't for: ${twWhat[twItem]}"  'tok_walk_' \
@@ -11639,9 +11647,11 @@ FSEOF
 		"a git raw gh repo sync starts, asking for the Enterprise host through gh's fetch helper"
 		"a git raw gh co starts, asking for the Enterprise host through gh's fetch helper"
 		"a git raw gh pr -b xx checkout starts, asking for the Enterprise host through gh's fetch helper"
+		"raw git asked for the Gitea host on port 443, in a folder whose origin names that port"
+		"plain git, the same"
 	)
-	twWhere=( gh/gt/proj gh/proj gh/gt/proj ghe/proj ghe/proj ghe/proj gh/proj gl/proj gl/proj gh/gt/proj loose/gh ghe/proj gl/proj gh/gt/proj gh/proj ghe/proj ghe/proj ghe/proj ghe/proj )
-	local -a twWant=( gt gh gt ghe ghe ghe gh gl gl gt hand ghe gl gt gt ghe ghe ghe ghe )
+	twWhere=( gh/gt/proj gh/proj gh/gt/proj ghe/proj ghe/proj ghe/proj gh/proj gl/proj gl/proj gh/gt/proj loose/gh ghe/proj gl/proj gh/gt/proj gh/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/gt/p443 gh/gt/p443 )
+	local -a twWant=( gt gh gt ghe ghe ghe gh gl gl gt hand ghe gl gt gt ghe ghe ghe ghe gt gt )
 	twRun=(
 		"printf 'protocol=https\nhost=gitea.walk.test\n\n' | env ${twEnv} git credential fill"
 		"printf 'protocol=https\nhost=github.com\n\n' | env ${twEnv} git credential fill"
@@ -11662,6 +11672,8 @@ FSEOF
 		"${twGhe} TW_ASK=ghe.walk.test ${twG} raw gh repo sync"
 		"${twGhe} TW_ASK=ghe.walk.test ${twG} raw gh co 1"
 		"${twGhe} TW_ASK=ghe.walk.test ${twG} raw gh pr -b xx checkout 1"
+		"printf 'url=https://gitea.walk.test:443/acme/proj.git\n\n' | ${twG} raw git credential fill"
+		"printf 'url=https://gitea.walk.test:443/acme/proj.git\n\n' | env ${twEnv} git credential fill"
 	)
 	for twItem in "${!twRun[@]}"; do
 		fAssertOut "[dfh5t] and the token still goes to its own host: ${twWhat[twItem]}"  "tok_walk_${twWant[twItem]}" \
