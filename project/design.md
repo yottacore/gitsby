@@ -599,6 +599,8 @@ This is the rule for converting an older accounts file, with one answer per kind
 
 - Where the copy can't follow a line, the file is kept. That is always safe, so a line kind no one has asked for doesn't need a converter.
 
+- The notice's Fix is for the kind of line that kept the file, so doing it lets the next run convert, or name the next line to fix. A value the new format cuts gets quotes, a quoted name loses them, `* items` under a key read as one value become that value, and a line 2.x skipped gets a `#` in front. `account set` refuses with the same Fix.
+
 | Layout | Line                                                                          | How the old reader read it                     | Answer
 | :---   | :---                                                                          | :---                                           | :---
 | 2.x    | Blank, or a comment                                                           | Nothing                                        | Converted as it is.
@@ -611,6 +613,7 @@ This is the rule for converting an older accounts file, with one answer per kind
 | 2.x    | A `*` with no space after it, an empty item, or an item with a bare comma     | Nothing                                        | Converted when the new file reads nothing there too; otherwise kept.
 | 2.x    | A line with no name, or an indent that matches no open block                  | Nothing                                        | Converted when the new file reads nothing there too; otherwise kept.
 | 2.x    | A selector, as in `name[x]` or `key: [a, b]`, a quoted name, or a fence       | By rules the copy doesn't follow               | Kept.
+| 2.x    | A name that starts with a digit, `-` or `_`, such as `0: x`                   | A name                                         | Kept, since the new format writes it in quotes and the copy reads no quoted name.
 | 2.x    | A line the module drops, with no new spelling                                 | A value                                        | Kept.
 | 2.x    | 2 blocks with the same name and value, made so by their `*` items             | One block                                      | Kept.
 | Flat   | Blank, or a comment                                                           | Nothing                                        | Converted as it is.

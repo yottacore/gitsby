@@ -22,6 +22,7 @@ import (
 	"unicode/utf8"
 
 	shcl2 "github.com/jim-collier/shcl/source/go/v2"
+	shcl "github.com/yottacore/shcl/source/go/v3"
 )
 
 // realReading2x is every value the real 2.x module reads from text, spelled as reading2x writes it.
@@ -52,6 +53,50 @@ func realReading2x(text string) []heldValue {
 	}
 	walk("", "")
 	return sortedHeld(out)
+}
+
+// realReadingNow is every value the current module reads from text, walked by name and count. It isn't readingNow, and sameReading isn't readingsDiffer, so a fault in the conversion's own comparison can't pass its own check.
+func realReadingNow(text string) []heldValue {
+	doc, _ := shcl.ParseKeepLines(text, shcl.Standard)
+	var out []heldValue
+	var walk func(at, prefix string)
+	walk = func(at, prefix string) {
+		seen := map[string]bool{}
+		for _, name := range doc.Children(at) {
+			low := strings.ToLower(name)
+			if seen[low] {
+				continue
+			}
+			seen[low] = true
+			p := shcl.QuoteSegment(name)
+			if at != "" {
+				p = at + "." + p
+			}
+			for i := range doc.Count(p) {
+				inst := p + "(" + strconv.Itoa(i) + ")"
+				list, _ := doc.GetStringArray(inst)
+				str, _ := doc.GetString(inst)
+				held := prefix + low + "(" + strconv.Itoa(i) + ")"
+				out = append(out, heldValue{held, 0, heldText(low, list, str)})
+				walk(inst, held+".")
+			}
+		}
+	}
+	walk("", "")
+	return out
+}
+
+// sameReading is whether 2 readings hold the same values at the same paths, each one once, whatever lines they came from.
+func sameReading(a, b []heldValue) bool {
+	keys := func(h []heldValue) []string {
+		out := make([]string, 0, len(h))
+		for _, v := range h {
+			out = append(out, v.path+"\x00"+v.value)
+		}
+		slices.Sort(out)
+		return out
+	}
+	return slices.Equal(keys(a), keys(b))
 }
 
 func sortedHeld(h []heldValue) []heldValue {
@@ -86,6 +131,9 @@ func TestOld2xWholeReading(t *testing.T) { // [dg530]
 			}
 			if bad := readingsDiffer(realReading2x(body), readingNow(readBack(t, cfg.file))); bad > 0 {
 				t.Errorf("line %d reads differently after the conversion:\n%s", bad, readBack(t, cfg.file))
+			}
+			if !sameReading(realReading2x(body), realReadingNow(readBack(t, cfg.file))) {
+				t.Errorf("reads differently after the conversion:\n%s", readBack(t, cfg.file))
 			}
 		})
 	}
@@ -143,6 +191,9 @@ func TestOld2xLineKindsConvert(t *testing.T) { // [dg5h9]
 			if bad := readingsDiffer(realReading2x(body), readingNow(readBack(t, cfg.file))); bad > 0 {
 				t.Errorf("line %d reads differently after the conversion:\n%s", bad, readBack(t, cfg.file))
 			}
+			if !sameReading(realReading2x(body), realReadingNow(readBack(t, cfg.file))) {
+				t.Errorf("reads differently after the conversion:\n%s", readBack(t, cfg.file))
+			}
 			if cfg.migration.changed == 0 {
 				t.Error("no line counted as re-spelled")
 			}
@@ -153,6 +204,39 @@ func TestOld2xLineKindsConvert(t *testing.T) { // [dg5h9]
 	body := "account: w\n\tname: a\\tb, c\n" + shcl2Footer
 	if cfg := writeConfig(t, body); cfg.migration == nil || cfg.migration.done || cfg.migration.why != "line 2 reads one way in the old format and another in the new" || readBack(t, cfg.file) != body {
 		t.Errorf("not kept: %+v", cfg.migration)
+	}
+}
+
+// A 2.x file kept for a line the conversion can't follow, or can't keep, gets the Why and Fix for that kind of line, and doing what the Fix says converts it. Code Review 20261207 item 14.
+func TestOld2xKeptFixFits(t *testing.T) { // [dgb3j]
+	const differs, cant = "reads one way in the old format and another in the new", "is written in a way the conversion can't check"
+	for _, c := range []struct{ body, why, fix, fixed string }{
+		{"account: w\n\t\"email\": \"e@x\"\n", "line 2 " + cant, "Take the quotes off the name on line 2", "account: w\n\temail: \"e@x\"\n"},
+		{"account: w\n\temail:\n\t\t* a@x\n\t\t* b@x\n", "line 2 " + differs, "Replace the * items under line 2 with one value on that line", "account: w\n\temail: a@x\n"},
+		{"account: w\n\tname[x]: y\n", "line 2 " + cant, "Take the [ ] selector off the name on line 2", "account: w\n\tname: y\n"},
+		{"account: w\n\tpath: [a, b]\n", "line 2 " + cant, "Take the brackets off the list on line 2", "account: w\n\tpath: a, b\n"},
+		{"account: w\n\tname: ```\n\tx\n\t```\n", "line 2 " + cant, "Put the fenced value at line 2 on one line", "account: w\n\tname: x\n"},
+		{"account: w\n\tpath:\n\t\t* a\n\tpath:\n\t\t* a\n", "line 4 " + cant, "Merge the block on line 4 into the earlier one with the same name and items", "account: w\n\tpath:\n\t\t* a\n"},
+		{"account: w\n\tna\u00e9me: x\n", "line 2 was skipped by the old format, and the new one reads it differently", "Put a # at the start of line 2", "account: w\n#\tna\u00e9me: x\n"},
+		{"account: w\n\tname: \"1\", x\n", "line 2 " + differs, "Put the value on line 2 in quotes", "account: w\n\tname: '\"1\", x'\n"},
+		{"account: w\n\taccount.0.name: x\n", "line 2 " + differs, "Start each name on line 2 with a letter", "account: w\n\taccount.v0.name: x\n"},
+		{"0\n", "line 1 " + differs, "Start each name on line 1 with a letter", "v0\n"},
+		{"account: w\n\tname\u00a0\n", "line 2 " + differs, "Take the spaces off the end of line 2", "account: w\n\tname\n"},
+		{"account: w\n\tpath:\n\t\t* /p\n\t\tname: x\n", "line 4 " + differs, "Check the indent of line 4 and of the lines above it", "account: w\n\tpath:\n\t\t* /p\n\tname: x\n"},
+		{"account: w\n\t(\n\t\tname: x\n", "line 2 was skipped by the old format, and the new one reads it differently", "Put a # at the start of line 2", "account: w\n#\t(\n\tname: x\n"},
+	} {
+		body := c.body + shcl2Footer
+		cfg := writeConfig(t, body)
+		if cfg.migration == nil || cfg.migration.done || readBack(t, cfg.file) != body {
+			t.Errorf("%q: not kept: %+v", c.body, cfg.migration)
+			continue
+		}
+		if fix := c.fix + ", then run this again."; cfg.migration.why != c.why || cfg.migration.fix != fix {
+			t.Errorf("%q:\nwhy %q\nfix %q\nwant\nwhy %q\nfix %q", c.body, cfg.migration.why, cfg.migration.fix, c.why, fix)
+		}
+		if after := writeConfig(t, c.fixed+shcl2Footer); after.migration == nil || !after.migration.done {
+			t.Errorf("%q: still kept after the Fix: %+v", c.fixed, after.migration)
+		}
 	}
 }
 
@@ -254,6 +338,7 @@ func FuzzOld2xWholeFile(f *testing.F) { // [dg532]
 		"account: w\r\n\tname: a\\ , b\r\n\tuser: \x87\r\n\tsshkey: 'C:\\k'\r\n",
 		"protocol: ssh\naccount: w\n  name: spaces\n  host: \"h\"#c\naccount: w\n  user: again\n",
 		"account: w\n\tpathcontains:\n\t\t*x\n\t\t* \n\t\t* \"a, b\"\n\tname: ,x\"00,0000\n",
+		"account: w\n\tna\u00e9me: x\n\temail:\n\t\t* a@x\n\t\t* b@x\n\t\"user\": \"u\"\n",
 	} {
 		f.Add(seed)
 	}
@@ -271,10 +356,20 @@ func FuzzOld2xWholeFile(f *testing.F) { // [dg532]
 			if readBack(t, cfg.file) != text || !strings.HasPrefix(cfg.migration.why, "line ") {
 				t.Errorf("refused, but %+v, and the file:\n%s", cfg.migration, readBack(t, cfg.file))
 			}
+			// Quotes go only on a value written on the line named. Code Review 20261207 item 14.
+			var n int
+			if _, err := fmt.Sscanf(cfg.migration.fix, "Put the value on line %d in quotes", &n); err == nil {
+				if _, _, own := onLine2x(text, n); own == "" {
+					t.Errorf("line %d of\n%q\nhas no value to put in quotes", n, text)
+				}
+			}
 			return
 		}
 		if bad := readingsDiffer(was, readingNow(readBack(t, cfg.file))); bad > 0 {
 			t.Errorf("line %d of\n%q\nreads differently after the conversion:\n%q", bad, text, readBack(t, cfg.file))
+		}
+		if now := realReadingNow(readBack(t, cfg.file)); !sameReading(was, now) {
+			t.Errorf("%q\nreads\n%+v\nafter the conversion, where 2.x read\n%+v\n%q", text, sortedHeld(now), was, readBack(t, cfg.file))
 		}
 	})
 }

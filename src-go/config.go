@@ -571,12 +571,11 @@ func (c *config) load(o options) error {
 		// module refuses the save, and nothing here may write it some other way.
 		c.newer = v
 	} else if from := oldFormat(text); from > 0 {
-		converted, m, bad := convert2x(string(data))
+		converted, m, kept := convert2x(string(data))
 		c.migration = &formatMigration{kind: oldMajor, from: from, changed: changedLines(string(data), m.Text), lost: m.Lost}
-		if bad > 0 {
-			c.migration.why = fmt.Sprintf("line %d reads one way in the old format and another in the new", bad)
+		if kept.line > 0 {
+			c.migration.why, c.migration.fix = kept.notes()
 			c.migration.readNew = true
-			c.migration.fix = fmt.Sprintf("Put the value on line %d in quotes, then run this again.", bad)
 		} else {
 			replaceOldFormat(file, string(data), converted, c.migration)
 		}

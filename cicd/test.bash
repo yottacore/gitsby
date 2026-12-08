@@ -11964,6 +11964,14 @@ FSEOF
 	printf '\xef\xbb\xbfaccount: work\n\tname: Doe, Jane\n\temail: j@x\n\xc2\xa0\n\tpathcontains:\n\t\t* dev/O'"'"'Brien#2\n\t\t* other\n\n#\n# This config file format is SHCL.\n# "Simple Hierarchical Config Language"\n#\n' > "${fg}/old2xkinds/config.shcl"
 	fAssertOut "[dg5ha] a 2.x name with a comma, an item with a quote before a '#', a no-break space line and a mark read as 2.x read them after the conversion"  '^ok$' \
 		bash -c "cd '${fgRepo}' && out=\$(PATH='${fgPath}' '${gitsby}' -NoFetch --config '${fg}/old2xkinds/config.shcl' account list 2>&1); [[ \$out == *'Converted the accounts file from the SHCL 2.x format'* && \$out == *'commits .: Doe, Jane <j@x>'* && \$out == *\"anywhere : .../dev/O'Brien#2/...\"* ]] && grep -qxF \"	name: 'Doe, Jane'\" '${fg}/old2xkinds/config.shcl' && echo ok"
+	## A 2.x file kept for a quoted name, or for '* items' under email, gets a Fix for that kind of
+	## line, from the load and from account set, and not one to put a value in quotes.
+	mkdir -p "${fg}/old2xname" "${fg}/old2xitems"
+	printf 'account: work\n\t"email": "e@x"\n\n#\n# This config file format is SHCL.\n# "Simple Hierarchical Config Language"\n#\n' > "${fg}/old2xname/config.shcl"
+	printf 'account: work\n\temail:\n\t\t* a@x\n\t\t* b@x\n\n#\n# This config file format is SHCL.\n# "Simple Hierarchical Config Language"\n#\n' > "${fg}/old2xitems/config.shcl"
+	cp "${fg}/old2xname/config.shcl" "${fg}/old2xname.shcl"
+	fAssertOut "[dgb3k] a 2.x file kept for a quoted name or for items under email gets a Fix for that, from account list and account set"  '^ok$' \
+		bash -c "cd '${fgRepo}' && a=\$(PATH='${fgPath}' '${gitsby}' -NoFetch --config '${fg}/old2xname/config.shcl' account list 2>&1); b=\$(PATH='${fgPath}' '${gitsby}' -q -NoFetch --config '${fg}/old2xname/config.shcl' account set work user u 2>&1); c=\$(PATH='${fgPath}' '${gitsby}' -NoFetch --config '${fg}/old2xitems/config.shcl' account list 2>&1); [[ \$a == *'Take the quotes off the name on line 2'* && \$b == *'Take the quotes off the name on line 2'* && \$c == *'Replace the * items under line 2'* && \$a\$b\$c != *'in quotes'* ]] && cmp -s '${fg}/old2xname/config.shcl' '${fg}/old2xname.shcl' && echo ok"
 	## The same on a file the last build on shcl 2.x wrote itself, compiled here from its commit.
 	## Nothing may be downloaded in this suite, so its shcl module has to be in the module cache
 	## already. go.mod lists it for the Go tests, so the lint and unit test stages fetch it.
@@ -12470,3 +12478,4 @@ fEcho_Clean "passed: ${pass}, failed: ${fail}, skipped: ${skips}"
 ##		- 20261204 JC: With GIT_DIR exported, pullcom commits a submodule moved forward and leaves out a dropped one's folder, repo connect takes an empty bare target, and repo clone checks out dev, [dg6av] to [dg6az].
 ##		- 20261204 JC: raw in a repo on another host than the account's, or with no token for it, says it isn't acting as the account, [dg693] to [dg696].
 ##		- 20261205 JC: The stash restore keeps a sparse checkout's skip-worktree bits, [dg81j].
+##		- 20261207 JC: A 2.x file kept for a quoted name or for items under email gets a Fix for that kind of line, [dgb3k].

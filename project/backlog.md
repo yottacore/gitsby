@@ -33,6 +33,22 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- A 2.x line of a name with no colon and a no-break space after it keeps the file, where writing it without the space would convert
+	- ID: 2026120723364446
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261207-233644
+	- Opened by:
+	- Related IDs: 2026120718074541, 2026120313540205, 2026120306543200
+	- Target OS: All
+	- Steps to reproduce [Bug]: A 2.x file with an account block holding a line of 'name' and a no-break space. Run account list.
+	- Incorrect behavior [Bug]: The file is kept, with a Fix to take the spaces off the end of the line. 2.x trimmed the space, and the new format keeps it in the name.
+	- Expected behavior [Bug]: The line is written without the space, as 2.x read it, and the file converts.
+	- Reproduced [Bug]: 2026-12-07 on b23. Confirmed.
+	- Origin: FuzzOld2xWholeFile, dec08. Missed twin of 2026120313540205 and 2026120306543200, which trim Unicode spaces from a line of only them and from a value's edges.
+
 - An https origin on a port other than 443 gets no token, while whoami says the account applies
 	- ID: 2026120721522000
 	- Type: Bug
@@ -344,7 +360,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261207 item 14: A 2.x file kept for a line the copy can't follow gets 'Put the value on line N in quotes', which can't help
 	- ID: 2026120718074541
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261207-180745
@@ -356,6 +372,19 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: The Fix fits why the file was kept.
 	- Reproduced [Bug]: 2026-12-07 on b23. Confirmed.
 	- Origin: 9eb1c44 (Code Review 20261203 enhancement 4) recorded this Fix as wrong for some kinds. Items 20 and 21 fixed those. The kinds design.md keeps on purpose still get it. Missed twin.
+	- Actual cause [Bug]: convert2x handed back only the line, so the load gave every kept 2.x file the Fix for a value cut at a '#' or split at a ','. A quoted name, a selector, a fence, '* items' under a key read as one value, a line 2.x skipped and a name starting with a digit all got it.
+	- Actual fix [Bug]: keptAt in oldreading.go works out why the named line keeps the file, whichever check named it, and the load takes its Why and Fix from that. account set's refusal repeats them. Where an earlier line is the one to fix, such as one the copy can't follow or one 2.x skipped, that line is named. design.md has a row for a name starting with a digit, '-' or '_', and a line on the Fix.
+	- Decisions: Where the copy can't follow the line, the Why says the conversion can't check it, since how the old format read it isn't known. A line 2.x skipped says so. Every Why still starts with 'line N'.
+		- A line with no value of its own, or one read the same under another block, gets a Fix to check its indent, since nothing finer was found for it.
+		- A value no quote fits, as in [dfhjm], keeps the quote Fix, which this item didn't ask about.
+	- Test case: Go [dgb3j] TestOld2xKeptFixFits, which also follows each Fix and sees the file convert. [dg532] FuzzOld2xWholeFile holds a quote Fix to a line with a value of its own, with its finds kept under testdata/fuzz/FuzzOld2xWholeFile/. test.bash [dgb3k].
+	- Swept: The load's notice in config.go and account set's refusal in accountcmd.go, which repeats it, are the 2 places a kept 2.x file shows a Fix. Every check that names a kept 2.x line goes through keptAt: trim2xEdges, quote2xRuns, readings2xDiffer and the whole reading. The flat layout's 'Retype the value' Fix has one kept kind, a value that reads differently, so it fits.
+	- Progress log: A fuzz with the new property found 8 more files where the quote Fix named a line with no value. Each gets a Fix that fits now. One kind could convert, filed as 2026120723364446.
+	- Branch: dec08-2026120718074541
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261207-233712
+	- Closed reason: Done
+	- Verified: [dgb3j] and 9 of [dg532]'s seeds fail with the old Fix put back in config.go, and pass with the new one. [dgb3k]'s command fails on a binary built from dec08 and passes on one built after. After the last change, FuzzOld2xWholeFile ran 3 minutes, about 230,000 runs, and found nothing. Quick gate, every area: test.bash 2594/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
 
 - Code Review 20261207 item 13: A fenced value whose body sits at its key's indent makes the repeated-key reads find keys inside the fence
 	- ID: 2026120718074521
@@ -598,7 +627,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261207 enhancement 3: FuzzOld2xWholeFile judges with the conversion's own comparison
 	- ID: 2026120718074673
 	- Type: Enhancement
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261207-180746
@@ -606,6 +635,16 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Related IDs: 2026120313540483, 2026120317325635
 	- Requirements [Feature]: The fuzz compares readings with an independent check, as 2026120317325635 did for the flat fuzz. With readingsDiffer's second loop deleted, every 2.x test and both fuzz targets' seeds still passed.
 	- Origin: 2.x twin of 2026120317325635, whose Swept row says the 2.x fuzz already compares with the real module. That's true only of the old side.
+	- Closed reason: Done
+	- Progress log: realReadingNow and sameReading in oldreading_test.go read the converted file by walking the module's names and counts, and compare every path and value both ways. FuzzOld2xWholeFile, [dg530] and [dg5h9] check with them beside readingsDiffer.
+	- Decisions: readingsDiffer's check stays in those tests, and the new one is added beside it.
+	- Test case: Go [dg532] FuzzOld2xWholeFile, with the seed 624b0c32d8fc63d8 it found. [dg530] TestOld2xWholeReading and [dg5h9] TestOld2xLineKindsConvert use it too.
+	- Verified: With readingsDiffer's second loop deleted, FuzzOld2xWholeFile found a file that converted with an extra value in 2 seconds. That input is a seed now. It fails with the loop deleted and passes with it.
+	- Verified: With readingsDiffer's second loop deleted, FuzzOld2xWholeFile found a file that converted with an extra value in 2 seconds. That input is a seed now. It fails with the loop deleted and passes with it. Quick gate, every area: test.bash 2594/0, fuzz 310/0, parity 32/0.
+	- Swept: [dg530] and [dg5h9] are the other checks of a converted 2.x file. FuzzOldFlatWholeFile compares with v2.1.0's own reader since 2026120317325635.
+	- Branch: dec08-2026120718074541
+	- Acceptance signoff: Self-closed: the fuzz fails on an injected fault it passed before.
+	- Closed: 20261207-233727
 
 - Code Review 20261207 enhancement 2: The suite's self-checks read a command by one spelling
 	- ID: 2026120718074654
