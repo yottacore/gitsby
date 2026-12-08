@@ -543,7 +543,7 @@ func TestCmdPrViewRunsEachCall(t *testing.T) { // [dd5gb]
 	}
 }
 
-// tea has no diff, so pr <n> on Gitea fetches the PR's head from refs/pull/<n>/head beside its base, and diffs from their merge base: a fork's PR has no branch on origin, the base moved on after the branch point, and this clone has no copy of the base.
+// tea has no diff, so pr <n> on Gitea fetches the PR's head from refs/pull/<n>/head beside its base, and diffs from the merge base Gitea stored: a fork's PR has no branch on origin, the base moved on after the branch point, and this clone has no copy of the base. Once the PR is merged the base holds its head, and only the stored merge base still gives its diff. Without one, git finds the merge base.
 func TestTeaPrDiff(t *testing.T) { // [dgaqv]
 	_, clone := gittest.Repo(t)
 	t.Chdir(clone)
@@ -556,25 +556,39 @@ func TestTeaPrDiff(t *testing.T) { // [dgaqv]
 		return strings.TrimSpace(gittest.Git(t, clone, "rev-parse", "HEAD"))
 	}
 	gittest.Git(t, clone, "switch", "-q", "-c", "dev")
-	commit("shared.txt")
+	forkPoint := commit("shared.txt")
 	gittest.Git(t, clone, "push", "-q", "origin", "dev")
 	gittest.Git(t, clone, "switch", "-q", "-c", "feat")
 	prTip := commit("pr.txt")
 	gittest.Git(t, clone, "push", "-q", "origin", "HEAD:refs/pull/7/head")
 	gittest.Git(t, clone, "switch", "-q", "dev")
-	devTip := commit("later.txt")
+	commit("later.txt")
 	gittest.Git(t, clone, "push", "-q", "origin", "dev")
+	gittest.Git(t, clone, "merge", "-q", "--no-ff", "-m", "merged", "feat")
+	merged := strings.TrimSpace(gittest.Git(t, clone, "rev-parse", "HEAD"))
 	gittest.Git(t, clone, "switch", "-q", "main")
 	gittest.Git(t, clone, "branch", "-q", "-D", "feat", "dev")
 	gittest.Git(t, clone, "update-ref", "-d", "refs/remotes/origin/dev")
-	logCalls(t, "tea", `case "$1 $2" in "pulls list") printf '"index"\t"head"\t"base"\t"state"\n"7"\t"someone:feat"\t"%s"\t"open"\n' "${TEA_BASE:-dev}" ;; esac`)
-	for _, tc := range []struct{ num, base, refusal string }{
-		{"7", "dev", ""},
-		{"007", "dev", ""},
-		{"7", "gone", "git fetch"},
+	logCalls(t, "tea", `case "$1 $2" in "pulls list") case "$*" in *base-commit*) printf '"index"\t"head"\t"base"\t"state"\t"base-commit"\n"7"\t"someone:feat"\t"%s"\t"open"\t"%s"\n' "${TEA_BASE:-dev}" "${TEA_MB:-}" ;; *) exit 1 ;; esac ;; esac`)
+	for _, tc := range []struct {
+		num, base, mergeBase, from, refusal string
+		merged                              bool
+	}{
+		{"7", "dev", forkPoint, forkPoint + " FETCH_HEAD", "", false},
+		{"007", "dev", forkPoint, forkPoint + " FETCH_HEAD", "", false},
+		{"7", "dev", "", "refs/remotes/origin/dev...FETCH_HEAD", "", false},
+		{"7", "dev", "--output=x", "refs/remotes/origin/dev...FETCH_HEAD", "", false},
+		{"7", "dev", "main", "refs/remotes/origin/dev...FETCH_HEAD", "", false},
+		{"7", "dev", strings.Repeat("e", 40), "refs/remotes/origin/dev...FETCH_HEAD", "", false},
+		{"7", "gone", forkPoint, "", "git fetch", false},
+		{"7", "dev", forkPoint, forkPoint + " FETCH_HEAD", "", true},
 	} {
+		if tc.merged {
+			gittest.Git(t, clone, "push", "-q", "origin", merged+":refs/heads/dev")
+		}
 		t.Setenv("TEA_BASE", tc.base)
-		label := "PR " + tc.num + " into " + tc.base
+		t.Setenv("TEA_MB", tc.mergeBase)
+		label := "PR " + tc.num + " into " + tc.base + " from " + tc.mergeBase
 		outFile := filepath.Join(t.TempDir(), "out")
 		f, err := os.Create(outFile) // #nosec G304 -- the test's own temp folder
 		if err != nil {
@@ -598,7 +612,7 @@ func TestTeaPrDiff(t *testing.T) { // [dgaqv]
 		if err != nil {
 			t.Fatalf("%s: %v", label, err)
 		}
-		for _, want := range []string{"git fetch --quiet origin refs/pull/7/head +refs/heads/dev:refs/remotes/origin/dev ...", "git diff --no-relative --no-textconv --no-ext-diff --ignore-submodules=none refs/remotes/origin/dev...FETCH_HEAD -- ..."} {
+		for _, want := range []string{"git fetch --quiet origin refs/pull/7/head +refs/heads/dev:refs/remotes/origin/dev ...", "git diff --no-relative --no-textconv --no-ext-diff --ignore-submodules=none " + tc.from + " -- ..."} {
 			if !strings.Contains(said.String(), want) {
 				t.Errorf("%s: %q never announced %q", label, said, want)
 			}
@@ -606,9 +620,12 @@ func TestTeaPrDiff(t *testing.T) { // [dgaqv]
 		if !strings.Contains(string(diff), "+pr.txt line") || strings.Contains(string(diff), "later.txt") || strings.Contains(string(diff), "shared.txt") {
 			t.Errorf("%s: diff is %q, want pr.txt alone", label, diff)
 		}
-		if got := strings.TrimSpace(gittest.Git(t, clone, "rev-parse", "FETCH_HEAD", "refs/remotes/origin/dev")); got != prTip+"\n"+devTip {
-			t.Errorf("%s: FETCH_HEAD and origin/dev are %q, want %s and %s", label, got, prTip, devTip)
+		if got := strings.TrimSpace(gittest.Git(t, clone, "rev-parse", "FETCH_HEAD")); got != prTip {
+			t.Errorf("%s: FETCH_HEAD is %s, want %s", label, got, prTip)
 		}
+	}
+	if got := strings.TrimSpace(gittest.Git(t, clone, "rev-parse", "refs/remotes/origin/dev")); got != merged {
+		t.Errorf("origin/dev is %s after the merged case, want %s", got, merged)
 	}
 }
 
