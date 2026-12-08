@@ -155,7 +155,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261207 item 4: account apply replaces a dangling ~/.gitconfig link with a plain file
 	- ID: 2026120718074346
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
 	- Opened: 20261207-180743
@@ -168,6 +168,16 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Reproduced [Bug]: 2026-12-07 on b23. Confirmed.
 	- Possible cause [Bug]: replaceGlobalRules keeps the link path when EvalSymlinks fails, and the rename replaces the link.
 	- Origin: a4fa440 (2026111016332355), whose fix follows a live link only. [dffzx] covers a live link. Last round listed this case as not reached. Missed edge of that fix.
+	- Closed reason: Done
+	- Actual cause [Bug]: As guessed. lockBeside keeps the path it was given when EvalSymlinks fails, so for a link to nothing the edited copy was renamed over the link itself.
+	- Actual fix [Bug]: Under the lock, replaceGlobalRules refuses a file that is still a link, with the account set refusal's wording, and names where the link points. The link stays, nothing is written beside it, and the error says the global config was kept. A link that can't be followed for another reason, such as a loop, is refused too, with the reason. Changelog under Fixed.
+	- Decisions: A link whose folder is there is refused too, though git would create the file there. That matches account set for a dangling accounts file, and what belongs there may simply be missing. A dangling ~/.gitconfig beside a real ~/.config/git/config still sends the rules to the latter, as git config --global does. The accounts file's broken-link refusal now goes through the same helper, with its text unchanged.
+	- Test case: test.bash [dgaz9], [dgaza], [dgazb], [dgazc]. Go TestUnfollowedLink [dgazd].
+	- Verified: [dgaz9] to [dgazc] fail on the unfixed build (test.bash 2566/4, those 4 only) and pass after. [dgazd] passes on the fix. Quick gate, all areas: test.bash 2571/0, fuzz 310/0, parity 32/0. gosec on src-go: 34, as on dev. Not run on macOS.
+	- Swept: every lockBeside and os.Rename call in src-go. The accounts file lock reaches a dangling link only on a create, which configRefusal already refuses, and replaceOldFormat never reads one. A fragment that is a link is replaced on purpose, per 2026110912215201. Other global files with a dangling link hold none of our rules, so apply leaves them before the lock.
+	- Branch: dec08-2026120718074346
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261207-211044
 
 - Code Review 20261207 item 3: account set or unset on a file with a repeated key can change which value is read, for any account, at exit 0
 	- ID: 2026120718074326

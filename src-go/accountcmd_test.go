@@ -2293,3 +2293,40 @@ func TestGitConfigOutsideFragments(t *testing.T) { // [dfjz0]
 		t.Errorf("no fragment folder: got %q, want fromfragment", got)
 	}
 }
+
+// A link left after following every link is refused, by why: a rename over it replaces the link (2026120718074346).
+func TestUnfollowedLink(t *testing.T) { // [dgazd]
+	dir := t.TempDir()
+	file := filepath.Join(dir, "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{file, filepath.Join(dir, "absent")} {
+		if err := unfollowedLink(p, "Your global git config", "Kept."); err != nil {
+			t.Errorf("%s: not a link, so nothing to refuse: %v", p, err)
+		}
+	}
+	dangling, loop := filepath.Join(dir, "dangling"), filepath.Join(dir, "loop")
+	if err := madeSymlink(filepath.Join(dir, "gone", "file"), dangling); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	if err := madeSymlink(loop, loop); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ file, want string }{
+		{dangling, "Your global git config is a link to something that isn't there."},
+		{loop, "Couldn't follow the link that is your global git config."},
+		{file + "link", "Couldn't follow the link that is your global git config."},
+	} {
+		if c.file == file+"link" {
+			// Put right after lockBeside looked: still a link, so the rename would still replace it.
+			if err := madeSymlink(file, c.file); err != nil {
+				t.Fatal(err)
+			}
+		}
+		err := unfollowedLink(c.file, "Your global git config", "Kept.")
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want %q", c.file, err, c.want)
+		}
+	}
+}

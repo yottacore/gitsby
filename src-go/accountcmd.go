@@ -418,6 +418,10 @@ func (a *app) replaceGlobalRules(file string, plan []includeRule, kept string) (
 		return 0, err
 	}
 	defer unlock()
+	// lockBeside follows a link only when it leads somewhere, so a target that is still a link points at nothing, such as a file on a volume that isn't mounted. The rename would put a plain file in its place, and the real one would stop applying once it is back (2026120718074346).
+	if err := unfollowedLink(target, "Your global git config", kept); err != nil {
+		return 0, err
+	}
 	// Listed again under the lock, since another run may have just replaced them.
 	keys := a.cfg.managedIncludesIn(target)
 	if len(plan) == 0 && len(keys) == 0 {
@@ -1150,16 +1154,7 @@ func configRefusal(file string, state candidateState, fi os.FileInfo, cause erro
 			noteLines("Fix", unreadableFix(runtime.GOOS, file, cause)...),
 		}
 	case candidateBrokenLink:
-		head = "The accounts file is a link to something that isn't there."
-		notes = [][]string{noteLines("File", nativePath(file))}
-		if target, err := os.Readlink(file); err == nil {
-			notes = append(notes, noteLines("Link", target))
-		}
-		notes = append(notes,
-			noteLines("Why", "Writing through it would create a new file where it points, and whatever belongs there is missing right now."),
-			kept,
-			noteLines("Fix", "Put back what the link points to, or remove the link, then run this again."),
-		)
+		return brokenLinkRefusal(file, "The accounts file", "Nothing was written.", cause)
 	case candidateNotFile:
 		kind := "special file"
 		if fi != nil && fi.IsDir() {
@@ -1194,6 +1189,42 @@ func configRefusal(file string, state candidateState, fi os.FileInfo, cause erro
 		}
 	}
 	return refusalBlock(head, notes, cause)
+}
+
+// brokenLinkRefusal: file is a link to nothing. what starts the head, as in "The accounts file".
+func brokenLinkRefusal(file, what, kept string, cause error) error {
+	notes := [][]string{noteLines("File", nativePath(file))}
+	if target, err := os.Readlink(file); err == nil {
+		notes = append(notes, noteLines("Link", target))
+	}
+	notes = append(notes,
+		noteLines("Why", "Writing through it would create a new file where it points, and whatever belongs there is missing right now."),
+		noteLines("Kept", kept),
+		noteLines("Fix", "Put back what the link points to, or remove the link, then run this again."),
+	)
+	return refusalBlock(what+" is a link to something that isn't there.", notes, cause)
+}
+
+// unfollowedLink refuses a file that is still a link once its links were followed as far as they go. A rename over it replaces the link, not what it points to.
+func unfollowedLink(file, what, kept string) error {
+	if fi, err := os.Lstat(file); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		return nil
+	}
+	_, cause := os.Stat(file)
+	if cause == nil || !nothingThere(cause) {
+		// A loop, a folder on the way that can't be searched, or a link put right since the lock.
+		why := "It led nowhere when this run looked."
+		if cause != nil {
+			why = "Following it failed with: " + causeText(cause) + "."
+		}
+		return refusalBlock("Couldn't follow the link that is "+strings.ToLower(what[:1])+what[1:]+".", [][]string{
+			noteLines("File", nativePath(file)),
+			noteLines("Why", why),
+			noteLines("Kept", kept),
+			noteLines("Fix", "Run this again once the link can be followed."),
+		}, cause)
+	}
+	return brokenLinkRefusal(file, what, kept, cause)
 }
 
 // refusalBlock is a refusal laid out by refusalText.

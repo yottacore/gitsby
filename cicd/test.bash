@@ -7837,6 +7837,18 @@ LGEOF
 		ln -s "${gl}/real.gitconfig" "${gl}/xhome/.config/git/config.link"; mv "${gl}/xhome/.config/git/config.link" "${gl}/xhome/.config/git/config"
 		fAssert "[dffzz] and keeps its rules when ~/.config/git/config is the same file" \
 			bash -c "${glXRun} account apply >/dev/null && grep -q 'accounts/' '${gl}/real.gitconfig'"
+		## A link to nothing, such as a file on a volume that isn't mounted, was replaced by a plain
+		## file, so the real one stopped applying once it was back. git refuses that case too.
+		local glDEnv="-u GIT_CONFIG_GLOBAL ${acNoDiscovery} HOME='${gl}/dhome' XDG_CONFIG_HOME='${gl}/dhome/.config' PATH='${ac}/bin:${PATH}'"
+		local glDRun="cd '${acWork}' && env ${glDEnv} '${gitsby}' -q -NoFetch --config '${gl}/x.shcl' account apply"
+		mkdir -p "${gl}/dhome" "${gl}/there"; ln -s "${gl}/gone/vol/gitconfig" "${gl}/dhome/.gitconfig"
+		fAssertFail "[dgaz9] account apply refuses a ~/.gitconfig linked to a file in a folder that isn't there"  bash -c "${glDRun} > '${gl}/dangling.out' 2>&1"
+		fAssert     "[dgaza] and keeps the link, with nothing left beside it"  bash -c "[[ -L '${gl}/dhome/.gitconfig' ]] && [[ \"\$(ls -A '${gl}/dhome')\" == .gitconfig ]] && [[ ! -e '${gl}/gone' ]]"
+		fAssert     "[dgazb] and says where the link points"  bash -c "grep -q 'Your global git config is a link to something that isn.t there\.' '${gl}/dangling.out' && grep -qE '^ +Link: .*/gl/gone/vol/gitconfig$' '${gl}/dangling.out'"
+		## git would create the file where the link points when its folder is there. Refused like
+		## a dangling accounts file, since what belongs there is missing.
+		ln -sfn "${gl}/there/gitconfig" "${gl}/dhome/.gitconfig"
+		fAssert     "[dgazc] and refuses one whose folder is there, writing nothing there"  bash -c "! ( ${glDRun} ) >/dev/null 2>&1 && [[ -L '${gl}/dhome/.gitconfig' ]] && [[ -z \"\$(ls -A '${gl}/there')\" ]]"
 	else
 		fSkipBlock "a linked global git config (not on Windows)"
 	fi
