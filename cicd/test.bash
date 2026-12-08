@@ -11111,9 +11111,10 @@ case "$1 $2" in
 "logins list") [[ -n "${FAKE_TEA_FAIL:-}" ]] && { echo "${FAKE_TEA_FAIL}" >&2; exit 1; }
                printf '"Name"\t"URL"\t"SSHHost"\t"User"\t"Default"\n' ;
                printf '"work"\t"%s"\t""\t"%s"\t"true"\n' "${FAKE_TEA_URL:-https://git.example.test}" "${FAKE_TEA_USER:-giteauser}" ;;
-"pulls list")  if [[ " $* " == *" --state all "* ]]; then	## readPr's: PR 7, then 6, newest first. tea before 0.12.0 drops --page.
-                 printf '"index"\t"head"\t"base"\t"state"\n'
-                 [[ " $* " == *" --page 1 "* || -n "${FAKE_TEA_NOPAGE:-}" ]] && printf '"7"\t"%s"\t"%s"\t"open"\n"6"\t"old"\t"dev"\t"merged"\n' "${FAKE_TEA_HEAD:-feat}" "${FAKE_TEA_BASE:-dev}"
+"pulls list")  if [[ " $* " == *" --state all "* ]]; then	## readPr's: PR 7, then 6, newest first. tea before 0.12.0 drops --page. The diff asks for Gitea's stored merge base too.
+                 mbh='' ; mb='' ; [[ " $* " == *",base-commit "* ]] && { mbh=$'\t"base-commit"' ; mb=$'\t"'"${FAKE_TEA_MB:-}"'"' ; }
+                 printf '"index"\t"head"\t"base"\t"state"%s\n' "${mbh}"
+                 [[ " $* " == *" --page 1 "* || -n "${FAKE_TEA_NOPAGE:-}" ]] && printf '"7"\t"%s"\t"%s"\t"open"%s\n"6"\t"old"\t"dev"\t"merged"%s\n' "${FAKE_TEA_HEAD:-feat}" "${FAKE_TEA_BASE:-dev}" "${mb}" "${mb}"
                  exit 0
                fi
                printf '"index"\t"head"\n' ; [[ -n "${FAKE_TEA_FORKPR:-}" ]] && printf '"%s"\t"someone:%s"\n' "${FAKE_TEA_FORKPR}" "${FAKE_TEA_HEAD:-feat}"
@@ -11362,6 +11363,12 @@ GLEOF
 	## only the first page, so a PR past it is refused naming the release that pages.
 	fAssertOut "[dgany] pr ok on a PR tea 0.9.2 doesn't list names the tea it needs" "update tea to 0.12.0 or later" \
 		bash -c "cd '${fgRepo}' && PATH='${fgPath}' FAKE_TEA_NOPAGE=1 '${gitsby}' -q -NoFetch pr ok 3 2>&1 || true"
+	## Gitea numbers pull requests in the order it lists them, newest first, so one above the newest can't be there.
+	: > "${fg}/teanewest.log"
+	fAssert "[dgb2f] pr ok through tea refuses a number above the newest PR off the first page" \
+		bash -c "cd '${fgRepo}' && ! out=\"\$(PATH='${fgPath}' FAKE_TEA_LOG='${fg}/teanewest.log' '${gitsby}' -q -NoFetch pr ok 8 2>&1)\" && grep -qxF \"gitsby: There's no PR #8. The newest is #7.\" <<< \"\${out}\" && [[ \"\$(grep -c '^pulls' '${fg}/teanewest.log')\" == 1 ]]"
+	fAssertOut "[dgb2g] and so through tea 0.9.2, rather than naming a newer tea"  "^gitsby: There's no PR #8\. The newest is #7\.$" \
+		bash -c "cd '${fgRepo}' && PATH='${fgPath}' FAKE_TEA_NOPAGE=1 '${gitsby}' -q -NoFetch pr ok 8 2>&1 || true"
 	: > "${fg}/teadetail.log"
 	## The diff after it fetches from a host that resolves nowhere, so the run fails there.
 	fAssert "[dganz] pr <n> through tea asks for no fields its detail view ignores"  bash -c "cd '${fgRepo}' && export PATH='${fgPath}' FAKE_TEA_LOG='${fg}/teadetail.log' && { '${gitsby}' -q -NoFetch pr 7 >/dev/null 2>&1 || true; } && [[ \"\$(grep -v '^pulls list ' '${fg}/teadetail.log')\" == 'pulls --remote origin 7' ]]"
@@ -11439,7 +11446,7 @@ GLEOF
 	(
 		cd "${fgTd}/c" || exit 1
 		echo a > a.txt && git add --all && git commit --quiet -m init && git push --quiet -u origin main
-		git checkout --quiet -b dev && echo s > shared.txt && git add --all && git commit --quiet -m shared && git push --quiet origin dev
+		git checkout --quiet -b dev && echo s > shared.txt && git add --all && git commit --quiet -m shared && git push --quiet origin dev && git rev-parse HEAD > ../mb
 		git checkout --quiet -b feat && echo 'pr line' > pr.txt && git add --all && git commit --quiet -m pr && git push --quiet origin HEAD:refs/pull/7/head
 		git checkout --quiet dev && echo l > later.txt && git add --all && git commit --quiet -m later && git push --quiet origin dev
 		git checkout --quiet main && git branch --quiet -D feat dev && git update-ref -d refs/remotes/origin/dev
@@ -11447,6 +11454,16 @@ GLEOF
 	)
 	fAssert "[dgaqw] pr <n> through tea shows the PR's diff"  bash -c "cd '${fgTd}/c' && PATH='${fgMr}/bin:${fgPath}' FAKE_SSH_REPO='${fgTd}/origin.git' FAKE_TEA_HEAD=someone:feat '${gitsby}' -q -NoFetch pr 7 > '${fgTd}/out.log' 2>&1 && grep -qx '+pr line' '${fgTd}/out.log'"
 	fAssert "[dgaqx] and only the PR's, from where it left the base"  bash -c "! grep -qE 'later|shared' '${fgTd}/out.log'"
+	## A clone of main alone has none of dev's commits, and its fetch maps no other branch.
+	git clone --quiet --single-branch -b main "${fgTd}/origin.git" "${fgTd}/one" 2>/dev/null
+	git -C "${fgTd}/one" remote set-url origin git@git.example.test:acme/proj.git
+	fAssert "[dgb2c] pr <n> through tea in a clone of main alone shows the PR's diff"  bash -c "cd '${fgTd}/one' && PATH='${fgMr}/bin:${fgPath}' FAKE_SSH_REPO='${fgTd}/origin.git' '${gitsby}' -q -NoFetch pr 7 > '${fgTd}/one.log' 2>&1 && grep -qx '+pr line' '${fgTd}/one.log' && ! grep -qE 'later|shared' '${fgTd}/one.log'"
+	fAssert "[dgb2d] and leaves it no copy of the base, which nothing would update"  bash -c "[[ \"\$(git -C '${fgTd}/one' for-each-ref --format='%(refname)' refs/remotes/)\" == refs/remotes/origin/main ]]"
+	## Merged, then its base deleted. Gitea's stored merge base comes with the head.
+	git clone --quiet --single-branch -b main "${fgTd}/origin.git" "${fgTd}/two" 2>/dev/null
+	git -C "${fgTd}/two" remote set-url origin git@git.example.test:acme/proj.git
+	git --git-dir="${fgTd}/origin.git" update-ref -d refs/heads/dev
+	fAssert "[dgb2e] pr <n> through tea of a PR whose base is gone shows its diff from the stored merge base"  bash -c "cd '${fgTd}/two' && PATH='${fgMr}/bin:${fgPath}' FAKE_SSH_REPO='${fgTd}/origin.git' FAKE_TEA_MB=\"\$(cat '${fgTd}/mb')\" FAKE_TEA_BASE=dev '${gitsby}' -q -NoFetch pr 7 > '${fgTd}/two.log' 2>&1 && grep -qx '+pr line' '${fgTd}/two.log' && ! grep -qE 'later|shared' '${fgTd}/two.log'"
 	fAssertOut "[ddk66] --any-identity hands tea nothing"  '^url= token=$' \
 		bash -c "cd '${fgRepo}' && PATH='${fgPath}' FAKE_TEA_ENV=1 '${gitsby}' -q -NoFetch --any-identity --config '${fg}/tea-acct.shcl' raw tea whoami"
 	: > "${fg}/rawdeb.log"

@@ -459,7 +459,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261207 item 9: pr <number> on Gitea fetches the base branch by name, which fails when the base is gone and leaves a tracking ref nothing updates
 	- ID: 2026120718074445
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261207-180744
@@ -471,6 +471,17 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: Fetch the PR head alone, diff from base-commit when it's there, and fetch the base only for the fallback, without writing a tracking ref.
 	- Reproduced [Bug]: 2026-12-07 on b23, with a tea stand-in. Confirmed.
 	- Origin: 0748253 and e634007 (2026120716011645), merged the same day. Its decision that a failed fetch fails the run was about the PR head. New ground.
+	- Closed reason: Done
+	- Actual cause [Bug]: pr <n> on Gitea fetched the PR's head together with its base by name, into origin's copy of the base. A base deleted since failed the whole fetch, though the stored merge base comes with the head. In a clone whose fetch maps only main, it made a copy of the base that no fetch updates or prunes.
+	- Actual fix [Bug]: The head is fetched alone, and the diff runs from the stored merge base when the clone then has it. Only without one is the base fetched, by name with no refspec, so git moves only a copy the clone's own fetch already maps. design.md says so.
+	- Branch: dec08-2026120718074445
+	- Test case: Go TestTeaPrDiff [dgaqv]; test.bash [dgb2c], [dgb2d], [dgb2e].
+		- 20261207: [dgaqv] runs in a clone of main alone, made after its fixture, and checks origin's refs there after every case. Its gone-base case with a stored merge base wants the diff, where it wanted the fetch's failure; a new case without one keeps that failure. Its fallback cases want the base fetched by name and a diff from FETCH_HEAD...<head>, where they wanted one fetch with a refspec and refs/remotes/origin/dev...FETCH_HEAD. Its FETCH_HEAD check holds only where the base isn't fetched. Its last check, that the merged case moved origin/dev, gave way to the refs check, since that case no longer fetches the base. What else it checks is unchanged.
+	- Verified: [dgaqv] fails on the unfixed pr.go: the gone base with a stored merge base fails at the fetch, every fallback case leaves refs/remotes/origin/dev in the clone of main, and the base deleted after the merge fails at the fetch. It passes with the fix. [dgb2d] and [dgb2e] fail on the unfixed build and pass with the fix. Quick gate passed, all areas: test.bash 2591/0, fuzz 310/0, parity 32/0. gosec on src-go: 34, as on dev.
+	- Swept: every git fetch in src-go: the two in teaPrDiff and the start fetch in remote.go, which names no refspec. Every other refs/remotes/origin/ use only reads. Examined and left alone: pr ok's refusal for a base this clone has no copy of prints a fetch into refs/remotes/origin/<base>, which the checkout after the merge needs.
+	- Decisions: No --refmap=, so the fallback still moves a copy the clone's fetch maps, as 'git fetch origin <branch>' does. A failed base fetch still fails the run, since without a stored merge base there's nothing to diff from. The head is held by its id across the base's fetch, rather than both fetched at once and FETCH_HEAD's second line read.
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed: 20261207-224755
 
 - Code Review 20261207 item 8: pr ok on a merged PR refuses because main is in another worktree, though the back-merge never checks main out
 	- ID: 2026120718074425
@@ -552,7 +563,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261207 enhancement 4: With tea, a PR number above the newest one should be refused at once
 	- ID: 2026120718074692
 	- Type: Enhancement
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261207-180746
@@ -560,6 +571,16 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Related IDs: 2026120619033412
 	- Requirements [Feature]: tea's list is newest first, so a number above the first index on page 1 can't exist. Refuse at once with a plain 'no such PR'. Today tea before 0.12.0 gets the 'update tea' refusal, and tea 0.12 or later walks up to 100 pages before refusing.
 	- Origin: 8593658 (2026120619033412). New ground.
+	- Closed reason: Done
+	- Actual fix [Bug]: readTeaPr refuses a number above the first index on tea's first page with 'There's no PR #<n>. The newest is #<first>.', with any tea, after one list call. design.md and the changelog say so.
+	- Branch: dec08-2026120718074445
+	- Test case: Go TestReadTeaPr [dganx]; test.bash [dgb2f], [dgb2g].
+		- 20261207: [dganx]'s PR 121 case wants the new refusal after 1 list call, where it wanted 'Can't read PR #121' after 4. Its stand-in now leaves out #30, so a case for #30 keeps the walk to the end and that refusal. What else it checks is unchanged.
+	- Verified: [dganx]'s cases for 121, 0121, and 121 with paging dropped fail on the unfixed pr.go and pass with the fix. [dgb2f] and [dgb2g] fail on the unfixed build and pass with the fix. Quick gate passed, all areas. gosec 34, as on dev.
+	- Swept: readTeaPr is the one walk of tea's list by number, and readPr and teaPrDiff both go through it. openPrForBranch reads tea's list by branch.
+	- Decisions: Gitea lists by creation time, newest first (applySorts' default, models/issues/issue_search.go), and numbers in that order, so nothing above the first can be a PR. Issues share the counter, so the message says no PR, not no such number. A number too big to compare walks the list as before.
+	- Acceptance signoff: Self-closed: the requirement is met as written, and its tests failed before the change and pass after.
+	- Closed: 20261207-224804
 
 - Code Review 20261207 enhancement 3: FuzzOld2xWholeFile judges with the conversion's own comparison
 	- ID: 2026120718074673
