@@ -58,9 +58,7 @@ func otherGit(dir string, args ...string) *exec.Cmd {
 func withoutRepoEnv(env []string) []string {
 	return slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
 		name, _, _ := strings.Cut(kv, "=")
-		return slices.ContainsFunc(repoEnvVars, func(v string) bool {
-			return v == name || (runtime.GOOS == "windows" && strings.EqualFold(v, name))
-		})
+		return slices.ContainsFunc(repoEnvVars, func(v string) bool { return envNamed(name, v) })
 	})
 }
 
@@ -76,6 +74,49 @@ func otherOutOK(dir string, args ...string) (string, bool) {
 		return "", false
 	}
 	return strings.TrimRight(string(out), "\r\n"), true
+}
+
+// topGit is git run with -C on this repo's top, for paths git gave from the top. git reads a relative GIT_DIR or GIT_WORK_TREE from the folder -C takes it to, so from a subfolder they named no repo, and those go in as git found them from here (2026120718074483).
+func (a *app) topGit(args ...string) *exec.Cmd {
+	cmd := toolCmd("git", append([]string{"-C", a.workTop}, args...)...)
+	cmd.Env = a.envAtTop(cmd.Environ())
+	return cmd
+}
+
+func (a *app) topOutOK(args ...string) (string, bool) {
+	out, err := a.topGit(args...).Output()
+	if err != nil {
+		return "", false
+	}
+	return strings.TrimRight(string(out), "\r\n"), true
+}
+
+// envAtTop is env with a relative GIT_DIR or GIT_WORK_TREE made absolute. git reads the other repo variables, such as GIT_INDEX_FILE, from the top with or without -C.
+func (a *app) envAtTop(env []string) []string {
+	env = slices.Clone(env)
+	for i, kv := range env {
+		name, value, _ := strings.Cut(kv, "=")
+		if value == "" || filepath.IsAbs(value) {
+			continue
+		}
+		switch {
+		case envNamed(name, "GIT_WORK_TREE"):
+			env[i] = name + "=" + a.workTop
+		case envNamed(name, "GIT_DIR"):
+			if a.gitDirAbs == "" {
+				a.gitDirAbs = runOut("git", "rev-parse", "--absolute-git-dir")
+			}
+			if a.gitDirAbs != "" {
+				env[i] = name + "=" + a.gitDirAbs
+			}
+		}
+	}
+	return env
+}
+
+// envNamed: an environment entry's name is want, in any case on Windows.
+func envNamed(name, want string) bool {
+	return name == want || (runtime.GOOS == "windows" && strings.EqualFold(name, want))
 }
 
 // splitLines cuts captured output into lines. The trailing '\r' comes off every
@@ -195,11 +236,19 @@ func (a *app) stepAs(announce, label, name string, args ...string) error {
 
 // stepOther is step for git in another repo, through otherGit.
 func (a *app) stepOther(dir string, args ...string) error {
-	disp := stepDisp("git", append([]string{"-C", dir}, args...)...)
+	return a.stepCmd(stepDisp("git", append([]string{"-C", dir}, args...)...), otherGit(dir, args...))
+}
+
+// stepTop is step for git on this repo's top, through topGit.
+func (a *app) stepTop(args ...string) error {
+	return a.stepCmd(stepDisp("git", append([]string{"-C", a.workTop}, args...)...), a.topGit(args...))
+}
+
+func (a *app) stepCmd(disp string, cmd *exec.Cmd) error {
 	a.out.clean("")
 	a.out.status(disp + " ...")
 	a.git.forget()
-	if rc := exitCode(stdio(otherGit(dir, args...)).Run()); rc != 0 {
+	if rc := exitCode(stdio(cmd).Run()); rc != 0 {
 		return &stepError{disp: disp, code: rc}
 	}
 	a.out.resetBlank()

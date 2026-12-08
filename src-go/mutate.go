@@ -44,7 +44,7 @@ func (a *app) cmdCommit() error {
 		behind, gone := a.behindGitlinks(staged), a.goneSubmodules(addedGitlinks(staged))
 		if len(behind)+len(gone) > 0 {
 			// Shown as a step, though the plan can't list it, since it changes the index. The paths are from the top, and a pathspec is read from the folder git runs in, so from a subfolder it matched nothing and the commit took them (2026120313535821). -C rather than :(top), which GIT_LITERAL_PATHSPECS turns off.
-			if err := a.step("git", append(append([]string{"-C", a.workTop, "--literal-pathspecs", "reset", "-q", "--"}, behind...), gone...)...); err != nil {
+			if err := a.stepTop(append(append([]string{"--literal-pathspecs", "reset", "-q", "--"}, behind...), gone...)...); err != nil {
 				return err
 			}
 			if len(behind) > 0 {
@@ -411,7 +411,7 @@ func (a *app) goneFolder(path string) bool {
 		return false
 	}
 	// -C, since path is from the top. --untracked-files=all still shows a nested repo as one folder.
-	out, ok := runOutOK("git", "-C", a.workTop, "--literal-pathspecs", "status", "--porcelain=v2", "-z", "--untracked-files=all", "--", path)
+	out, ok := a.topOutOK("--literal-pathspecs", "status", "--porcelain=v2", "-z", "--untracked-files=all", "--", path)
 	if !ok {
 		return false
 	}

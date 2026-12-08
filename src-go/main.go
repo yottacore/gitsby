@@ -491,7 +491,7 @@ func (a *app) preflightBranch() error {
 		if a.isProtectedBranch("") {
 			// On the default branch, with origin's dev lacking it, as after a hotfix run that stopped short of its back-merge, the merge the other way is what's owed.
 			if cur, dev := a.currentBranch(), a.mergeTarget(); cur == a.defaultBranch() && cur != dev && a.branchExistsRemote(cur) && a.branchExistsRemote(dev) && !runOK("git", "merge-base", "--is-ancestor", "refs/remotes/origin/"+cur, "refs/remotes/origin/"+dev) {
-				return usagef("'%s' is a protected branch; landing it would delete it. But '%s' doesn't have all of it, as after a hotfix that never merged back. Merge it there:\n  %s\n  %s", cur, dev, pasteLine(runtime.GOOS, "git checkout", dev), pasteLine(runtime.GOOS, "git merge", "origin/"+cur))
+				return usagef("'%s' is a protected branch; landing it would delete it. But '%s' doesn't have all of it, as after a hotfix that never merged back. Merge it there:\n  %s\n  %s", cur, dev, pasteLine(runtime.GOOS, "git checkout", dev), pasteLine(runtime.GOOS, "git merge --no-ff", "origin/"+cur))
 			}
 			return usagef("'%s' is a protected branch; landing it would delete it. Run this from a work branch instead.", a.currentBranch())
 		}
@@ -584,7 +584,7 @@ func (a *app) refuseUnrelatedMerge() error {
 	if runOut("git", "rev-parse", "--is-shallow-repository") == "true" {
 		return usagef("'%s' shares no history with '%s' in this shallow clone, so git won't merge it. Nothing was done. Fetch the rest first: git fetch --unshallow", branch, target)
 	}
-	return usagef("'%s' shares no history with '%s', so git won't merge it. Nothing was done. Joining unrelated histories is raw-git territory: git merge --allow-unrelated-histories",
+	return usagef("'%s' shares no history with '%s', so git won't merge it. Nothing was done. Joining unrelated histories is raw-git territory: git merge --no-ff --allow-unrelated-histories",
 		branch, target)
 }
 

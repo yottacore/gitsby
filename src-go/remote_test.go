@@ -1162,7 +1162,49 @@ exit 1`)
 	if got := sshConfigArgs([]string{"plink", "-batch"}, []string{"--", "h"}); !slices.Equal(got, []string{"ssh", "-G", "--", "h"}) {
 		t.Errorf("sshConfigArgs for plink = %q, want plain ssh", got)
 	}
-	if got := sshConfigArgs([]string{"/opt/ssh-wrap", "-F", "c"}, []string{"--", "h"}); !slices.Equal(got, []string{"ssh", "-F", "c", "-G", "--", "h"}) {
-		t.Errorf("sshConfigArgs for a program by path = %q, want PATH's ssh with its words", got)
+	if got := sshConfigArgs([]string{"/usr/bin/ssh", "-F", "c"}, []string{"--", "h"}); !slices.Equal(got, []string{"ssh", "-F", "c", "-G", "--", "h"}) {
+		t.Errorf("sshConfigArgs for ssh by path = %q, want PATH's ssh with its words", got)
+	}
+	if got := sshConfigArgs([]string{"/opt/ssh-wrap", "-F", "c"}, []string{"--", "h"}); !slices.Equal(got, []string{"ssh", "-G", "--", "h"}) {
+		t.Errorf("sshConfigArgs for a program not named ssh = %q, want plain ssh", got)
+	}
+}
+
+// A wrapper's own words aren't ssh's. 'tsh ssh' read as host 'ssh', 'autossh -M 0' as 0.0.0.0, and 'sshpass -f <file> ssh' as nothing, while git hands each the remote's host (2026120718074308).
+func TestSSHConfigReadSkipsAWrappersWords(t *testing.T) { // [dgb0d]
+	sshPath, err := exec.LookPath("ssh")
+	if err != nil {
+		t.Skip("no ssh")
+	}
+	url, host := "git@gitea.walk.test:acme/proj.git", "gitea.walk.test"
+	t.Setenv("GIT_SSH_VARIANT", "")
+	t.Setenv("GIT_SSH", "")
+	t.Chdir(t.TempDir())
+	a := &app{}
+	for _, cmd := range []string{"tsh ssh", "autossh -M 0", "sshpass -f ~/.pw ssh", "/opt/ssh-wrap -l bob"} {
+		t.Setenv("GIT_SSH_COMMAND", cmd)
+		if got := parseRemote(url, a.sshArgv).host; got != host {
+			t.Errorf("%q: parseRemote host = %q, want %s", cmd, got, host)
+		}
+		if got := readSSHConfig(sshConfigArgs(a.sshArgv(), sshDest(url))); got.host != host || got.user != "git" {
+			t.Errorf("%q: readSSHConfig = %+v, want git at %s", cmd, got, host)
+		}
+	}
+	// ssh itself, by name or by path, still has its words read.
+	for _, cmd := range []string{"ssh -o User=bob", sshPath + " -o User=bob"} {
+		t.Setenv("GIT_SSH_COMMAND", cmd)
+		if got := readSSHConfig(sshConfigArgs(a.sshArgv(), sshDest(url))); got.host != host || got.user != "bob" {
+			t.Errorf("%q: readSSHConfig = %+v, want bob at %s", cmd, got, host)
+		}
+	}
+	// git hands the wrapper the remote's own host.
+	wrapLog := logCalls(t, "autossh", "exit 1")
+	_, clone := gittest.Repo(t)
+	cmd := exec.Command("git", "ls-remote", url)
+	cmd.Dir = clone
+	cmd.Env = append(os.Environ(), "GIT_SSH_COMMAND=autossh -M 0", "GIT_TERMINAL_PROMPT=0")
+	_ = cmd.Run()
+	if n := callsTo(t, wrapLog, host); n == 0 {
+		t.Errorf("git never handed autossh %s", host)
 	}
 }

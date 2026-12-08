@@ -237,12 +237,12 @@ func sshDest(url string) []string {
 	return []string{"--", target}
 }
 
-// sshConfigArgs is the 'ssh -G' read about dest, with the ssh command's own words less those that only pick a key (sshConfigWords), such as -F and -o, so they shape the answer as they shape git's connection. The program is PATH's ssh, since one named in GIT_SSH or the command may not answer -G, as git's own probe of an unknown program allows. None of the words for a program that takes no OpenSSH options, such as PuTTY's, which reads no ssh_config anyway. Nothing when dest is nothing.
+// sshConfigArgs is the 'ssh -G' read about dest, with the ssh command's own words less those that only pick a key (sshConfigWords), such as -F and -o, so they shape the answer as they shape git's connection. The program is PATH's ssh, since one named in GIT_SSH or the command may not answer -G, as git's own probe of an unknown program allows. The words only when the command's program is ssh by name: a wrapper's are its own, so 'tsh ssh' read as host 'ssh' and 'autossh -M 0' as 0.0.0.0 (2026120718074308). Nor for PuTTY's, which reads no ssh_config anyway. Nothing when dest is nothing.
 func sshConfigArgs(sshCmd, dest []string) []string {
 	if len(dest) == 0 {
 		return nil
 	}
-	if len(sshCmd) == 0 || !sshTakesOptions(sshCmd[0]) {
+	if len(sshCmd) == 0 || !sshTakesOptions(sshCmd[0]) || sshProgram(sshCmd[0]) != "ssh" {
 		sshCmd = []string{"ssh"}
 	}
 	return slices.Concat([]string{"ssh"}, sshConfigWords(sshCmd[1:]), []string{"-G"}, dest)
@@ -346,9 +346,13 @@ func sshTakesOptions(program string) bool {
 	case "plink", "putty", "tortoiseplink", "simple":
 		return false
 	}
-	base := strings.ToLower(program[strings.LastIndexAny(program, `/\`)+1:])
-	base = strings.TrimSuffix(base, ".exe")
+	base := sshProgram(program)
 	return base != "plink" && base != "tortoiseplink"
+}
+
+// sshProgram is a program's file name as git reads it to tell ssh from plink: lower case, less any '.exe'.
+func sshProgram(program string) string {
+	return strings.TrimSuffix(strings.ToLower(program[strings.LastIndexAny(program, `/\`)+1:]), ".exe")
 }
 
 // remoteEnv is the environment every command that reaches origin runs under: no auth

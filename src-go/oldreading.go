@@ -8,6 +8,7 @@
 package main
 
 import (
+	"fmt"
 	"maps"
 	"slices"
 	"strconv"
@@ -107,9 +108,76 @@ type elem2x struct {
 	quoted bool
 }
 
+// keep2x is why a 2.x file was kept, so the Fix is one that helps.
+type keep2x int
+
+const (
+	keepQuote     keep2x = iota // a value the new format cuts, splits or reads apart, which quotes keep whole
+	keepName                    // a quoted name, which the copy doesn't follow
+	keepSelector                // name[x]
+	keepBrackets                // key: [a, b]
+	keepFence                   // a fenced value
+	keepMerged                  // 2 blocks 2.x merged, made equal by their items
+	keepItems                   // '* items' under a key read as one value, so the line itself has none
+	keepSkipped                 // a line 2.x skipped and the new format reads
+	keepNameStart               // a name starting with a digit, '-' or '_', which the new format writes in quotes
+	keepTrailing                // a Unicode space after a name with no value, which 2.x trimmed and the new format keeps in the name
+	keepIndent                  // a line whose name and value read the same, under another block
+)
+
+// kept2x is the first line that keeps a 2.x file, and why. A zero line converts.
+type kept2x struct {
+	line int
+	why  keep2x
+}
+
+// notes is the Why and Fix the load gives a kept file.
+func (k kept2x) notes() (why, fix string) {
+	n := k.line
+	why = fmt.Sprintf("line %d reads one way in the old format and another in the new", n)
+	switch k.why {
+	case keepName, keepSelector, keepBrackets, keepFence, keepMerged:
+		why = fmt.Sprintf("line %d is written in a way the conversion can't check", n)
+	case keepSkipped:
+		why = fmt.Sprintf("line %d was skipped by the old format, and the new one reads it differently", n)
+	}
+	switch k.why {
+	case keepName:
+		fix = "Take the quotes off the name on line %d, then run this again."
+	case keepSelector:
+		fix = "Take the [ ] selector off the name on line %d, then run this again."
+	case keepBrackets:
+		fix = "Take the brackets off the list on line %d, then run this again."
+	case keepFence:
+		fix = "Put the fenced value at line %d on one line, then run this again."
+	case keepMerged:
+		fix = "Merge the block on line %d into the earlier one with the same name and items, then run this again."
+	case keepItems:
+		fix = "Replace the * items under line %d with one value on that line, then run this again."
+	case keepSkipped:
+		fix = "Put a # at the start of line %d, then run this again."
+	case keepNameStart:
+		fix = "Start each name on line %d with a letter, then run this again."
+	case keepTrailing:
+		fix = "Take the spaces off the end of line %d, then run this again."
+	case keepIndent:
+		fix = "Check the indent of line %d and of the lines above it, then run this again."
+	default:
+		fix = "Put the value on line %d in quotes, then run this again."
+	}
+	return why, fmt.Sprintf(fix, n)
+}
+
 // reading2x is every value shcl 2.x read from text, or the first line this copy of its reader can't follow, such as a fence, a selector or a quoted name, which keeps the file as it is. 2.x is frozen, so the copy can't drift, and FuzzOld2xWholeFile checks it against the real module.
 func reading2x(text string) ([]heldValue, int) {
+	out, cant, _ := read2x(text)
+	return out, cant.line
+}
+
+// read2x is reading2x with why the copy can't follow a line, and the lines 2.x bound a name or an item from.
+func read2x(text string) ([]heldValue, kept2x, map[int]bool) {
 	text = strings.TrimPrefix(text, utf8BOM)
+	bound := map[int]bool{}
 	nodes := []node2x{{parent: -1}}
 	type level struct {
 		indent string
@@ -153,7 +221,7 @@ func reading2x(text string) ([]heldValue, int) {
 		switch {
 		case rest == "" || rest[0] == '#':
 		case fence2x(rest):
-			return nil, n
+			return nil, kept2x{n, keepFence}, bound
 		case rest[0] == '*':
 			// '*' with no space after it is a malformed line 2.x kept as a comment.
 			if len(rest) < 2 || (rest[1] != ' ' && rest[1] != '\t') {
@@ -172,8 +240,10 @@ func reading2x(text string) ([]heldValue, int) {
 			switch p := &nodes[parent]; {
 			case p.els == nil:
 				p.els, p.star = []elem2x{el}, true
+				bound[n] = true
 			case p.star:
 				p.els = append(p.els, el)
+				bound[n] = true
 			}
 		default:
 			before, _ := splitComment2x(rest)
@@ -186,15 +256,16 @@ func reading2x(text string) ([]heldValue, int) {
 				continue
 			}
 			names, value, state := scanKey2x(content)
-			if state == keyCant {
-				return nil, n
-			}
 			if state == keyMalformed {
 				continue
 			}
-			if fence2x(value) {
-				return nil, n
+			if state != keyOK {
+				return nil, kept2x{n, keep2x(state)}, bound
 			}
+			if fence2x(value) {
+				return nil, kept2x{n, keepFence}, bound
+			}
+			bound[n] = true
 			els := cell2x(value)
 			node := parent
 			for j, name := range names {
@@ -208,15 +279,15 @@ func reading2x(text string) ([]heldValue, int) {
 		}
 	}
 	var out []heldValue
-	var walk func(node int, prefix string) int
-	walk = func(node int, prefix string) int {
+	var walk func(node int, prefix string) kept2x
+	walk = func(node int, prefix string) kept2x {
 		count := map[string]int{}
 		for k, c := range nodes[node].kids {
 			kid := nodes[c]
 			// 2.x merged 2 nodes a list made equal only at the end; not followed here.
 			for _, other := range nodes[node].kids[:k] {
 				if nodes[other].name == kid.name && sameEls2x(nodes[other].els, kid.els) {
-					return kid.line
+					return kept2x{kid.line, keepMerged}
 				}
 			}
 			path := prefix + kid.name + "(" + strconv.Itoa(count[kid.name]) + ")"
@@ -226,26 +297,27 @@ func reading2x(text string) ([]heldValue, int) {
 				pieces = append(pieces, escapes2x(e.text))
 			}
 			str, ok := string2x(kid.els)
+			// One string in quotes reads the same in both.
 			if !ok && oneValued(kid.name) {
-				return kid.line
+				return kept2x{kid.line, keepQuote}
 			}
 			out = append(out, heldValue{path, kid.line, heldText(kid.name, pieces, str)})
-			if bad := walk(c, path+"."); bad > 0 {
+			if bad := walk(c, path+"."); bad.line > 0 {
 				return bad
 			}
 		}
-		return 0
+		return kept2x{}
 	}
-	if bad := walk(0, ""); bad > 0 {
-		return nil, bad
+	if bad := walk(0, ""); bad.line > 0 {
+		return nil, bad, bound
 	}
-	return out, 0
+	return out, kept2x{}, bound
 }
 
+// scanKey2x's states. The ones the copy can't follow are keep2x's own values, so the reason goes straight to the Fix.
 const (
-	keyOK        = iota
-	keyMalformed // 2.x skipped the line
-	keyCant      // a spelling this copy doesn't follow
+	keyOK        = -1
+	keyMalformed = -2 // 2.x skipped the line
 )
 
 // scanKey2x takes 'a.b: value' apart the way 2.x's path scan did, for bare names only. A line with no colon was an empty value.
@@ -262,7 +334,7 @@ func scanKey2x(s string) (names []string, value string, state int) {
 			return nil, "", keyMalformed
 		}
 		if s[pos] == '"' || s[pos] == '\'' {
-			return nil, "", keyCant
+			return nil, "", int(keepName)
 		}
 		start := pos
 		for pos < len(s) && bareName2x(s[pos]) {
@@ -278,13 +350,13 @@ func scanKey2x(s string) (names []string, value string, state int) {
 		}
 		switch s[pos] {
 		case '[':
-			return nil, "", keyCant
+			return nil, "", int(keepSelector)
 		case '.':
 			pos++
 		case ':':
 			rest := s[pos+1:]
 			if strings.HasPrefix(strings.TrimLeft(rest, " \t"), "[") {
-				return nil, "", keyCant
+				return nil, "", int(keepBrackets)
 			}
 			// 2.x read each byte that isn't UTF-8 here as U+FFFD, one per byte.
 			if !utf8.ValidString(rest) {
@@ -476,6 +548,87 @@ func wholeReading2xDiffers(text, converted string) int {
 		return cant
 	}
 	return readingsDiffer(was, readingNow(converted))
+}
+
+// keptAt is why line n keeps a 2.x file converted to migrated, whichever check named it. An earlier line is named in its place where that is the one to fix: a line the copy can't follow, one 2.x skipped where the module found an error, or for a line with no value of its own, one in its block 2.x skipped. migrated keeps the old line numbers.
+func keptAt(text, migrated string, n int) kept2x {
+	was, cant, bound := read2x(text)
+	if cant.line > 0 && cant.line <= n {
+		return cant
+	}
+	lines := strings.Split(strings.TrimPrefix(text, utf8BOM), "\n")
+	skipped := func(l int) bool {
+		if l < 1 || l > len(lines) || bound[l] {
+			return false
+		}
+		body := strings.TrimSpace(lines[l-1])
+		return body != "" && body[0] != '#'
+	}
+	// Such a line can still close a block, so a later line reads under another one, or the module drops what is under it.
+	doc, _ := shcl.ParseKeepLines(migrated, shcl.Standard)
+	for _, d := range doc.Diagnostics() {
+		if d.Line < n && skipped(d.Line) && strings.HasPrefix(d.Code, "E") {
+			n = d.Line
+		}
+	}
+	k := kept2x{line: n}
+	line, names, own := onLine2x(text, n)
+	// A dotted line binds a node per name, and the last one has the items.
+	fromItems := slices.ContainsFunc(was, func(h heldValue) bool { return h.line == n && strings.HasPrefix(h.value, "S") && len(h.value) > 1 })
+	switch {
+	case !bound[n]:
+		k.why = keepSkipped
+	// The new format starts a bare name with a letter, where 2.x took any of them.
+	case slices.ContainsFunc(names, func(name string) bool { return name[0] < 'a' || name[0] > 'z' }):
+		k.why = keepNameStart
+	case own == "" && strings.TrimRightFunc(line, unicode.IsSpace) != line:
+		k.why = keepTrailing
+	case own == "" && fromItems:
+		k.why = keepItems
+	case own == "":
+		// What reads differently is under it, up to the next line 2.x bound that is indented no deeper.
+		indent := len(line) - len(strings.TrimLeft(line, " \t"))
+		for l := n + 1; l <= len(lines); l++ {
+			if skipped(l) {
+				return kept2x{l, keepSkipped}
+			}
+			next := strings.TrimRight(lines[l-1], " \t\r")
+			if body := strings.TrimLeft(next, " \t"); bound[l] && len(next)-len(body) <= indent {
+				break
+			}
+		}
+		k.why = keepIndent
+	case !slices.Equal(pathsAt(was, n), pathsAt(readingNow(migrated), n)):
+		k.why = keepIndent
+	}
+	return k
+}
+
+// pathsAt is where a reading puts what line n binds.
+func pathsAt(h []heldValue, n int) []string {
+	var out []string
+	for _, v := range h {
+		if v.line == n {
+			out = append(out, v.path)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// onLine2x is line n less its ASCII spaces at the end, the names on it, lower case, and the value written on the line itself, a '* item' included, not one read from the items under it.
+func onLine2x(text string, n int) (line string, names []string, value string) {
+	lines := strings.Split(strings.TrimPrefix(text, utf8BOM), "\n")
+	if n < 1 || n > len(lines) {
+		return "", nil, ""
+	}
+	line = strings.TrimRight(lines[n-1], " \t\r")
+	before, _ := splitComment2x(strings.TrimSpace(line))
+	if star2x(before) {
+		return line, nil, strings.TrimSpace(before[1:])
+	}
+	names, value, _ = scanKey2x(before)
+	return line, names, value
 }
 
 // flatReadingDiffers is the first line of a v2.1.0 file whose setting the converted text reads differently, by what the load makes of each; 0 when none does.

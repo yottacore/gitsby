@@ -16,6 +16,7 @@ import (
 	"os"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -257,18 +258,30 @@ func sameService(host, tokenHost string) bool {
 // dotted first part as a host only when it knows that host, which we can't see, so
 // it always counts here. Too many means no token, never a token sent astray.
 func glabNamedHosts(args []string) []string {
-	return cliNamedHosts(args, args[:min(len(args), 1)], glabRepoHost, glabRepoHost)
+	var cmd []string
+	if at := glabCommandWords(args); len(at) > 0 {
+		cmd = []string{args[at[0]]}
+	}
+	return cliNamedHosts(args, cmd, glabRepoHost, glabRepoHost)
+}
+
+// glabCommandWords is where the first 2 command words sit in glab args, past any flag before them, as glab 1.53's cobra finds them: its top level's bools are --help, --version and -v (2026120720544548).
+func glabCommandWords(args []string) []int {
+	return cobraCommandWords(args, "--help", "--version", "-v")
 }
 
 // ghNamedHosts is the same for gh, which takes a host the same ways: --hostname,
 // -h in the auth commands, -R and a URL. gh reads the first of 3 parts in a -R
 // '[HOST/]OWNER/REPO' as a host whatever it looks like. A bare argument goes by
 // glab's dotted rule instead, since 'repo clone' takes a folder there too. 'issue
-// transfer' takes its target repo that way.
+// transfer' takes its target repo that way. The command words are where gh finds them, past any flag before them (2026120718074386).
 func ghNamedHosts(args []string) []string {
-	cmd := args[:min(len(args), 1)]
-	if len(args) > 1 && args[0] == "issue" && args[1] == "transfer" {
-		cmd = []string{"repo"}
+	var cmd []string
+	if at := ghCommandWords(args); len(at) > 0 {
+		cmd = []string{args[at[0]]}
+		if len(at) == 2 && cmd[0] == "issue" && args[at[1]] == "transfer" {
+			cmd = []string{"repo"}
+		}
 	}
 	return cliNamedHosts(args, cmd, ghRepoHost, glabRepoHost)
 }
@@ -357,17 +370,27 @@ func glabHostName(host string) string {
 	if strings.Contains(host, "://") {
 		host, _, _ = splitRemoteURL(host)
 	}
-	return serviceHost(strings.TrimPrefix(strings.ToLower(strings.TrimSuffix(host, "/")), "www."))
+	return serviceHost(strings.TrimPrefix(noHTTPSPort(strings.ToLower(strings.TrimSuffix(host, "/"))), "www."))
+}
+
+// noHTTPSPort is host without the https port, ':443' or a bare ':', which git drops when it matches a helper's key but still sends in the host it asks about (2026120718074406). helperHost does the same in sh.
+func noHTTPSPort(host string) string {
+	if h, ok := strings.CutSuffix(host, ":443"); ok {
+		return h
+	}
+	return strings.TrimSuffix(host, ":")
 }
 
 // glabScopeAuth pins 'glab auth status' to the account's host. Left alone it
 // checks every host glab knows, gitlab.com included, with the one token we set.
+// The command words are where glab finds them, so a flag before them doesn't hide the command, and a host flag may sit before them too.
 func glabScopeAuth(args []string, host string) []string {
-	if len(args) < 2 || args[0] != "auth" || args[1] != "status" {
+	at := glabCommandWords(args)
+	if len(at) < 2 || args[at[0]] != "auth" || args[at[1]] != "status" {
 		return args
 	}
-	for _, x := range args[2:] {
-		if x == "-h" || x == "--hostname" || strings.HasPrefix(x, "--hostname=") {
+	for i, x := range args {
+		if !slices.Contains(at, i) && (x == "-h" || x == "--hostname" || strings.HasPrefix(x, "--hostname=")) {
 			return args
 		}
 	}

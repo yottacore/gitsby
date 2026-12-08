@@ -110,9 +110,9 @@ func migrateText(text string) (string, shcl.Migration) {
 
 // convert2x is migrateText for a 2.x file, checked against how 2.x read it. A byte
 // that isn't UTF-8 is spelled the way 2.x read it, and a value the module would cut
-// or split is put in quotes first. bad is the first line that still reads
-// differently, which keeps the file as it is; 0 when none does.
-func convert2x(text string) (converted string, m shcl.Migration, bad int) {
+// or split is put in quotes first. kept is the first line that still reads
+// differently, which keeps the file as it is, and why; a zero line when none does.
+func convert2x(text string) (converted string, m shcl.Migration, kept kept2x) {
 	// 2.x took the mark off before line 1, and the line checks would read it as part of the key. It goes back on after, as the module keeps it.
 	bom := ""
 	if strings.HasPrefix(text, utf8BOM) {
@@ -132,7 +132,10 @@ func convert2x(text string) (converted string, m shcl.Migration, bad int) {
 	if bad == 0 {
 		bad = wholeReading2xDiffers(text, m.Text)
 	}
-	return converted, m, bad
+	if bad == 0 {
+		return converted, m, kept2x{}
+	}
+	return converted, m, keptAt(text, m.Text, bad)
 }
 
 // scan2x is where 2.x found stop in s: outside a quoted run and not after a

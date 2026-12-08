@@ -149,12 +149,18 @@ func (a *app) releasePreflight() error {
 			// Not "stopped": a release cut with plain git, dev never moved, reads the same.
 			head, tail = "'dev' is behind release "+pending, "; bringing it up."
 		}
-		// cmdRelease parks the current branch before the pushes. On the default
-		// branch that commits past the tag and pushes it, then dev fast-forwards onto
-		// it. Elsewhere the park stays off the release.
-		if relMain := a.defaultBranch(); a.currentBranch() == relMain && a.commitPending() {
-			return refusalBlock(head+", and '"+relMain+"' has uncommitted changes. Nothing was done.", [][]string{
-				noteLines("Why", "Finishing it pushes '"+relMain+"' as it was tagged. Committing the changes first would put them on '"+relMain+"' past "+pending+"."),
+		// cmdRelease parks the current branch before the pushes. On the default branch that commits past the tag and pushes it, then dev fast-forwards onto it. On dev, while dev still has to be brought up, the park's commit is one the release lacks, so the fast-forward can't run and dev stays behind. Elsewhere the park stays off the release.
+		relMain, cur := a.defaultBranch(), a.currentBranch()
+		why := ""
+		switch {
+		case cur == relMain:
+			why = "Finishing it pushes '" + relMain + "' as it was tagged. Committing the changes first would put them on '" + relMain + "' past " + pending + "."
+		case (left == leftMain || left == leftDev) && cur == "dev" && a.mergeTarget() == "dev":
+			why = "Finishing it fast-forwards '" + cur + "' to " + pending + ". Committing the changes first would put a commit on '" + cur + "' that " + pending + " lacks, and the fast-forward couldn't run."
+		}
+		if why != "" && a.commitPending() {
+			return refusalBlock(head+", and '"+cur+"' has uncommitted changes. Nothing was done.", [][]string{
+				noteLines("Why", why),
 				noteLines("Fix", "Set them aside with 'git stash --include-untracked', and run this again. Then put them back with 'git stash pop' on the branch they belong on."),
 			}, nil)
 		}
@@ -382,7 +388,7 @@ func (a *app) cutRelease(mainBranch, devBranch, startBranch string) error {
 				rerun = pasteLine(runtime.GOOS, meName+" release", a.cmd.arg)
 			}
 			return a.backOutMerge(err, devBranch, mainBranch, startBranch,
-				[]string{pasteLine(runtime.GOOS, "git checkout", devBranch), pasteLine(runtime.GOOS, "git merge", mainBranch)}, rerun)
+				[]string{pasteLine(runtime.GOOS, "git checkout", devBranch), pasteLine(runtime.GOOS, "git merge --no-ff", mainBranch)}, rerun)
 		}
 	}
 	return a.step("git", "tag", "-a", a.rel.tag, "-m", a.rel.tag)

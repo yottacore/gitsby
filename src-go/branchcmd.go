@@ -29,6 +29,14 @@ func (a *app) checkNewBranchName(name string) error {
 		return usagef("'%s' is not a valid branch name.", name)
 	}
 	if a.branchExistsLocal(name) {
+		// A br create or br hotfix stopped after its checkout -b leaves the branch here and unpublished, and br switch doesn't publish it.
+		if a.hasOrigin() && !a.branchExistsRemote(name) && a.upstreamOf(name).full == "" {
+			const unpublished = "Branch '%s' already exists here, but origin doesn't have it yet. To publish it:\n  "
+			if name == a.currentBranch() {
+				return usagef(unpublished+"%s", name, pasteLine(runtime.GOOS, meName+" sync"))
+			}
+			return usagef(unpublished+"%s\n  %s", name, pasteLine(runtime.GOOS, meName+" br switch", name), pasteLine(runtime.GOOS, meName+" sync"))
+		}
 		return usagef("Branch '%s' already exists; use: %s", name, pasteLine(runtime.GOOS, meName+" br switch", name))
 	}
 	if a.branchExistsRemote(name) {
@@ -69,6 +77,11 @@ func (a *app) checkoutsAhead() []string {
 		add(a.defaultBranch())
 	case "pr":
 		if a.pr.sub != "ok" {
+			break
+		}
+		// A merged PR's rerun only merges back, which checks out dev alone.
+		if a.pr.backOnly {
+			add(a.mergeTarget())
 			break
 		}
 		if a.prOkMoves() {
@@ -345,7 +358,7 @@ func (a *app) cmdMerge() error {
 	// remote delete below is leased on the branch's tip.
 	if err := a.step("git", "merge", "--no-ff", "refs/heads/"+workBranch, "-m", mergeMessage); err != nil {
 		return a.backOutMerge(err, workBranch, targetBranch, workBranch,
-			[]string{pasteLine(runtime.GOOS, "git merge", targetBranch)}, meName+" br merge")
+			[]string{pasteLine(runtime.GOOS, "git merge --no-ff", targetBranch)}, meName+" br merge")
 	}
 	// Read before the push and the local delete: whether origin has a copy, and the tip that was
 	// merged, which is all origin's copy may hold when it goes.
@@ -581,7 +594,7 @@ func (a *app) backMergeToDev() error {
 		a.out.resetBlank()
 		return refusalBlock("'"+mainBranch+"' didn't merge into '"+devBranch+"'.", [][]string{
 			noteLines("Kept", "The hotfix is in '"+mainBranch+"' - that part is done. Nothing was committed to '"+devBranch+"'."),
-			noteLines("Fix", "Clear what git named, then merge it on '"+devBranch+"':", "  "+pasteLine(runtime.GOOS, "git merge", mergeRef)),
+			noteLines("Fix", "Clear what git named, then merge it on '"+devBranch+"':", "  "+pasteLine(runtime.GOOS, "git merge --no-ff", mergeRef)),
 		}, nil)
 	}
 	// A failed abort leaves the tree mid-merge, which no later command should
@@ -592,7 +605,7 @@ func (a *app) backMergeToDev() error {
 			noteLines("Why", "'git merge --abort' failed, so '"+devBranch+"' is still mid-merge."),
 			noteLines("Kept", "The hotfix is in '"+mainBranch+"' - that part is done. Nothing was committed to '"+devBranch+"'."),
 			noteLines("Fix", "Settle the conflict by hand and commit it, which brings the hotfix over. Or drop the merge for now:", "  git merge --abort",
-				"Then merge it by hand later:", "  "+pasteLine(runtime.GOOS, "git merge", mergeRef)),
+				"Then merge it by hand later:", "  "+pasteLine(runtime.GOOS, "git merge --no-ff", mergeRef)),
 		}, nil)
 	}
 	a.out.resetBlank()
@@ -600,7 +613,7 @@ func (a *app) backMergeToDev() error {
 	a.out.clean("  The hotfix is in '" + mainBranch + "' - that part is done.")
 	a.out.clean("  Merge it by hand:")
 	a.out.clean("    " + pasteLine(runtime.GOOS, "git checkout", devBranch))
-	a.out.clean("    " + pasteLine(runtime.GOOS, "git merge", mergeRef))
+	a.out.clean("    " + pasteLine(runtime.GOOS, "git merge --no-ff", mergeRef))
 	return nil
 }
 

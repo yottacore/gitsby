@@ -601,7 +601,7 @@ func (a *app) refuseUnrelatedPr(branch string) error {
 		return nil
 	}
 	return usagef("'%s' shares no history with '%s', so %s won't open a pull request for it. Nothing was done. Joining unrelated histories is raw-git territory: %s",
-		branch, base, a.hostName(), pasteLine(runtime.GOOS, "git merge --allow-unrelated-histories", strings.TrimPrefix(strings.TrimPrefix(baseRef, "refs/heads/"), "refs/remotes/")))
+		branch, base, a.hostName(), pasteLine(runtime.GOOS, "git merge --no-ff --allow-unrelated-histories", strings.TrimPrefix(strings.TrimPrefix(baseRef, "refs/heads/"), "refs/remotes/")))
 }
 
 // prTarget is what the PR merges into. For create it's read off the branch the
@@ -735,6 +735,12 @@ func (a *app) readTeaPr(fields string) (map[string]string, error) {
 		}
 		if page == 1 {
 			first = records[0]["index"]
+			// Gitea lists by creation time, newest first, and hands out numbers in that order, so nothing above the first can be a PR. Said at once, rather than after every page, or as tea before 0.12.0's refusal (2026120718074692).
+			if n, err := strconv.ParseUint(want, 10, 64); err == nil {
+				if newest, err := strconv.ParseUint(strings.TrimLeft(first, "0"), 10, 64); err == nil && n > newest {
+					return nil, usagef("There's no PR #%s. The newest is #%s.", a.pr.num, first)
+				}
+			}
 		} else if records[0]["index"] == first {
 			return nil, usagef("Can't find PR #%s in the newest pull requests %s lists, and tea before 0.12.0 lists no more than those. Check the number, or update tea to 0.12.0 or later.", a.pr.num, a.pr.cli)
 		}
@@ -844,7 +850,7 @@ func (a *app) cmdPrView() error {
 	return nil
 }
 
-// teaPrDiff shows a Gitea PR's diff, since tea has no diff command in any release up to 0.16.0 (2026120716011645). Gitea keeps each PR's head at refs/pull/<n>/head in the base repo, a fork's PR included, so git fetches it beside the base and diffs from the merge base Gitea stored, as gh and glab show it. That one still holds once the PR is merged, when the base holds the head and a diff from today's merge base is empty.
+// teaPrDiff shows a Gitea PR's diff, since tea has no diff command in any release up to 0.16.0 (2026120716011645). Gitea keeps each PR's head at refs/pull/<n>/head in the base repo, a fork's PR included, so git fetches it and diffs from the merge base Gitea stored, as gh and glab show it. That one still holds once the PR is merged, when the base holds the head and a diff from today's merge base is empty.
 func (a *app) teaPrDiff() error {
 	record, err := a.readTeaPr(teaPrFields + ",base-commit")
 	if err != nil {
@@ -854,15 +860,22 @@ func (a *app) teaPrDiff() error {
 	if base == "" {
 		return a.errPrUnread()
 	}
-	// The head goes first, so FETCH_HEAD names it. The base updates origin's copy, as any fetch of it would.
-	if err := a.step("git", "fetch", "--quiet", "origin", "refs/pull/"+strings.TrimLeft(a.pr.num, "0")+"/head", "+refs/heads/"+base+":refs/remotes/origin/"+base); err != nil {
+	// The head alone, which brings the stored merge base with it, so a base deleted since the merge doesn't matter (2026120718074445).
+	if err := a.step("git", "fetch", "--quiet", "origin", "refs/pull/"+strings.TrimLeft(a.pr.num, "0")+"/head"); err != nil {
 		return err
 	}
-	// A Gitea that stores none, or a base rewritten since, leaves git to find the merge base.
 	if from := record["base-commit"]; hashRE.MatchString(from) && runOK("git", "cat-file", "-e", from+"^{commit}") {
 		return a.step("git", diffArgs(from, "FETCH_HEAD", "--")...)
 	}
-	return a.step("git", diffArgs("refs/remotes/origin/"+base+"...FETCH_HEAD", "--")...)
+	// A Gitea that stores none, or a base rewritten since, leaves git to find the merge base. The head is held by its id, since the base's fetch takes FETCH_HEAD. No refspec, so no tracking ref is made for a base this clone doesn't track, which nothing would update or prune. One it does track moves, as any fetch of it would.
+	head, ok := runOutOK("git", "rev-parse", "--verify", "--quiet", "FETCH_HEAD^{commit}")
+	if !ok || !hashRE.MatchString(head) {
+		return a.errPrUnread()
+	}
+	if err := a.step("git", "fetch", "--quiet", "origin", "refs/heads/"+base); err != nil {
+		return err
+	}
+	return a.step("git", diffArgs("FETCH_HEAD..."+head, "--")...)
 }
 
 func (a *app) cmdPrCreate() error {

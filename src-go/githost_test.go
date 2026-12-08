@@ -473,7 +473,7 @@ func TestPrViewArgsPerTool(t *testing.T) { // [dd5ga]
 	}
 }
 
-// tea's detail view, pulls <n>, prints its own layout whatever --fields and --output say, in every release, so readPr finds the PR in the list, a page at a time. tea before 0.12.0 drops --page and --limit and repeats the first page, and a PR past it is refused naming the release that pages.
+// tea's detail view, pulls <n>, prints its own layout whatever --fields and --output say, in every release, so readPr finds the PR in the list, a page at a time. tea before 0.12.0 drops --page and --limit and repeats the first page, and a PR past it is refused naming the release that pages. A number above the newest is refused off the first page, with either tea, and one missing below it after the last page (2026120718074692).
 func TestReadTeaPr(t *testing.T) { // [dganx]
 	teaLog := logCalls(t, "tea", `case "$1 $2" in "pulls list") ;; *) printf '\n  # #1 Some title (open)\n  @me created 2026-12-07 15:52\t**dev** <- **b1**\n' ; exit 0 ;; esac
 page=1 ; limit=30
@@ -485,7 +485,7 @@ while [ $i -ge 1 ] && [ $n -lt $limit ] ; do
 	head=b$i ; state=open
 	[ $i -eq 9 ] && head=someone:main
 	[ $i -eq 8 ] && state=merged
-	printf '"%s"\t"%s"\t"dev"\t"%s"\n' $i $head $state
+	[ $i -eq 30 ] || printf '"%s"\t"%s"\t"dev"\t"%s"\n' $i $head $state
 	i=$((i - 1)) ; n=$((n + 1))
 done`)
 	for _, tc := range []struct {
@@ -499,8 +499,13 @@ done`)
 		{"007", "", "b7", "open", false, 3, ""},
 		{"9", "", "main", "open", true, 3, ""},
 		{"8", "", "b8", "merged", false, 3, ""},
-		{"121", "", "", "", false, 4, "Can't read PR #121"},
+		{"121", "", "", "", false, 1, "There's no PR #121. The newest is #120."},
+		{"0121", "", "", "", false, 1, "There's no PR #0121. The newest is #120."},
+		{"99999999999999999999999", "", "", "", false, 4, "Can't read PR #99999999999999999999999"},
+		{"30", "", "", "", false, 4, "Can't read PR #30"},
+		{"120", "", "b120", "open", false, 1, ""},
 		{"100", "1", "b100", "open", false, 1, ""},
+		{"121", "1", "", "", false, 1, "There's no PR #121."},
 		{"7", "1", "", "", false, 2, "update tea to 0.12.0 or later"},
 	} {
 		t.Setenv("TEA_NOPAGE", tc.noPage)
@@ -543,10 +548,9 @@ func TestCmdPrViewRunsEachCall(t *testing.T) { // [dd5gb]
 	}
 }
 
-// tea has no diff, so pr <n> on Gitea fetches the PR's head from refs/pull/<n>/head beside its base, and diffs from the merge base Gitea stored: a fork's PR has no branch on origin, the base moved on after the branch point, and this clone has no copy of the base. Once the PR is merged the base holds its head, and only the stored merge base still gives its diff. Without one, git finds the merge base.
+// tea has no diff, so pr <n> on Gitea fetches the PR's head from refs/pull/<n>/head, and diffs from the merge base Gitea stored: a fork's PR has no branch on origin, the base moved on after the branch point, and this clone has no copy of the base. Once the PR is merged the base holds its head, and only the stored merge base still gives its diff. The head alone is fetched, and brings that one with it, so a base deleted since doesn't matter. Without one, git finds the merge base from the base fetched by name, and a clone of main alone gets no copy of it that nothing updates (2026120718074445).
 func TestTeaPrDiff(t *testing.T) { // [dgaqv]
-	_, clone := gittest.Repo(t)
-	t.Chdir(clone)
+	origin, clone := gittest.Repo(t)
 	commit := func(file string) string {
 		if err := os.WriteFile(filepath.Join(clone, file), []byte(file+" line\n"), 0o600); err != nil {
 			t.Fatal(err)
@@ -566,29 +570,36 @@ func TestTeaPrDiff(t *testing.T) { // [dgaqv]
 	gittest.Git(t, clone, "push", "-q", "origin", "dev")
 	gittest.Git(t, clone, "merge", "-q", "--no-ff", "-m", "merged", "feat")
 	merged := strings.TrimSpace(gittest.Git(t, clone, "rev-parse", "HEAD"))
-	gittest.Git(t, clone, "switch", "-q", "main")
-	gittest.Git(t, clone, "branch", "-q", "-D", "feat", "dev")
-	gittest.Git(t, clone, "update-ref", "-d", "refs/remotes/origin/dev")
+	// A clone of main alone, which has none of dev's commits, the stored merge base included, and whose fetch maps no other branch.
+	single := filepath.Join(filepath.Dir(clone), "single")
+	gittest.Git(t, "", "clone", "-q", "--single-branch", "-b", "main", origin, single)
+	t.Chdir(single)
 	logCalls(t, "tea", `case "$1 $2" in "pulls list") case "$*" in *base-commit*) printf '"index"\t"head"\t"base"\t"state"\t"base-commit"\n"7"\t"someone:feat"\t"%s"\t"open"\t"%s"\n' "${TEA_BASE:-dev}" "${TEA_MB:-}" ;; *) exit 1 ;; esac ;; esac`)
+	headFetch := "git fetch --quiet origin refs/pull/7/head ..."
+	baseFetch := "git fetch --quiet origin refs/heads/dev ..."
+	fromBase := "FETCH_HEAD..." + prTip
 	for _, tc := range []struct {
 		num, base, mergeBase, from, refusal string
-		merged                              bool
+		fetchesBase                         bool
+		push                                string
 	}{
-		{"7", "dev", forkPoint, forkPoint + " FETCH_HEAD", "", false},
-		{"007", "dev", forkPoint, forkPoint + " FETCH_HEAD", "", false},
-		{"7", "dev", "", "refs/remotes/origin/dev...FETCH_HEAD", "", false},
-		{"7", "dev", "--output=x", "refs/remotes/origin/dev...FETCH_HEAD", "", false},
-		{"7", "dev", "main", "refs/remotes/origin/dev...FETCH_HEAD", "", false},
-		{"7", "dev", strings.Repeat("e", 40), "refs/remotes/origin/dev...FETCH_HEAD", "", false},
-		{"7", "gone", forkPoint, "", "git fetch", false},
-		{"7", "dev", forkPoint, forkPoint + " FETCH_HEAD", "", true},
+		{"7", "gone", forkPoint, forkPoint + " FETCH_HEAD", "", false, ""},
+		{"7", "dev", forkPoint, forkPoint + " FETCH_HEAD", "", false, ""},
+		{"007", "dev", forkPoint, forkPoint + " FETCH_HEAD", "", false, ""},
+		{"7", "dev", "", fromBase, "", true, ""},
+		{"7", "dev", "--output=x", fromBase, "", true, ""},
+		{"7", "dev", "main", fromBase, "", true, ""},
+		{"7", "dev", strings.Repeat("e", 40), fromBase, "", true, ""},
+		{"7", "gone", "", "", "git fetch", true, ""},
+		{"7", "dev", forkPoint, forkPoint + " FETCH_HEAD", "", false, merged + ":refs/heads/dev"},
+		{"7", "dev", forkPoint, forkPoint + " FETCH_HEAD", "", false, ":refs/heads/dev"},
 	} {
-		if tc.merged {
-			gittest.Git(t, clone, "push", "-q", "origin", merged+":refs/heads/dev")
+		if tc.push != "" {
+			gittest.Git(t, clone, "push", "-q", "origin", tc.push)
 		}
 		t.Setenv("TEA_BASE", tc.base)
 		t.Setenv("TEA_MB", tc.mergeBase)
-		label := "PR " + tc.num + " into " + tc.base + " from " + tc.mergeBase
+		label := "PR " + tc.num + " into " + tc.base + " from " + tc.mergeBase + " after push " + tc.push
 		outFile := filepath.Join(t.TempDir(), "out")
 		f, err := os.Create(outFile) // #nosec G304 -- the test's own temp folder
 		if err != nil {
@@ -603,6 +614,9 @@ func TestTeaPrDiff(t *testing.T) { // [dgaqv]
 		os.Stdout = stdout
 		_ = f.Close()
 		diff, _ := os.ReadFile(outFile) // #nosec G304 -- the test's own temp folder
+		if refs := gittest.Git(t, single, "for-each-ref", "--format=%(refname)", "refs/remotes/origin/"); strings.TrimSpace(refs) != "refs/remotes/origin/main" {
+			t.Errorf("%s: origin's refs here are %q, want main's alone", label, refs)
+		}
 		if tc.refusal != "" {
 			if err == nil || !strings.Contains(err.Error(), tc.refusal) {
 				t.Errorf("%s: err = %v, want one naming %q", label, err, tc.refusal)
@@ -612,20 +626,20 @@ func TestTeaPrDiff(t *testing.T) { // [dgaqv]
 		if err != nil {
 			t.Fatalf("%s: %v", label, err)
 		}
-		for _, want := range []string{"git fetch --quiet origin refs/pull/7/head +refs/heads/dev:refs/remotes/origin/dev ...", "git diff --no-relative --no-textconv --no-ext-diff --ignore-submodules=none " + tc.from + " -- ..."} {
+		for _, want := range []string{headFetch, "git diff --no-relative --no-textconv --no-ext-diff --ignore-submodules=none " + tc.from + " -- ..."} {
 			if !strings.Contains(said.String(), want) {
 				t.Errorf("%s: %q never announced %q", label, said, want)
 			}
 		}
+		if strings.Contains(said.String(), "+refs/") || strings.Contains(said.String(), baseFetch) != tc.fetchesBase {
+			t.Errorf("%s: %q, want the base fetched by name only for git's own merge base (%v)", label, said, tc.fetchesBase)
+		}
 		if !strings.Contains(string(diff), "+pr.txt line") || strings.Contains(string(diff), "later.txt") || strings.Contains(string(diff), "shared.txt") {
 			t.Errorf("%s: diff is %q, want pr.txt alone", label, diff)
 		}
-		if got := strings.TrimSpace(gittest.Git(t, clone, "rev-parse", "FETCH_HEAD")); got != prTip {
+		if got := strings.TrimSpace(gittest.Git(t, single, "rev-parse", "FETCH_HEAD")); !tc.fetchesBase && got != prTip {
 			t.Errorf("%s: FETCH_HEAD is %s, want %s", label, got, prTip)
 		}
-	}
-	if got := strings.TrimSpace(gittest.Git(t, clone, "rev-parse", "refs/remotes/origin/dev")); got != merged {
-		t.Errorf("origin/dev is %s after the merged case, want %s", got, merged)
 	}
 }
 
@@ -769,6 +783,13 @@ func testGrant(t *testing.T, host, token string) {
 	t.Cleanup(func() { setGrant("", "") })
 }
 
+// testGhGrant is testGrant with gh holding the token too, as selectAccount gives it while gh is pointed nowhere else. gh gets GH_PATH only then (2026120718074366).
+func testGhGrant(t *testing.T, host, token string) {
+	t.Helper()
+	testGrant(t, host, token)
+	grantFor("gh", "GH_ENTERPRISE_TOKEN="+token)
+}
+
 // grantVar is the value tool gets for key from the grant, the last one given.
 func grantVar(tool, key string) string {
 	value := ""
@@ -827,6 +848,42 @@ func TestGlabNamedHosts(t *testing.T) { // [df4w4]
 	} {
 		if got := strings.Join(glabNamedHosts(strings.Fields(c.in)), " "); got != c.want {
 			t.Errorf("%q -> %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+// glab finds its command words as cobra does, past a flag and its value, so 'glab --page 2 repo clone host/a/b' is repo clone. Read from args[0], the host went unnamed and the warning unsaid, and 'auth status' went unscoped (2026120720544548). Checked against glab 1.53.
+func TestGlabCommandPastFlagValues(t *testing.T) { // [dgb0x]
+	for in, want := range map[string]string{
+		"--page 2 repo clone gitlab.com/a/b":  "gitlab.com",
+		"-g grp repo clone gitlab.com/a/b":    "gitlab.com",
+		"--help repo clone gitlab.com/a/b":    "gitlab.com",
+		"-v repo clone gitlab.com/a/b":        "gitlab.com",
+		"--version repo clone gitlab.com/a/b": "gitlab.com",
+		"repo --page 2 clone gitlab.com/a/b":  "gitlab.com",
+		"-x repo clone gitlab.com/a/b":        "",
+		"--page 2 mr list -R gitlab.com/a/b":  "gitlab.com",
+		"--page 2 mr list grp.sub/x/y":        "",
+	} {
+		if got := strings.Join(glabNamedHosts(strings.Fields(in)), " "); got != want {
+			t.Errorf("glabNamedHosts %q -> %q, want %q", in, got, want)
+		}
+	}
+	if got := strings.Join(glabNamedHosts([]string{"", "repo", "clone", "gitlab.com/a/b"}), " "); got != "gitlab.com" {
+		t.Errorf("glabNamedHosts with an empty word first -> %q, want gitlab.com", got)
+	}
+	h := "gitlab.example.test"
+	for in, want := range map[string]string{
+		"--show-token=true auth status":     "--show-token=true auth status --hostname gitlab.example.test",
+		"-t=true auth status":               "-t=true auth status --hostname gitlab.example.test",
+		"auth --help status":                "auth --help status --hostname gitlab.example.test",
+		"-h other.test auth status":         "-h other.test auth status",
+		"--hostname other.test auth status": "--hostname other.test auth status",
+		"--zz auth status":                  "--zz auth status",
+		"auth -x status":                    "auth -x status",
+	} {
+		if got := strings.Join(glabScopeAuth(strings.Fields(in), h), " "); got != want {
+			t.Errorf("glabScopeAuth %q -> %q, want %q", in, got, want)
 		}
 	}
 }
@@ -948,6 +1005,10 @@ esac`)
 		{"gitea.example.test", "github.com"},
 		{"git.example.test:3000", "git.example.test:3000"},
 		{"git.example.test:3000", "git.example.test"},
+		{"gitea.example.test:443", "gitea.example.test"},
+		{"Gitea.Example.Test:443", "gitea.example.test"},
+		{"gitea.example.test:", "gitea.example.test"},
+		{"gitea.example.test:8443", "gitea.example.test"},
 		{"git.example.test", ""},
 		{"", "git.example.test"},
 	} {
@@ -1247,7 +1308,7 @@ func TestGhPathOnlyForGitCommands(t *testing.T) { // [dg6n6]
 		t.Fatal(err)
 	}
 	t.Setenv("GH_PATH", "")
-	testGrant(t, "ghe.example.test", "tok_grant")
+	testGhGrant(t, "ghe.example.test", "tok_grant")
 	takes := [][]string{
 		{"repo", "sync"}, {"repo", "clone", "o/r", "--", "--recurse-submodules"}, {"repo", "fork", "--clone"}, {"repo", "create", "x", "--source", ".", "--push"}, {"repo", "new"},
 		{"pr", "checkout", "1"}, {"pr", "co", "1"}, {"pr", "create"}, {"pr", "new"}, {"pr", "merge", "1"}, {"pr", "-R", "o/r", "checkout", "1"}, {"pr", "--repo=o/r", "checkout", "1"},
@@ -1282,6 +1343,80 @@ func TestGhPathOnlyForGitCommands(t *testing.T) { // [dg6n6]
 	}
 }
 
+// gh finds its command words as cobra 1.10's Find does: a flag with no '=' before them takes the next word as its value unless it's a bool of that level, and a flag cobra doesn't know takes one too. So 'pr -b xx checkout' is pr checkout, and gitsby reads it the same, for GH_PATH, for an alias, and for the hosts gh is pointed at (2026120718074386).
+func TestGhCommandPastFlagValues(t *testing.T) { // [dgayq]
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GH_PATH", "")
+	testGhGrant(t, "ghe.example.test", "tok_grant")
+	grantGhAliases(parseGhAliases(ghAliasList))
+	takes := [][]string{
+		{"pr", "-b", "xx", "checkout", "1"}, {"pr", "--branch", "xx", "checkout", "1"}, {"repo", "--branch", "main", "sync"}, {"--zz", "x", "pr", "checkout"}, {"pr", "--zz=1", "checkout"}, {"pr", "-bxx", "checkout", "1"},
+		{"", "pr", "checkout", "1"}, {"pr", "", "checkout"}, {"-b", "xx", "co", "1"}, {"pr", "-b", "xx", "c", "1"}, {"-R", "o/r", "pr", "-b", "xx", "checkout"},
+	}
+	for _, args := range takes {
+		if got := envValue(toolEnv("gh", args...), "GH_PATH"); got != self {
+			t.Errorf("gh %q: GH_PATH %q, want %q", args, got, self)
+		}
+	}
+	leaves := [][]string{{"--version", "pr", "checkout", "1"}, {"pr", "--version", "checkout"}, {"pr", "-b", "checkout"}, {"pr", "--branch", "checkout", "1"}, {"-b", "pr", "checkout"}, {"pr", "-b", "xx", "list"}, {"-b", "co", "1"}}
+	for _, args := range leaves {
+		if got := envValue(toolEnv("gh", args...), "GH_PATH"); got != "" {
+			t.Errorf("gh %q: GH_PATH %q, want none", args, got)
+		}
+	}
+	if !ghMayBeAlias([]string{"-b", "xx", "co", "1"}) {
+		t.Error("gh -b xx co 1: not read as an alias")
+	}
+	for in, want := range map[string]string{
+		"-u up repo clone evil.example/a/b":        "evil.example",
+		"issue -R a/b transfer 1 evil.example/c/d": "evil.example",
+		"--zz x issue transfer 1 evil.example/c/d": "evil.example",
+		"--version repo clone evil.example/a/b":    "evil.example",
+		"pr -b repo list":                          "",
+	} {
+		if got := strings.Join(ghNamedHosts(strings.Fields(in)), " "); got != want {
+			t.Errorf("ghNamedHosts %q -> %q, want %q", in, got, want)
+		}
+	}
+	if got := strings.Join(ghNamedHosts([]string{"", "repo", "clone", "evil.example/a/b"}), " "); got != "evil.example" {
+		t.Errorf("ghNamedHosts with an empty word first -> %q, want evil.example", got)
+	}
+}
+
+// gh gets GH_PATH only while it holds the grant's token. Pointed at another host, or under a Gitea or GitLab account, gh acts as its own login, so its own helper answers as under plain gh, where gitsby's would answer only the grant's host and give the clone or push nothing (2026120718074366).
+func TestGhPathOnlyWhileGhHoldsTheToken(t *testing.T) { // [dgayr]
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	logFile := logCalls(t, "gh", `[ "$1 $2" = "alias list" ] && echo 'co: pr checkout'`)
+	t.Setenv("GH_PATH", "")
+	for _, grant := range []func(){
+		func() { testGrant(t, "ghe.example.test", "tok_grant") },
+		func() { testGrant(t, "gitea.example.test", "tok_gt"); grantFor("tea", "GITEA_TOKEN=tok_gt") },
+		func() { testGrant(t, "github.com", "tok_gh"); grantFor("gh", "GH_TOKEN=tok_other") },
+	} {
+		grant()
+		for _, args := range [][]string{{"repo", "sync"}, {"repo", "clone", "https://other.example.test/a/b"}, {"repo", "create", "a/b", "--push"}, {"pr", "checkout", "1"}} {
+			if got := envValue(toolEnv("gh", args...), "GH_PATH"); got != "" {
+				t.Errorf("gh %q with gh holding no grant: GH_PATH %q, want none", args, got)
+			}
+		}
+		readGhAliases([]string{"co", "1"})
+		if n := callsTo(t, logFile, "alias list"); n != 0 {
+			t.Errorf("gh co 1 with gh holding no grant read the aliases %d times", n)
+		}
+	}
+	testGrant(t, "github.com", "tok_gh")
+	grantFor("gh", "GH_TOKEN=tok_gh")
+	if got := envValue(toolEnv("gh", "repo", "sync"), "GH_PATH"); got != self {
+		t.Errorf("gh repo sync with gh holding the grant: GH_PATH %q, want %q", got, self)
+	}
+}
+
 // ghAliasList is what 'gh alias list' printed on gh 2.96 for these aliases, with more added in the forms yaml.v3 writes.
 const ghAliasList = `c2: co
 co: pr checkout
@@ -1311,7 +1446,7 @@ func TestGhPathThroughAliases(t *testing.T) { // [dg7gj]
 		t.Fatal(err)
 	}
 	t.Setenv("GH_PATH", "")
-	testGrant(t, "ghe.example.test", "tok_grant")
+	testGhGrant(t, "ghe.example.test", "tok_grant")
 	if got := envValue(toolEnv("gh", "co", "1"), "GH_PATH"); got != "" {
 		t.Fatalf("gh co 1 with no aliases read: GH_PATH %q, want none", got)
 	}
@@ -1373,7 +1508,7 @@ func TestGhNestedAliasUnderEachGroupName(t *testing.T) { // [dg7hc]
 		t.Fatal(err)
 	}
 	t.Setenv("GH_PATH", "")
-	testGrant(t, "ghe.example.test", "tok_grant")
+	testGhGrant(t, "ghe.example.test", "tok_grant")
 	aliases := parseGhAliases("ext zz: pr checkout\nskills zs: repo sync\nextensions zl: pr list\next dup: pr checkout\nextension dup: '!echo x'\next same: pr checkout\nextensions  same: pr checkout\n")
 	want := map[string]string{"extension zz": "pr checkout", "skill zs": "repo sync", "extension zl": "pr list", "extension dup": "!", "extension same": "pr checkout"}
 	if !maps.Equal(aliases, want) {
@@ -1423,7 +1558,7 @@ end: "pr \"
 		t.Fatal(err)
 	}
 	t.Setenv("GH_PATH", "")
-	testGrant(t, "ghe.example.test", "tok_grant")
+	testGhGrant(t, "ghe.example.test", "tok_grant")
 	grantGhAliases(got)
 	if got := envValue(toolEnv("gh", "esc"), "GH_PATH"); got != self {
 		t.Errorf("gh esc: GH_PATH %q, want %q", got, self)
@@ -1452,14 +1587,14 @@ func TestGhAliasesReadOnlyWhenOneMayRun(t *testing.T) { // [dg7gm]
 	if n, _ := read("co", "1"); n != 0 {
 		t.Errorf("with no grant, gh co 1 read the aliases %d times", n)
 	}
-	testGrant(t, "ghe.example.test", "tok_grant")
+	testGhGrant(t, "ghe.example.test", "tok_grant")
 	for _, args := range [][]string{{"pr", "list"}, {"api", "user"}, {"repo", "sync"}, {"--version"}, {}, {"run", "x"}, {"ext", "ls"}} {
 		if n, _ := read(args...); n != 0 {
 			t.Errorf("gh %q read the aliases %d times, want none", args, n)
 		}
 	}
 	for _, args := range [][]string{{"co", "1"}, {"pr", "c"}, {"my-ext"}} {
-		testGrant(t, "ghe.example.test", "tok_grant")
+		testGhGrant(t, "ghe.example.test", "tok_grant")
 		n, ghPath := read(args...)
 		if n != 1 {
 			t.Errorf("gh %q read the aliases %d times, want once", args, n)
@@ -1473,6 +1608,7 @@ func TestGhAliasesReadOnlyWhenOneMayRun(t *testing.T) { // [dg7gm]
 // gh 2.96's fetch, pull and push pass its helper with no host, read after every clear gitsby gives, and gh answers it for any host with GH_ENTERPRISE_TOKEN (2026120317325583). With the GH_PATH gitsby gives, that helper is gitsby, which answers only the grant's host. The pairs are the ones gh's AuthenticatedCommand builds, run through real git.
 func TestGhFetchHelperAnswersOnlyTheGrantHost(t *testing.T) { // [dg6n7]
 	credFixture(t)
+	grantFor("gh", "GH_ENTERPRISE_TOKEN=tok_grant")
 	t.Setenv("GH_PATH", "")
 	env := toolEnv("gh", "repo", "sync")
 	ghPath := envValue(env, "GH_PATH")
@@ -1535,6 +1671,7 @@ func TestGhCredentialTakesOnlyItsCall(t *testing.T) { // [dg6n8]
 // gh's fetch helper has no host or scheme in its key, so git asks it for an http:// remote too, and the grant's token went out in cleartext. gh's own helper answers only https, as gitsby's own helper does through its key (2026120419500452).
 func TestGhCredentialOnlyHTTPS(t *testing.T) { // [dg6p9]
 	credFixture(t)
+	grantFor("gh", "GH_ENTERPRISE_TOKEN=tok_grant")
 	t.Setenv("GH_PATH", "")
 	env := toolEnv("gh", "repo", "sync")
 	ghPairs := []string{"credential.helper=", fmt.Sprintf("credential.helper=!%q auth git-credential", envValue(env, "GH_PATH"))}
@@ -1613,6 +1750,65 @@ func TestNestedRunHelperKeepsItsHost(t *testing.T) { // [dg4zt]
 	setGrant("", "")
 	if got := credFill(t, os.Environ(), "outer.example.test"); got != "password=tok_outer" {
 		t.Errorf("with no grant of its own, the outer run's helper gave %q, want the outer token", got)
+	}
+}
+
+// An https remote that names port 443, or a bare ':', matches a helper key with no port, and git sends the port in the host it asks about. Both helpers and gh's fetch helper answered nothing for it (2026120718074406). Any other port is another server.
+func TestHelpersTakeHTTPSPort(t *testing.T) { // [dgb0w]
+	credFixture(t)
+	for _, host := range []string{"ghe.example.test:443", "GHE.example.test:443", "ghe.example.test:"} {
+		if got := credFill(t, toolEnv("git"), host); got != "password=tok_grant" {
+			t.Errorf("gitsby's helper, asked for %s: %q, want the grant's token", host, got)
+		}
+	}
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	// git asks a helper only for a port its key matches, so the helper is run by hand for the rest.
+	ask := func(helper, host string, env ...string) bool {
+		cmd := exec.Command(sh, "-c", strings.TrimPrefix(helper, "!")+` "$@"`, "helper", "get")
+		cmd.Env = append(os.Environ(), env...)
+		cmd.Stdin = strings.NewReader("protocol=https\nhost=" + host + "\n\n")
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("%s: %v", host, err)
+		}
+		return strings.Contains(string(out), "password=tok_")
+	}
+	fakeTool(t, "git", `case "$*" in
+"config --global --includes --get gitsby.host") echo ghe.example.test ;;
+"config --global --includes --get gitsby.ghTokenFile") echo "$FAKE_TOKEN_FILE" ;;
+esac`)
+	file := filepath.ToSlash(filepath.Join(t.TempDir(), "tok"))
+	if err := os.WriteFile(file, []byte("tok_file\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(hostTokenVar, "tok_grant")
+	t.Setenv(grantHostVar, "ghe.example.test")
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GH_PATH", self)
+	gh := func(host string) bool {
+		var out strings.Builder
+		ghCredential([]string{"auth", "git-credential", "get"}, strings.NewReader("protocol=https\nhost="+host+"\n\n"), &out)
+		return out.String() != ""
+	}
+	for host, want := range map[string]bool{"ghe.example.test:443": true, "ghe.example.test:": true, "ghe.example.test:8443": false, "ghe.example.test:4430": false, "ghe.example.test:1443": false, "ghe.example.test:443x": false, "other.test:443": false, ":443": false} {
+		if got := ask(grantHelper, host); got != want {
+			t.Errorf("gitsby's helper, asked for %s: gave %v, want %v", host, got, want)
+		}
+		if got := ask(fragmentHelper(false), host, "FAKE_TOKEN_FILE="+file); got != want {
+			t.Errorf("the fragment helper, asked for %s: gave %v, want %v", host, got, want)
+		}
+		if got := gh(host); got != want {
+			t.Errorf("gh's fetch helper, asked for %s: gave %v, want %v", host, got, want)
+		}
+		if got := sameService(host, "ghe.example.test"); got != want {
+			t.Errorf("sameService(%s): %v, want %v", host, got, want)
+		}
 	}
 }
 
