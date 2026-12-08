@@ -410,6 +410,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Branch: dec08-2026120718074425
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
 	- Closed: 20261207-222953
+	- Commit: 72269d7
 
 - Code Review 20261207 item 11: With a relative GIT_DIR exported from a subfolder, sync leaves a removed submodule staged
 	- ID: 2026120718074483
@@ -453,6 +454,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Branch: dec08-2026120718074425
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
 	- Closed: 20261207-222953
+	- Commit: 72269d7
 
 - Code Review 20261207 item 9: pr <number> on Gitea fetches the base branch by name, which fails when the base is gone and leaves a tracking ref nothing updates
 	- ID: 2026120718074445
@@ -494,6 +496,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Branch: dec08-2026120718074425
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
 	- Closed: 20261207-222953
+	- Commit: 72269d7
 
 - Code Review 20261207 item 7: An https origin with an explicit :443 gets no token, while whoami says the account applies
 	- ID: 2026120718074406
