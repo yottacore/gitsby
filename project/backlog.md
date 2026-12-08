@@ -107,6 +107,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Branch: dec08b-2026120721522000
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
 	- Closed: 20261208-153724
+	- Commit: 957dbb5
 
 - Code Review 20261207 item 18: 3 new history footer lines have one tab where the rest have 2
 	- ID: 2026120718074617
