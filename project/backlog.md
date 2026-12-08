@@ -239,6 +239,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Note: Examined and left alone: remoteEnv adds the time limit options to a wrapper's command, and the login probe hands a wrapper -T and -o, as git does once its own -G probe answers. Wrappers such as autossh and sshpass pass them on to ssh. The SSH line still takes a key from an '-i' among a wrapper's words, which those wrappers also pass on.
 	- Acceptance signoff: Self-closed: reproduced against real ssh, its test failed before the fix and passes after, and the sweep is answered.
 	- Closed: 20261207-213612
+	- Commit: e8799b9
 
 - Code Review 20261207 item 18: 3 new history footer lines have one tab where the rest have 2
 	- ID: 2026120718074617
