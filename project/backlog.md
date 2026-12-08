@@ -33,26 +33,368 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
-- Show the pull request's diff in pr <number> on Gitea, as on GitHub and GitLab
-	- ID: 2026120716011645
-	- Type: Enhancement
-	- Status: Closed
+- Code Review 20261207 item 1: A bare release from a dirty dev that's behind a tagged main pushes the edit to dev and cuts no release, at exit 0
+	- ID: 2026120718074289
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: High
+	- Opened: 20261207-180742
+	- Opened by:
+	- Related IDs: 2026120313540077, 2026120409435947
+	- Target OS: All
+	- Steps to reproduce [Bug]: Merge dev into main with plain git, tag v1.1.0 and push both, so dev here and on origin is behind main. Stay on dev with an uncommitted edit and run 'gitsby -q release'.
+	- Incorrect behavior [Bug]: It says dev is behind v1.1.0 and it's bringing it up, then commits the edit onto dev and pushes it, pushes main and the tag again, warns that dev gained commits during the release, and exits 0. No release is cut and dev isn't brought up.
+	- Expected behavior [Bug]: Refuse before doing anything, as it does on the default branch, or cut the release as the build before 56a5484 did: commit, merge, tag v1.1.1 and bring dev up.
+	- Reproduced [Bug]: 2026-12-07 on b23, in a fixture with a bare origin. The 56a5484 build cut v1.1.1. Confirmed.
+	- Possible cause [Bug]: releasePreflight's dirty-tree refusal in the resume branch checks only the default branch, and the park commit then makes devLeft's dev look moved.
+	- Origin: b2582c2 and f03da69 (Code Review 20261203 item 14 and 2026120409435947). The resume refuses uncommitted changes only on the default branch. Regression. The leftMain case, a tag never pushed, run from a dirty dev, does the same on both builds and is older (nov20c).
+
+- Code Review 20261207 item 6: A gh flag with a value before the subcommand hides it, so gh's own helper gives the account's token to any host
+	- ID: 2026120718074386
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261207-180743
+	- Opened by:
+	- Related IDs: 2026120317325583, 2026120419332699, 2026120510143856
+	- Target OS: All
+	- Steps to reproduce [Bug]: In an Enterprise account's folder with GH_HOST set, run 'gitsby raw gh pr -b xx checkout 1' or 'raw gh repo --branch main sync', where the fetch asks for another host.
+	- Incorrect behavior [Bug]: gitsby reads the command as 'pr xx' and sets no GH_PATH. gh's own helper answers the other host with the account's token.
+	- Expected behavior [Bug]: The same as 'raw gh pr checkout 1', which gets GH_PATH and gives the other host nothing.
+	- Reproduced [Bug]: 2026-12-07 on b23, with real gh 2.96 and a local listener. Confirmed.
+	- Origin: ee4dbc3 (2026120317325583), kept by 9f622c2. ghCommandWords skips a value only after -R and --repo. The same class as 2026120419332699 and 2026120510143856, a spelling gh reads one way and gitsby another. ghAliasAt has the same twin ('gh -b xx co 1'). Missed twin. Item 5 is the other side of the same GH_PATH scope.
+
+- Code Review 20261207 item 5: Under raw gh and repo create, gh's own login for any host but the grant's is never used
+	- ID: 2026120718074366
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261207-180743
+	- Opened by:
+	- Related IDs: 2026120317325583
+	- Target OS: All
+	- Steps to reproduce [Bug]: In a github.com account's repo, with a gh login for another host, run 'gitsby raw gh repo clone https://<other host>/acme/proj'. Or, in a Gitea account's folder, 'raw gh repo clone acme/private' or 'repo create acme/newproj' on GitHub.
+	- Incorrect behavior [Bug]: GH_PATH names gitsby, which answers only for the grant's host, so the clone or push to the other host gets no login and fails. This is the case where gitsby says it isn't acting as the account.
+	- Expected behavior [Bug]: gh's stored login answers, as on 56a5484.
+	- Reproduced [Bug]: 2026-12-07 on b23, with real gh 2.96, a local listener and a made-up token, and with stand-ins for the Gitea cases. Confirmed.
+	- Possible cause [Bug]: grantEnv sets GH_PATH whenever the run holds a grant, whether or not gh itself got the token.
+	- Origin: ee4dbc3 (2026120317325583). design.md and accounts.md give the cost only as a submodule on a second host. The tokwalk fake gh never runs GH_PATH, so the walk can't see it. Regression.
+
+- Code Review 20261207 item 4: account apply replaces a dangling ~/.gitconfig link with a plain file
+	- ID: 2026120718074346
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261207-180743
+	- Opened by:
+	- Related IDs: 2026111016332355
+	- Target OS: Linux, macOS
+	- Steps to reproduce [Bug]: In a fresh HOME, link ~/.gitconfig to a file in a folder that isn't there, such as an unmounted volume. Run 'gitsby -q account apply'.
+	- Incorrect behavior [Bug]: Exit 0, and ~/.gitconfig is now a plain file. Once the volume is back, nothing in the real file applies.
+	- Expected behavior [Bug]: Refuse and keep the link, as git does ('could not lock config file') and as account set does for a dangling accounts file.
+	- Reproduced [Bug]: 2026-12-07 on b23. Confirmed.
+	- Possible cause [Bug]: replaceGlobalRules keeps the link path when EvalSymlinks fails, and the rename replaces the link.
+	- Origin: a4fa440 (2026111016332355), whose fix follows a live link only. [dffzx] covers a live link. Last round listed this case as not reached. Missed edge of that fix.
+
+- Code Review 20261207 item 3: account set or unset on a file with a repeated key can change which value is read, for any account, at exit 0
+	- ID: 2026120718074326
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261207-180743
+	- Opened by:
+	- Related IDs: 2026120313535905, 2026120402331271
+	- Target OS: All
+	- Steps to reproduce [Bug]: A dotted file with account.w.email given a@x, then b@x, then a@x, and a path rule. Run 'account set w user zz'. Also: a w block with name New after a dotted account.w.name: Old, then 'account set v user zz' on another account.
+	- Incorrect behavior [Bug]: The first file reads a@x before and b@x after. The plan names the dropped third line, but since it repeats line 2 it looks harmless. The second file's w name goes from New to Old. Both exit 0.
+	- Expected behavior [Bug]: Every value but the edited key reads the same after the save, or the save is refused and names the line.
+	- Reproduced [Bug]: 2026-12-07 on b23, with the real binary and about 10,000 generated files. Every failure had a repeated key with differing values. Confirmed.
+	- Possible cause [Bug]: The save doesn't hold its new text to the whole reading, as the conversions now do.
+	- Origin: f10f079 (Code Review 20261203 item 6) made the read take the last line while the rewrite still drops folded lines. That half is a regression. The regrouping half is older and the same on 56a5484. Bears on last round's Decided against line 'account set reshaping dotted lines into blocks: values unchanged', which is false when a key repeats.
+
+- Code Review 20261207 item 2: A wrapper in GIT_SSH_COMMAND or core.sshCommand, such as 'tsh ssh' or 'autossh -M 0', makes the ssh -G read name the wrong host
+	- ID: 2026120718074308
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261207-180743
+	- Opened by:
+	- Related IDs: 2026120313540184
+	- Target OS: All
+	- Steps to reproduce [Bug]: In a Gitea account's folder with origin `git@gitea.walk.test:acme/proj.git`, run whoami under GIT_SSH_COMMAND='tsh ssh', then 'autossh -M 0', then 'sshpass -f ~/.pw ssh'.
+	- Incorrect behavior [Bug]: The wrapper's words become ssh's destination. whoami names host 'ssh' or '0.0.0.0', says no token is used, and the account isn't applied. With sshpass the SSH line is gone. Exit 0.
+	- Expected behavior [Bug]: The remote's own host, as before 56a5484 and as git connects.
+	- Reproduced [Bug]: 2026-12-07 on b23, with stand-ins. 56a5484 reads gitea.walk.test in every case. Confirmed.
+	- Possible cause [Bug]: sshConfigArgs in remote.go passes the command's words whenever the program isn't plink. git itself probes an unknown program with -G and falls back to no options.
+	- Origin: 552c025 (Code Review 20261203 item 19), whose Decisions picked PATH's ssh with the command's words and didn't consider a program that isn't ssh. sshTakesOptions rules out only plink. Regression.
+
+- Code Review 20261207 item 18: 3 new history footer lines have one tab where the rest have 2
+	- ID: 2026120718074617
+	- Type: Bug
+	- Status: Queued
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261207-160116
+	- Opened: 20261207-180746
+	- Opened by:
+	- Target OS: All
+	- Steps to reproduce [Bug]: Read the history footers of cicd/cicd.bash, cicd/fuzz.bash and cicd/release.bash.
+	- Incorrect behavior [Bug]: Each new 20261205 line is indented with one tab, and cicd.bash's is the only YYYYMMDD date among YYYY-MM-DD ones.
+	- Expected behavior [Bug]: The same indent and date form as the rest of each file.
+	- Reproduced [Bug]: 2026-12-07, by reading. Confirmed. release.bash's footer reader still reads them.
+	- Origin: ff016b0. New ground.
+
+- Code Review 20261207 item 17: The spawn counts went up and the expected numbers weren't raised
+	- ID: 2026120718074598
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261207-180745
+	- Opened by:
+	- Related IDs: 2026120313540184
+	- Target OS: All
+	- Steps to reproduce [Bug]: Run cicd/utility/spawn-count.bash against builds of 56a5484 and eab1f7e.
+	- Incorrect behavior [Bug]: [df04v] repo url in a tea ssh folder goes from 8 to 9, and [df37t] and [df37v] (br merge) each go up by 1. The script calls them inside the headroom, so nothing records them.
+	- Expected behavior [Bug]: Each rise is either taken back or written into the expected numbers with its reason.
+	- Reproduced [Bug]: 2026-12-07 on b23. The [df04v] rise is a 'git config --get core.sshCommand' on every non-GitHub ssh remote, seen with strace. The br merge rise isn't traced. Confirmed.
+	- Origin: 552c025 (Code Review 20261203 item 19) for [df04v]. Regression of cost.
+
+- Code Review 20261207 item 16: design.md and accounts.md say a host other than the grant's gets nothing under raw gh, but a gh shell alias still gets the token there
+	- ID: 2026120718074579
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261207-180745
+	- Opened by:
+	- Related IDs: 2026120317325583, 2026120419332699
+	- Target OS: All
+	- Steps to reproduce [Bug]: 'gh alias set --shell shx "gh pr checkout $1"', then 'gitsby raw gh shx 1' in an Enterprise account's folder, where the fetch asks for another host.
+	- Incorrect behavior [Bug]: gh's own helper answers the other host with the account's token. The no-GH_PATH call for shell aliases and extensions is decided, but the token table in design.md and accounts.md says other hosts get nothing.
+	- Expected behavior [Bug]: The docs name the exception, or shell aliases get GH_PATH too.
+	- Reproduced [Bug]: 2026-12-07 on b23, with real gh 2.96. Confirmed.
+	- Origin: ee4dbc3 and 2026120419332699's docs. New ground.
+
+- Code Review 20261207 item 15: fAssertNotPlan passes when the run prints no plan
+	- ID: 2026120718074560
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261207-180745
+	- Opened by:
+	- Related IDs: 2026120313540336
+	- Target OS: All
+	- Steps to reproduce [Bug]: Run fAssertNotPlan against a command that panics, or one that reads a missing file.
+	- Incorrect behavior [Bug]: PASS. fPlanOf is awk, which exits 0 on empty input. [df028] and [daepr] have no plan check beside them.
+	- Expected behavior [Bug]: FAIL when there's no plan.
+	- Reproduced [Bug]: 2026-12-07 on b23, with the real functions in a harness. Confirmed.
+	- Origin: a55f9c3, the sweep for Code Review 20261203 item 26. Missed twin.
+
+- Code Review 20261207 item 14: A 2.x file kept for a line the copy can't follow gets 'Put the value on line N in quotes', which can't help
+	- ID: 2026120718074541
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261207-180745
+	- Opened by:
+	- Related IDs: 2026120313540483
+	- Target OS: All
+	- Steps to reproduce [Bug]: A 2.x file with a quoted key such as '"email": "e@x"', or an email key with 2 star items under it. Run account list, then account set.
+	- Incorrect behavior [Bug]: The Fix asks to quote a value already quoted, or points at a line with no value. It comes back every run.
+	- Expected behavior [Bug]: The Fix fits why the file was kept.
+	- Reproduced [Bug]: 2026-12-07 on b23. Confirmed.
+	- Origin: 9eb1c44 (Code Review 20261203 enhancement 4) recorded this Fix as wrong for some kinds. Items 20 and 21 fixed those. The kinds design.md keeps on purpose still get it. Missed twin.
+
+- Code Review 20261207 item 13: A fenced value whose body sits at its key's indent makes the repeated-key reads find keys inside the fence
+	- ID: 2026120718074521
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261207-180745
+	- Opened by:
+	- Related IDs: 2026120313535905, 2026120402331271
+	- Target OS: All
+	- Steps to reproduce [Bug]: A w block with name A, then a name fence holding 'name: B', then name A. Or a dotted name fence holding 'account.w.email: x@y', then account set w user u.
+	- Incorrect behavior [Bug]: The first reads B and says the line inside the fence is the one read. The second plan says it removes the fenced line, while the save keeps it in the fence.
+	- Expected behavior [Bug]: Lines inside a fence aren't read as keys.
+	- Reproduced [Bug]: 2026-12-07 on b23. Confirmed. A fence indented under its key is fine.
+	- Origin: f10f079 and 645ec49 (Code Review 20261203 item 6 and 2026120402331271), allBindings and leafBindings in shcl.go. New ground in code last round added.
+
+- Code Review 20261207 item 12: br create or br hotfix stopped after its checkout -b can't be finished by running it again
+	- ID: 2026120718074502
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261207-180745
+	- Opened by:
+	- Related IDs: 2026120313535969
+	- Target OS: All
+	- Steps to reproduce [Bug]: Stop 'br create newb' right after 'git checkout -b newb', then run it again.
+	- Incorrect behavior [Bug]: 'Branch newb already exists; use: gitsby br switch newb'. That gives 'Already on newb' and Done, with newb still unpublished.
+	- Expected behavior [Bug]: The rerun finishes the publish, or the refusal says the next sync or pr create publishes it.
+	- Reproduced [Bug]: 2026-12-07 on b23, with a SIGINT wrapper, from a dirty feature branch and a dirty dev. Confirmed. Nothing is lost.
+	- Origin: 2026120313535969's sweep says these commands pull and then branch, which a rerun does again. For br create it doesn't. Missed twin.
+
+- Code Review 20261207 item 11: With a relative GIT_DIR exported from a subfolder, sync leaves a removed submodule staged
+	- ID: 2026120718074483
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261207-180744
+	- Opened by:
+	- Related IDs: 2026120313535821, 2026120313540140
+	- Target OS: All
+	- Steps to reproduce [Bug]: origin drops submodule sub, the user pulls, then from docs/ runs 'GIT_DIR=../.git GIT_WORK_TREE=.. gitsby -q sync'.
+	- Incorrect behavior [Bug]: The unstage runs under -C at the top and fails 'not a git repository: ../.git', exit 1, with the gone gitlink still staged, so a later git commit takes it back.
+	- Expected behavior [Bug]: The same as with an absolute GIT_DIR, which works.
+	- Reproduced [Bug]: 2026-12-07 on b23. Confirmed.
+	- Origin: 0790d39 (Code Review 20261203 item 2). Item 17's sweep left the unstage and goneFolder's status alone as 'GIT_DIR is right' there, which holds only for an absolute or top-relative GIT_DIR. Missed twin.
+
+- Code Review 20261207 item 10: The hand-merge lines for a hotfix's back-merge say a plain git merge, which merge.ff=only refuses
+	- ID: 2026120718074464
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261207-180744
+	- Opened by:
+	- Related IDs: 2026120313540162, 2026120403354205
+	- Target OS: All
+	- Steps to reproduce [Bug]: Under merge.ff=only, with dev and a hotfix both changing one file, run 'br merge Fix' from the hotfix, then paste the lines it prints.
+	- Incorrect behavior [Bug]: 'Merge it by hand: git checkout dev / git merge origin/main', and the merge fails 'Not possible to fast-forward'.
+	- Expected behavior [Bug]: The lines say --no-ff, as the step and its plan line do. design.md says the back-merge makes a merge commit whatever merge.ff says.
+	- Reproduced [Bug]: 2026-12-07 on b23, for the conflict warning. The rest have the same text. Confirmed.
+	- Origin: b2582c2 and a6fbfa3 (Code Review 20261203 item 18 and 2026120403354205) fixed the step and plan line only. Sites: branchcmd.go's conflict warning, the didn't-merge and abort-failed Fixes, main.go's hint from main, and the merge-the-other-way lines in branchcmd.go and release.go. Missed twin.
+
+- Code Review 20261207 item 9: pr <number> on Gitea fetches the base branch by name, which fails when the base is gone and leaves a tracking ref nothing updates
+	- ID: 2026120718074445
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261207-180744
+	- Opened by:
+	- Related IDs: 2026120716011645
+	- Target OS: All
+	- Steps to reproduce [Bug]: A merged PR into a branch since deleted, with tea giving a base-commit, then 'pr 7'. Also: a 'git clone --single-branch -b main' clone and a PR into dev.
+	- Incorrect behavior [Bug]: The first fails 'couldn't find remote ref refs/heads/gone', exit 1, though the stored merge base comes in with the PR head. The second leaves refs/remotes/origin/dev, which 'git fetch --prune' never updates or removes, and mergeTarget then reads dev from it.
+	- Expected behavior [Bug]: Fetch the PR head alone, diff from base-commit when it's there, and fetch the base only for the fallback, without writing a tracking ref.
+	- Reproduced [Bug]: 2026-12-07 on b23, with a tea stand-in. Confirmed.
+	- Origin: 0748253 and e634007 (2026120716011645), merged the same day. Its decision that a failed fetch fails the run was about the PR head. New ground.
+
+- Code Review 20261207 item 8: pr ok on a merged PR refuses because main is in another worktree, though the back-merge never checks main out
+	- ID: 2026120718074425
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261207-180744
+	- Opened by:
+	- Related IDs: 2026120313535969
+	- Target OS: All
+	- Steps to reproduce [Bug]: origin's main has a merged PR that dev lacks, main is checked out in a second worktree, and the current branch has no upstream. Run 'gitsby -q pr ok 7'.
+	- Incorrect behavior [Bug]: It says it's merging the PR back into dev, then refuses: main is checked out in another worktree. Nothing is done.
+	- Expected behavior [Bug]: The back-merge into dev, which checks out only dev.
+	- Reproduced [Bug]: 2026-12-07 on b23, with a tea stand-in and a bare origin. Confirmed.
+	- Origin: b2582c2 (Code Review 20261203 item 9). previewPr and cmdPrAccept read backOnly, and checkoutsAhead doesn't. Missed twin.
+
+- Code Review 20261207 item 7: An https origin with an explicit :443 gets no token, while whoami says the account applies
+	- ID: 2026120718074406
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261207-180744
+	- Opened by:
+	- Related IDs: 2026120313535864
+	- Target OS: All
+	- Steps to reproduce [Bug]: In a Gitea account's folder, set origin to `https://gitea.walk.test:443/acme/proj.git` and run 'gitsby raw git credential fill' for it.
+	- Incorrect behavior [Bug]: 'could not read Username'. git sends host=gitea.walk.test:443, and the host check wants gitea.walk.test.
+	- Expected behavior [Bug]: The token, as on 56a5484, since git matched the helper key.
+	- Reproduced [Bug]: 2026-12-07 on b23. Confirmed.
+	- Origin: e147359 (Code Review 20261203 item 4). Twins: ghCredential, and account apply's fragment helper, which had the same strict compare before 56a5484. Regression.
+
+- Code Review 20261207 enhancement 6: design.md's table of edits kept over the pipeline's pull has no row for an untracked file in the way
+	- ID: 2026120718074731
+	- Type: Enhancement
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261207-180747
+	- Opened by:
+	- Related IDs: 2026120313535991
+	- Requirements [Feature]: Add the row the table asks for. A staged edit with an untracked file the pull also adds comes back unstaged in the tree, and only the kept stash still has it staged. The behavior is decided in Code Review 20261203 item 10.
+	- Origin: The table's own 'A new case gets a row here' rule.
+
+- Code Review 20261207 enhancement 5: backlog-check should want a Closed reason row on every closed item
+	- ID: 2026120718074711
+	- Type: Enhancement
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261207-180747
+	- Opened by:
+	- Requirements [Feature]: 3 items had the template's 'Closed reason [Closed]:' label, which the helper doesn't read as a Closed reason. Those were fixed with this review. The check fails on a closed item with no 'Closed reason:' row.
+	- Origin: bb50d37 and 9cacbe1. The rule is in memory.md's Backlog statuses decision, and nothing checks it.
+
+- Code Review 20261207 enhancement 4: With tea, a PR number above the newest one should be refused at once
+	- ID: 2026120718074692
+	- Type: Enhancement
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261207-180746
 	- Opened by:
 	- Related IDs: 2026120619033412
-	- Requirements [Feature]: pr <number> on Gitea shows tea's detail view and no diff, since tea has no diff command in any release up to 0.16.0. One way: fetch origin's refs/pull/<n>/head and run git diff against the base's merge base, which reads the base from tea's list as pr ok does.
-	- Closed reason: Done
-	- Actual fix [Bug]: After tea's detail view, pr <n> reads the base and Gitea's stored merge base (tea's base-commit field) from tea's list, fetches refs/pull/<n>/head with the base into origin's copy of it, and shows git diff from that merge base through diffArgs, so diff.relative and the like don't change it. The stored one still gives the diff after a merge. Without one, or when this clone lacks it, git's own merge base of the two is used. A fork's PR works the same, since Gitea keeps its head in the base repo.
-	- Branch: gitea-diff
-	- Test case: Go TestTeaPrDiff [dgaqv]; test.bash [dgaqw], [dgaqx].
-		- 20261207: [dganz] and [dg9ed] now allow pr 7 to fail at its fetch, since their host resolves nowhere, and [dg9ed] counts 4 tea calls, the new list read included.
-	- Verified: [dgaqv] fails with the diff call taken out, with a two-dot diff, with the stored merge base ignored (the merged case), and with either check on it taken out. Against the fixture of [dgaqw] and [dgaqx], the dev build shows no diff and a two-dot build shows the base's later commit. Quick gate passed, every area. tea-cli 0.9.2 lists base-commit, and its source maps it to the PR's MergeBase.
-	- Decisions: The diff runs under --no-fetch too, since that option skips only the start fetch. A failed fetch fails the run, as gh pr diff does. pr ok's read of tea's list is unchanged; only the diff asks for base-commit.
-	- Acceptance signoff: Self-closed: the requirement is met as the item suggests, and each new check fails on the build it guards against.
-	- Closed: 20261207-172500
-	- Commit: 0748253, e634007
+	- Requirements [Feature]: tea's list is newest first, so a number above the first index on page 1 can't exist. Refuse at once with a plain 'no such PR'. Today tea before 0.12.0 gets the 'update tea' refusal, and tea 0.12 or later walks up to 100 pages before refusing.
+	- Origin: 8593658 (2026120619033412). New ground.
+
+- Code Review 20261207 enhancement 3: FuzzOld2xWholeFile judges with the conversion's own comparison
+	- ID: 2026120718074673
+	- Type: Enhancement
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261207-180746
+	- Opened by:
+	- Related IDs: 2026120313540483, 2026120317325635
+	- Requirements [Feature]: The fuzz compares readings with an independent check, as 2026120317325635 did for the flat fuzz. With readingsDiffer's second loop deleted, every 2.x test and both fuzz targets' seeds still passed.
+	- Origin: 2.x twin of 2026120317325635, whose Swept row says the 2.x fuzz already compares with the real module. That's true only of the old side.
+
+- Code Review 20261207 enhancement 2: The suite's self-checks read a command by one spelling
+	- ID: 2026120718074654
+	- Type: Enhancement
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261207-180746
+	- Opened by:
+	- Related IDs: 2026120313540055, 2026120313540336, 2026120313540356, 2026120522014579, 2026120313535969
+	- Requirements [Feature]: [dg5jg] flagged 1 of 14 weak check forms, missing item 13's own 'fAssertFail ... ls-remote --exit-code' and item 27's ungated '${goBin}' pipe. [dg87g] misses 'git --no-pager log', 'git -P log', '--git-dir=', '-C"dir"' and '--format=' without -s, and skips n8git_backup-and-publish. fStopEach's git shim takes the value of -c or -C as the subcommand, so a commit step written 'git -c ... commit' is never a stop point. None of the missed forms is in the suites today.
+	- Origin: a55f9c3, e05e742 and the dec04 stop harness. Missed spellings, not a regression.
+
+- Code Review 20261207 enhancement 1: fAssertFail and '! gitsby' checks pass on a Go panic
+	- ID: 2026120718074636
+	- Type: Enhancement
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261207-180746
+	- Opened by:
+	- Related IDs: 2026120313540055, 2026120313540336, 2026120313540356
+	- Requirements [Feature]: A refusal check fails when the output has a Go panic or goroutine dump. fAssertFail has 138 uses, and only [dafva] looks for a panic. The exit code can't tell them apart, since steps and raw pass a child's code through.
+	- Origin: Long-standing. The same class as Code Review 20261203 items 13, 26 and 27, a check that passes on nothing.
 
 - Code Review 20261203 enhancement 5: Drop net/url from the URL host read, which adds 98 KB to the release binary
 	- ID: 2026120313540504
@@ -618,7 +960,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Reproduced [Bug]: 2026-11-19 on vm925w. GODEBUG=winsymlink=0 makes it match. Confirmed.
 	- Possible cause [Bug]: Go 1.23 and later no longer resolve mount points in EvalSymlinks.
 	- Origin: d476da9, 2026-08-17. No round reached it. No Go test makes a junction.
-	- Closed reason [Closed]: Done
+	- Closed reason: Done
 	- Actual cause [Bug]: Go 1.23 made EvalSymlinks leave mount points as written, and a junction is one. resolveLinks leans on EvalSymlinks, so a rule through a junction kept the junction path while git answered with the real one.
 	- Actual fix [Bug]: go.mod sets winsymlink=0 and winreadlinkvolume=0, the pre-1.23 reading. A junction resolves like a symlink again, in canonPath and in the gitdir rule account apply writes. A comment at resolveLinks names the dependency.
 	- Decisions: The Go setting rather than our own junction walk, since it's the reading the code was written against and Go refuses the build once the setting is dropped. winreadlinkvolume=0 too, so a folder with a volume mounted in it reads by drive letter rather than as a volume GUID path, as before Go 1.23. That half wasn't run on a box.
@@ -6345,7 +6687,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: absDir's one caller, repo clone's account in settleAccount. The clone's File line, cloneDirShown, now reads typedAbs too. raw's -C moves for real in enterToolRepo, so the account follows where git goes. The other canonPath and expandHome sites fold config values or paths git printed, where the fold is meant.
 	- Branch: dec04b-2026120313540293
 	- Commit: 3eb0eb8
-	- Closed reason [Closed]: Done
+	- Closed reason: Done
 	- Closed: 20261204-151921
 	- Acceptance signoff: Self-closed: [dfnff] and the cmd clone check passed on vm925w.
 
@@ -6375,7 +6717,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: enhancement 3's walk covers every paste line.
 	- Branch: dec04b-2026120313540462
 	- Commit: 10e7039
-	- Closed reason [Closed]: Done
+	- Closed reason: Done
 	- Closed: 20261204-151921
 	- Acceptance signoff: Self-closed: [dfhfc] passed on vm925w under pwsh 7 and Windows PowerShell 5.1.
 
@@ -10991,6 +11333,27 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Test case: [ddf4q] and [ddf4r] in test.bash.
 	- Acceptance signoff: Self-closed: the intent was clear, and its tests fail before and pass after.
 	- Closed: 20261003-145130
+
+- Show the pull request's diff in pr <number> on Gitea, as on GitHub and GitLab
+	- ID: 2026120716011645
+	- Type: Enhancement
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261207-160116
+	- Opened by:
+	- Related IDs: 2026120619033412
+	- Requirements [Feature]: pr <number> on Gitea shows tea's detail view and no diff, since tea has no diff command in any release up to 0.16.0. One way: fetch origin's refs/pull/<n>/head and run git diff against the base's merge base, which reads the base from tea's list as pr ok does.
+	- Closed reason: Done
+	- Actual fix [Bug]: After tea's detail view, pr <n> reads the base and Gitea's stored merge base (tea's base-commit field) from tea's list, fetches refs/pull/<n>/head with the base into origin's copy of it, and shows git diff from that merge base through diffArgs, so diff.relative and the like don't change it. The stored one still gives the diff after a merge. Without one, or when this clone lacks it, git's own merge base of the two is used. A fork's PR works the same, since Gitea keeps its head in the base repo.
+	- Branch: gitea-diff
+	- Test case: Go TestTeaPrDiff [dgaqv]; test.bash [dgaqw], [dgaqx].
+		- 20261207: [dganz] and [dg9ed] now allow pr 7 to fail at its fetch, since their host resolves nowhere, and [dg9ed] counts 4 tea calls, the new list read included.
+	- Verified: [dgaqv] fails with the diff call taken out, with a two-dot diff, with the stored merge base ignored (the merged case), and with either check on it taken out. Against the fixture of [dgaqw] and [dgaqx], the dev build shows no diff and a two-dot build shows the base's later commit. Quick gate passed, every area. tea-cli 0.9.2 lists base-commit, and its source maps it to the PR's MergeBase.
+	- Decisions: The diff runs under --no-fetch too, since that option skips only the start fetch. A failed fetch fails the run, as gh pr diff does. pr ok's read of tea's list is unchanged; only the diff asks for base-commit.
+	- Acceptance signoff: Self-closed: the requirement is met as the item suggests, and each new check fails on the build it guards against.
+	- Closed: 20261207-172500
+	- Commit: 0748253, e634007
 
 - Stage 7 can't be rerun on one box: a box another session held is skipped, and covering it means running every box again
 	- ID: 2026120411234977
