@@ -69,6 +69,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Decisions: tea 0.12.0 is the first that pages its list, and no release honors --fields on pulls <n>. One read through the list, rather than the JSON detail from 0.12.0, since Debian's tea and source builds both report their version as development, and the JSON loses a fork's owner. The diff in pr <n> on Gitea is filed as 2026120716011645, since tea has none.
 	- Acceptance signoff: Self-closed: reproduced with real tea, its test fails before the fix and passes after, checked end to end against a local Gitea, and the sweep is answered.
 	- Closed: 20261207-160132
+	- Commit: 8593658
 
 - Code Review 20261203 enhancement 5: Drop net/url from the URL host read, which adds 98 KB to the release binary
 	- ID: 2026120313540504
