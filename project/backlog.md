@@ -105,6 +105,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Acceptance signoff: Self-closed: mechanical, comment indent and date form only.
 	- Test case: none of its own, a comment indent. The quick gate run covers it: test.bash 2600/0, fuzz 310/0, parity 32/0, which include the checks that grep script source ([db7gn], [db7gp], [dd5fg]).
 	- Swept: the 20261205 footer lines of cicd.bash, fuzz.bash and release.bash. Other footer lines already use two tabs.
+	- Commit: d9df059
 
 - Code Review 20261207 item 17: The spawn counts went up and the expected numbers weren't raised
 	- ID: 2026120718074598
