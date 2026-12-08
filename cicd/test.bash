@@ -6399,12 +6399,12 @@ GHEOF
 		git -c protocol.file.allow=always submodule --quiet add "${smo}/child.git" sub
 		git commit --quiet -m init && git push --quiet -u origin main
 		git checkout --quiet -b dev && git push --quiet -u origin dev
-		for clone in sync edit switch; do
+		for clone in sync edit switch gdsync; do
 			git -c protocol.file.allow=always clone --quiet --recurse-submodules -b dev "${sms}/sub.git" "${sms}/sub-${clone}" 2>/dev/null
 			git -C "${sms}/sub-${clone}" config protocol.file.allow always
 		done
 		git rm --quiet sub && git commit --quiet -m drop && git push --quiet origin dev
-		for clone in edit switch; do
+		for clone in edit switch gdsync; do
 			git -C "${sms}/sub-${clone}" pull --quiet 2>/dev/null
 		done
 		git -C "${sms}/sub-switch" branch --quiet withsub HEAD~1
@@ -6415,12 +6415,12 @@ GHEOF
 		git -c protocol.file.allow=always submodule --quiet add "${smo}/child.git" libs/sub
 		git commit --quiet -m init && git push --quiet -u origin main
 		git checkout --quiet -b dev && git push --quiet -u origin dev
-		for clone in sync switch beside edit; do
+		for clone in sync switch beside edit gdswitch; do
 			git -c protocol.file.allow=always clone --quiet --recurse-submodules -b dev "${sms}/lib.git" "${sms}/lib-${clone}" 2>/dev/null
 			git -C "${sms}/lib-${clone}" config protocol.file.allow always
 		done
 		git rm --quiet libs/sub && git commit --quiet -m drop && git push --quiet origin dev
-		for clone in switch beside edit; do
+		for clone in switch beside edit gdswitch; do
 			git -C "${sms}/lib-${clone}" pull --quiet 2>/dev/null
 			git -C "${sms}/lib-${clone}" branch --quiet feat
 		done
@@ -6430,6 +6430,8 @@ GHEOF
 	fAssert     "[dg552] br switch from a subfolder off a branch without the submodule and back commits nothing on either"  bash -c "cd '${sms}/sub-switch/d' && nosub=\$(git rev-parse nosub) && with=\$(git rev-parse withsub) && '${gitsby}' -q br switch withsub >/dev/null 2>&1 && [[ \"\$(git branch --show-current)\" == withsub ]] && '${gitsby}' -q br switch nosub >/dev/null 2>&1 && [[ \"\$(git branch --show-current)\" == nosub && \"\$(git rev-parse nosub)\" == \"\${nosub}\" && \"\$(git rev-parse origin/nosub)\" == \"\${nosub}\" && \"\$(git rev-parse withsub)\" == \"\${with}\" ]]"
 	fAssert     "[dg554] br switch off dev with only a dropped submodule in its folder isn't refused"  bash -c "cd '${sms}/lib-switch' && head=\$(git rev-parse HEAD) && '${gitsby}' -q br switch feat >/dev/null 2>&1 && [[ \"\$(git branch --show-current)\" == feat && \"\$(git rev-parse dev)\" == \"\${head}\" && -e libs/sub/.git ]]"
 	fAssert     "[dg555] a file beside the dropped submodule in its folder still counts as work on dev"  bash -c "cd '${sms}/lib-beside' && ! '${gitsby}' -q br switch feat >/dev/null 2>&1 && [[ \"\$(git branch --show-current)\" == dev ]]"
+	## A GIT_DIR and GIT_WORK_TREE exported relative to a subfolder, which git reads from the folder -C takes it to, so the folder status read for libs/ named no repo.
+	fAssert     "[dgb30] br switch off dev from the dropped submodule's folder with a relative GIT_DIR exported isn't refused"  bash -c "cd '${sms}/lib-gdswitch/libs' && head=\$(git rev-parse HEAD) && GIT_DIR=../.git GIT_WORK_TREE=.. '${gitsby}' -q br switch feat >/dev/null 2>&1 && [[ \"\$(git branch --show-current)\" == feat && \"\$(git rev-parse dev)\" == \"\${head}\" && -e sub/.git ]]"
 	fAssert     "[dg556] pullcom with an edit commits the edit and not the dropped submodule in its folder"  bash -c "cd '${sms}/lib-edit' && echo m > m.txt && '${gitsby}' -q pullcom 'edit' >/dev/null 2>&1 && git cat-file -e HEAD:m.txt && [[ -z \"\$(git ls-tree -r HEAD libs)\" ]]"
 	## A submodule left behind its gitlink goes through the same unstage, from a subfolder too.
 	git init --quiet --bare -b main "${sms}/child.git"
@@ -6456,6 +6458,9 @@ GHEOF
 		cd "${sms}/sub-sync/d" || exit 1
 		rc=0; "${gitsby}" -q sync > "${sms}/sub-sync.out" 2>&1 || rc=$?
 		echo "${rc}" > "${sms}/sub-sync.rc"
+		cd "${sms}/sub-gdsync/d" || exit 1
+		rc=0; GIT_DIR=../.git GIT_WORK_TREE=.. "${gitsby}" -q sync > "${sms}/sub-gdsync.out" 2>&1 || rc=$?
+		echo "${rc}" > "${sms}/sub-gdsync.rc"
 		cd "${sms}/lib-sync" || exit 1
 		rc=0; "${gitsby}" -q sync > "${sms}/lib-sync.out" 2>&1 || rc=$?
 		echo "${rc}" > "${sms}/lib-sync.rc"
@@ -6463,6 +6468,7 @@ GHEOF
 		echo "${rc}" > "${sms}/lib-sync2.rc"
 	)
 	fAssert     "[dg550] -q sync from a subfolder after origin drops a submodule commits and pushes nothing"  bash -c "cd '${sms}/sub-sync' && [[ \"\$(cat ../sub-sync.rc)\" == 0 && \"\$(git rev-parse HEAD)\" == \"\$(git -C ../sub-theirs rev-parse HEAD)\" && \"\$(git -C ../sub.git rev-parse dev)\" == \"\$(git -C ../sub-theirs rev-parse HEAD)\" && -e sub/.git ]] && grep -qF 'Nothing to commit.' ../sub-sync.out"
+	fAssert     "[dgb2z] -q sync from a subfolder with a relative GIT_DIR exported, after a pull that drops a submodule, commits and pushes nothing and leaves nothing staged"  bash -c "cd '${sms}/sub-gdsync' && [[ \"\$(cat ../sub-gdsync.rc)\" == 0 && \"\$(git rev-parse HEAD)\" == \"\$(git -C ../sub-theirs rev-parse HEAD)\" && \"\$(git -C ../sub.git rev-parse dev)\" == \"\$(git -C ../sub-theirs rev-parse HEAD)\" && -e sub/.git ]] && git diff --cached --quiet && grep -qF 'Nothing to commit.' ../sub-gdsync.out"
 	fAssert     "[dg553] -q sync on dev after origin drops a submodule that was all its folder held, run twice, commits and pushes nothing"  bash -c "cd '${sms}/lib-sync' && [[ \"\$(cat ../lib-sync.rc)\" == 0 && \"\$(cat ../lib-sync2.rc)\" == 0 && \"\$(git rev-parse HEAD)\" == \"\$(git -C ../lib-theirs rev-parse HEAD)\" && \"\$(git -C ../lib.git rev-parse dev)\" == \"\$(git -C ../lib-theirs rev-parse HEAD)\" && -e libs/sub/.git ]] && grep -qF 'Nothing to commit.' ../lib-sync2.out"
 
 	## git merge never reads submodule.recurse, so with it set the pull left the submodule's

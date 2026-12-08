@@ -369,6 +369,54 @@ func TestBatchFile(t *testing.T) { // [dfhmh]
 	}
 }
 
+// git reads a relative GIT_DIR or GIT_WORK_TREE from the folder -C takes it to, so from a subfolder topGit named no repo, and the unstage after git add --all failed with the dropped submodule still staged. GIT_INDEX_FILE is read from the top either way, so it stays as given. No git run with -C on the top goes around topGit (2026120718074483).
+func TestTopGitReadsRelativeGitDir(t *testing.T) { // [dgb31]
+	for _, file := range binarySources(t) {
+		src, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := strings.Count(string(src), `"-C", a.workTop`); n > 0 && filepath.Base(file) != "exec.go" {
+			t.Errorf("%s runs git -C on the top %d times outside topGit", file, n)
+		}
+	}
+	_, clone := gittest.Repo(t)
+	sub := filepath.Join(clone, "d")
+	if err := os.Mkdir(sub, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(clone, "top.txt"), []byte("t\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Git(t, clone, "add", "top.txt")
+	gittest.Git(t, clone, "commit", "-q", "-m", "top")
+	t.Chdir(sub)
+	want, _ := os.Stat(clone)
+	for _, tc := range []struct{ gitDir, workTree string }{
+		{"../.git", ".."},
+		{filepath.Join(clone, ".git"), ".."},
+		{"../.git", clone},
+	} {
+		t.Setenv("GIT_DIR", tc.gitDir)
+		t.Setenv("GIT_WORK_TREE", tc.workTree)
+		t.Setenv("GIT_INDEX_FILE", ".git/index")
+		a := newApp(newPrinter())
+		if err := a.enterRepo(); err != nil || a.workTop == "" {
+			t.Fatalf("GIT_DIR=%s GIT_WORK_TREE=%s: enterRepo: top %q, %v", tc.gitDir, tc.workTree, a.workTop, err)
+		}
+		top, ok := a.topOutOK("rev-parse", "--show-toplevel")
+		if got, err := os.Stat(top); !ok || err != nil || !os.SameFile(got, want) {
+			t.Errorf("GIT_DIR=%s GIT_WORK_TREE=%s: topGit read %q, want %s", tc.gitDir, tc.workTree, top, clone)
+		}
+		if out, ok := a.topOutOK("ls-files", "--", "top.txt"); !ok || out == "" {
+			t.Errorf("GIT_DIR=%s GIT_WORK_TREE=%s: topGit read no index: %q", tc.gitDir, tc.workTree, out)
+		}
+		if err := a.stepTop("cat-file", "-e", "HEAD:top.txt"); err != nil {
+			t.Errorf("GIT_DIR=%s GIT_WORK_TREE=%s: stepTop: %v", tc.gitDir, tc.workTree, err)
+		}
+	}
+}
+
 func TestOtherGitLeavesThisRepo(t *testing.T) { // [dg6b0]
 	gittest.Isolate(t)
 	here, other := t.TempDir(), t.TempDir()

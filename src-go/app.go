@@ -230,6 +230,8 @@ type app struct {
 	modulesDir string
 	// The work tree's top folder, from the same call. Empty outside one.
 	workTop string
+	// This worktree's git dir, asked for only when GIT_DIR is relative (envAtTop).
+	gitDirAbs string
 
 	// Whether GIT_SSH_COMMAND was already set when the run started. Ours goes into
 	// the same variable a moment later, and the probes have to be able to tell the

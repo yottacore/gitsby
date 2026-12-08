@@ -277,6 +277,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - With `GIT_DIR` exported, as a git hook does, `pullcom` and the other commands that commit now treat submodules the same as without it. A submodule moved forward read as behind and was left out of the commit, and the folder of a submodule origin dropped was committed back. `repo connect` refused an empty bare repo as checked out, and `repo clone` didn't check out dev. Gitsby's git calls on another repo read this one, since `-C` doesn't override `GIT_DIR`.
 
+- With a relative `GIT_DIR` and `GIT_WORK_TREE` exported from a subfolder, `sync` and the other commands that commit leave the folder of a submodule origin dropped out of the commit, as they do with an absolute `GIT_DIR`. The run stopped at exit 1 with the folder still staged, so a later `git commit` took it back, and `br switch` refused to leave dev over a folder holding only that submodule.
+
 ## v3.0.0-beta.1 - 2026-11-08
 
 ### Notes

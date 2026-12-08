@@ -415,7 +415,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261207 item 11: With a relative GIT_DIR exported from a subfolder, sync leaves a removed submodule staged
 	- ID: 2026120718074483
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261207-180744
@@ -427,6 +427,16 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: The same as with an absolute GIT_DIR, which works.
 	- Reproduced [Bug]: 2026-12-07 on b23. Confirmed.
 	- Origin: 0790d39 (Code Review 20261203 item 2). Item 17's sweep left the unstage and goneFolder's status alone as 'GIT_DIR is right' there, which holds only for an absolute or top-relative GIT_DIR. Missed twin.
+	- Closed reason: Done
+	- Actual cause [Bug]: git reads a relative GIT_DIR or GIT_WORK_TREE from the folder -C takes it to. The unstage after git add --all and goneFolder's status ran with -C on the top, so from a subfolder they named no repo. The unstage failed with the folder still staged, and treeDirty took a folder holding only the dropped submodule as work, so br switch refused to leave dev.
+	- Actual fix [Bug]: topGit in exec.go runs git with -C on the top, with a relative GIT_DIR passed as git rev-parse --absolute-git-dir gives it from the folder gitsby started in, and a relative GIT_WORK_TREE as the top. The unstage (stepTop) and goneFolder (topOutOK) go through it. design.md and the changelog say so.
+	- Test case: test.bash [dgb2z], [dgb30]. Go [dgb31] TestTopGitReadsRelativeGitDir.
+	- Swept: every git -C in src-go outside tests, by grep for '"-C"', plus every cmd.Dir and os.Chdir. On this repo's top: only the unstage and goneFolder's status. otherGit drops GIT_DIR. valueOutsideFragments keeps only global and system values. raw's -C and its Chdir are the user's own, where git reads a relative GIT_DIR from that folder too. [dgb31] fails on a '"-C", a.workTop' outside exec.go.
+	- Decisions: Made absolute per call rather than once for the run, since raw passes the user's -C on to git, which reads a relative GIT_DIR from there. Only GIT_DIR and GIT_WORK_TREE: git 2.51 reads GIT_INDEX_FILE, GIT_OBJECT_DIRECTORY and GIT_COMMON_DIR from the top with or without -C. The git dir comes from git rather than a path join, which a symlinked folder would get wrong, and costs a spawn only when GIT_DIR is relative. 2026120313535821's -C on the top stays, so the step line is unchanged.
+	- Branch: dec08-2026120718074483
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed: 20261207-230237
+	- Verified: [dgb2z] and [dgb30] fail on the build before the fix and pass with it. [dgb31] fails with envAtTop changing nothing, and with goneFolder's -C put back outside topGit. The quick gate with every area passed: test.bash 2593/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
 
 - Code Review 20261207 item 10: The hand-merge lines for a hotfix's back-merge say a plain git merge, which merge.ff=only refuses
 	- ID: 2026120718074464
