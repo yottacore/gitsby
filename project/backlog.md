@@ -482,6 +482,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Decisions: No --refmap=, so the fallback still moves a copy the clone's fetch maps, as 'git fetch origin <branch>' does. A failed base fetch still fails the run, since without a stored merge base there's nothing to diff from. The head is held by its id across the base's fetch, rather than both fetched at once and FETCH_HEAD's second line read.
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
 	- Closed: 20261207-224755
+	- Commit: da985e3
 
 - Code Review 20261207 item 8: pr ok on a merged PR refuses because main is in another worktree, though the back-merge never checks main out
 	- ID: 2026120718074425
@@ -581,6 +582,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Decisions: Gitea lists by creation time, newest first (applySorts' default, models/issues/issue_search.go), and numbers in that order, so nothing above the first can be a PR. Issues share the counter, so the message says no PR, not no such number. A number too big to compare walks the list as before.
 	- Acceptance signoff: Self-closed: the requirement is met as written, and its tests failed before the change and pass after.
 	- Closed: 20261207-224804
+	- Commit: da985e3
 
 - Code Review 20261207 enhancement 3: FuzzOld2xWholeFile judges with the conversion's own comparison
 	- ID: 2026120718074673
