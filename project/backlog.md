@@ -33,6 +33,27 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- cicd.bash builds arm64 only with --long and the hands-off full runs
+	- ID: 2026120814214302
+	- Type: Enhancement
+	- Status: Closed
+	- Closed reason: Done
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261208-142143
+	- Opened by:
+	- Target OS: Linux
+	- Requirements [Feature]: A plain or --quick run builds no arm64. --long, --slow, --backlog-run-full and --merge-gate do, and so does --remote-host naming the arm64 box.
+	- Decisions: The Mac dogfood slot gets a thin amd64 build on a plain run, not a skip, so the Macs stay current. Apple silicon runs it under Rosetta. Check: entry filed.
+	- Actual fix [Feature]: Without those, dogfood builds the Mac slot as darwin/amd64 rather than universal, --quick cross-builds freebsd/amd64 only, and stage 7 runs every box but vmDebARM64. The plan says so on both lines.
+	- Branch: arm64-long
+	- Origin: Asked 2026-12-08: only build ARM64 versions with --long and equivalents, and as needed for backlog work, but not bare cicd.bash.
+	- Verified: each new or changed check fails with its part of the fix taken out and passes with it. The quick gate passed for lint and suite.
+	- Test case: test.bash [dgbzd] to [dgbzg], with [dedn8], [dedn9], [dedna], [de4bt] and [ddg83] changed to match.
+	- Acceptance signoff: Self-closed: asked for directly, and its tests failed before the fix and pass after.
+	- Closed: 20261208-142144
+	- Commit: b6b55e9
+
 - A 2.x line of a name with no colon and a no-break space after it keeps the file, where writing it without the space would convert
 	- ID: 2026120723364446
 	- Type: Bug
