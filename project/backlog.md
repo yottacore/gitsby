@@ -178,6 +178,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Branch: dec08-2026120718074346
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
 	- Closed: 20261207-211044
+	- Commit: 5cdc5ec
 
 - Code Review 20261207 item 3: account set or unset on a file with a repeated key can change which value is read, for any account, at exit 0
 	- ID: 2026120718074326
