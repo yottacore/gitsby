@@ -70,6 +70,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: every read of glab's arguments by place: glabNamedHosts, and glabScopeAuth, where 'raw glab --show-token=true auth status' went unscoped. raw's glab path reads nothing else from them. ghCommandWords' readers are unchanged.
 	- Acceptance signoff: Self-closed: its tests failed before the fix and pass after.
 	- Closed: 20261207-215732
+	- Commit: fc3448c
 
 - Refuse finishing a release whose main push never went, when run from dev with uncommitted changes
 	- ID: 2026120720183799
@@ -489,6 +490,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: every host check a token answer goes through: grantHelper, fragmentHelper, ghCredential, and sameService, which tokenElsewhere, accountServesHost and ownTokenFileServes call. GITSBY_TOKEN_HOST and gitsby.host never hold a port, since an account's host can't hold ':' (hostWordOK) and originHost drops it. Left alone: an origin on another port gets no helper at all, filed as 2026120721522000.
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
 	- Closed: 20261207-215724
+	- Commit: fc3448c
 
 - Code Review 20261207 enhancement 6: design.md's table of edits kept over the pipeline's pull has no row for an untracked file in the way
 	- ID: 2026120718074731
