@@ -13,6 +13,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -2327,6 +2329,209 @@ func TestUnfollowedLink(t *testing.T) { // [dgazd]
 		err := unfollowedLink(c.file, "Your global git config", "Kept.")
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: got %v, want %q", c.file, err, c.want)
+		}
+	}
+}
+
+// readingOf is what the load reads from body, by account and key, with each account's folder rules in the order declared.
+func readingOf(t *testing.T, body string) (map[acctKey]string, *config) {
+	t.Helper()
+	cfg := writeConfig(t, body)
+	out := map[acctKey]string{}
+	for key, value := range cfg.values {
+		k := acctKey{field: key}
+		if rest, ok := strings.CutPrefix(key, "account."); ok {
+			at := strings.LastIndexByte(rest, '.')
+			k = acctKey{rest[:at], rest[at+1:]}
+		}
+		out[k] = value
+	}
+	for _, r := range cfg.paths {
+		out[acctKey{r.acct, "path"}] += r.written + "\x00"
+	}
+	for _, r := range cfg.segments {
+		out[acctKey{r.acct, "pathcontains"}] += r.written + "\x00"
+	}
+	return out, cfg
+}
+
+// editCase is one generated accounts file and one account set or unset on it: dotted lines and blocks of 2 accounts, keys given again with one of 2 values, and fenced names whose body sits at the key's indent.
+func editCase(seed uint64) (body, acct, key, value string, unset bool) {
+	r := rand.New(rand.NewPCG(seed, 0x6b657973))
+	accts, keys := []string{"w", "v"}, []string{"name", "email", "user", "path"}
+	vals := map[string][]string{"name": {"A", "B"}, "email": {"a@x", "b@x"}, "user": {"u1", "u2"}, "path": {"/srv/a", "/srv/b"}}
+	var lines []string
+	open := ""
+	for range 2 + r.IntN(7) {
+		a := accts[r.IntN(len(accts))]
+		k := keys[r.IntN(len(keys))]
+		v := vals[k][r.IntN(2)]
+		if r.IntN(2) == 0 {
+			lines, open = append(lines, "account."+a+"."+k+": "+v), ""
+			continue
+		}
+		if open != a {
+			lines, open = append(lines, "account: "+a), a
+		}
+		if r.IntN(5) == 0 {
+			lines = append(lines, "\tname: ```", "\tname: "+v, "\t```")
+			continue
+		}
+		lines = append(lines, "\t"+k+": "+v)
+	}
+	acct, key = []string{"w", "v", "x"}[r.IntN(3)], keys[r.IntN(len(keys))]
+	return strings.Join(lines, "\n") + "\n", acct, key, vals[key][r.IntN(2)] + "z", r.IntN(3) == 0
+}
+
+// A save rewrote the file and changed what another key read, since the read takes a key's last line and the rewrite dropped a line the module had folded, or put dotted lines ahead of a block. Over generated files: every save keeps every other setting reading as it did, and the edited key reads what was set, or the save is refused before the plan, only where a key is given twice with 2 values.
+func TestAccountEditKeepsTheReading(t *testing.T) { // [dgb01]
+	refused, saved := 0, 0
+	for seed := range uint64(400) {
+		body, acct, key, value, unset := editCase(seed)
+		was, cfg := readingOf(t, body)
+		a, file := setApp(t, body, acct, key, value)
+		a.out, _, _ = testPrinter()
+		var plan accountSetTarget
+		var err error
+		if unset {
+			a.cmd = command{name: "account-unset", arg: acct, arg2: key, mutating: true}
+			var done bool
+			if plan, done, err = a.accountUnsetPlan(); done {
+				continue
+			}
+		} else {
+			plan, err = a.accountSetPlan()
+		}
+		if err != nil {
+			if !strings.Contains(err.Error(), "The save would change what") {
+				continue
+			}
+			refused++
+			if !slices.ContainsFunc(cfg.unknown, func(s string) bool { return strings.Contains(s, "gives it again") }) {
+				t.Errorf("seed %d: refused with no key given twice with 2 values:\n%s\n%v", seed, body, err)
+			}
+			if got := readBack(t, file); got != body {
+				t.Errorf("seed %d: the refusal wrote the file:\n%s", seed, got)
+			}
+			continue
+		}
+		a.set = &plan
+		if err := a.cmdAccountSet(); err != nil {
+			t.Errorf("seed %d: the save failed after its plan: %v", seed, err)
+			continue
+		}
+		saved++
+		now, _ := readingOf(t, readBack(t, file))
+		edited := acctKey{acct, key}
+		switch {
+		case unset && now[edited] != "":
+			t.Errorf("seed %d: unset %s %s left %q", seed, acct, key, now[edited])
+		case !unset && key == "path" && !strings.Contains(now[edited], value+"\x00"):
+			t.Errorf("seed %d: set %s path left %q", seed, acct, now[edited])
+		case !unset && key != "path" && now[edited] != value:
+			t.Errorf("seed %d: set %s %s %s reads %q", seed, acct, key, value, now[edited])
+		}
+		delete(was, edited)
+		delete(now, edited)
+		if !maps.Equal(was, now) {
+			t.Errorf("seed %d: %s %s %s changed other settings:\n%s\nsaved:\n%s\nwas %q\nnow %q", seed, map[bool]string{true: "unset", false: "set"}[unset], acct, key, body, readBack(t, file), was, now)
+		}
+	}
+	t.Logf("%d refused, %d saved", refused, saved)
+	// The generator has to keep making both kinds of case, or the property checks nothing.
+	if refused < 10 || saved < 100 {
+		t.Errorf("only %d refused and %d saved of 400", refused, saved)
+	}
+}
+
+// account set or unset rewrote a file with a key given on more than one line, and the rewrite read another of them: a dropped folded line, or dotted lines put ahead of a block. Refused before the plan, naming the key and the line read now, and the file kept. With no key given twice the same rewrite goes ahead.
+func TestSaveRefusesToMoveAnotherKeysReading(t *testing.T) { // [dgb00]
+	for _, c := range []struct {
+		body, acct, key string
+		unset           bool
+		want            []string
+	}{
+		{"account.w.email: a@x\naccount.w.email: b@x\naccount.w.email: a@x\naccount.w.path: /srv/w\n", "w", "user", false,
+			[]string{"The save would change what 'account.w.email' reads, from a@x to b@x.", "Line 3 is read now", "Leave it on one line"}},
+		{"account.w.email: w@x\naccount: v\n\tuser: old\naccount.v.user: new\n", "x", "name", false,
+			[]string{"The save would change what 'account.v.user' reads, from new to old.", "Line 4 is read now"}},
+		{"account.v.email: a@x\naccount: w\n\tuser: u1\naccount.w.user: u2\n", "v", "email", true,
+			[]string{"The save would change what 'account.w.user' reads, from u2 to u1.", "Line 4 is read now"}},
+	} {
+		a, file := setApp(t, c.body, c.acct, c.key, "zz")
+		var err error
+		if c.unset {
+			a.cmd = command{name: "account-unset", arg: c.acct, arg2: c.key, mutating: true}
+			_, _, err = a.accountUnsetPlan()
+		} else {
+			_, err = a.accountSetPlan()
+		}
+		if err == nil {
+			t.Errorf("%q: not refused", c.body)
+			continue
+		}
+		for _, w := range c.want {
+			if !strings.Contains(strings.Join(strings.Fields(err.Error()), " "), w) {
+				t.Errorf("%q: refusal has no %q:\n%v", c.body, w, err)
+			}
+		}
+		if got := readBack(t, file); got != c.body {
+			t.Errorf("%q: file changed:\n%s", c.body, got)
+		}
+	}
+	a, file := setApp(t, "account.w.email: w@x\naccount: v\n\tuser: old\naccount.v.name: V\n", "x", "name", "N")
+	a.out, _, _ = testPrinter()
+	plan, err := a.accountSetPlan()
+	if err != nil || !plan.reshapes {
+		t.Fatalf("no key given twice: reshapes = %v, err = %v", plan.reshapes, err)
+	}
+	a.set = &plan
+	if err := a.cmdAccountSet(); err != nil {
+		t.Fatal(err)
+	}
+	if cfg := writeConfig(t, readBack(t, file)); cfg.value("v", "user") != "old" || cfg.value("v", "name") != "V" || cfg.value("w", "email") != "w@x" || cfg.value("x", "name") != "N" {
+		t.Errorf("no key given twice: saved\n%s", readBack(t, file))
+	}
+}
+
+// A fenced value whose body sits at its key's indent: with the key line swapped out, the body read as keys, so A, a fence holding 'name: B', A read B from inside the fence, and a plan named a fenced line as one the save drops. The body goes with its key line now.
+func TestFenceBodyIsNotAKey(t *testing.T) { // [dgb02]
+	cfg := writeConfig(t, "account: w\n\tname: A\n\tname: ```\n\tname: B\n\t```\n\tname: A\n")
+	if want := []string{"account[w].name: name: B (line 3; line 6 gives it again, and that one is read)"}; cfg.value("w", "name") != "A" || !slices.Equal(cfg.unknown, want) {
+		t.Errorf("name = %q, ignored = %q; want A and %q", cfg.value("w", "name"), cfg.unknown, want)
+	}
+	// Under a key line, its own fence indented under it, the body was already left alone.
+	cfg = writeConfig(t, "account: w\n\tname: A\n\tname:\n\t\t```\n\t\tname: B\n\t\t```\n\tname: A\n")
+	if cfg.value("w", "name") != "A" {
+		t.Errorf("a fence indented under its key: name = %q, want A", cfg.value("w", "name"))
+	}
+	body := "account.w.name: ```\naccount.w.email: x@y\n```\naccount.w.host: h\n"
+	for _, unset := range []bool{false, true} {
+		a, file := setApp(t, body, "w", "user", "u")
+		a.out, _, _ = testPrinter()
+		var plan accountSetTarget
+		var err error
+		if unset {
+			a.cmd = command{name: "account-unset", arg: "w", arg2: "host", mutating: true}
+			plan, _, err = a.accountUnsetPlan()
+		} else {
+			plan, err = a.accountSetPlan()
+		}
+		if err != nil {
+			t.Fatalf("unset = %v: %v", unset, err)
+		}
+		p, buf, _ := testPrinter()
+		a.out, a.set = p, &plan
+		a.preview("account-set")
+		if len(plan.folded) > 0 || strings.Contains(buf.String(), "x@y") {
+			t.Errorf("unset = %v: plan names a line inside the fence, folded = %v:\n%s", unset, plan.folded, buf.String())
+		}
+		if err := a.cmdAccountSet(); err != nil {
+			t.Fatal(err)
+		}
+		saved := readBack(t, file)
+		if cfg := writeConfig(t, saved); cfg.value("w", "name") != "account.w.email: x@y" || cfg.value("w", "email") != "" {
+			t.Errorf("unset = %v: saved\n%s", unset, saved)
 		}
 	}
 }

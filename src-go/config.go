@@ -693,7 +693,7 @@ func (c *config) loadFlat(text string) {
 		acct, field, ok := splitAccountKey(key)
 		if !ok {
 			if key == "protocol" {
-				protocols = append(protocols, binding{value, key, n + 1})
+				protocols = append(protocols, binding{value: value, disp: key, line: n + 1})
 				continue
 			}
 			c.unknown = append(c.unknown, key)
@@ -707,7 +707,7 @@ func (c *config) loadFlat(text string) {
 		if _, seen := given[k]; !seen {
 			keys = append(keys, k)
 		}
-		given[k] = append(given[k], binding{value, key, n + 1})
+		given[k] = append(given[k], binding{value: value, disp: key, line: n + 1})
 	}
 	if len(protocols) > 0 {
 		c.values["protocol"] = c.protocolValue("protocol", c.lastBinding(protocols).value)

@@ -183,7 +183,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261207 item 3: account set or unset on a file with a repeated key can change which value is read, for any account, at exit 0
 	- ID: 2026120718074326
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
 	- Opened: 20261207-180743
@@ -196,6 +196,17 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Reproduced [Bug]: 2026-12-07 on b23, with the real binary and about 10,000 generated files. Every failure had a repeated key with differing values. Confirmed.
 	- Possible cause [Bug]: The save doesn't hold its new text to the whole reading, as the conversions now do.
 	- Origin: f10f079 (Code Review 20261203 item 6) made the read take the last line while the rewrite still drops folded lines. That half is a regression. The regrouping half is older and the same on 56a5484. Bears on last round's Decided against line 'account set reshaping dotted lines into blocks: values unchanged', which is false when a key repeats.
+	- Closed reason: Done
+	- Actual cause [Bug]: A save that rewrites the file writes the module's text, which drops folded lines and puts the dotted lines and blocks of one account in its own order. The read takes a key's last line, so where a key had 2 values another line became the last one. Nothing compared the reading before and after the save.
+	- Actual fix [Bug]: movedRefusal in accountcmd.go reads the save's text the way the load reads the file, and compares every setting with the file's, the edited key aside, each account's folder rules in order. Any difference refuses before the plan, naming the key, both values and the line read now. account set and unset both go through it. accounts.md and the changelog say so.
+	- Decisions: Refused rather than written some other way, since the module decides the rewrite's layout, and either value could be the one meant. Both texts are read by the loader itself rather than checked against a list of cases. The order of 2 accounts' folder rules against each other isn't compared, only each account's own.
+	- Against: Last round's Decided against line 'account set reshaping dotted lines into blocks: values unchanged' holds only where no key is given twice with 2 values. Such a save is now refused.
+	- Branch: dec08-2026120718074326
+	- Test case: Go [dgb00] TestSaveRefusesToMoveAnotherKeysReading, [dgb01] TestAccountEditKeepsTheReading.
+	- Verified: [dgb00] and [dgb01] fail with movedRefusal giving back nothing, and pass with it. Without it 34 of [dgb01]'s 400 generated edits changed another setting; with it the same count is refused and none changes. Quick gate, every area: test.bash 2571/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
+	- Swept: src-go writes the accounts file in 2 places: SaveFileKeepLines for account set and unset, which both check, and createNew for a file not there yet, which has no reading to keep. The flat and 2.x conversions already compare readings. [dgb01] also checks that the edited key reads what was set, or nothing after unset, and none failed.
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261207-213044
 
 - Code Review 20261207 item 2: A wrapper in GIT_SSH_COMMAND or core.sshCommand, such as 'tsh ssh' or 'autossh -M 0', makes the ssh -G read name the wrong host
 	- ID: 2026120718074308
@@ -304,7 +315,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261207 item 13: A fenced value whose body sits at its key's indent makes the repeated-key reads find keys inside the fence
 	- ID: 2026120718074521
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261207-180745
@@ -316,6 +327,16 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: Lines inside a fence aren't read as keys.
 	- Reproduced [Bug]: 2026-12-07 on b23. Confirmed. A fence indented under its key is fine.
 	- Origin: f10f079 and 645ec49 (Code Review 20261203 item 6 and 2026120402331271), allBindings and leafBindings in shcl.go. New ground in code last round added.
+	- Closed reason: Done
+	- Actual cause [Bug]: allBindings swaps each line found for a probe key and parses again. For a fenced value only the key line went, so the fence opened nowhere and a body line at the key's indent read as a key. foldedLines goes through the same search.
+	- Actual fix [Bug]: A binding notes when its value is fenced, and allBindings blanks the fence's lines along with its key line. valueEnd in shcl.go finds the last one by asking the module, a line at a time, whether a key put there still reads as the fence's text.
+	- Decisions: The fence's end is asked of the module rather than scanned for, as 2026120313535905 decided for the folds. It costs a parse per fence line, only for fenced values.
+	- Branch: dec08-2026120718074326
+	- Test case: Go [dgb02] TestFenceBodyIsNotAKey.
+	- Verified: [dgb02] fails with the fence lines left in place, on both the read and the plans, and passes with them blanked. Quick gate, every area: test.bash 2571/0, fuzz 310/0, parity 32/0.
+	- Swept: allBindings is the one place that swaps lines. everyBinding (the load, account set's count, movedRefusal) and foldedLines (both plans) go through it. A fence indented under its key was already read right and is pinned in [dgb02].
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261207-213044
 
 - Code Review 20261207 item 12: br create or br hotfix stopped after its checkout -b can't be finished by running it again
 	- ID: 2026120718074502

@@ -188,9 +188,14 @@ func allBindings(text string, found []binding, find func(*shcl.Document) []bindi
 			if b.line < 1 || b.line > len(lines) || strings.HasSuffix(lines[b.line-1], foldProbe) {
 				return out
 			}
+			// A fenced value's body goes with its line, since with the fence gone a body line at the key's indent reads as a key (2026120718074521).
+			if b.raw {
+				for n, end := b.line+1, valueEnd(lines, b.line); n <= end; n++ {
+					lines[n-1] = ""
+				}
+			}
 			// The indent stays, so what sat under the line still does.
-			at := lines[b.line-1]
-			lines[b.line-1] = at[:len(at)-len(strings.TrimLeft(at, "\ufeff \t"))] + foldProbe
+			lines[b.line-1] = foldProbeLine(lines[b.line-1])
 		}
 		probe, _ := shcl.ParseKeepLines(strings.Join(lines, "\n"), shcl.Standard)
 		found = find(probe)
@@ -202,17 +207,42 @@ func allBindings(text string, found []binding, find func(*shcl.Document) []bindi
 // foldProbe goes in place of a line everyBinding has counted. No account key or top-level setting has its name.
 const foldProbe = "gitsby-counted:"
 
-// binding is one line giving a single-valued key.
+// foldProbeLine is line as foldProbe, at its indent.
+func foldProbeLine(line string) string {
+	return line[:len(line)-len(strings.TrimLeft(line, "\ufeff \t"))] + foldProbe
+}
+
+// valueEnd is the last line of the fenced value whose key is on line n. Asked of the module rather than worked out from the fence: each line after n is swapped for a key in turn, and one inside the fence still reads as its text, the closing fence included, since the swap leaves the fence open.
+func valueEnd(lines []string, n int) int {
+	end := n
+	for ; end < len(lines); end++ {
+		probe := slices.Clone(lines)
+		// Given a value, or the module folds it into a line swapped before with none.
+		probe[end] = foldProbeLine(probe[end]) + " end"
+		doc, _ := shcl.ParseKeepLines(strings.Join(probe, "\n"), shcl.Standard)
+		// By line, since the lines swapped before this one read as keys too.
+		if slices.ContainsFunc(doc.Paths(), func(p string) bool { return isProbePath(p) && slices.Contains(doc.Lines(p), end+1) }) {
+			break
+		}
+	}
+	return end
+}
+
+func isProbePath(p string) bool { return strings.Contains(p, strings.TrimSuffix(foldProbe, ":")) }
+
+// binding is one line giving a single-valued key. raw is a fenced value, whose body runs on past the line.
 type binding struct {
 	value, disp string
 	line        int
+	raw         bool
 }
 
 func bindings(doc *shcl.Document, path, disp string) []binding {
 	lines := doc.Lines(path)
 	out := make([]binding, 0, len(lines))
 	for j := range doc.Count(path) {
-		out = append(out, binding{doc.GetStringOr(fmt.Sprintf("%s(%d)", path, j), ""), disp, lines[j]})
+		at := fmt.Sprintf("%s(%d)", path, j)
+		out = append(out, binding{doc.GetStringOr(at, ""), disp, lines[j], doc.ReadRaw(at).Status == shcl.Good})
 	}
 	return out
 }
@@ -221,12 +251,12 @@ func bindings(doc *shcl.Document, path, disp string) []binding {
 func leafBindings(doc *shcl.Document) []binding {
 	var out []binding
 	for _, p := range doc.Paths() {
-		if strings.Contains(p, strings.TrimSuffix(foldProbe, ":")) || len(doc.Children(p)) > 0 {
+		if isProbePath(p) || len(doc.Children(p)) > 0 {
 			continue
 		}
-		for _, n := range doc.Lines(p) {
+		for j, n := range doc.Lines(p) {
 			if n > 0 {
-				out = append(out, binding{line: n})
+				out = append(out, binding{line: n, raw: doc.ReadRaw(fmt.Sprintf("%s(%d)", p, j)).Status == shcl.Good})
 			}
 		}
 	}

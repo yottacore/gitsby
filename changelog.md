@@ -55,6 +55,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `account set` and `account unset` refuse a save that would change what any key but the edited one reads, and name the key and the line read now. Where a key was given on more than one line with different values, a save that rewrote the file could read another of them: with `account.w.email` given `a@x`, `b@x`, then `a@x`, adding a key to `w` read `b@x` after.
+
+- A fenced value whose body sits at its key's indent is read as one value. Where the key was given again around it, a body line such as `name: B` was read as the key, and the plan of `account set` named such a line as one the save drops.
+
 - The plans of `account set` and `account unset` name each line that only repeats an earlier line's key and value, when the save rewrites the file and drops it. The save took it out without a word: for `email: a@x`, `email: b@x`, `email: a@x`, unset showed 2 lines and removed 3.
 
 - On Windows, file lists are cut to the console's width. They were cut at 100 columns whatever the width, so in a narrower console each long line wrapped.

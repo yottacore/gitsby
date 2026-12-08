@@ -1577,6 +1577,9 @@ func (a *app) accountSetPlan() (accountSetTarget, error) {
 	if err := lostRefusal(t, kept); err != nil {
 		return t, err
 	}
+	if err := movedRefusal(t, name, after); err != nil {
+		return t, err
+	}
 	if !kept && !tidy && !t.creates && !t.converts {
 		t.reshapes = true
 	}
@@ -1690,6 +1693,94 @@ func lostRefusal(t accountSetTarget, kept bool) error {
 	return nil
 }
 
+// movedRefusal refuses a save whose text reads any setting differently from the file, the edited key aside, as a conversion is held to the whole reading. A key given on more than one line was read from another one once a rewrite dropped a folded line, or put dotted lines and a block of one account in another order (2026120718074326).
+func movedRefusal(t accountSetTarget, name, after string) error {
+	if t.creates {
+		return nil
+	}
+	parse := func(text string) *shcl.Document {
+		doc, _ := shcl.ParseKeepLines(text, shcl.Standard)
+		return doc
+	}
+	doc := parse(t.src)
+	was, now := settingsRead(t.src, doc), settingsRead(after, parse(after))
+	delete(was, acctKey{name, t.field})
+	delete(now, acctKey{name, t.field})
+	type moved struct {
+		at       binding
+		lines    int
+		was, now string
+	}
+	var first *moved
+	keys := maps.Clone(was)
+	maps.Copy(keys, now)
+	for key := range keys {
+		if was[key] == now[key] {
+			continue
+		}
+		find, disp := key.bindings, "account["+key.acct+"]."+key.field
+		if key.acct == "" {
+			find, disp = func(d *shcl.Document) []binding { return bindings(d, key.field, key.field) }, key.field
+		}
+		given := allBindings(t.src, find(doc), find)
+		m := moved{at: binding{disp: disp}, lines: len(given), was: was[key], now: now[key]}
+		if len(given) > 0 {
+			slices.SortStableFunc(given, func(x, y binding) int { return cmp.Compare(x.line, y.line) })
+			m.at = given[len(given)-1]
+		}
+		if first == nil || m.at.line < first.at.line || m.at.line == first.at.line && m.at.disp < first.at.disp {
+			first = &m
+		}
+	}
+	if first == nil {
+		return nil
+	}
+	shown := func(v string) string {
+		if v == "" {
+			return "(unset)"
+		}
+		return printable(v)
+	}
+	why, fix := "The save would read it from another line.", "Edit it by hand."
+	if first.lines > 1 {
+		why, fix = "It is given on more than one line, and the save would read another one.", "Leave it on one line, then run this again."
+		if !t.converts {
+			why = fmt.Sprintf("It is given on more than one line. Line %d is read now, and the save would read another one.", first.at.line)
+		}
+	}
+	return refusalBlock(fmt.Sprintf("The save would change what '%s' reads, from %s to %s.", printable(first.at.disp), shown(first.was), shown(first.now)), [][]string{
+		noteLines("File", nativePath(t.file)),
+		noteLines("Why", why),
+		noteLines("Kept", "Nothing was written."),
+		noteLines("Fix", fix),
+	}, nil)
+}
+
+// settingsRead is every setting the load reads from text, by account and key, the top-level protocol under no account. Folder rules are one entry per account, in the order they're declared.
+func settingsRead(text string, doc *shcl.Document) map[acctKey]string {
+	c := &config{values: map[string]string{}}
+	c.loadDoc(text, doc)
+	out := map[acctKey]string{}
+	for key, value := range c.values {
+		k := acctKey{field: key}
+		if rest, ok := strings.CutPrefix(key, "account."); ok {
+			at := strings.LastIndexByte(rest, '.')
+			k = acctKey{rest[:at], rest[at+1:]}
+		}
+		out[k] = value
+	}
+	for field, rules := range map[string][]acctRule{"path": c.paths, "pathcontains": c.segments} {
+		for _, r := range rules {
+			k := acctKey{r.acct, field}
+			if out[k] != "" {
+				out[k] += ", "
+			}
+			out[k] += r.written
+		}
+	}
+	return out
+}
+
 // accountUnsetPlan resolves what 'account unset' would take out: every line of the key
 // in every block of that name, since the loader merges them.
 func (a *app) accountUnsetPlan() (t accountSetTarget, done bool, err error) {
@@ -1774,6 +1865,9 @@ func (a *app) accountUnsetPlan() (t accountSetTarget, done bool, err error) {
 	}
 	after, kept := t.doc.ToTextKeepLines()
 	if err := lostRefusal(t, kept); err != nil {
+		return t, false, err
+	}
+	if err := movedRefusal(t, name, after); err != nil {
 		return t, false, err
 	}
 	// The module takes a key's comments and the lines under it along with it, and a key on a dotted line leaves its blocks behind as lines of their own, so the plan is read off the text the save writes rather than the key lines. A rewrite has no file line numbers to give, so it compares layouts. The module's layout has no folded line, so a file in it but for those is compared as it is, and one that isn't gets them named after the rest.
