@@ -212,7 +212,8 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261207 item 2: A wrapper in GIT_SSH_COMMAND or core.sshCommand, such as 'tsh ssh' or 'autossh -M 0', makes the ssh -G read name the wrong host
 	- ID: 2026120718074308
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
+	- Closed reason: Done
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
 	- Opened: 20261207-180743
@@ -225,6 +226,19 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Reproduced [Bug]: 2026-12-07 on b23, with stand-ins. 56a5484 reads gitea.walk.test in every case. Confirmed.
 	- Possible cause [Bug]: sshConfigArgs in remote.go passes the command's words whenever the program isn't plink. git itself probes an unknown program with -G and falls back to no options.
 	- Origin: 552c025 (Code Review 20261203 item 19), whose Decisions picked PATH's ssh with the command's words and didn't consider a program that isn't ssh. sshTakesOptions rules out only plink. Regression.
+	- Actual cause [Bug]: sshConfigArgs handed PATH's ssh every word after the command's program, whatever the program was. A wrapper's words are its own, so ssh read 'ssh' (from 'tsh ssh') or '0' (from 'autossh -M 0') as the host, and took '-f <file>' (from sshpass) as its own -f and failed.
+	- Actual fix [Bug]: sshConfigArgs passes the command's words only when its program is ssh by name, as git reads the name: any folder, any case, '.exe' or not (sshProgram in remote.go). Any other program gets plain 'ssh -G', as before 552c025. design.md says so under the ssh identity notes.
+	- Against: 2026120313540184, 'The -G read runs PATH's ssh with the command's words'. Still PATH's ssh, and still the words when the program is ssh. That decision weighed only ssh's own -F and -o.
+	- Decisions: Going by the program's name rather than running the wrapper's own -G, as git's probe of an unknown program does. That keeps the recorded call not to run the command's program, and costs no extra spawn. A wrapper's own -F or -o for ssh isn't read, as before 552c025.
+		- GIT_SSH_VARIANT=ssh doesn't let a wrapper's words in. It says the program takes ssh's options, not that its words are ssh's.
+	- Branch: dec08-2026120718074308
+	- Test case: Go [dgb0d] TestSSHConfigReadSkipsAWrappersWords, with real ssh: the alias lookup and the SSH line's read name gitea.walk.test for 'tsh ssh', 'autossh -M 0', 'sshpass -f ~/.pw ssh' and '/opt/ssh-wrap -l bob', ssh by name or path still has its words read, and git hands the wrapper that host.
+		- Note: 2026-12-08, Go [dg6bc] TestSSHConfigReadTakesTheSSHCommand: its '/opt/ssh-wrap -F c' assert changed from 'ssh -F c -G -- h' to 'ssh -G -- h', since that program isn't ssh, as this item asks. A '/usr/bin/ssh -F c' case keeps the words-by-path check.
+	- Verified: [dgb0d] fails on the unfixed remote.go, with hosts 'ssh' and '0.0.0.0', no host for sshpass, and user bob for the wrapper's '-l bob', and passes after. Quick gate passed, all areas: test.bash 2571/0, fuzz 310/0, parity 32/0, with [dgb0d] run in the image. gosec 34, as on dev.
+	- Swept: every ssh -G read goes through sshConfigArgs, from resolveSSHHost (the alias lookup) and showSSHLine. sshConfigText runs nothing else. The login probe runs the command's own program with its words, which is what git runs. sshTakesOptions takes its name from the same sshProgram.
+	- Note: Examined and left alone: remoteEnv adds the time limit options to a wrapper's command, and the login probe hands a wrapper -T and -o, as git does once its own -G probe answers. Wrappers such as autossh and sshpass pass them on to ssh. The SSH line still takes a key from an '-i' among a wrapper's words, which those wrappers also pass on.
+	- Acceptance signoff: Self-closed: reproduced against real ssh, its test failed before the fix and passes after, and the sweep is answered.
+	- Closed: 20261207-213612
 
 - Code Review 20261207 item 18: 3 new history footer lines have one tab where the rest have 2
 	- ID: 2026120718074617

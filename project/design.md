@@ -376,6 +376,7 @@ The rule for where each push may go. A remote other than origin is one that `bra
 		- The identity probe also ends ssh itself, 5 s past those limits, for an ssh that ignores them.
 		- Windows' own OpenSSH (9.5p2) never exits once it has written to a stderr that is a pipe, even after it gives up on the server (Win32-OpenSSH#1427). To NUL or a file it exits as it should. So on Windows the identity probe and the remote probe read what ssh and git said back from a temp file rather than a pipe. The fetch's stderr is NUL already. A command that writes to gitsby's own stderr, such as `br prune`'s ask of origin and every step, gets whatever the user gave gitsby, as git run by hand would.
 	- An `ssh://` URL's port goes to the identity probe and the `ssh -G` read as `-p`, after the command's own words, the way git hands it to ssh for the fetch.
+	- The `ssh -G` read takes the command's words only when its program is ssh. A wrapper such as `autossh -M 0` or `tsh ssh` has words of its own, and ssh read them as the host to look up.
 	- The key named in the identity line comes from the same place, so the line cannot report the right account beside the wrong key file. Half-right is worse than either half alone: it invites you to trust whichever half happens to be wrong.
 
 - Which account you act as is decided by the folder you are in.
