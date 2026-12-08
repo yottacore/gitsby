@@ -44,33 +44,6 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Related IDs: 2026120619033412
 	- Requirements [Feature]: pr <number> on Gitea shows tea's detail view and no diff, since tea has no diff command in any release up to 0.16.0. One way: fetch origin's refs/pull/<n>/head and run git diff against the base's merge base, which reads the base from tea's list as pr ok does.
 
-- pr <n> and pr ok can't read a pull request through Debian's tea 0.9.2
-	- ID: 2026120619033412
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261206-190334
-	- Opened by:
-	- Related IDs: 2026120519113980, 2026120716011645
-	- Steps to reproduce [Bug]: With tea-cli 0.9.2, Debian's package, run gitsby pr 7 or gitsby pr ok 7 on a Gitea origin.
-	- Incorrect behavior [Bug]: tea 0.9.2's pulls <n> prints its detail view and ignores --fields and --output, so pr 7 shows the detail without the diff, and readPr gets no tsv table and pr ok refuses with Can't read PR #7.
-	- Expected behavior [Bug]: pr <n> and pr ok read the pull request on tea 0.9.2, or refuse naming the tea version they need, as raw tea does for the token.
-	- Origin: The tea path's first port. Found during 2026120519113980, 2026-12-06: tea-cli 0.9.2 against a stand-in Gitea answered pulls --remote origin --fields index,head,base,state --output tsv 7 through its detail printer, not the table, by the stack of a crash in that printer. Not checked end to end, and whether tea 0.11 and later honor --fields there is unchecked. Plausible.
-	- Closed reason: Done
-	- Reproduced [Bug]: 2026-12-07 with tea-cli 0.9.2 against a local Gitea 1.24.7: pulls --remote origin --fields index,head,base,state --output tsv 1 printed the detail view, and pulls list honored --fields and --output. Confirmed.
-	- Actual cause [Bug]: tea's detail view, pulls <n>, ignores --fields and --output in every release up to 0.16.0, read in each tag's source. Only pulls list prints a table. 0.12.0 and later answer --output json there, without a fork's owner. Before 0.12.0, pulls list also drops --page and --limit and gives the Gitea's first page alone.
-	- Actual fix [Bug]: readPr finds the pull request in tea's list, with --state all, newest first, 50 at a time. When a second page starts where the first did, tea dropped --page, and a pull request not on the first page is refused, naming tea 0.12.0. pr <n> no longer passes --fields to the detail view. design.md and the changelog say so.
-	- Branch: dec07-2026120619033412
-	- Test case: Go TestReadTeaPr [dganx]; test.bash [dgany], [dganz].
-		- 20261207: TestPrViewArgsPerTool [dd5ga] expects tea's detail call as pulls --remote origin 7, where it expected pulls --remote origin --fields <fields> 7, and no longer checks that the field list holds diff, since no tea release reads it. TestTeaNamesOrigin [dg9ea]'s stand-in answers the list read, and test.bash's fake tea prints the detail view for pulls <n>, as real tea does. What each checks is otherwise unchanged.
-	- Verified: [dganx] fails with the old detail call put back and passes with the fix. With test.bash's fake tea, the build before the fix gives "Can't read PR" where [dgany] and [dfnbv] want the refusals they name, and passes --fields to the detail view where [dganz] wants none. All 3 pass with the fix. The quick gate passed with lint, unit and suite. Against the local Gitea with 60 pull requests, the fixed build's pr ok merged #4 through tea-cli 0.9.2, read #45, and refused #3 naming tea 0.12.0. Through tea 0.16.0, built from its tag, it paged to #3 and merged it. gosec 34, as on dev.
-	- Swept: every tea call that reads a pull request: readPr, the detail view in prViewArgs, and openPrForBranch, whose list already takes --fields and --output. Before 0.12.0 that list holds only the first page of open pull requests, which costs only pr create's courtesy message. The gh and glab reads ask for JSON their tools honor.
-	- Decisions: tea 0.12.0 is the first that pages its list, and no release honors --fields on pulls <n>. One read through the list, rather than the JSON detail from 0.12.0, since Debian's tea and source builds both report their version as development, and the JSON loses a fork's owner. The diff in pr <n> on Gitea is filed as 2026120716011645, since tea has none.
-	- Acceptance signoff: Self-closed: reproduced with real tea, its test fails before the fix and passes after, checked end to end against a local Gitea, and the sweep is answered.
-	- Closed: 20261207-160132
-	- Commit: 8593658
-
 - Code Review 20261203 enhancement 5: Drop net/url from the URL host read, which adds 98 KB to the release binary
 	- ID: 2026120313540504
 	- Type: Enhancement
@@ -5458,6 +5431,33 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: stage 7's harness on gover after round 4, 2026-10-04. b26: Go tests pass, and test.bash against the universal build 1255/0. vmFreeBSD, vmDebARM64 and vm925w: Go tests pass. The Unix boxes ran Go tests only this time, since no Unix builds were passed. Their full test.bash ran earlier the same day and failed only `[db712]`, fixed since.
 	- Acceptance signoff: Self-closed: tested on every box, and its one question is answered.
 	- Closed: 20261004-190953
+
+- pr <n> and pr ok can't read a pull request through Debian's tea 0.9.2
+	- ID: 2026120619033412
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261206-190334
+	- Opened by:
+	- Related IDs: 2026120519113980, 2026120716011645
+	- Steps to reproduce [Bug]: With tea-cli 0.9.2, Debian's package, run gitsby pr 7 or gitsby pr ok 7 on a Gitea origin.
+	- Incorrect behavior [Bug]: tea 0.9.2's pulls <n> prints its detail view and ignores --fields and --output, so pr 7 shows the detail without the diff, and readPr gets no tsv table and pr ok refuses with Can't read PR #7.
+	- Expected behavior [Bug]: pr <n> and pr ok read the pull request on tea 0.9.2, or refuse naming the tea version they need, as raw tea does for the token.
+	- Origin: The tea path's first port. Found during 2026120519113980, 2026-12-06: tea-cli 0.9.2 against a stand-in Gitea answered pulls --remote origin --fields index,head,base,state --output tsv 7 through its detail printer, not the table, by the stack of a crash in that printer. Not checked end to end, and whether tea 0.11 and later honor --fields there is unchecked. Plausible.
+	- Closed reason: Done
+	- Reproduced [Bug]: 2026-12-07 with tea-cli 0.9.2 against a local Gitea 1.24.7: pulls --remote origin --fields index,head,base,state --output tsv 1 printed the detail view, and pulls list honored --fields and --output. Confirmed.
+	- Actual cause [Bug]: tea's detail view, pulls <n>, ignores --fields and --output in every release up to 0.16.0, read in each tag's source. Only pulls list prints a table. 0.12.0 and later answer --output json there, without a fork's owner. Before 0.12.0, pulls list also drops --page and --limit and gives the Gitea's first page alone.
+	- Actual fix [Bug]: readPr finds the pull request in tea's list, with --state all, newest first, 50 at a time. When a second page starts where the first did, tea dropped --page, and a pull request not on the first page is refused, naming tea 0.12.0. pr <n> no longer passes --fields to the detail view. design.md and the changelog say so.
+	- Branch: dec07-2026120619033412
+	- Test case: Go TestReadTeaPr [dganx]; test.bash [dgany], [dganz].
+		- 20261207: TestPrViewArgsPerTool [dd5ga] expects tea's detail call as pulls --remote origin 7, where it expected pulls --remote origin --fields <fields> 7, and no longer checks that the field list holds diff, since no tea release reads it. TestTeaNamesOrigin [dg9ea]'s stand-in answers the list read, and test.bash's fake tea prints the detail view for pulls <n>, as real tea does. What each checks is otherwise unchanged.
+	- Verified: [dganx] fails with the old detail call put back and passes with the fix. With test.bash's fake tea, the build before the fix gives "Can't read PR" where [dgany] and [dfnbv] want the refusals they name, and passes --fields to the detail view where [dganz] wants none. All 3 pass with the fix. The quick gate passed with lint, unit and suite. Against the local Gitea with 60 pull requests, the fixed build's pr ok merged #4 through tea-cli 0.9.2, read #45, and refused #3 naming tea 0.12.0. Through tea 0.16.0, built from its tag, it paged to #3 and merged it. gosec 34, as on dev.
+	- Swept: every tea call that reads a pull request: readPr, the detail view in prViewArgs, and openPrForBranch, whose list already takes --fields and --output. Before 0.12.0 that list holds only the first page of open pull requests, which costs only pr create's courtesy message. The gh and glab reads ask for JSON their tools honor.
+	- Decisions: tea 0.12.0 is the first that pages its list, and no release honors --fields on pulls <n>. One read through the list, rather than the JSON detail from 0.12.0, since Debian's tea and source builds both report their version as development, and the JSON loses a fork's owner. The diff in pr <n> on Gitea is filed as 2026120716011645, since tea has none.
+	- Acceptance signoff: Self-closed: reproduced with real tea, its test fails before the fix and passes after, checked end to end against a local Gitea, and the sweep is answered.
+	- Closed: 20261207-160132
+	- Commit: 8593658
 
 - The README's build line fails on a signed commit under log.showSignature
 	- ID: 2026120522180881
