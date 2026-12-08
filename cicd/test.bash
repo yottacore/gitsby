@@ -9270,7 +9270,7 @@ LGEOF
 	## Closed reason: isn't it, and old-format items, open ones and Canceled ones have none to give.
 	printf '%s\n' '# Backlog' '' '## Issues' '' '- Bug one' $'\t- ID: 2026010100000001' $'\t- Status: Closed' $'\t- Closed reason: Done' $'\t- Acceptance signoff: Self-closed: x' '' \
 		'- Bug two' $'\t- ID: 2026010100000002' $'\t- Status: Closed' $'\t- Closed reason: Done' $'\t- Acceptance signoff: Self-closed: x' $'\t- Closed: 20260101-120000' '' \
-		'- Bug three' $'\t- Status: Queued' '' '- Bug four' $'\t- Status: Canceled' '' '- Bug five' $'\t- Status: Closed' $'\t- Acceptance signoff: Self-closed: x' '' \
+		'- Bug three' $'\t- Status: Queued' '' '- Bug four' $'\t- Status: Canceled' '' '- Bug five' $'\t- Status: Closed' $'\t- Closed reason: Moot' $'\t- Acceptance signoff: Self-closed: x' '' \
 		'## Old format' '' $'\t- ✅ Bug six' $'\t\t- Status: Closed' > "${bl}/project/no-closed.md"
 	fAssert "[dfq27] and fails a closed item with no Closed row, by ID where it has one, leaving the rest be" \
 		bash -c "out=\$('${bl}/cicd/utility/backlog-check.bash' -q --backlog '${bl}/project/no-closed.md' 2>&1); [[ \$? == 1 ]] && [[ \$(grep -c '^  ' <<< \"\$out\") == 2 ]] && grep -qxF '  2026010100000001 Bug one' <<< \"\$out\" && grep -qxF '  Bug five' <<< \"\$out\""
@@ -9278,15 +9278,26 @@ LGEOF
 		bash -c "awk '{ print } /^\t- Status: Closed\$/ { print \"\t- Closed: 20260101-120000\" }' '${bl}/project/no-closed.md' > '${bl}/project/no-closed-ok.md' && '${bl}/cicd/utility/backlog-check.bash' --backlog '${bl}/project/no-closed-ok.md'"
 	## A closed item with no Acceptance signoff row saying why it closed. 41 closed by hand had none.
 	## An empty row says nothing, and a sub-bullet a level down isn't the item's row.
-	printf '%s\n' '# Backlog' '' '## Issues' '' '- Bug one' $'\t- ID: 2026010100000001' $'\t- Status: Closed' $'\t- Closed: 20260101-120000' $'\t- Progress log:' $'\t\t- Acceptance signoff: x' '' \
-		'- Bug two' $'\t- ID: 2026010100000002' $'\t- Status: Closed' $'\t- Acceptance signoff: Self-closed: x' $'\t- Closed: 20260101-120000' '' \
-		'- Bug three' $'\t- Status: Closed' $'\t- Acceptance signoff: ' $'\t- Closed: 20260101-120000' '' \
+	printf '%s\n' '# Backlog' '' '## Issues' '' '- Bug one' $'\t- ID: 2026010100000001' $'\t- Status: Closed' $'\t- Closed reason: Done' $'\t- Closed: 20260101-120000' $'\t- Progress log:' $'\t\t- Acceptance signoff: x' '' \
+		'- Bug two' $'\t- ID: 2026010100000002' $'\t- Status: Closed' $'\t- Closed reason: Done' $'\t- Acceptance signoff: Self-closed: x' $'\t- Closed: 20260101-120000' '' \
+		'- Bug three' $'\t- Status: Closed' $'\t- Closed reason: Done' $'\t- Acceptance signoff: ' $'\t- Closed: 20260101-120000' '' \
 		'- Bug four' $'\t- Status: Queued' '' '- Bug five' $'\t- Status: Canceled' '' \
 		'## Old format' '' $'\t- ✅ Bug six' $'\t\t- Status: Closed' > "${bl}/project/no-signoff.md"
 	fAssert "[dfq2k] and fails a closed item with no Acceptance signoff row, or an empty one, by ID where it has one, leaving the rest be" \
 		bash -c "out=\$('${bl}/cicd/utility/backlog-check.bash' -q --backlog '${bl}/project/no-signoff.md' 2>&1); [[ \$? == 1 ]] && [[ \$(grep -c '^  ' <<< \"\$out\") == 2 ]] && grep -qxF '  2026010100000001 Bug one' <<< \"\$out\" && grep -qxF '  Bug three' <<< \"\$out\""
 	fAssertOut "[dfq2m] and passes once each says why, counting the closed items" 'Acceptance signoff: present on every closed item \(3 listed\)' \
 		bash -c "awk '/^\t- Acceptance signoff:/ { next } { print } /^\t- Status: Closed\$/ { print \"\t- Acceptance signoff: Self-closed: x\" }' '${bl}/project/no-signoff.md' > '${bl}/project/no-signoff-ok.md' && '${bl}/cicd/utility/backlog-check.bash' --backlog '${bl}/project/no-signoff-ok.md'"
+	## A closed item with no Closed reason row saying which. 3 had the template's 'Closed reason [Closed]:' label, which the backlog helper doesn't read as one. An empty row, or one a level down, isn't it either.
+	printf '%s\n' '# Backlog' '' '## Issues' '' '- Bug one' $'\t- ID: 2026010100000001' $'\t- Status: Closed' $'\t- Closed reason [Closed]: Done' $'\t- Acceptance signoff: Self-closed: x' $'\t- Closed: 20260101-120000' '' \
+		'- Bug two' $'\t- ID: 2026010100000002' $'\t- Status: Closed' $'\t- Closed reason: Done' $'\t- Acceptance signoff: Self-closed: x' $'\t- Closed: 20260101-120000' '' \
+		'- Bug three' $'\t- Status: Closed' $'\t- Closed reason: ' $'\t- Acceptance signoff: Self-closed: x' $'\t- Closed: 20260101-120000' '' \
+		'- Bug four' $'\t- Status: Closed' $'\t- Acceptance signoff: Self-closed: x' $'\t- Closed: 20260101-120000' $'\t- Progress log:' $'\t\t- Closed reason: Done' '' \
+		'- Bug five' $'\t- Status: Queued' '' '- Bug six' $'\t- Status: Canceled' '' \
+		'## Old format' '' $'\t- ✅ Bug seven' $'\t\t- Status: Closed' > "${bl}/project/no-reason.md"
+	fAssert "[dgc2a] and fails a closed item with no Closed reason row, an empty one, or the template's label, by ID where it has one, leaving the rest be" \
+		bash -c "out=\$('${bl}/cicd/utility/backlog-check.bash' -q --backlog '${bl}/project/no-reason.md' 2>&1); [[ \$? == 1 ]] && [[ \$(grep -c '^  ' <<< \"\$out\") == 3 ]] && grep -qxF '  2026010100000001 Bug one' <<< \"\$out\" && grep -qxF '  Bug three' <<< \"\$out\" && grep -qxF '  Bug four' <<< \"\$out\""
+	fAssertOut "[dgc2b] and passes once each says which, counting the closed items" 'Closed reason: present on every closed item \(4 listed\)' \
+		bash -c "awk '/^\t- Closed reason/ { next } { print } /^\t- Status: Closed\$/ { print \"\t- Closed reason: Done\" }' '${bl}/project/no-reason.md' > '${bl}/project/no-reason-ok.md' && '${bl}/cicd/utility/backlog-check.bash' --backlog '${bl}/project/no-reason-ok.md'"
 	## A Commit: row naming a commit that isn't on the branch. A round's squash left 109 rows naming commits that never reached dev. One commit here is on a side branch, and one hash is in no repo.
 	local bc="${work}/bl-commit" cA cB cC
 	mkdir -p "${bc}/cicd/utility" "${bc}/project"
@@ -12520,3 +12531,4 @@ fEcho_Clean "passed: ${pass}, failed: ${fail}, skipped: ${skips}"
 ##		- 20261207 JC: A 2.x file kept for a quoted name or for items under email gets a Fix for that kind of line, [dgb3k].
 ##		- 20261208 JC: A refusal check fails on a Go panic or goroutine dump, through fAssertFail and fRefuses, [dgb4v]. [dg5jg] flags a negated gitsby run.
 ##		- 20261208 JC: arm64 builds only with --long or a hands-off full run, [dgbzd] to [dgbzg]. [dedn8], [dedn9], [dedna], [de4bt] and [ddg83] follow.
+##		- 20261208 JC: The backlog gate fails a closed item with no Closed reason row, [dgc2a] and [dgc2b].

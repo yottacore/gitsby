@@ -172,13 +172,24 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261207 enhancement 5: backlog-check should want a Closed reason row on every closed item
 	- ID: 2026120718074711
 	- Type: Enhancement
-	- Status: Queued
+	- Status: Closed
+	- Closed reason: Done
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261207-180747
 	- Opened by:
 	- Requirements [Feature]: 3 items had the template's 'Closed reason [Closed]:' label, which the helper doesn't read as a Closed reason. Those were fixed with this review. The check fails on a closed item with no 'Closed reason:' row.
 	- Origin: bb50d37 and 9cacbe1. The rule is in memory.md's Backlog statuses decision, and nothing checks it.
+	- Actual fix [Feature]: backlog-check.bash has a sixth rule: a closed item in the new format with no `Closed reason:` row, or an empty one, is a finding, named by ID. The template's label, or a row a level down, doesn't count. The real backlog passes it as it is.
+	- Decisions:
+		- The rule wants a value, and doesn't check it against the list of reasons. The issue asks for the row, and the list has differed between the template and the directives.
+		- The older fixtures for the Closed and Acceptance signoff rules got a `Closed reason:` row on each closed item, so each still fails only on its own rule.
+	- Branch: dec08b-2026120718074711
+	- Test case: test.bash [dgc2a] and [dgc2b].
+	- Verified: [dgc2a] and [dgc2b] fail with the backlog-check.bash from before this fix and pass with it, as do [dfq27] to [dfq2m]. `--backlog-run-quick` passed with every area, in the image and on the box. shellcheck clean. backlog-check.bash passes on the real backlog.
+	- Swept: rules 3 and 4 read the same closed items in one scan, which now sets all three. config.bash's stage 1 comment points at the script's header, which lists the new rule. No other script in the repo reads a Closed reason row.
+	- Closed: 20261208-154623
+	- Acceptance signoff: Self-closed: the item's intent was clear and its test passes.
 
 - Code Review 20261207 enhancement 2: The suite's self-checks read a command by one spelling
 	- ID: 2026120718074654
