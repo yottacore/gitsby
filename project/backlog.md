@@ -33,6 +33,16 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- glabNamedHosts reads glab's command from args[0], so a flag with a value before the subcommand hides the other host's warning
+	- ID: 2026120720544548
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261207-205445
+	- Opened by:
+	- Origin: Twin of 2026120718074386, left alone by its fix in round dec08. glab's token stays pinned to the account's host, so only the warning is lost.
+
 - Refuse finishing a release whose main push never went, when run from dev with uncommitted changes
 	- ID: 2026120720183799
 	- Type: Enhancement
@@ -110,6 +120,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Closed: 20261207-205307
 	- Branch: dec08-2026120718074386
 	- Closed reason: Done
+	- Commit: 7f6fccc
 
 - Code Review 20261207 item 5: Under raw gh and repo create, gh's own login for any host but the grant's is never used
 	- ID: 2026120718074366
@@ -139,6 +150,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after. The Against narrows a decision without changing where the grant's token may go.
 	- Closed: 20261207-205307
 	- Branch: dec08-2026120718074386
+	- Commit: 7f6fccc
 
 - Code Review 20261207 item 4: account apply replaces a dangling ~/.gitconfig link with a plain file
 	- ID: 2026120718074346
@@ -244,6 +256,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Acceptance signoff: Self-closed: docs only, naming a decided behavior.
 	- Closed: 20261207-205307
 	- Branch: dec08-2026120718074386
+	- Commit: 7f6fccc
 
 - Code Review 20261207 item 15: fAssertNotPlan passes when the run prints no plan
 	- ID: 2026120718074560
