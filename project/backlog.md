@@ -126,6 +126,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: coreSSHCommand is the only reader of core.sshCommand, and every caller goes through its cache. deleteMergedHere is the only delete that asks git about HEAD first. Every measure the fold lowered was lowered in spawn-count.bash.
 	- Acceptance signoff: Self-closed: the rises are traced to their cause and taken back, and the new tests fail before the fix and pass after.
 	- Closed: 20261208-150350
+	- Commit: 9aa861c
 
 - Code Review 20261207 enhancement 6: design.md's table of edits kept over the pipeline's pull has no row for an untracked file in the way
 	- ID: 2026120718074731
