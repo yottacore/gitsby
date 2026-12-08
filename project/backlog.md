@@ -52,6 +52,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Test case: test.bash [dgbzd] to [dgbzg], with [dedn8], [dedn9], [dedna], [de4bt] and [ddg83] changed to match.
 	- Acceptance signoff: Self-closed: asked for directly, and its tests failed before the fix and pass after.
 	- Closed: 20261208-142144
+	- Commit: b6b55e9
 
 - A 2.x line of a name with no colon and a no-break space after it keeps the file, where writing it without the space would convert
 	- ID: 2026120723364446
