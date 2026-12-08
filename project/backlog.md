@@ -437,6 +437,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
 	- Closed: 20261207-230237
 	- Verified: [dgb2z] and [dgb30] fail on the build before the fix and pass with it. [dgb31] fails with envAtTop changing nothing, and with goneFolder's -C put back outside topGit. The quick gate with every area passed: test.bash 2593/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
+	- Commit: 423e528
 
 - Code Review 20261207 item 10: The hand-merge lines for a hotfix's back-merge say a plain git merge, which merge.ff=only refuses
 	- ID: 2026120718074464
