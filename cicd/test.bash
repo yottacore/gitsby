@@ -825,24 +825,34 @@ fGateContainerBuilds(){
 	mkdir -p "${gateDir}/home/.local/bin"
 	fGateSays 0 'Step [0-9]+ of [0-9]+; PASS Remote tests \]$' -y --no-fuzz --no-demogif --no-sync --no-publish \
 		&& fGateCalled "^docker run --rm --init --name gitsby-[0-9]{8}-[0-9]{6}_[0-9]{3}-go-build-[0-9]+ --label dev\.project=gitsby --label dev\.run=[0-9]{8}-[0-9]{6}_[0-9]{3} --cpus [1-9][0-9]* --cpu-shares 256 .* -e CGO_ENABLED=0 -e GOAMD64=v1 -e GOOS=linux -e GOARCH=amd64 -w ${src} ${img} nice -n 19 go build .* -o ${src}/gitsby-linux-amd64 \.\$" \
-			"^docker run .* -e GOOS=darwin -e GOARCH=amd64 -w ${src} ${img} nice -n 19 go build " "^docker run .* -e GOOS=darwin -e GOARCH=arm64 -w ${src} ${img} nice -n 19 go build " \
+			"^docker run .* -e GOOS=darwin -e GOARCH=amd64 -w ${src} ${img} nice -n 19 go build " \
 			"^docker run .* -e GOOS=freebsd -e GOARCH=amd64 -w ${src} ${img} nice -n 19 go build " "^image=${img} run=[0-9]{8}-[0-9]{6}_[0-9]{3}\$" \
-		&& ! fGateCalled '^go build' && [[ -f "${gateDir}/home/.local/bin/gitsby" ]] \
+		&& ! fGateCalled '^go build' && ! fGateCalled '-e GOARCH=arm64 ' && [[ -f "${gateDir}/home/.local/bin/gitsby" ]] \
 		&& grep -qF 'OK: installed (linux/amd64) -> '"${gateDir}/home/.local/bin/gitsby" "${gateOut}" || rc=1
 	rm -f -- "${gateDir:?}/home/.local/bin/gitsby"; rmdir "${gateDir}/home/.local/bin" "${gateDir}/home/.local" 2>/dev/null || true
 	return "${rc}"
 }
-## --quick's cross-builds of the Unix boxes' targets as well.
+## --long builds arm64 too: the universal Mac dogfood, and the arm64 box's build for stage 7.
+fGateContainerBuildsLong(){
+	local rc=0 img='gitsby-cicd:[0-9a-f]{12}' src="${gateDir}/src-go"
+	mkdir -p "${gateDir}/home/.local/bin"
+	fGateSays 0 'Step [0-9]+ of [0-9]+; PASS Remote tests \]$' -y --long --no-fuzz --no-demogif --no-sync --no-publish \
+		&& fGateCalled "^docker run .* -e GOOS=darwin -e GOARCH=arm64 -w ${src} ${img} nice -n 19 go build .* -o ${src}/gitsby-darwin-universal-arm64 \.\$" \
+			"^docker run .* -e GOOS=linux -e GOARCH=arm64 -w ${src} ${img} nice -n 19 go build .* -o ${src}/gitsby-linux-arm64 \.\$" '^macho-universal\.bash ' || rc=1
+	rm -f -- "${gateDir:?}/home/.local/bin/gitsby"; rmdir "${gateDir}/home/.local/bin" "${gateDir}/home/.local" 2>/dev/null || true
+	return "${rc}"
+}
+## --quick's cross-builds of the Unix boxes' targets as well, less arm64.
 fGateContainerQuickBuilds(){
-	fGateSays 0 'OK: cross-built ' -y --quick --no-sync --no-publish --no-dogfood \
-		&& fGateCalled '^docker run .* -e GOOS=freebsd -e GOARCH=amd64 .* gitsby-cicd:[0-9a-f]{12} nice -n 19 go build ' '^docker run .* -e GOOS=linux -e GOARCH=arm64 .* go build ' \
-		&& ! fGateCalled '^go build'
+	fGateSays 0 'OK: cross-built freebsd/amd64 \]$' -y --quick --no-sync --no-publish --no-dogfood \
+		&& fGateCalled '^docker run .* -e GOOS=freebsd -e GOARCH=amd64 .* gitsby-cicd:[0-9a-f]{12} nice -n 19 go build ' \
+		&& ! fGateCalled '^go build' && ! fGateCalled '-e GOARCH=arm64 '
 }
 ## --no-container builds them here, an image left in the caller's environment included, and
 ## hands the harness none.
 fGateHereBuilds(){
 	GITSBY_CICD_IMAGE=stale fGateSays 0 'Step [0-9]+ of [0-9]+; PASS Remote tests \]$' -y --no-container --no-fuzz --no-demogif --no-sync --no-publish --no-dogfood \
-		&& fGateCalled '^go build .* -o .*/src-go/gitsby-darwin-universal-amd64 \.$' '^go build .* -o .*/src-go/gitsby-freebsd-amd64 \.$' \
+		&& fGateCalled '^go build .* -o .*/src-go/gitsby-darwin-universal \.$' '^go build .* -o .*/src-go/gitsby-freebsd-amd64 \.$' \
 		&& ! fGateCalled '^docker ' && ! fGateCalled '^image='
 }
 fGateFullRun(){
@@ -9825,7 +9835,8 @@ sys.exit(0 if 0 < ms < 120000 else 1)' "${root}/assets/demo.gif"
 		fAssert "[df50z] and with markdownlint's lock"  fGateFileInTag container/markdownlint/package-lock.json
 		fAssert "[ddrrn] and the demo gif as well"  fGateContainerDemo
 		fAssert "[dedn8] dogfood and stage 7 build with the image's Go and copy here, and the harness is handed the image"  fGateContainerBuilds
-		fAssert "[dedn9] and so do --quick's cross-builds"  fGateContainerQuickBuilds
+		fAssert "[dedn9] and so do --quick's cross-builds, with no arm64"  fGateContainerQuickBuilds
+		fAssert "[dgbzd] --long adds the arm64 builds, the universal Mac dogfood and the arm64 box's"  fGateContainerBuildsLong
 		fAssert "[dedna] --no-container builds them here, whatever image the environment names"  fGateHereBuilds
 		fAssert "[ddrs1] a box without a working docker runs them here, with a warning"  fGateNoDocker
 		fAssert "[ddrs2] but --container there stops"  fGateNoDockerAsked
@@ -10167,13 +10178,16 @@ sys.exit(0 if 0 < ms < 120000 else 1)' "${root}/assets/demo.gif"
 		## build for each Unix box's target.
 		fRemoteBoxes "${gateDir}/cicd/config.bash"
 		fGateOnly remote
-		fAssert "[ddg83] stage 7 builds the universal Mac binary and the Unix ones, hands them to the remote harness and removes them" \
+		fAssert "[dgbze] a plain run's stage 7 builds no arm64, and hands the harness every box but the arm64 one, saying so" \
+			bash -c "[[ '${gateRc}' == 0 && ! -e '${gateDir}/src-go/gitsby-darwin-universal' ]] && ! grep -qE '^macho-universal|^go build .*(-arm64|linux-arm64)' '${gateCalls}' && grep -qxF 'remote-tests.bash --mac-bin ${gateDir}/src-go/gitsby-darwin-universal --bin freebsd/amd64 ${gateDir}/src-go/gitsby-freebsd-amd64 --host b26 --host vmFreeBSD --host b29w --host vm925w' '${gateCalls}' && grep -qxF 'Remote tests ........: cicd/remote-tests.bash (b26 vmFreeBSD b29w vm925w; not vmDebARM64, which runs with --long or --remote-host)' '${gateOut}'"
+		fGateOnly remote --long
+		fAssert "[ddg83] stage 7 with --long builds the universal Mac binary and the Unix ones, hands them to the remote harness and removes them" \
 			bash -c "[[ '${gateRc}' == 0 && ! -e '${gateDir}/src-go/gitsby-darwin-universal' && ! -e '${gateDir}/src-go/gitsby-freebsd-amd64' && ! -e '${gateDir}/src-go/gitsby-linux-arm64' ]] && grep -qE '^\\[ [0-9]{8}-[0-9]{6}\\.[0-9]{2}: Step 1 of 1; Starting Remote tests \\]\$' '${gateOut}' && grep -qF 'macho-universal.bash ${gateDir}/src-go/gitsby-darwin-universal ' '${gateCalls}' && grep -qxF 'remote-tests.bash --mac-bin ${gateDir}/src-go/gitsby-darwin-universal --bin freebsd/amd64 ${gateDir}/src-go/gitsby-freebsd-amd64 --bin linux/arm64 ${gateDir}/src-go/gitsby-linux-arm64' '${gateCalls}'"
 		fGateOnly remote --quick
 		fAssert "[ddg84] and --quick leaves it out, saying so" \
 			bash -c "[[ '${gateRc}' == 0 ]] && ! grep -qE '^(remote-tests|macho-universal)\.bash' '${gateCalls}' && grep -qF 'Remote tests ........: (skipped --quick), cross-builds only: ' '${gateOut}' && grep -qE 'Step 1 of 1; Starting Cross-builds \\]\$' '${gateOut}'"
-		fAssert "[de4bt] but still cross-builds the Unix boxes' targets, and removes each build" \
-			bash -c "[[ '${gateRc}' == 0 && ! -e '${gateDir}/src-go/gitsby-freebsd-amd64' && ! -e '${gateDir}/src-go/gitsby-linux-arm64' ]] && grep -qE '^go build .* -o ${gateDir}/src-go/gitsby-freebsd-amd64( |\$)' '${gateCalls}' && grep -qE '^go build .* -o ${gateDir}/src-go/gitsby-linux-arm64( |\$)' '${gateCalls}' && grep -qxF '[ OK: cross-built freebsd/amd64 linux/arm64 ]' '${gateOut}'"
+		fAssert "[de4bt] but still cross-builds the Unix boxes' targets but arm64, and removes each build" \
+			bash -c "[[ '${gateRc}' == 0 && ! -e '${gateDir}/src-go/gitsby-freebsd-amd64' ]] && grep -qE '^go build .* -o ${gateDir}/src-go/gitsby-freebsd-amd64( |\$)' '${gateCalls}' && ! grep -qE '^go build .*arm64' '${gateCalls}' && grep -qxF '[ OK: cross-built freebsd/amd64 ]' '${gateOut}'"
 		## The run in the container gets --no-remote, and the builds are done out here.
 		fGateOnly remote --quick --no-remote
 		fAssert "[de4c5] and with --no-remote as well, builds nothing there" \
@@ -10187,6 +10201,12 @@ sys.exit(0 if 0 < ms < 120000 else 1)' "${root}/assets/demo.gif"
 		fAssert "[dg866] --remote-host hands the harness the box it names, as config.bash spells it, with only the build that box uses" \
 			bash -c "[[ '${gateRc}' == 0 && ! -e '${gateDir}/src-go/gitsby-linux-arm64' ]] && grep -qxF 'remote-tests.bash --bin linux/arm64 ${gateDir}/src-go/gitsby-linux-arm64 --host vmDebARM64' '${gateCalls}' && ! grep -q '^macho-universal' '${gateCalls}' && ! grep -qE '^go build .*gitsby-(darwin|freebsd)' '${gateCalls}' && grep -qxF 'Remote tests ........: cicd/remote-tests.bash (only vmDebARM64, from --remote-host)' '${gateOut}'"
 		fAssert "[dg867] and refuses a box config.bash lacks, or a run with no remote tests, before any step"  fGateRemoteHostRefuses
+		fGateOnly remote --backlog-run-full
+		fAssert "[dgbzf] --backlog-run-full builds arm64 too, and hands the harness every box" \
+			bash -c "[[ '${gateRc}' == 0 ]] && grep -qF 'macho-universal.bash ${gateDir}/src-go/gitsby-darwin-universal ' '${gateCalls}' && grep -qxF 'remote-tests.bash --mac-bin ${gateDir}/src-go/gitsby-darwin-universal --bin freebsd/amd64 ${gateDir}/src-go/gitsby-freebsd-amd64 --bin linux/arm64 ${gateDir}/src-go/gitsby-linux-arm64' '${gateCalls}'"
+		fGateOnly remote --merge-gate
+		fAssert "[dgbzg] and so does --merge-gate" \
+			bash -c "[[ '${gateRc}' == 0 ]] && grep -qF 'macho-universal.bash ${gateDir}/src-go/gitsby-darwin-universal ' '${gateCalls}' && grep -qE '^remote-tests\.bash .*--bin linux/arm64 ' '${gateCalls}'"
 		fGateOnly publish -m 'hands off'
 		fAssert "[dd5fy] -m hands its message to the publisher"  fGateRanCalling 0 '^n8git_backup-and-publish --quiet -m hands off$'
 		fGateOnly publish --message='hands off'
@@ -12490,3 +12510,4 @@ fEcho_Clean "passed: ${pass}, failed: ${fail}, skipped: ${skips}"
 ##		- 20261205 JC: The stash restore keeps a sparse checkout's skip-worktree bits, [dg81j].
 ##		- 20261207 JC: A 2.x file kept for a quoted name or for items under email gets a Fix for that kind of line, [dgb3k].
 ##		- 20261208 JC: A refusal check fails on a Go panic or goroutine dump, through fAssertFail and fRefuses, [dgb4v]. [dg5jg] flags a negated gitsby run.
+##		- 20261208 JC: arm64 builds only with --long or a hands-off full run, [dgbzd] to [dgbzg]. [dedn8], [dedn9], [dedna], [de4bt] and [ddg83] follow.

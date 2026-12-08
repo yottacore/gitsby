@@ -27,7 +27,7 @@
 ##	   2. build + unit tests (go test -race, failing on a goroutine left running) + regression tests (cicd/test.bash against the compiled binary)
 ##	   3. fuzz + security (cicd/fuzz.bash) + native fuzz targets + govulncheck + pip-audit + spawn counts + leak checks (a soak test and CodeQL); --quick skips both audits and CodeQL
 ##	   4. backwards compatibility (cicd/parity.bash: this build vs the frozen v2.1.0 one)
-##	   5. dogfood (cross-build every target and install each to its first existing dir)
+##	   5. dogfood (cross-build every target and install each to its first existing dir; the Mac one is amd64 only, not universal, without --long)
 ##	   6. demo gif (fake-terminal render; skipped under --quick)
 ##	   7. Remote tests (cicd/remote-tests.bash, over ssh on the Mac, the Unix boxes and whichever Windows box is free; --quick only cross-builds the Unix boxes' targets)
 ##	   8. backup + publish to git (runs from repo root), committing only the tracked files in
@@ -56,7 +56,9 @@
 ##	   --quick             what fits in about 10 minutes, and no host but origin: skips govulncheck, pip-audit, CodeQL, the demo gif and the remote tests
 ##	   --leakcheck         run every leak check even under --quick or --no-fuzz: a soak test of the everyday commands, and CodeQL over the Go code and its vendored dependencies for each release OS and over the pipeline's Python and the libraries it imports, with the heap profiles and CodeQL's reports kept in cicd/artifacts/leakcheck/
 ##	   --no-leakcheck      skip the leak checks
-##	   --long              everything, the slow checks included; nothing here takes hours, so the same as no flags
+##	   --long              everything, with the arm64 builds: the universal Mac dogfood, and stage 7 on the arm64 box with its cross-builds.
+##	                       A plain run, --quick included, builds no arm64 unless --remote-host names that box.
+##	                       --backlog-run-full and --merge-gate build them too
 ##	       --slow          alias for --long
 ##	   --container         run stages 1-4 and the demo gif, or the quick run, in the pinned image from cicd/container/Dockerfile, and build dogfood and stage 7 with its Go (the default)
 ##	   --no-container      run them on this box instead
@@ -252,6 +254,22 @@ if ((${#remoteHosts[@]})); then
 		[[ -n "${found}" ]] || fUsage "--remote-host: no box named '${remoteHosts[i]}' in config.bash. Boxes: ${remoteBoxes[*]}"
 		remoteHosts[i]="${found}"
 	done
+fi
+## arm64 builds only on a long run, one of the hands-off full runs, or for a box --remote-host
+## names. They are slow to test, under TCG on the arm64 box, so a plain run leaves them out.
+arm64=0
+if [[ -n "${handsOff}" || " ${stageOpts[*]:-} " == *" --long "* || " ${stageOpts[*]:-} " == *" --slow "* ]]; then arm64=1; fi
+## A Unix box with an arm64 target, its own or the one it runs under Wine.
+fArmBox(){ [[ "${REMOTE_UNIX_TARGETS[$1]:-}" == */arm64 || "${REMOTE_UNIX_WINE[$1]:-}" == */arm64 ]] ;}
+## Without arm64, every box but the arm64 ones, unless --remote-host chose already.
+armSkipped=()
+if ((! arm64 && ! ${#remoteHosts[@]})); then
+	for spec in "${REMOTE_UNIX_HOSTS[@]}"; do if fArmBox "${spec%%:*}"; then armSkipped+=("${spec%%:*}"); fi; done
+	if ((${#armSkipped[@]})); then
+		for spec in "${REMOTE_MAC_HOSTS[@]}" "${REMOTE_UNIX_HOSTS[@]}" "${REMOTE_WINDOWS_HOSTS[@]}"; do
+			fArmBox "${spec%%:*}" || remoteHosts+=("${spec%%:*}")
+		done
+	fi
 fi
 ## True for a box --remote-host named, or for every box without it.
 fRemoteAsked(){ ((${#remoteHosts[@]} == 0)) || [[ " ${remoteHosts[*]} " == *" $1 "* ]] ;}
@@ -961,8 +979,13 @@ if ((container)); then
 	((DO_DEMOGIF)) || containerRun+=(--no-demogif)
 fi
 
-## The Unix boxes' targets, once each. Stage 7 builds them, under --quick too.
+## The Unix boxes' targets, once each. Stage 7 builds them, under --quick too, less arm64 there.
+## A full stage 7 builds only what its boxes use, which leaves arm64 out already.
 mapfile -t remoteTargets < <(printf '%s\n' "${REMOTE_UNIX_TARGETS[@]}" | sort -u)
+if ((quick && ! arm64)); then
+	quickTargets=(); for t in "${remoteTargets[@]}"; do [[ "${t}" == */arm64 ]] || quickTargets+=("${t}"); done
+	remoteTargets=(${quickTargets[@]+"${quickTargets[@]}"})
+fi
 
 ## The steps, in the order they run. In the container, lint through the demo gif run in there,
 ## before dogfood. --quick keeps only the cross-builds of the remote tests.
@@ -1061,7 +1084,8 @@ fi
 if ((${#DOGFOOD_TARGETS[@]})); then
 	for t in "${DOGFOOD_TARGETS[@]}"; do
 		exe="${EXE_NAME}"; [[ "${t}" == windows/* ]] && exe="${EXE_NAME}.exe"
-		if [[ -n "${dogfoodDest[${t}]}" ]]; then fPlanLine "Dogfood ($(fPlanOS "${t}"))" "build ${t} -> ${dogfoodDest[${t}]}/${exe}"
+		built="${t}"; [[ "${t}" != darwin/universal ]] || ((arm64)) || built="darwin/amd64 (universal only with --long)"
+		if [[ -n "${dogfoodDest[${t}]}" ]]; then fPlanLine "Dogfood ($(fPlanOS "${t}"))" "build ${built} -> ${dogfoodDest[${t}]}/${exe}"
 		else fPlanLine "Dogfood ($(fPlanOS "${t}"))" "<none of: ${dogfoodAll[${t}]} exists - will skip>"; fi
 	done
 else
@@ -1075,7 +1099,9 @@ elif ((DO_DEMOGIF)); then
 else
 	fEcho_Clean "Demo gif ............: $(fOffWhy demogif)"
 fi
-if ((doRemote)) && [[ -f "${REMOTE_TEST_CMD[0]:-}" ]] && ((${#remoteHosts[@]})); then
+if ((doRemote)) && [[ -f "${REMOTE_TEST_CMD[0]:-}" ]] && ((${#armSkipped[@]})); then
+	fEcho_Clean "Remote tests ........: ${REMOTE_TEST_CMD[*]} (${remoteHosts[*]}; not ${armSkipped[*]}, which runs with --long or --remote-host)"
+elif ((doRemote)) && [[ -f "${REMOTE_TEST_CMD[0]:-}" ]] && ((${#remoteHosts[@]})); then
 	fEcho_Clean "Remote tests ........: ${REMOTE_TEST_CMD[*]} (only ${remoteHosts[*]}, from --remote-host)"
 elif ((doRemote)) && [[ -f "${REMOTE_TEST_CMD[0]:-}" ]]; then
 	fEcho_Clean "Remote tests ........: ${REMOTE_TEST_CMD[*]} (${REMOTE_MAC_HOSTS[*]%%:*} ${REMOTE_UNIX_HOSTS[*]%%:*}; first free of ${REMOTE_WINDOWS_HOSTS[*]%%:*})"
@@ -1364,8 +1390,9 @@ fi
 fCrossBuild(){
 	local target="$1" out="$2" arch part
 	local -a arches parts=()
-	## darwin/universal is both Mac CPUs, built apart and joined.
-	arches=("${target##*/}"); [[ "${target}" == darwin/universal ]] && arches=(amd64 arm64)
+	## darwin/universal is both Mac CPUs, built apart and joined. Without arm64, the Intel one alone.
+	arches=("${target##*/}")
+	if [[ "${target}" == darwin/universal ]]; then arches=(amd64); ((! arm64)) || arches+=(arm64); fi
 	for arch in "${arches[@]}"; do
 		part="${out}"; ((${#arches[@]} == 1)) || part="${out}-${arch}"
 		fImageGo "${root}/${GO_MODULE_DIR}" "${part%/*}" CGO_ENABLED=0 GOAMD64=v1 GOOS="${target%%/*}" GOARCH="${arch}" \
@@ -1616,3 +1643,4 @@ fEcho_Clean
 ##		- 2026-12-04 JC: Stage 0 puts its stash back through fStashPopIndex, shared with the publisher, so a staged edit near a change from origin no longer stops the run as a clash.
 ##	- 20261205 JC: The commit-time reads (build epoch, demo epoch) turn log.showSignature off, since its check printed ahead of the value.
 ##		- 2026-12-05 JC: --remote-host runs stage 7 on the boxes it names only, with only the builds they use.
+##		- 2026-12-08 JC: arm64 builds only with --long, --slow, --backlog-run-full, --merge-gate, or a --remote-host naming the arm64 box. A plain or --quick run dogfoods an amd64 Mac build and leaves that box out.
