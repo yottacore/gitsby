@@ -80,6 +80,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Branch: dec08b-2026120723364446
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
 	- Closed: 20261208-152229
+	- Commit: 44fb3ba
 
 - An https origin on a port other than 443 gets no token, while whoami says the account applies
 	- ID: 2026120721522000
