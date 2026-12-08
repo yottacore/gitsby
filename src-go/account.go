@@ -53,7 +53,10 @@ func (a *app) resolveAccount(dir, url string) error {
 	// git config answers for the repo we stand in, so not for a clone's destination,
 	// which has no config yet. The folder rules below are matched against any path.
 	if dir == a.contextDir() {
-		scope, fromGit := gitConfigOutsideFragments(a.cfg.includeDir(), "gitsby.ghAccount")
+		// core.sshCommand comes on the same read, since the ssh -G read of an ssh remote's host needs it next, and a call of its own cost every such run a spawn (2026120718074598).
+		entries := gitConfigEntries("gitsby.ghAccount", "core.sshCommand")
+		a.git.coreSSHCommand.set(lastConfigValue(entries, "core.sshCommand"))
+		scope, fromGit := entriesOutsideFragments(entries, a.cfg.includeDir(), "gitsby.ghAccount")
 		if fromGit != "" {
 			// Led by "the" so the sentence form doesn't capitalize the key.
 			a.acct.ghWho, a.acct.source, a.acct.explicit = fromGit, "the gitsby.ghAccount key in "+gitScopeText(scope), true
@@ -944,20 +947,62 @@ func configOwnScope(fragments, key string) string {
 // login, the fragment's old one won until the next apply (2026112017135793). So an
 // apply changes nothing gitsby resolves, and a key set by hand still counts.
 func gitConfigOutsideFragments(fragments, key string, scopes ...string) (scope, value string) {
+	return entriesOutsideFragments(gitConfigEntries(key), fragments, key, scopes...)
+}
+
+// gitConfigEntry is one value git config holds, with where it came from. The key is as git prints it, the section and name in lower case.
+type gitConfigEntry struct{ scope, origin, key, value string }
+
+// gitConfigEntries is every value git config holds for the keys named, in the order git reads them, from 1 git call. The keys are plain section.name ones, with no subsection, since git matches the pattern against its lower-case spelling. A single key is asked for by name, as before there was a second.
+func gitConfigEntries(keys ...string) []gitConfigEntry {
+	args := []string{"config", "--show-scope", "--show-origin", "--null"}
+	if len(keys) == 1 {
+		args = append(args, "--get-all", keys[0])
+	} else {
+		names := make([]string, len(keys))
+		for i, key := range keys {
+			names[i] = strings.ReplaceAll(strings.ToLower(key), ".", `\.`)
+		}
+		args = append(args, "--get-regexp", "^("+strings.Join(names, "|")+")$")
+	}
+	fields := strings.Split(runOut("git", args...), "\x00")
+	var entries []gitConfigEntry
+	for i := 0; i+2 < len(fields); i += 3 {
+		key, value := strings.ToLower(keys[0]), fields[i+2]
+		if len(keys) > 1 {
+			// A key set with no '=' has no newline and no value.
+			key, value, _ = strings.Cut(value, "\n")
+		}
+		entries = append(entries, gitConfigEntry{scope: fields[i], origin: fields[i+1], key: key, value: value})
+	}
+	return entries
+}
+
+// lastConfigValue is the value git settles on for a scalar key among entries: the last one, as 'git config --get' gives it.
+func lastConfigValue(entries []gitConfigEntry, key string) string {
+	value := ""
+	for _, e := range entries {
+		if e.key == strings.ToLower(key) {
+			value = e.value
+		}
+	}
+	return value
+}
+
+// entriesOutsideFragments is gitConfigOutsideFragments over entries already read.
+func entriesOutsideFragments(entries []gitConfigEntry, fragments, key string, scopes ...string) (scope, value string) {
 	canonDir := ""
 	if fragments != "" {
 		canonDir = canonPath(fragments)
 	}
-	fields := strings.Split(runOut("git", "config", "--show-scope", "--show-origin", "--null", "--get-all", key), "\x00")
-	for i := 0; i+2 < len(fields); i += 3 {
-		s, origin := fields[i], fields[i+1]
-		if len(scopes) > 0 && !slices.Contains(scopes, s) {
+	for _, e := range entries {
+		if e.key != strings.ToLower(key) || len(scopes) > 0 && !slices.Contains(scopes, e.scope) {
 			continue
 		}
-		if file, isFile := strings.CutPrefix(origin, "file:"); isFile && canonDir != "" && pathUnder(canonPath(file), canonDir) {
+		if file, isFile := strings.CutPrefix(e.origin, "file:"); isFile && canonDir != "" && pathUnder(canonPath(file), canonDir) {
 			continue
 		}
-		scope, value = s, fields[i+2]
+		scope, value = e.scope, e.value
 	}
 	return scope, value
 }

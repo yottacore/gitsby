@@ -104,7 +104,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261207 item 17: The spawn counts went up and the expected numbers weren't raised
 	- ID: 2026120718074598
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261207-180745
@@ -116,6 +116,16 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: Each rise is either taken back or written into the expected numbers with its reason.
 	- Reproduced [Bug]: 2026-12-07 on b23. The [df04v] rise is a 'git config --get core.sshCommand' on every non-GitHub ssh remote, seen with strace. The br merge rise isn't traced. Confirmed.
 	- Origin: 552c025 (Code Review 20261203 item 19) for [df04v]. Regression of cost.
+	- Closed reason: Done
+	- Actual cause [Bug]: 552c025 runs the ssh -G read with the ssh command's words, so every run with an ssh remote off GitHub read core.sshCommand with a git config call of its own. a6fbfa3 (the hotfix back-merge that conflicts) asks git whether HEAD has the merged tip before every local delete in br merge, which only a hotfix can lack.
+	- Actual fix [Bug]: The account read asks git config for gitsby.ghAccount and core.sshCommand in one call, and keeps the second for the ssh command. br merge asks whether HEAD has the merged tip only for a hotfix. Both rises are taken back. The fold also takes 1 off 11 other measures and 2 off br merge with a fetch, so spawn-count.bash's expected numbers come down to match.
+	- Decisions: Take the rises back rather than raise the numbers. A read of 1 key still asks for it by name, so its git call is as before. Any merge but a hotfix ends on the target, which has the merged tip.
+	- Branch: dec08b-2026120718074598
+	- Test case: Go [dgc0v] TestConfigEntriesGiveCoreSSHCommand, [dgc0w] TestResolveAccountReadsCoreSSHCommand; spawn-count [df04v] at 8, [df37t] at 43 and [df37v] at 53, with no over or under line.
+	- Verified: Traced both builds with spawn-trace.bash: the rises are the core.sshCommand read and a merge-base --is-ancestor on HEAD. After the fix [df04v] is 8 and [df37t] 43. [dgc0w] fails with the cache left unset, and [dgc0v] fails when the first value wins. Quick gate passed, all areas: test.bash 2600/0, fuzz 310/0, parity 32/0, spawn counts with no over or under line. gosec 34, as on dev.
+	- Swept: coreSSHCommand is the only reader of core.sshCommand, and every caller goes through its cache. deleteMergedHere is the only delete that asks git about HEAD first. Every measure the fold lowered was lowered in spawn-count.bash.
+	- Acceptance signoff: Self-closed: the rises are traced to their cause and taken back, and the new tests fail before the fix and pass after.
+	- Closed: 20261208-150350
 
 - Code Review 20261207 enhancement 6: design.md's table of edits kept over the pipeline's pull has no row for an untracked file in the way
 	- ID: 2026120718074731
