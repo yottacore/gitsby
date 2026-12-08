@@ -690,6 +690,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Branch: dec08-2026120718074636
 	- Acceptance signoff: Self-closed: the new checks fail on a real panic and pass on a refusal, and the sweep is answered.
 	- Closed: 20261208-000625
+	- Commit: f13e1ce
 
 - Code Review 20261203 enhancement 5: Drop net/url from the URL host read, which adds 98 KB to the release binary
 	- ID: 2026120313540504
