@@ -142,7 +142,7 @@ func (a *app) prListArgs() []string {
 	return a.ghArgs("pr", "list")
 }
 
-// prViewArgs is a list of calls, not one: gh and glab view and then diff. tea has no diff in any release, and its detail view ignores --fields and --output, so it's the one call.
+// prViewArgs is a list of calls, not one: gh and glab view and then diff. tea has no diff in any release, and its detail view ignores --fields and --output, so it's the one call, and teaPrDiff gets the diff from git.
 func (a *app) prViewArgs() [][]string {
 	if a.pr.tool == toolGlab {
 		return [][]string{a.glabArgs("mr", "view", a.pr.num), a.glabArgs("mr", "diff", a.pr.num)}
@@ -834,7 +834,27 @@ func (a *app) cmdPrView() error {
 			return err
 		}
 	}
+	if a.pr.tool == toolTea {
+		return a.teaPrDiff()
+	}
 	return nil
+}
+
+// teaPrDiff shows a Gitea PR's diff, since tea has no diff command in any release up to 0.16.0 (2026120716011645). Gitea keeps each PR's head at refs/pull/<n>/head in the base repo, a fork's PR included, so git fetches it beside the base and diffs from their merge base, as gh and glab show it. The base comes from tea's list, as pr ok reads it.
+func (a *app) teaPrDiff() error {
+	record, err := a.readTeaPr()
+	if err != nil {
+		return err
+	}
+	base := record["base"]
+	if base == "" {
+		return a.errPrUnread()
+	}
+	// The head goes first, so FETCH_HEAD names it. The base updates origin's copy, as any fetch of it would.
+	if err := a.step("git", "fetch", "--quiet", "origin", "refs/pull/"+strings.TrimLeft(a.pr.num, "0")+"/head", "+refs/heads/"+base+":refs/remotes/origin/"+base); err != nil {
+		return err
+	}
+	return a.step("git", diffArgs("refs/remotes/origin/"+base+"...FETCH_HEAD", "--")...)
 }
 
 func (a *app) cmdPrCreate() error {
