@@ -1190,8 +1190,8 @@ func TestSSHConfigReadSkipsAWrappersWords(t *testing.T) { // [dgb0d]
 			t.Errorf("%q: readSSHConfig = %+v, want git at %s", cmd, got, host)
 		}
 	}
-	// ssh itself, by name or by path, still has its words read.
-	for _, cmd := range []string{"ssh -o User=bob", sshPath + " -o User=bob"} {
+	// ssh itself, by name or by path, still has its words read. git's sh eats an unquoted backslash, so a Windows path is written with forward slashes.
+	for _, cmd := range []string{"ssh -o User=bob", filepath.ToSlash(sshPath) + " -o User=bob"} {
 		t.Setenv("GIT_SSH_COMMAND", cmd)
 		if got := readSSHConfig(sshConfigArgs(a.sshArgv(), sshDest(url))); got.host != host || got.user != "bob" {
 			t.Errorf("%q: readSSHConfig = %+v, want bob at %s", cmd, got, host)

@@ -614,7 +614,8 @@ func TestTeaPrDiff(t *testing.T) { // [dgaqv]
 		os.Stdout = stdout
 		_ = f.Close()
 		diff, _ := os.ReadFile(outFile) // #nosec G304 -- the test's own temp folder
-		if refs := gittest.Git(t, single, "for-each-ref", "--format=%(refname)", "refs/remotes/origin/"); strings.TrimSpace(refs) != "refs/remotes/origin/main" {
+		// Older git, such as Apple's 2.39, gives a single-branch clone its own origin/HEAD.
+		if refs := gittest.Git(t, single, "for-each-ref", "--format=%(refname)", "refs/remotes/origin/"); strings.TrimSpace(strings.Replace(refs, "refs/remotes/origin/HEAD\n", "", 1)) != "refs/remotes/origin/main" {
 			t.Errorf("%s: origin's refs here are %q, want main's alone", label, refs)
 		}
 		if tc.refusal != "" {
