@@ -385,6 +385,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Closed: 20261207-233712
 	- Closed reason: Done
 	- Verified: [dgb3j] and 9 of [dg532]'s seeds fail with the old Fix put back in config.go, and pass with the new one. [dgb3k]'s command fails on a binary built from dec08 and passes on one built after. After the last change, FuzzOld2xWholeFile ran 3 minutes, about 230,000 runs, and found nothing. Quick gate, every area: test.bash 2594/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
+	- Commit: c90cb52
 
 - Code Review 20261207 item 13: A fenced value whose body sits at its key's indent makes the repeated-key reads find keys inside the fence
 	- ID: 2026120718074521
@@ -645,6 +646,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Branch: dec08-2026120718074541
 	- Acceptance signoff: Self-closed: the fuzz fails on an injected fault it passed before.
 	- Closed: 20261207-233727
+	- Commit: c90cb52
 
 - Code Review 20261207 enhancement 2: The suite's self-checks read a command by one spelling
 	- ID: 2026120718074654
