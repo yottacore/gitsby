@@ -153,11 +153,8 @@ fAssertOut(){  local desc="$1"; local pat="$2"; shift 2; local out=""; out="$("$
 	if grep -qE -- "${pat}" <<< "${out}"; then fOk "${desc}"; else fFail "${desc}"; fi; }
 fAssertNotOut(){ local desc="$1"; local pat="$2"; shift 2; local out=""; out="$("$@" 2>&1 || true)"
 	if ! grep -qE -- "${pat}" <<< "${out}"; then fOk "${desc}"; else fFail "${desc}"; fi; }
-## Matches against the PLAN only, not the whole run. Every "plans X" assertion against full
-## output is also satisfied by the execution echo of the same command, so it cannot tell a
-## preview that lists a step from one that silently stopped listing it. Plan lines are indented
-## under "Going to do"; the first execution line starts at column 0 with '[', in both ports.
-fPlanOf(){ awk '/Going to do/{p=1;next} p&&/^\[/{exit} p' ;}
+## Matches against the PLAN only, not the whole run. Every "plans X" assertion against full output is also satisfied by the execution echo of the same command, so it cannot tell a preview that lists a step from one that silently stopped listing it. Plan lines are indented under "Going to do"; the first execution line starts at column 0 with '[', in both ports. Fails when there's no plan line, so a run that panicked or never ran isn't read as a plan without the step.
+fPlanOf(){ awk '/Going to do/{p=1;next} p&&/^\[/{exit} p&&NF{n++} p{print} END{exit !n}' ;}
 ## Windows can't start a shebang script by name, and the PowerShell build looks its commands up
 ## the Windows way - so every stub gets a .cmd sibling that hands the body straight back to bash.
 ## Without it the pwsh leg finds the stub, runs nothing, and reads the silence as empty output.
@@ -9378,6 +9375,9 @@ LGEOF
 		test -z "$(fBsdText)"
 	fAssert "[dg5jg] no check in the suites reads a failed probe as a pass: an ls-remote read as absent, a negated grep over a command, a gitsby run piped without pipefail, or an fAssertFail ending on a probe" \
 		test -z "$(fBlindChecks)"
+	## A run that panicked, or a log that isn't there, has no plan, so a step it leaves out proves nothing.
+	fNotPlanJudges(){ local plan='Going to do:\n    git push origin dev\n[ git push origin dev ... ]\n'; [[ "$(bash -c "$(declare -f fPlanOf fAssertNotPlan); fOk(){ printf 'ok '; }; fFail(){ printf 'fail '; }; fAssertNotPlan d 'git fetch' printf 'panic: boom\n'; fAssertNotPlan d 'git fetch' cat '${work}/no-such.log'; fAssertNotPlan d 'git fetch' printf 'Going to do:\n[ git push ... ]\n'; fAssertNotPlan d 'git fetch' printf '${plan}'; fAssertNotPlan d 'git push' printf '${plan}'")" == 'fail fail fail ok fail ' ]] ;}
+	fAssert "[dgb4g] fAssertNotPlan fails on a run that prints no plan, and passes only on a plan without the step" fNotPlanJudges
 	fAssert "[dfq49] every function the pipeline's bash defines is called somewhere in it" \
 		test -z "$(fUnusedFunctions)"
 	## CodeQL comes from the image, checked against the sum config.bash keeps beside its version.

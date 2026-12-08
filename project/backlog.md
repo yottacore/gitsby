@@ -344,7 +344,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261207 item 15: fAssertNotPlan passes when the run prints no plan
 	- ID: 2026120718074560
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261207-180745
@@ -356,6 +356,15 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: FAIL when there's no plan.
 	- Reproduced [Bug]: 2026-12-07 on b23, with the real functions in a harness. Confirmed.
 	- Origin: a55f9c3, the sweep for Code Review 20261203 item 26. Missed twin.
+	- Closed reason: Done
+	- Actual cause [Bug]: fAssertNotPlan read fPlanOf's exit status, but fPlanOf is awk, which exits 0 whether or not it found a plan, so a run with no plan read as one without the step.
+	- Actual fix [Bug]: fPlanOf fails when it finds no plan line, so every check that reads its status fails on a run with no plan.
+	- Test case: test.bash [dgb4g] runs the real fPlanOf and fAssertNotPlan over a panic, a missing log, a plan with no steps, and a plan with and without the step.
+	- Verified: [dgb4g] fails with the old fPlanOf and passes with the new one. All 10 fAssertNotPlan checks pass with a plan required. The quick run with lint and suite passed, test.bash 2595/0.
+	- Swept: every fPlanOf caller in test.bash and parity.bash's fPlanBlock. fAssertPlan, fPlanRan, fPlanEnds and fStagedListsAre already fail on an empty plan, by a positive grep, an empty-line test, a word count and an exact match. parity's fSamePlan already requires a non-empty plan.
+	- Branch: dec08-2026120718074560
+	- Acceptance signoff: Self-closed: reproduced, its test failed before the fix and passes after, and the sweep is answered.
+	- Closed: 20261207-235323
 
 - Code Review 20261207 item 14: A 2.x file kept for a line the copy can't follow gets 'Put the value on line N in quotes', which can't help
 	- ID: 2026120718074541
