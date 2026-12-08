@@ -34,6 +34,9 @@ type prRequest struct {
 
 var prNumRE = regexp.MustCompile(`^[0-9]+$`)
 
+// hashRE is a full commit id, SHA-1 or SHA-256, so a field read from tea goes to git as nothing but one.
+var hashRE = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+
 // sortPr validates pr's own arguments - before the repo gate, same as the
 // scripts: a malformed pr call is wrong anywhere, in a repo or not.
 func (a *app) sortPr() error {
@@ -142,7 +145,7 @@ func (a *app) prListArgs() []string {
 	return a.ghArgs("pr", "list")
 }
 
-// prViewArgs is a list of calls, not one: gh and glab view and then diff. tea has no diff in any release, and its detail view ignores --fields and --output, so it's the one call.
+// prViewArgs is a list of calls, not one: gh and glab view and then diff. tea has no diff in any release, and its detail view ignores --fields and --output, so it's the one call, and teaPrDiff gets the diff from git.
 func (a *app) prViewArgs() [][]string {
 	if a.pr.tool == toolGlab {
 		return [][]string{a.glabArgs("mr", "view", a.pr.num), a.glabArgs("mr", "diff", a.pr.num)}
@@ -692,7 +695,7 @@ func (a *app) readPr() (head, base, state string, fork bool, err error) {
 		return mr.Source, mr.Target, state, mr.SourceProject != mr.TargetProject, nil
 	}
 	if a.pr.tool == toolTea {
-		record, err := a.readTeaPr()
+		record, err := a.readTeaPr(teaPrFields)
 		if err != nil {
 			return "", "", "", false, err
 		}
@@ -713,18 +716,19 @@ func (a *app) errPrUnread() error {
 	return usagef("Can't read PR #%s; check the number, and that %s can see this repo.", a.pr.num, a.pr.cli)
 }
 
-// teaPrPage is the most a Gitea gives in one page unless its admin set MAX_RESPONSE_ITEMS higher. teaPrPages caps the walk at 5000 pull requests.
+// teaPrPage is the most a Gitea gives in one page unless its admin set MAX_RESPONSE_ITEMS higher. teaPrPages caps the walk at 5000 pull requests. teaPrFields is what readPr reads, and the diff adds base-commit, Gitea's stored merge base.
 const (
-	teaPrPage  = 50
-	teaPrPages = 100
+	teaPrPage   = 50
+	teaPrPages  = 100
+	teaPrFields = "index,head,base,state"
 )
 
 // readTeaPr finds the PR in tea's list, newest first, a page at a time. tea's detail view, pulls <n>, ignores --fields and --output in every release up to 0.16.0, and 0.12.0 and later answer only json there, without the fork's owner. Before 0.12.0 tea drops --page and --limit and lists the Gitea's first page alone, so a second page that starts where the first did says so (2026120619033412).
-func (a *app) readTeaPr() (map[string]string, error) {
+func (a *app) readTeaPr(fields string) (map[string]string, error) {
 	want := strings.TrimLeft(a.pr.num, "0")
 	first := ""
 	for page := 1; page <= teaPrPages; page++ {
-		out, ran := runOutOK(a.pr.cli, append(teaArgs("pulls", "list"), "--state", "all", "--fields", "index,head,base,state", "--output", "tsv", "--limit", strconv.Itoa(teaPrPage), "--page", strconv.Itoa(page))...)
+		out, ran := runOutOK(a.pr.cli, append(teaArgs("pulls", "list"), "--state", "all", "--fields", fields, "--output", "tsv", "--limit", strconv.Itoa(teaPrPage), "--page", strconv.Itoa(page))...)
 		records := parseTeaTable(out)
 		if !ran || len(records) == 0 {
 			break
@@ -834,7 +838,31 @@ func (a *app) cmdPrView() error {
 			return err
 		}
 	}
+	if a.pr.tool == toolTea {
+		return a.teaPrDiff()
+	}
 	return nil
+}
+
+// teaPrDiff shows a Gitea PR's diff, since tea has no diff command in any release up to 0.16.0 (2026120716011645). Gitea keeps each PR's head at refs/pull/<n>/head in the base repo, a fork's PR included, so git fetches it beside the base and diffs from the merge base Gitea stored, as gh and glab show it. That one still holds once the PR is merged, when the base holds the head and a diff from today's merge base is empty.
+func (a *app) teaPrDiff() error {
+	record, err := a.readTeaPr(teaPrFields + ",base-commit")
+	if err != nil {
+		return err
+	}
+	base := record["base"]
+	if base == "" {
+		return a.errPrUnread()
+	}
+	// The head goes first, so FETCH_HEAD names it. The base updates origin's copy, as any fetch of it would.
+	if err := a.step("git", "fetch", "--quiet", "origin", "refs/pull/"+strings.TrimLeft(a.pr.num, "0")+"/head", "+refs/heads/"+base+":refs/remotes/origin/"+base); err != nil {
+		return err
+	}
+	// A Gitea that stores none, or a base rewritten since, leaves git to find the merge base.
+	if from := record["base-commit"]; hashRE.MatchString(from) && runOK("git", "cat-file", "-e", from+"^{commit}") {
+		return a.step("git", diffArgs(from, "FETCH_HEAD", "--")...)
+	}
+	return a.step("git", diffArgs("refs/remotes/origin/"+base+"...FETCH_HEAD", "--")...)
 }
 
 func (a *app) cmdPrCreate() error {

@@ -11293,10 +11293,11 @@ GLEOF
 	fAssertOut "[dgany] pr ok on a PR tea 0.9.2 doesn't list names the tea it needs" "update tea to 0.12.0 or later" \
 		bash -c "cd '${fgRepo}' && PATH='${fgPath}' FAKE_TEA_NOPAGE=1 '${gitsby}' -q -NoFetch pr ok 3 2>&1 || true"
 	: > "${fg}/teadetail.log"
-	fAssert "[dganz] pr <n> through tea asks for no fields its detail view ignores"  bash -c "cd '${fgRepo}' && PATH='${fgPath}' FAKE_TEA_LOG='${fg}/teadetail.log' '${gitsby}' -q -NoFetch pr 7 >/dev/null && [[ \"\$(cat '${fg}/teadetail.log')\" == 'pulls --remote origin 7' ]]"
+	## The diff after it fetches from a host that resolves nowhere, so the run fails there.
+	fAssert "[dganz] pr <n> through tea asks for no fields its detail view ignores"  bash -c "cd '${fgRepo}' && export PATH='${fgPath}' FAKE_TEA_LOG='${fg}/teadetail.log' && { '${gitsby}' -q -NoFetch pr 7 >/dev/null 2>&1 || true; } && [[ \"\$(grep -v '^pulls list ' '${fg}/teadetail.log')\" == 'pulls --remote origin 7' ]]"
 	## Left to itself tea takes main's remote, then upstream, ahead of origin.
 	: > "${fg}/teaorigin.log"
-	fAssert "[dg9ed] every tea call names origin"  bash -c "cd '${fgRepo}' && export PATH='${fgPath}' FAKE_TEA_LOG='${fg}/teaorigin.log' && '${gitsby}' -q -NoFetch pr >/dev/null && '${gitsby}' -q -NoFetch pr 7 >/dev/null && { '${gitsby}' -q -NoFetch pr ok 7 >/dev/null 2>&1 || true; } && [[ \"\$(grep -c '^pulls' '${fg}/teaorigin.log')\" == 3 && \"\$(grep -c '^pulls\\( list\\)\\? --remote origin\\b' '${fg}/teaorigin.log')\" == 3 ]]"
+	fAssert "[dg9ed] every tea call names origin"  bash -c "cd '${fgRepo}' && export PATH='${fgPath}' FAKE_TEA_LOG='${fg}/teaorigin.log' && '${gitsby}' -q -NoFetch pr >/dev/null && { '${gitsby}' -q -NoFetch pr 7 >/dev/null 2>&1 || true; } && { '${gitsby}' -q -NoFetch pr ok 7 >/dev/null 2>&1 || true; } && [[ \"\$(grep -c '^pulls' '${fg}/teaorigin.log')\" == 4 && \"\$(grep -c '^pulls\\( list\\)\\? --remote origin\\b' '${fg}/teaorigin.log')\" == 4 ]]"
 	# shellcheck disable=SC2016  ## the inner shell does the expanding.
 	fAssertOut "[dfnbw] and through glab, where a merge request with no target_branch can't be read" "Can't read PR #7" \
 		bash -c 'cd "$1" && PATH="$2" FAKE_GLAB_VIEW="$3" "$4" -q -NoFetch pr ok 7 2>&1 || true' _ "${fgGl}" "${fgGlPath}" \
@@ -11361,6 +11362,21 @@ GLEOF
 		fPlanRan '^ +glab mr create --target-branch dev --title "New"' bash -c "cd '${fgMc}' && ${fgMrEnv} '${gitsby}' -q pr create New"
 	fAssert "[dfnc2] and glab gets that base" \
 		bash -c "grep -q '^mr create --target-branch dev --source-branch glnew --title New ' '${fgMr}/glab.log'"
+	## tea has no diff, so pr <n> on Gitea fetches refs/pull/<n>/head beside the base and diffs from their merge base. A fork's PR has no branch on origin, the base moved on after it began, and this clone has no copy of the base.
+	local fgTd="${fg}/teadiff"
+	git init --quiet --bare -b main "${fgTd}/origin.git"
+	git clone --quiet "${fgTd}/origin.git" "${fgTd}/c" 2>/dev/null
+	(
+		cd "${fgTd}/c" || exit 1
+		echo a > a.txt && git add --all && git commit --quiet -m init && git push --quiet -u origin main
+		git checkout --quiet -b dev && echo s > shared.txt && git add --all && git commit --quiet -m shared && git push --quiet origin dev
+		git checkout --quiet -b feat && echo 'pr line' > pr.txt && git add --all && git commit --quiet -m pr && git push --quiet origin HEAD:refs/pull/7/head
+		git checkout --quiet dev && echo l > later.txt && git add --all && git commit --quiet -m later && git push --quiet origin dev
+		git checkout --quiet main && git branch --quiet -D feat dev && git update-ref -d refs/remotes/origin/dev
+		git remote set-url origin git@git.example.test:acme/proj.git
+	)
+	fAssert "[dgaqw] pr <n> through tea shows the PR's diff"  bash -c "cd '${fgTd}/c' && PATH='${fgMr}/bin:${fgPath}' FAKE_SSH_REPO='${fgTd}/origin.git' FAKE_TEA_HEAD=someone:feat '${gitsby}' -q -NoFetch pr 7 > '${fgTd}/out.log' 2>&1 && grep -qx '+pr line' '${fgTd}/out.log'"
+	fAssert "[dgaqx] and only the PR's, from where it left the base"  bash -c "! grep -qE 'later|shared' '${fgTd}/out.log'"
 	fAssertOut "[ddk66] --any-identity hands tea nothing"  '^url= token=$' \
 		bash -c "cd '${fgRepo}' && PATH='${fgPath}' FAKE_TEA_ENV=1 '${gitsby}' -q -NoFetch --any-identity --config '${fg}/tea-acct.shcl' raw tea whoami"
 	: > "${fg}/rawdeb.log"

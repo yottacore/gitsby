@@ -27,6 +27,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `pr list` lists the open pull requests, the same as a bare `pr`.
 
+- `pr <number>` on Gitea shows the pull request's diff after tea's view of it, as on GitHub and GitLab. tea has no diff command, so Gitsby fetches the pull request from origin and git shows it.
+
 - `--` ends Gitsby's options, so a commit message can start with a dash: `gitsby pullcom -- '-v bump'`.
 
 - The README lists the exit statuses, for scripts that call Gitsby.

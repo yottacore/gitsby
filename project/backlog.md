@@ -36,13 +36,23 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Show the pull request's diff in pr <number> on Gitea, as on GitHub and GitLab
 	- ID: 2026120716011645
 	- Type: Enhancement
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261207-160116
 	- Opened by:
 	- Related IDs: 2026120619033412
 	- Requirements [Feature]: pr <number> on Gitea shows tea's detail view and no diff, since tea has no diff command in any release up to 0.16.0. One way: fetch origin's refs/pull/<n>/head and run git diff against the base's merge base, which reads the base from tea's list as pr ok does.
+	- Closed reason: Done
+	- Actual fix [Bug]: After tea's detail view, pr <n> reads the base and Gitea's stored merge base (tea's base-commit field) from tea's list, fetches refs/pull/<n>/head with the base into origin's copy of it, and shows git diff from that merge base through diffArgs, so diff.relative and the like don't change it. The stored one still gives the diff after a merge. Without one, or when this clone lacks it, git's own merge base of the two is used. A fork's PR works the same, since Gitea keeps its head in the base repo.
+	- Branch: gitea-diff
+	- Test case: Go TestTeaPrDiff [dgaqv]; test.bash [dgaqw], [dgaqx].
+		- 20261207: [dganz] and [dg9ed] now allow pr 7 to fail at its fetch, since their host resolves nowhere, and [dg9ed] counts 4 tea calls, the new list read included.
+	- Verified: [dgaqv] fails with the diff call taken out, with a two-dot diff, with the stored merge base ignored (the merged case), and with either check on it taken out. Against the fixture of [dgaqw] and [dgaqx], the dev build shows no diff and a two-dot build shows the base's later commit. Quick gate passed, every area. tea-cli 0.9.2 lists base-commit, and its source maps it to the PR's MergeBase.
+	- Decisions: The diff runs under --no-fetch too, since that option skips only the start fetch. A failed fetch fails the run, as gh pr diff does. pr ok's read of tea's list is unchanged; only the diff asks for base-commit.
+	- Acceptance signoff: Self-closed: the requirement is met as the item suggests, and each new check fails on the build it guards against.
+	- Closed: 20261207-172500
+	- Commit: 0748253, e634007
 
 - Code Review 20261203 enhancement 5: Drop net/url from the URL host read, which adds 98 KB to the release binary
 	- ID: 2026120313540504
