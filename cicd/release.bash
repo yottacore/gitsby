@@ -691,5 +691,5 @@ echo
 ##		- 20261119 JC: A suffix after a dot, as in v3.0.0.rc1, makes a pre-release and promotes to its plain version, as a dash does. Only a dash did, so that one published as a full release.
 ##		- 20261120 JC: The tag scan is fReleaseTags, so v3.0.0.rc1 no longer reads as newer than v3.0.0. The default branch is read from origin/HEAD's full ref; --short read a tag named origin/main as the branch, and the check on origin's main was skipped. The current branch comes from branch --show-current, since a tag named dev made it heads/dev and the run refused.
 ##		- 20261124 JC: Warnings start with a capital after their label.
-##	- 20261205 JC: The last tag's date is read with log.showSignature off. Under the setting git log printed its signature check ahead of the date, so the compare failed and every changed script was named.
+##		- 20261205 JC: The last tag's date is read with log.showSignature off. Under the setting git log printed its signature check ahead of the date, so the compare failed and every changed script was named.
 ##		- 20261205 JC: The 2 build-epoch reads take log.showSignature off too. On a signed commit they read the signature check ahead of the epoch, and the cross-build failed on it.

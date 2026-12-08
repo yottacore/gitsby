@@ -89,7 +89,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261207 item 18: 3 new history footer lines have one tab where the rest have 2
 	- ID: 2026120718074617
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261207-180746
@@ -100,6 +100,11 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: The same indent and date form as the rest of each file.
 	- Reproduced [Bug]: 2026-12-07, by reading. Confirmed. release.bash's footer reader still reads them.
 	- Origin: ff016b0. New ground.
+	- Closed reason: Done
+	- Closed: 20261208-151100
+	- Acceptance signoff: Self-closed: mechanical, comment indent and date form only.
+	- Test case: none of its own, a comment indent. The quick gate run covers it: test.bash 2600/0, fuzz 310/0, parity 32/0, which include the checks that grep script source ([db7gn], [db7gp], [dd5fg]).
+	- Swept: the 20261205 footer lines of cicd.bash, fuzz.bash and release.bash. Other footer lines already use two tabs.
 
 - Code Review 20261207 item 17: The spawn counts went up and the expected numbers weren't raised
 	- ID: 2026120718074598
