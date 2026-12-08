@@ -199,6 +199,14 @@ fStopRepo(){
 }
 fStopHotfix(){ fStopRepo "$1"; ( cd "$1/c" || exit 1; git checkout --quiet -b hotfix/fx main && echo fixed > a.txt && git commit --quiet -am fx && git push --quiet -u origin hotfix/fx ) ;}
 fStopToHotfix(){ ! git rev-parse -q --verify refs/heads/hotfix/fx > /dev/null || git checkout --quiet hotfix/fx ;}
+## <folder> <file gitsby's output went to> <pattern of the line the paste starts after> [<pattern of the line it ends at>]. Runs each git or gitsby line printed between, as a paste does, under merge.ff=only.
+fPasteRun(){ local dir="$1" out="$2" range="/$3/,\$" line=""
+	[[ -z "${4:-}" ]] || range="/$3/,/$4/"
+	while IFS= read -r line; do
+		[[ "${line}" == "${APP_NAME} "* ]] && line="'${gitsby}' -q ${line#"${APP_NAME} "}"
+		( cd "${dir}" || exit 1; export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=merge.ff GIT_CONFIG_VALUE_0=only GIT_MERGE_AUTOEDIT=no; eval "${line}" ) > /dev/null 2>&1 || true
+	done < <(sed -nE "${range} s/^ {2,}((git|${APP_NAME}) .*)\$/\1/p" "${out}")
+}
 fStopEach(){ local top="$1" mk="$2" prep="$3" n=1 d="" stops=0; shift 3
 	local shim="${top}/shim"
 	mkdir -p "${shim}"
@@ -3110,7 +3118,7 @@ fRunSuite(){
 		out="$(cd "${dir}" && "${gitsby}" -q "$@" 2>&1)"
 		line="$(sed -n "${pick}" <<< "${out}")"
 		[[ -n "${line}" ]] && [[ "$(sh -c "${APP_NAME}() { printf '<%s>' \"\$@\"; }; ${line}")" == ${want} ]] ;}
-	fAssert "[dfnew] br create of a branch here names its switch as one word"       fPasteReads "${plW}" 's/.* already exists; use: //p'             '<br><switch><l;b>'  br create 'l;b'
+	fAssert "[dfnew] br create of a branch here names its switch as one word"       fPasteReads "${plW}" "s/^  \(${APP_NAME} br switch .*\)$/\1/p"     '<br><switch><l;b>'  br create 'l;b'
 	fAssert "[dfnex] and of a branch on origin"                                    fPasteReads "${plW}" 's/.* already exists on origin; use: //p'   '<br><switch><o;b>'  br create 'o;b'
 	fAssert "[dfney] br switch to no such branch names its create as one word"    fPasteReads "${plW}" 's/.* To create it: //p'                    '<br><create><n;b>'  br switch 'n;b'
 	fAssert "[dfnez] repo connect to a repo with history names its clone"         fPasteReads "${plN}" "s/.*(\(${APP_NAME} repo clone .*\)), or reconcile.*/\1/p"  '<repo><clone><*paste;o.git>'  repo connect "${plO}"
@@ -4257,6 +4265,13 @@ GHEOF
 		bash -c "git -C '${pbm}/origin.git' merge-base --is-ancestor refs/heads/main refs/heads/dev && [[ \"\$(git -C '${pbm}/origin.git' show refs/heads/dev:a.txt)\" == fixed ]]"
 	fAssertOut  "[dg5mq] once it has, a merged PR is refused as before"  'is merged, not open' \
 		bash -c "cd '${pbm}/c' && ${pbmEnv} FAKE_GH_STATE=MERGED '${gitsby}' -q pr ok 7 2>&1"
+	## That rerun checks out only dev, but from a branch with no upstream it was refused for main, checked out in another worktree.
+	local pbw="${work}/$1-prbackwt"
+	fStopHotfix "${pbw}"
+	( cd "${pbw}/c" || exit 1; git push --quiet origin hotfix/fx:main && git checkout --quiet -b loner dev && git worktree add --quiet ../wt main )
+	fAssert       "[dgb1c] pr ok of a merged PR into main, from a branch with no upstream and main in another worktree, merges it back" \
+		bash -c "cd '${pbw}/c' && ${pbmEnv} FAKE_GH_STATE=MERGED '${gitsby}' -q pr ok 7 > '${pbw}/out' 2>&1 && git -C '${pbw}/origin.git' merge-base --is-ancestor refs/heads/main refs/heads/dev"
+	fAssertNotOut "[dgb1d] and isn't refused for main's worktree"  'another worktree'  cat "${pbw}/out"
 	fAssert     "[dd5cg] pr <n> shows the PR and then its diff" \
 		bash -c "cd '${prx}' && ${prxEnv} FAKE_GH_LOG='${gh}/prview.log' '${gitsby}' -q -NoFetch pr 7 >/dev/null 2>&1 && awk '/^pr view 7 \[/ { v = NR } /^pr diff 7 \[/ { d = NR } END { exit !(v && d > v) }' '${gh}/prview.log'"
 
@@ -4394,7 +4409,7 @@ GHEOF
 	local pno="${gh}/prnew/orph"
 	git clone --quiet "${gh}/prnew/origin.git" "${pno}" 2>/dev/null
 	( cd "${pno}" || exit 1; git switch --quiet --orphan pnorph; echo o > o.txt; git add o.txt; git commit --quiet -m "Own history" )
-	fAssertOut "[dfjg8] pr create on a branch whose history is its own refuses up front"  "^gitsby: 'pnorph' shares no history with 'dev', so origin won't open a pull request for it\\. Nothing was done\\. Joining unrelated histories is raw-git territory: git merge --allow-unrelated-histories origin/dev$" \
+	fAssertOut "[dfjg8] pr create on a branch whose history is its own refuses up front"  "^gitsby: 'pnorph' shares no history with 'dev', so origin won't open a pull request for it\\. Nothing was done\\. Joining unrelated histories is raw-git territory: git merge --no-ff --allow-unrelated-histories origin/dev$" \
 		bash -c "cd '${pno}' && PATH='${ghp}' FAKE_GH_LOG='${gh}/prorph.log' '${gitsby}' -q pr create 'Orphan' 2>&1"
 	fAssert    "[dfjg9] and exits 1, with nothing pushed and no PR"  bash -c "cd '${pno}' && { PATH='${ghp}' FAKE_GH_LOG='${gh}/prorph.log' '${gitsby}' -q pr create 'Orphan' >/dev/null 2>&1; [[ \$? == 1 ]]; } && { git ls-remote --exit-code --heads origin pnorph >/dev/null; [[ \$? == 2 ]]; } && { [[ ! -f '${gh}/prorph.log' ]] || ! grep -q '^pr create' '${gh}/prorph.log'; }"
 	## A shallow clone can cut off the shared commit, and the git host has the whole history.
@@ -4666,6 +4681,7 @@ GHEOF
 		bash -c "cd '${hfc}' && '${gitsby}' -q -NoFetch br hotfix clash2 >/dev/null 2>&1 && echo hf2text > README.md && '${gitsby}' -q -NoFetch update wip >/dev/null 2>&1 && env PATH='${abortShim}':\"\${PATH}\" '${gitsby}' -q -NoFetch br land Clash2 > '${abortShim}/back.out' 2>&1; echo \"rc=\$?\" >> '${abortShim}/back.out'; cat '${abortShim}/back.out'"
 	fAssertOut "[ddf4c] and fails rather than ending in Done"  '^rc=1$'  cat "${abortShim}/back.out"
 	fAssertOut "[ddf81] but says the hotfix itself is in"  "^  Kept: The hotfix is in 'main' - that part is done\." cat "${abortShim}/back.out"
+	fAssertOut "[dgb1e] and the merge it names makes a merge commit, as merge.ff=only needs"  '^          git merge --no-ff (origin/)?main$'  cat "${abortShim}/back.out"
 	( cd "${hfc}" || exit 1; git merge --abort 2>/dev/null || true )
 	## A run stopped part way is finished by running it again. A hotfix's back-merge comes before its
 	## branch goes, so a stopped one runs again from the branch. A release stopped after its main push
@@ -4719,11 +4735,15 @@ GHEOF
 	fAssert       "[dg5mj] a back-merge git refuses before it starts says it didn't merge, and fails" \
 		bash -c "grep -qF \"'main' didn't merge into 'dev'.\" '${bmShim}/out' && grep -qx 'rc=1' '${bmShim}/out'"
 	fAssertNotOut "[dg5mk] not that dev is mid-merge"  'mid-merge'  cat "${bmShim}/out"
+	fAssertOut    "[dgb1f] and the merge it names makes a merge commit, as merge.ff=only needs"  '^          git merge --no-ff origin/main$'  cat "${bmShim}/out"
 	( cd "${bmr}/c" || exit 1; git checkout --quiet main && git pull --quiet --ff-only )
-	fAssertOut    "[dg5mr] br merge from main, with origin's dev lacking it, names the merge into dev"  '^  git merge origin/main$' \
+	fAssertOut    "[dg5mr] br merge from main, with origin's dev lacking it, names the merge into dev"  '^  git merge --no-ff origin/main$' \
 		bash -c "cd '${bmr}/c' && '${gitsby}' -q br merge 2>&1"
 	fAssert       "[dg5mm] and the hotfix branch stays, here and on origin, to run it again from" \
 		bash -c "cd '${bmr}/c' && git rev-parse -q --verify refs/heads/hotfix/fx && git -C '${bmr}/origin.git' rev-parse -q --verify refs/heads/hotfix/fx"
+	( cd "${bmr}/c" || exit 1; "${gitsby}" -q br merge > "${bmr}/out" 2>&1 || true )
+	fPasteRun "${bmr}/c" "${bmr}/out" 'Merge it there:'
+	fAssert       "[dgb1g] and its lines, pasted under merge.ff=only, bring main into dev"  git -C "${bmr}/c" merge-base --is-ancestor refs/remotes/origin/main refs/heads/dev
 	## A back-merge that conflicts leaves dev alone and warns. The branch's delete comes after it, and with origin's copy gone, 'git branch -d' asked dev, which lacks the hotfix, and the run failed.
 	local bmc="${work}/$1-bmclash"
 	fStopHotfix "${bmc}"
@@ -4733,6 +4753,22 @@ GHEOF
 		bash -c "cd '${bmc}/c' && ! git rev-parse -q --verify refs/heads/hotfix/fx && ! git -C '${bmc}/origin.git' rev-parse -q --verify refs/heads/hotfix/fx && [[ \"\$(git -C '${bmc}/origin.git' show refs/heads/dev:a.txt)\" == devtext ]] && grep -qF \"WARNING: 'main' would not merge cleanly into 'dev'\" '${bmc}/out'"
 	## The plan said --no-ff and the step line didn't.
 	fAssertOut    "[dg5qw] the back-merge's step line names the merge the plan does"  '^\[ git merge --no-ff origin/main \.\.\. \]$'  cat "${bmc}/out"
+	## Its hand-merge lines said a plain git merge, which merge.ff=only refuses rather than starting the merge to settle.
+	fPasteRun "${bmc}/c" "${bmc}/out" 'Merge it by hand:'
+	fAssert       "[dgb1h] and its lines, pasted under merge.ff=only, start that merge on dev to settle by hand" \
+		bash -c "cd '${bmc}/c' && [[ \"\$(git branch --show-current)\" == dev ]] && git rev-parse -q --verify MERGE_HEAD >/dev/null"
+	( cd "${bmc}/c" || exit 1; git merge --abort 2>/dev/null || true )
+	## A br create stopped right after its checkout -b leaves the branch here, unpublished. Run again, it said to switch to it, which says Done and publishes nothing.
+	local bcs="${work}/$1-createstop"
+	fStopRepo "${bcs}"
+	( cd "${bcs}/c" || exit 1; echo wip > d.txt && git checkout --quiet -b newb )
+	fAssertOut "[dgb1k] br create run again on its unpublished branch says origin doesn't have it, and names sync"  "^${APP_NAME}: Branch 'newb' already exists here, but origin doesn't have it yet\. To publish it:$" \
+		bash -c "cd '${bcs}/c' && '${gitsby}' -q br create newb 2>&1"
+	( cd "${bcs}/c" || exit 1; git commit --quiet -am wip && git checkout --quiet dev && { "${gitsby}" -q br create newb > "${bcs}/out" 2>&1 || true; } )
+	fAssertOut "[dgb1m] from another branch it names the switch first"  "^  ${APP_NAME} br switch newb$"  cat "${bcs}/out"
+	fPasteRun "${bcs}/c" "${bcs}/out" 'To publish it:'
+	fAssert    "[dgb1n] and its lines, pasted, publish it with what it had" \
+		bash -c "cd '${bcs}/c' && [[ \"\$(git rev-parse --symbolic-full-name '@{u}')\" == refs/remotes/origin/newb ]] && [[ \"\$(git -C '${bcs}/origin.git' show refs/heads/newb:d.txt)\" == wip ]]"
 	## The forward merge left the tree in conflict and the merge open, on a bare step failure.
 	local fm="${work}/$1-mergeclash"
 	git init --quiet --bare -b main "${fm}/origin.git"
@@ -4749,7 +4785,11 @@ GHEOF
 	fAssert     "[dcnqb] and backs the merge out"         bash -c "cd '${fm}/c' && [[ ! -e .git/MERGE_HEAD ]] && [[ -z \"\$(git status --porcelain)\" ]]"
 	fAssert     "[dcnqc] and leaves dev as it was"        bash -c "cd '${fm}/c' && [[ \"\$(git show dev:f.txt)\" == theirs && \"\$(git show origin/dev:f.txt)\" == theirs ]]"
 	fAssert     "[dcnqd] and goes back to the branch"     bash -c "cd '${fm}/c' && [[ \"\$(git branch --show-current)\" == clash ]]"
-	fAssertOut  "[dcnqe] and names the commands to settle it"  '^          git merge dev$'  bash -c "cd '${fm}/c' && '${gitsby}' -q -NoFetch br merge Clash 2>&1"
+	fAssertOut  "[dcnqe] and names the commands to settle it"  '^          git merge --no-ff dev$'  bash -c "cd '${fm}/c' && '${gitsby}' -q -NoFetch br merge Clash 2>&1"
+	( cd "${fm}/c" || exit 1; "${gitsby}" -q -NoFetch br merge Clash > "${fm}/out" 2>&1 || true )
+	fPasteRun "${fm}/c" "${fm}/out" 'Fix:' 'Commit that'
+	fAssert     "[dgb1j] and its merge, pasted under merge.ff=only, starts the merge to settle"  bash -c "cd '${fm}/c' && [[ \"\$(git branch --show-current)\" == clash ]] && git rev-parse -q --verify MERGE_HEAD >/dev/null"
+	( cd "${fm}/c" || exit 1; git merge --abort 2>/dev/null || true )
 	## Each command on a line of its own, so a paste runs it. It was "git merge dev, then 'gitsby br merge'".
 	fAssertOut  "[df35r] and the one to run after, on its own line"  '^          gitsby br merge$'  bash -c "cd '${fm}/c' && '${gitsby}' -q -NoFetch br merge Clash 2>&1"
 	fAssertOut    "[ddf4d] a br merge whose abort fails says dev is still mid-merge"  "^  Why:  'git merge --abort' failed, so 'dev' is still mid-merge\.$" \
@@ -4761,7 +4801,7 @@ GHEOF
 	( cd "${fm}/c" || exit 1; git merge --abort 2>/dev/null || true; git checkout --quiet main && echo mainside > f.txt && git commit --quiet -am mainside && git push --quiet && git checkout --quiet clash )
 	fAssertFail "[dcnqf] a release whose dev won't merge into main refuses"  bash -c "cd '${fm}/c' && '${gitsby}' -q -NoFetch release v1.0.0"
 	fAssert     "[dcnqg] and backs it out, cuts no tag, and goes back"  bash -c "cd '${fm}/c' && [[ ! -e .git/MERGE_HEAD ]] && ! git rev-parse -q --verify refs/tags/v1.0.0 >/dev/null && [[ \"\$(git branch --show-current)\" == clash ]]"
-	fAssertOut  "[df35s] and names the commands to settle it, each on its own line"  '^          git merge main$'  bash -c "cd '${fm}/c' && '${gitsby}' -q -NoFetch release v1.0.0 2>&1"
+	fAssertOut  "[df35s] and names the commands to settle it, each on its own line"  '^          git merge --no-ff main$'  bash -c "cd '${fm}/c' && '${gitsby}' -q -NoFetch release v1.0.0 2>&1"
 	fAssertOut  "[df35v] and the release to run after, with the version typed"  '^          gitsby release v1\.0\.0$'  bash -c "cd '${fm}/c' && '${gitsby}' -q -NoFetch release v1.0.0 2>&1"
 	## Feature branches must be untouched by all of this.
 	fAssert    "[daenk] br create still branches off dev"  \
@@ -4833,7 +4873,7 @@ GHEOF
 	fAssertOut "[dfj98] br merge on a branch with no commits yet refuses up front"  "^gitsby: 'feat' has no commits yet, so its first would share no history with 'dev', and git won't merge that\\. Nothing was done\\. To start it from 'dev' with the work so far: git switch dev, then gitsby br create feat$" \
 		bash -c "cd '${lone}/unrel' && '${gitsby}' -q br merge 2>&1"
 	fAssert    "[dfj99] and exits 1, still on feat with the file staged, with nothing pushed"  bash -c "cd '${lone}/unrel' && { '${gitsby}' -q br merge >/dev/null 2>&1; [[ \$? == 1 ]]; } && [[ \"\$(git symbolic-ref --short HEAD)\" == feat && \"\$(git diff --cached --name-only)\" == u.txt && -z \"\$(git -C '${lone}/rel.git' for-each-ref refs/heads/feat)\" ]]"
-	fAssertOut "[dfj9a] br merge on a branch whose history is its own refuses up front"  "^gitsby: 'solo' shares no history with 'dev', so git won't merge it\\. Nothing was done\\. Joining unrelated histories is raw-git territory: git merge --allow-unrelated-histories$" \
+	fAssertOut "[dfj9a] br merge on a branch whose history is its own refuses up front"  "^gitsby: 'solo' shares no history with 'dev', so git won't merge it\\. Nothing was done\\. Joining unrelated histories is raw-git territory: git merge --no-ff --allow-unrelated-histories$" \
 		bash -c "cd '${lone}/own' && '${gitsby}' -q br merge 2>&1"
 	fAssert    "[dfj9b] and exits 1, still on solo, with nothing pushed"  bash -c "cd '${lone}/own' && { '${gitsby}' -q br merge >/dev/null 2>&1; [[ \$? == 1 ]]; } && [[ \"\$(git symbolic-ref --short HEAD)\" == solo && -z \"\$(git -C '${lone}/rel.git' for-each-ref refs/heads/solo)\" ]]"
 	git clone --quiet --depth 1 --no-single-branch "file://${lone}/rel.git" "${lone}/shallow"

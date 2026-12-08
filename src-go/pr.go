@@ -601,7 +601,7 @@ func (a *app) refuseUnrelatedPr(branch string) error {
 		return nil
 	}
 	return usagef("'%s' shares no history with '%s', so %s won't open a pull request for it. Nothing was done. Joining unrelated histories is raw-git territory: %s",
-		branch, base, a.hostName(), pasteLine(runtime.GOOS, "git merge --allow-unrelated-histories", strings.TrimPrefix(strings.TrimPrefix(baseRef, "refs/heads/"), "refs/remotes/")))
+		branch, base, a.hostName(), pasteLine(runtime.GOOS, "git merge --no-ff --allow-unrelated-histories", strings.TrimPrefix(strings.TrimPrefix(baseRef, "refs/heads/"), "refs/remotes/")))
 }
 
 // prTarget is what the PR merges into. For create it's read off the branch the

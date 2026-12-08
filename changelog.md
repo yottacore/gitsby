@@ -261,13 +261,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `repo connect` and `repo create` refuse before anything runs in a shallow clone, naming `git fetch --unshallow`, since git refuses to push its cut-off history to a new repo. `repo connect` also refuses a local repo with a working tree that has the branch it would push checked out. Both used to commit and add the remote, and then the push failed, on every rerun too.
 
-- A hotfix's `br merge` merges `main` back into `dev` before it deletes the branch, so a run stopped part way can be run again from the branch, and finishes. It used to delete the branch first, and a run stopped after that left `dev` without the hotfix. From `main`, `br merge` names `git merge origin/main` on `dev` when `dev` lacks it.
+- A hotfix's `br merge` merges `main` back into `dev` before it deletes the branch, so a run stopped part way can be run again from the branch, and finishes. It used to delete the branch first, and a run stopped after that left `dev` without the hotfix. From `main`, `br merge` names `git merge --no-ff origin/main` on `dev` when `dev` lacks it.
 
 - `pr ok` of a pull request into `main` that is already merged finishes the merge back into `dev` when `dev` doesn't have it, as after a run whose `gh pr merge` failed after merging. It used to say only that the pull request was merged.
 
 - `release` run again after it stopped between its push of `main` and bringing `dev` up to the release, finishes it: it pushes the tag and moves `dev`. It used to say there was nothing new to release, and `dev` stayed behind `main`. Run from `dev` with uncommitted changes, it refuses before it starts and says to set them aside with `git stash`, as from the default branch.
 
 - The merge back into `dev` after a hotfix makes a merge commit under `merge.ff=only`. It used to be refused, and the run said `dev` was still mid-merge when no merge had started.
+
+- The `git merge` lines Gitsby prints for a merge by hand say `--no-ff`: after a conflict in `br merge`, `release` or a hotfix's merge back into `dev`, and for joining unrelated histories. Under `merge.ff=only` git refused them as printed.
+
+- `br create` and `br hotfix` of a branch that's here but not on origin yet, as after a run stopped before its push, say so and name `gitsby sync` to publish it. They said to switch to it, which doesn't publish it.
 
 - `raw` says it isn't acting as the folder's account when no token of the account's was used, because the account is for another host than the repo's or has no token, and names what of the account still applied. It used to say it was acting as that account.
 

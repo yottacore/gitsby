@@ -236,3 +236,49 @@ func quotedOK(e ast.Expr, in string, callee func(*ast.CallExpr) string) bool {
 	_, sq := shellQuoteOK[in]
 	return callee(c) == "pasteLine" || (callee(c) == "shellQuote" && sq)
 }
+
+// merge.ff=only refuses a plain git merge of branches that have split, and every merge printed for pasting is one, so each names --no-ff as the merges gitsby runs do (2026120718074464). Read off every string in the source, so a new hint can't miss it the way 8 did.
+func TestPastedMergesMakeOne(t *testing.T) { // [dgb1b]
+	for _, problem := range plainMerges(t, binarySources(t)) {
+		t.Error(problem)
+	}
+	file := t.TempDir() + "/f.go"
+	src := "package main\nvar a = pasteLine(runtime.GOOS, \"git merge\", ref)\nvar b = \"raw-git territory: git merge --allow-unrelated-histories\"\nvar c = pasteLine(runtime.GOOS, \"git merge --no-ff\", ref) + \"'git merge --abort' failed\" + \"git merge --ff-only \" + \"git merge-base\"\n"
+	if err := os.WriteFile(file, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := plainMerges(t, []string{file}); len(got) != 2 {
+		t.Errorf("want the 2 plain merges, got %q", got)
+	}
+}
+
+func plainMerges(t *testing.T, files []string) []string {
+	t.Helper()
+	// --ff-only is a pull, --abort drops a merge, and merge-base is its own command.
+	fine := regexp.MustCompile(`^(?:-base| --no-ff| --ff-only| --abort| --continue|')`)
+	fset := token.NewFileSet()
+	var problems []string
+	for _, file := range files {
+		f, err := parser.ParseFile(fset, file, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			lit, ok := n.(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				return true
+			}
+			s, err := strconv.Unquote(lit.Value)
+			if err != nil {
+				return true
+			}
+			for _, after := range strings.Split(s, "git merge")[1:] {
+				if !fine.MatchString(after) {
+					problems = append(problems, fset.Position(lit.Pos()).String()+": "+s)
+				}
+			}
+			return true
+		})
+	}
+	return problems
+}

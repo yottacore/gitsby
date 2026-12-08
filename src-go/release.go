@@ -388,7 +388,7 @@ func (a *app) cutRelease(mainBranch, devBranch, startBranch string) error {
 				rerun = pasteLine(runtime.GOOS, meName+" release", a.cmd.arg)
 			}
 			return a.backOutMerge(err, devBranch, mainBranch, startBranch,
-				[]string{pasteLine(runtime.GOOS, "git checkout", devBranch), pasteLine(runtime.GOOS, "git merge", mainBranch)}, rerun)
+				[]string{pasteLine(runtime.GOOS, "git checkout", devBranch), pasteLine(runtime.GOOS, "git merge --no-ff", mainBranch)}, rerun)
 		}
 	}
 	return a.step("git", "tag", "-a", a.rel.tag, "-m", a.rel.tag)

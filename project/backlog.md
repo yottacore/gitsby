@@ -399,6 +399,17 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: The rerun finishes the publish, or the refusal says the next sync or pr create publishes it.
 	- Reproduced [Bug]: 2026-12-07 on b23, with a SIGINT wrapper, from a dirty feature branch and a dirty dev. Confirmed. Nothing is lost.
 	- Origin: 2026120313535969's sweep says these commands pull and then branch, which a rerun does again. For br create it doesn't. Missed twin.
+	- Closed reason: Done
+	- Actual cause [Bug]: br create and br hotfix refuse a name that's already here, and named br switch, which doesn't publish. So a run stopped after its checkout -b left the branch only here, and neither a rerun nor the command it named published it.
+	- Actual fix [Bug]: When the branch is here, origin doesn't have it, and it has no upstream, the refusal says origin doesn't have it yet and names gitsby sync to publish it, after gitsby br switch when it isn't the current branch. The changelog says so.
+	- Decisions: The refusal, the item's second way, rather than a rerun that publishes. A branch made here by hand reads the same as a stopped br create, and a rerun that finished would publish a branch nobody asked to publish. sync is what an offline br create already names for publishing.
+		- 20261207: test.bash [dfnew] reads the switch line off its own line, where it read it after 'already exists; use:'. The words it checks are as they were.
+	- Test case: test.bash [dgb1k], [dgb1m], [dgb1n].
+	- Verified: [dgb1k], [dgb1m] and [dgb1n] fail on the build before the fix and pass with it. [dgb1n] pastes the printed lines and checks that origin has the branch with its commit, and that it tracks origin's. The quick gate passed with every area: test.bash 2586/0, fuzz 310/0, parity 32/0. gosec 34, as on dev, none in the changed files.
+	- Swept: checkNewBranchName is the one place br create and br hotfix refuse a name that's taken, and br hotfix's name gets its prefix before it. The rest of 2026120313535969's sweep holds: br switch's checkout and pull, and br create's and br hotfix's pull, are done again by a rerun. A name on origin, or with an upstream, keeps the br switch line.
+	- Branch: dec08-2026120718074425
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed: 20261207-222953
 
 - Code Review 20261207 item 11: With a relative GIT_DIR exported from a subfolder, sync leaves a removed submodule staged
 	- ID: 2026120718074483
@@ -419,7 +430,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261207 item 10: The hand-merge lines for a hotfix's back-merge say a plain git merge, which merge.ff=only refuses
 	- ID: 2026120718074464
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261207-180744
@@ -431,6 +442,17 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: The lines say --no-ff, as the step and its plan line do. design.md says the back-merge makes a merge commit whatever merge.ff says.
 	- Reproduced [Bug]: 2026-12-07 on b23, for the conflict warning. The rest have the same text. Confirmed.
 	- Origin: b2582c2 and a6fbfa3 (Code Review 20261203 item 18 and 2026120403354205) fixed the step and plan line only. Sites: branchcmd.go's conflict warning, the didn't-merge and abort-failed Fixes, main.go's hint from main, and the merge-the-other-way lines in branchcmd.go and release.go. Missed twin.
+	- Closed reason: Done
+	- Actual cause [Bug]: The lines printed for a merge by hand were written apart from the merge the run makes, and kept a plain git merge when the run took --no-ff. Under merge.ff=only git refuses a plain merge of branches that have split, which each of these is.
+	- Actual fix [Bug]: Every git merge printed for pasting says --no-ff: the back-merge's conflict warning, its didn't-merge and abort-failed Fixes, br merge's hint from main, the merge the other way in br merge and release, and the unrelated-histories hints of br merge and pr create. Go [dgb1b] reads every string in the source and fails on a git merge without --no-ff, --ff-only or --abort. design.md and the changelog say so.
+	- Test case: Go TestPastedMergesMakeOne [dgb1b]; test.bash [dgb1e] to [dgb1h], [dgb1j].
+	- Verified: [dgb1b] names all 8 sites on the tree before the fix and passes with it. [dgb1e] to [dgb1h] and [dgb1j] fail on the build before the fix and pass with it. [dgb1g], [dgb1h] and [dgb1j] paste the printed lines under merge.ff=only. The quick gate passed with every area: test.bash 2586/0, fuzz 310/0, parity 32/0. gosec 34, as on dev, none in the changed files.
+	- Swept: every string in src-go that has 'git merge', through [dgb1b]. The 2 unrelated-histories hints weren't in the item. git refuses them the same way under merge.ff=only (run 2026-12-07). Plan and step lines already said --no-ff or --ff-only.
+	- Decisions: The unrelated-histories hints take --no-ff too, since git refuses them as printed under merge.ff=only.
+		- 20261207: test.bash [dg5mr], [dcnqe], [df35s], [dfjg8] and [dfj9a] match the merge line with --no-ff, where they matched a plain git merge. The rest of each check is as it was.
+	- Branch: dec08-2026120718074425
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed: 20261207-222953
 
 - Code Review 20261207 item 9: pr <number> on Gitea fetches the base branch by name, which fails when the base is gone and leaves a tracking ref nothing updates
 	- ID: 2026120718074445
@@ -451,7 +473,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261207 item 8: pr ok on a merged PR refuses because main is in another worktree, though the back-merge never checks main out
 	- ID: 2026120718074425
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261207-180744
@@ -463,6 +485,15 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: The back-merge into dev, which checks out only dev.
 	- Reproduced [Bug]: 2026-12-07 on b23, with a tea stand-in and a bare origin. Confirmed.
 	- Origin: b2582c2 (Code Review 20261203 item 9). previewPr and cmdPrAccept read backOnly, and checkoutsAhead doesn't. Missed twin.
+	- Closed reason: Done
+	- Actual cause [Bug]: checkoutsAhead listed what a pr ok that merges checks out, which from a branch with no upstream is the PR's base, also for a merged PR's rerun, which only merges back into dev. So a base checked out in another worktree was refused before the plan.
+	- Actual fix [Bug]: checkoutsAhead lists only dev for a merged PR's rerun, as its plan and run do. design.md says so.
+	- Test case: test.bash [dgb1c], [dgb1d].
+	- Verified: [dgb1c] and [dgb1d] fail on the build before the fix and pass with it. The quick gate passed with every area: test.bash 2586/0, fuzz 310/0, parity 32/0. gosec 34, as on dev, none in the changed files.
+	- Swept: every reader of what pr ok will do. previewPr, cmdPrAccept and now checkoutsAhead read backOnly. plannedPushes and mergePushesOwn read prOkBackMerges, which is the back-merge, right for the rerun too. The other prOkMoves readers, prLocalCleanArgs and the base-fetch refusal, are reached only by a merging run.
+	- Branch: dec08-2026120718074425
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed: 20261207-222953
 
 - Code Review 20261207 item 7: An https origin with an explicit :443 gets no token, while whoami says the account applies
 	- ID: 2026120718074406
