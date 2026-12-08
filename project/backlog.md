@@ -54,6 +54,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Branch: dec08-2026120718074289
 	- Acceptance signoff: Self-closed: its tests failed before the fix and pass after, and the sweep is answered.
 	- Closed: 20261207-203249
+	- Commit: 37aca2a
 
 - Code Review 20261207 item 1: A bare release from a dirty dev that's behind a tagged main pushes the edit to dev and cuts no release, at exit 0
 	- ID: 2026120718074289
@@ -82,6 +83,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
 	- Closed: 20261207-202430
 	- Swept: every resume against a park on the current branch. The default branch was already refused. A feature branch's park stays off the release. On dev, the dev-push resume pushes dev as it is, per 2026112017135608. The resume of a main push that never went, run from dev, left dev behind the same way, and is fixed under 2026120720183799.
+	- Commit: 37aca2a
 
 - Code Review 20261207 item 6: A gh flag with a value before the subcommand hides it, so gh's own helper gives the account's token to any host
 	- ID: 2026120718074386
