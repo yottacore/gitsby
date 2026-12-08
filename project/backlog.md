@@ -365,6 +365,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Branch: dec08-2026120718074560
 	- Acceptance signoff: Self-closed: reproduced, its test failed before the fix and passes after, and the sweep is answered.
 	- Closed: 20261207-235323
+	- Commit: 1b81688
 
 - Code Review 20261207 item 14: A 2.x file kept for a line the copy can't follow gets 'Put the value on line N in quotes', which can't help
 	- ID: 2026120718074541
