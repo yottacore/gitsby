@@ -299,6 +299,10 @@ func read2x(text string) ([]heldValue, kept2x, map[int]bool) {
 			str, ok := string2x(kid.els)
 			// One string in quotes reads the same in both.
 			if !ok && oneValued(kid.name) {
+				// Items under the line leave it nothing to quote.
+				if kid.star {
+					return kept2x{kid.line, keepItems}
+				}
 				return kept2x{kid.line, keepQuote}
 			}
 			out = append(out, heldValue{path, kid.line, heldText(kid.name, pieces, str)})

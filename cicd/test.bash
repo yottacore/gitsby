@@ -11470,6 +11470,8 @@ GLEOF
 	fAssert "[dgaqx] and only the PR's, from where it left the base"  bash -c "! grep -qE 'later|shared' '${fgTd}/out.log'"
 	## A clone of main alone has none of dev's commits, and its fetch maps no other branch.
 	git clone --quiet --single-branch -b main "${fgTd}/origin.git" "${fgTd}/one" 2>/dev/null
+	## Older git, such as Apple's 2.39, gives such a clone its own origin/HEAD.
+	git -C "${fgTd}/one" symbolic-ref -d refs/remotes/origin/HEAD 2>/dev/null || :
 	git -C "${fgTd}/one" remote set-url origin git@git.example.test:acme/proj.git
 	fAssert "[dgb2c] pr <n> through tea in a clone of main alone shows the PR's diff"  bash -c "cd '${fgTd}/one' && PATH='${fgMr}/bin:${fgPath}' FAKE_SSH_REPO='${fgTd}/origin.git' '${gitsby}' -q -NoFetch pr 7 > '${fgTd}/one.log' 2>&1 && grep -qx '+pr line' '${fgTd}/one.log' && ! grep -qE 'later|shared' '${fgTd}/one.log'"
 	fAssert "[dgb2d] and leaves it no copy of the base, which nothing would update"  bash -c "[[ \"\$(git -C '${fgTd}/one' for-each-ref --format='%(refname)' refs/remotes/)\" == refs/remotes/origin/main ]]"
