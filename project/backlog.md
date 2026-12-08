@@ -190,6 +190,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: rules 3 and 4 read the same closed items in one scan, which now sets all three. config.bash's stage 1 comment points at the script's header, which lists the new rule. No other script in the repo reads a Closed reason row.
 	- Closed: 20261208-154623
 	- Acceptance signoff: Self-closed: the item's intent was clear and its test passes.
+	- Commit: 706fa8d
 
 - Code Review 20261207 enhancement 2: The suite's self-checks read a command by one spelling
 	- ID: 2026120718074654
