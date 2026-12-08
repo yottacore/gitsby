@@ -88,7 +88,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261207 item 6: A gh flag with a value before the subcommand hides it, so gh's own helper gives the account's token to any host
 	- ID: 2026120718074386
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
 	- Opened: 20261207-180743
@@ -100,11 +100,21 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: The same as 'raw gh pr checkout 1', which gets GH_PATH and gives the other host nothing.
 	- Reproduced [Bug]: 2026-12-07 on b23, with real gh 2.96 and a local listener. Confirmed.
 	- Origin: ee4dbc3 (2026120317325583), kept by 9f622c2. ghCommandWords skips a value only after -R and --repo. The same class as 2026120419332699 and 2026120510143856, a spelling gh reads one way and gitsby another. ghAliasAt has the same twin ('gh -b xx co 1'). Missed twin. Item 5 is the other side of the same GH_PATH scope.
+	- Actual cause [Bug]: ghCommandWords skipped a value only after -R and --repo, and took an empty word as a command word. cobra 1.10, which gh 2.96 uses, takes the next word as the value of any '--name' or '-x' with no '=' ahead of the command words, a flag it doesn't know included, unless it's a bool of that level: --help, and --version at the top. It skips an empty word.
+	- Actual fix [Bug]: ghCommandWords finds the 2 command words as cobra's Find does (ghNextWord in account.go), the second one from the start again without the first, with each level's bools. ghStartsGit, ghAliasAt and ghMayBeAlias read it. So does ghNamedHosts, which took the first word from a fixed place, so 'raw gh -u up repo clone host/a/b' missed the host and gh kept the token while pointed at it.
+	- Decisions: Follow cobra's rule, a flag it doesn't know taking a value included, rather than a list of gh's flags that take one, since cobra decides by the flags of the level it's at, and a subcommand's flags aren't known there. Read from cobra v1.10.2's stripFlags and argsMinusFirstX, and checked on gh 2.96.
+	- Test case: Go [dgayq] TestGhCommandPastFlagValues. test.bash [dfh5s] and [dfh5t] cases 'a git raw gh pr -b xx checkout starts'.
+	- Verified: [dgayq] fails on the unfixed code (21 errors) and passes after. The [dfh5s] pr -b case fails on the unfixed build (token walk alone 53/3, with item 5's 2 cases) and passes after (56/0). Real gh 2.96 with realtool-ghfetch-rig.bash, made-up tokens and a local listener: under 'raw gh pr -b xx checkout 1', 'raw gh repo --branch main sync' and 'raw gh -b xx co 1' in an Enterprise account's folder, the unfixed build's fetch helper answered another host with the account's token, and the fixed one passed gitsby as the helper and gave that host nothing. gh 2.96 runs the subcommand for 'pr -b xx checkout', an empty word first, '-u up repo clone' and 'issue -R a/b transfer', and not for '-x alias list' or 'pr --branch checkout'. Quick gate passed, all areas: test.bash 2567/0, fuzz 310/0, parity 32/0. gosec on src-go: 34, as on dev.
+	- Swept: every reader of gh's command words: ghStartsGit, ghAliasAt, and through it ghMayBeAlias and ghExpandAliases, and ghNamedHosts, the one that read a fixed place. glabNamedHosts reads glab's first word the same way and was left alone: GITLAB_API_HOST pins glab's token to the account's host whatever host glab is told, so a missed host there costs the warning, not the token. cliNamedHosts reads flag values by name and doesn't need the words.
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed: 20261207-205307
+	- Branch: dec08-2026120718074386
+	- Closed reason: Done
 
 - Code Review 20261207 item 5: Under raw gh and repo create, gh's own login for any host but the grant's is never used
 	- ID: 2026120718074366
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
 	- Opened: 20261207-180743
@@ -117,6 +127,18 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Reproduced [Bug]: 2026-12-07 on b23, with real gh 2.96, a local listener and a made-up token, and with stand-ins for the Gitea cases. Confirmed.
 	- Possible cause [Bug]: grantEnv sets GH_PATH whenever the run holds a grant, whether or not gh itself got the token.
 	- Origin: ee4dbc3 (2026120317325583). design.md and accounts.md give the cost only as a submodule on a second host. The tokwalk fake gh never runs GH_PATH, so the walk can't see it. Regression.
+	- Closed reason: Done
+	- Actual cause [Bug]: grantEnv set GH_PATH whenever the run held a grant. gh gets the grant's token only while it's pointed nowhere else and the account is on GitHub, so where gh held none, gitsby's helper answered only the grant's host and gh's own login for the other host was never asked.
+	- Actual fix [Bug]: gh gets GH_PATH only while it holds the grant's token (tokenGrant.ghHolds in account.go), and raw gh reads gh's aliases only then. Elsewhere gh's own helper answers as under plain gh, as on 56a5484. design.md, accounts.md and the changelog line for 2026120317325583 say so.
+	- Against: 2026120317325583's Decisions, 'GH_PATH goes in only while the run holds a grant'. Narrowed to while gh holds the grant's token. Where gh holds none, its helper has no token of the grant's to give, so the token still goes only to the grant's host.
+	- Decisions: Whether gh holds the token is read from the pairs the grant gives gh, by value, rather than kept in a second field, and not through tokenEnvVar, which reads GH_HOST at the time it's called. Not taken: gitsby handing another host's request on to the real gh without the token. That would also keep gh's own login for a submodule on a second host while gh holds the token, which design.md gives as the cost and this item didn't ask about.
+	- Test case: Go [dgayr] TestGhPathOnlyWhileGhHoldsTheToken. test.bash [dgays], 2 cases: 'raw gh repo clone' of another host in a github.com account's folder, and 'raw gh repo sync' asking for github.com in a Gitea account's folder.
+		- 20261207: [dg6n6], [dg6n7], [dg6p9], [dg7gj], [dg7gm], [dg7hc] and [dg7hd] give gh the token as selectAccount does (testGhGrant in githost_test.go), since GH_PATH now needs it. What they check is unchanged.
+	- Verified: [dgayr] fails on the unfixed code and passes after. Both [dgays] cases fail on the unfixed build and pass after. The walk's fake gh now names GH_PATH on 'repo clone' too, scoped to the URL's host, as gh 2.96 does, and answers from its own login where TW_GHSTORE names the host. Not run against real gh. Quick gate passed, all areas: test.bash 2567/0, fuzz 310/0, parity 32/0. gosec on src-go: 34, as on dev.
+	- Swept: grantEnv is the only place GH_PATH is set, and readGhAliases the only other place that asks whether gh may get it. Both spawn sites that hand gh its environment, named() and handover, go through grantEnv, so gitsby's own 'repo create --push' is covered too.
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after. The Against narrows a decision without changing where the grant's token may go.
+	- Closed: 20261207-205307
+	- Branch: dec08-2026120718074386
 
 - Code Review 20261207 item 4: account apply replaces a dangling ~/.gitconfig link with a plain file
 	- ID: 2026120718074346
@@ -203,7 +225,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261207 item 16: design.md and accounts.md say a host other than the grant's gets nothing under raw gh, but a gh shell alias still gets the token there
 	- ID: 2026120718074579
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261207-180745
@@ -215,6 +237,13 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: The docs name the exception, or shell aliases get GH_PATH too.
 	- Reproduced [Bug]: 2026-12-07 on b23, with real gh 2.96. Confirmed.
 	- Origin: ee4dbc3 and 2026120419332699's docs. New ground.
+	- Closed reason: Done
+	- Actual fix [Bug]: design.md, in the GH_PATH text and the token table's row for a git the tool starts, accounts.md and the changelog name the exception: a fetch a gh shell alias or an extension starts gets gh's own helper, which answers any host with an Enterprise token.
+	- Decisions: The docs name the exception, the first of the item's 2 options, since the no-GH_PATH call for shell aliases and extensions stands (2026120317325583, 2026120419332699): gitsby can't see what a shell alias runs, and an extension runs GH_PATH as gh.
+	- Test case: None, docs only. The behavior they name is pinned by [dg7gj]'s shell alias cases.
+	- Acceptance signoff: Self-closed: docs only, naming a decided behavior.
+	- Closed: 20261207-205307
+	- Branch: dec08-2026120718074386
 
 - Code Review 20261207 item 15: fAssertNotPlan passes when the run prints no plan
 	- ID: 2026120718074560

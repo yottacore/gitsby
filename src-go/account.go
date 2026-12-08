@@ -300,6 +300,11 @@ func grantFor(tool string, kv ...string) {
 	runGrant.g.tools[tool] = append(runGrant.g.tools[tool], kv...)
 }
 
+// ghHolds is whether gh got the grant's token, which is when gh gets GH_PATH. Without it gh acts as its own login, as when it's pointed at another host, and its own helper answers as under plain gh (2026120718074366).
+func (g tokenGrant) ghHolds() bool {
+	return g.token != "" && slices.ContainsFunc(g.tools["gh"], func(kv string) bool { _, v, _ := strings.Cut(kv, "="); return v == g.token })
+}
+
 // granted is the grant's host and token, both empty when this run holds none.
 func granted() (host, token string) {
 	runGrant.Lock()
@@ -328,7 +333,7 @@ func grantEnv(tool string, args ...string) []string {
 	if hostCLIs[tool] {
 		env = append(env, helperOnlyOurs(runGrant.g.host)...)
 	}
-	if tool == "gh" && ghStartsGit(ghExpandAliases(args, runGrant.g.ghAliases)) {
+	if tool == "gh" && runGrant.g.ghHolds() && ghStartsGit(ghExpandAliases(args, runGrant.g.ghAliases)) {
 		if self, err := os.Executable(); err == nil {
 			env = append(env, "GH_PATH="+self)
 		}
@@ -364,21 +369,39 @@ func ghGroup(word string) string {
 	return word
 }
 
-// ghCommandWords is where the first 2 command words sit in gh args. Flags before them are skipped, -R and --repo with their value, as cobra finds the command.
+// ghCommandWords is where the first 2 command words sit in gh args, as cobra 1.10's Find reads them for gh 2.96. The second is looked for in args without the first, from the start again, as Find does one level down. The top level's bools are --help and --version, a group's only --help.
 func ghCommandWords(args []string) []int {
-	var at []int
-	for i := 0; i < len(args) && len(at) < 2; i++ {
+	first := ghNextWord(args, -1, "help", "version")
+	if first < 0 {
+		return nil
+	}
+	if second := ghNextWord(args, first, "help"); second >= 0 {
+		return []int{first, second}
+	}
+	return []int{first}
+}
+
+// ghNextWord is the index of the first command word in args, leaving out index gone, as cobra's stripFlags finds it: a '--name' or '-x' with no '=' takes the next word as its value, unless it's one of bools, so a flag cobra doesn't know takes one too. 'pr -b xx checkout' is checkout with -b xx, and an empty word is none. -1 for none. Backlog 2026120718074386.
+func ghNextWord(args []string, gone int, bools ...string) int {
+	for i := 0; i < len(args); i++ {
+		if i == gone {
+			continue
+		}
 		switch a := args[i]; {
 		case a == "--":
-			i = len(args)
-		case a == "-R" || a == "--repo":
-			i++
-		case strings.HasPrefix(a, "-"):
-		default:
-			at = append(at, i)
+			return -1
+		case a == "":
+		case !strings.HasPrefix(a, "-"):
+			return i
+		case strings.Contains(a, "="):
+		case strings.HasPrefix(a, "--") && slices.Contains(bools, a[2:]):
+		case strings.HasPrefix(a, "--") || len(a) == 2:
+			if i++; i == gone {
+				i++
+			}
 		}
 	}
-	return at
+	return -1
 }
 
 // ghBuiltins are gh 2.96's own command words with cobra's aliases for them, the top level under "" and the subcommands of the groups ghGitCommands names, each under the name ghGroup gives it. gh refuses an alias that a built-in has the name of, so a word here is never one, and raw gh reads gh's aliases only for a word that isn't here. A command gh adds later costs that one read and nothing else.
@@ -524,9 +547,12 @@ func grantGhAliases(aliases map[string]string) {
 	runGrant.g.ghAliases = aliases
 }
 
-// readGhAliases reads gh's aliases for raw gh args that may start with one, while the run holds a grant, so an alias such as gh's default 'co' gets GH_PATH as the command it stands for does (2026120419332699). Not otherwise, since it costs a start of gh.
+// readGhAliases reads gh's aliases for raw gh args that may start with one, while gh holds the run's grant, so an alias such as gh's default 'co' gets GH_PATH as the command it stands for does (2026120419332699). Not otherwise, since it costs a start of gh.
 func readGhAliases(args []string) {
-	if _, token := granted(); token == "" || ghStartsGit(args) || !ghMayBeAlias(args) {
+	runGrant.Lock()
+	holds := runGrant.g.ghHolds()
+	runGrant.Unlock()
+	if !holds || ghStartsGit(args) || !ghMayBeAlias(args) {
 		return
 	}
 	if out, ok := runOutOK("gh", "alias", "list"); ok {

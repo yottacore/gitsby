@@ -11427,7 +11427,7 @@ GHEOF
 	## walkstore on the Enterprise host alone, and answers for GH_HOST's host when none is named.
 	local tw="${fg}/tokwalk"
 	mkdir -p "${tw}/home" "${tw}/bin" "${tw}/ghcfg"
-	## The fakes' helpers answer any host as gh 2.96 and glab 1.53 do: gh with GH_TOKEN for github.com and GH_ENTERPRISE_TOKEN for any other host, glab with GITLAB_TOKEN for every host. Each 'repo clone' starts a git that asks for TW_ASK's host, gh's with its own helper for the clone's host passed with -c, as gh does, and glab's and tea's with none (2026120313535843). gh's 'repo sync' passes its helper with no host, through GH_PATH, as gh 2.96's fetch, pull and push do (2026120317325583), and so does 'pr checkout' through gh's default alias 'co', which 'alias list' names (2026120419332699).
+	## The fakes' helpers answer any host as gh 2.96 and glab 1.53 do: gh with GH_TOKEN for github.com and GH_ENTERPRISE_TOKEN for any other host, glab with GITLAB_TOKEN for every host. Each 'repo clone' starts a git that asks for TW_ASK's host, gh's with its own helper for the clone's host passed with -c, as gh does, and glab's and tea's with none (2026120313535843). gh's 'repo sync' passes its helper with no host, through GH_PATH, as gh 2.96's fetch, pull and push do (2026120317325583), and so does 'pr checkout' through gh's default alias 'co', which 'alias list' names (2026120419332699). 'repo clone' names GH_PATH too, as gh 2.96 does, scoped to the URL's host. With no token for a host, the helper answers from gh's own login there, which TW_GHSTORE names (2026120718074366).
 	fStub "${tw}/bin/gh" <<'GHEOF'
 #!/usr/bin/env bash
 if [[ " $* " == *" --user "* ]]; then
@@ -11440,15 +11440,18 @@ line="$* gh=${GH_TOKEN:-} ghe=${GH_ENTERPRISE_TOKEN:-}"
 [[ -n "${TW_LOG:-}" ]] && echo "${line}" >> "${TW_LOG}"
 [[ "$1 $2" == "alias list" ]] && { echo 'co: pr checkout'; exit 0; }
 [[ "$1" == co ]] && set -- pr checkout "${@:2}"
+[[ "$1 $2" == "pr -b" ]] && set -- pr "${@:4}"
 if [[ "$1 $2 $3" == "auth git-credential get" ]]; then
 	h=; while IFS= read -r l && [[ -n "${l}" ]]; do [[ "${l}" == host=* ]] && h="${l#host=}"; done
 	if [[ "${h}" == github.com ]]; then t="${GH_TOKEN:-}"; else t="${GH_ENTERPRISE_TOKEN:-}"; fi
+	[[ -z "${t}" && -n "${h}" && "${h}" == "${TW_GHSTORE:-}" ]] && t="tok_ghlogin_${h}"
 	[[ -n "${t}" ]] && printf 'username=x-access-token\npassword=%s\n' "${t}"
 	exit 0
 fi
 if [[ "$1 $2" == "repo clone" ]]; then
 	h="${GH_HOST:-github.com}"
-	printf 'protocol=https\nhost=%s\n\n' "${TW_ASK}" | git -c "credential.https://${h}.helper=" -c "credential.https://${h}.helper=!gh auth git-credential" credential fill
+	[[ "$3" =~ ^https://([^/]+)/ ]] && h="${BASH_REMATCH[1]}"
+	printf 'protocol=https\nhost=%s\n\n' "${TW_ASK}" | git -c "credential.https://${h}.helper=" -c "credential.https://${h}.helper=!\"${GH_PATH:-gh}\" auth git-credential" credential fill
 	exit 0
 fi
 if [[ "$1 $2" == "repo sync" || "$1 $2" == "pr checkout" ]]; then
@@ -11562,10 +11565,11 @@ FSEOF
 		"a git raw gh repo clone starts, under a git alias given -c credential.helper with gh's helper, asking for a second Enterprise host, on Enterprise"
 		"a git raw gh repo sync starts, asking for a second Enterprise host through gh's fetch helper, on Enterprise"
 		"a git raw gh co starts, gh's default alias for pr checkout, asking for a second Enterprise host through gh's fetch helper, on Enterprise"
+		"a git raw gh pr -b xx checkout starts, asking for a second Enterprise host through gh's fetch helper, on Enterprise"
 	)
 	local -a twWhere=( gh/gt/proj gh/gt/proj gh/gt/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/proj gh/proj gl/proj
 		ghe/proj ghe/proj gl/feat ghe/proj ghe/proj gl/proj bad/proj bad/proj bad/proj gh/proj loose/gt loose/gh loose/gh
-		ghe/proj gl/proj gh/gt/proj gh/proj ghe/proj ghe/proj ghe/proj )
+		ghe/proj gl/proj gh/gt/proj gh/proj ghe/proj ghe/proj ghe/proj ghe/proj )
 	local -a twRun=(
 		"printf 'protocol=https\nhost=github.com\n\n' | env ${twEnv} git credential fill"
 		"printf 'protocol=https\nhost=github.com\n\n' | ${twG} raw git credential fill"
@@ -11597,6 +11601,7 @@ FSEOF
 		"${twNest} ${twGhe} TW_ASK=ghe2.walk.test env ${twEnv} git -c 'credential.helper=!gh auth git-credential' -c alias.w='!\"\${TW_GITSBY}\" -q -NoFetch --config \"\${TW_CFG}\" raw gh repo clone acme/proj' w"
 		"${twGhe} TW_ASK=ghe2.walk.test ${twG} raw gh repo sync"
 		"${twGhe} TW_ASK=ghe2.walk.test ${twG} raw gh co 1"
+		"${twGhe} TW_ASK=ghe2.walk.test ${twG} raw gh pr -b xx checkout 1"
 	)
 	for twItem in "${!twRun[@]}"; do
 		fAssertNotOut "[dfh5s] no token for a host it isn't for: ${twWhat[twItem]}"  'tok_walk_' \
@@ -11621,9 +11626,10 @@ FSEOF
 		"a git raw gh repo clone starts, under a git alias given -c credential.helper, asking for the Enterprise host"
 		"a git raw gh repo sync starts, asking for the Enterprise host through gh's fetch helper"
 		"a git raw gh co starts, asking for the Enterprise host through gh's fetch helper"
+		"a git raw gh pr -b xx checkout starts, asking for the Enterprise host through gh's fetch helper"
 	)
-	twWhere=( gh/gt/proj gh/proj gh/gt/proj ghe/proj ghe/proj ghe/proj gh/proj gl/proj gl/proj gh/gt/proj loose/gh ghe/proj gl/proj gh/gt/proj gh/proj ghe/proj ghe/proj ghe/proj )
-	local -a twWant=( gt gh gt ghe ghe ghe gh gl gl gt hand ghe gl gt gt ghe ghe ghe )
+	twWhere=( gh/gt/proj gh/proj gh/gt/proj ghe/proj ghe/proj ghe/proj gh/proj gl/proj gl/proj gh/gt/proj loose/gh ghe/proj gl/proj gh/gt/proj gh/proj ghe/proj ghe/proj ghe/proj ghe/proj )
+	local -a twWant=( gt gh gt ghe ghe ghe gh gl gl gt hand ghe gl gt gt ghe ghe ghe ghe )
 	twRun=(
 		"printf 'protocol=https\nhost=gitea.walk.test\n\n' | env ${twEnv} git credential fill"
 		"printf 'protocol=https\nhost=github.com\n\n' | env ${twEnv} git credential fill"
@@ -11643,9 +11649,21 @@ FSEOF
 		"${twNest} ${twGhe} TW_ASK=ghe.walk.test env ${twEnv} git -c 'credential.helper=!gh auth git-credential' -c alias.w='!\"\${TW_GITSBY}\" -q -NoFetch --config \"\${TW_CFG}\" raw gh repo clone acme/proj' w"
 		"${twGhe} TW_ASK=ghe.walk.test ${twG} raw gh repo sync"
 		"${twGhe} TW_ASK=ghe.walk.test ${twG} raw gh co 1"
+		"${twGhe} TW_ASK=ghe.walk.test ${twG} raw gh pr -b xx checkout 1"
 	)
 	for twItem in "${!twRun[@]}"; do
 		fAssertOut "[dfh5t] and the token still goes to its own host: ${twWhat[twItem]}"  "tok_walk_${twWant[twItem]}" \
+			bash -c "cd '${tw}/trees/${twWhere[twItem]}' && ${twRun[twItem]}"
+	done
+	## Where gh holds no token, pointed at another host or under a Gitea account, gh's own login answers its helper, as under plain gh, rather than gitsby, which answers only the grant's host (2026120718074366).
+	twWhat=( "a git raw gh repo clone starts for another host, in a github.com account's folder" "a git raw gh repo sync starts, asking for github.com, in a Gitea account's folder" )
+	twWhere=( gh/proj gh/gt/proj )
+	twRun=(
+		"TW_GHSTORE=ghe2.walk.test TW_ASK=ghe2.walk.test ${twG} raw gh repo clone https://ghe2.walk.test/acme/proj"
+		"TW_GHSTORE=github.com TW_ASK=github.com ${twG} raw gh repo sync"
+	)
+	for twItem in "${!twRun[@]}"; do
+		fAssertOut "[dgays] gh's own login answers where gh holds no token: ${twWhat[twItem]}"  'password=tok_ghlogin_' \
 			bash -c "cd '${tw}/trees/${twWhere[twItem]}' && ${twRun[twItem]}"
 	done
 	## gh answers 'auth token --user' for GH_HOST's host when none is named, so a github.com account

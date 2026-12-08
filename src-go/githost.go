@@ -264,11 +264,14 @@ func glabNamedHosts(args []string) []string {
 // -h in the auth commands, -R and a URL. gh reads the first of 3 parts in a -R
 // '[HOST/]OWNER/REPO' as a host whatever it looks like. A bare argument goes by
 // glab's dotted rule instead, since 'repo clone' takes a folder there too. 'issue
-// transfer' takes its target repo that way.
+// transfer' takes its target repo that way. The command words are where gh finds them, past any flag before them (2026120718074386).
 func ghNamedHosts(args []string) []string {
-	cmd := args[:min(len(args), 1)]
-	if len(args) > 1 && args[0] == "issue" && args[1] == "transfer" {
-		cmd = []string{"repo"}
+	var cmd []string
+	if at := ghCommandWords(args); len(at) > 0 {
+		cmd = []string{args[at[0]]}
+		if len(at) == 2 && cmd[0] == "issue" && args[at[1]] == "transfer" {
+			cmd = []string{"repo"}
+		}
 	}
 	return cliNamedHosts(args, cmd, ghRepoHost, glabRepoHost)
 }
