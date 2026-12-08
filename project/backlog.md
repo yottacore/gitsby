@@ -65,227 +65,6 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Reproduced [Bug]: 2026-12-07 on b23, the same before and after 2026120718074406. Confirmed.
 	- Origin: The grant's host is origin's without its port, and the helper key names no port, so git never asks either helper about another port. 2026111910223247 decided that a remote on another port than the helper's gets nothing, which this would touch.
 
-- glabNamedHosts reads glab's command from args[0], so a flag with a value before the subcommand hides the other host's warning
-	- ID: 2026120720544548
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261207-205445
-	- Opened by:
-	- Origin: Twin of 2026120718074386, left alone by its fix in round dec08. glab's token stays pinned to the account's host, so only the warning is lost.
-	- Closed reason: Done
-	- Related IDs: 2026120718074386
-	- Target OS: All
-	- Actual cause [Bug]: glabNamedHosts took glab's command from args[0], and glabScopeAuth took 'auth status' from args[0] and args[1]. glab 1.53 finds its command words as cobra does, so a flag and its value before them, such as '--page 2 repo clone host/a/b', hid the command.
-	- Actual fix [Bug]: glabCommandWords (githost.go) finds them through cobraCommandWords, which ghCommandWords now shares, with glab's top-level bools, --help, --version and -v. glabNamedHosts and glabScopeAuth read it. ghNextWord is now cobraNextWord, and takes its bools as typed, so '-v' can be one. design.md says so.
-	- Decisions: glab's bools come from glab 1.53: '-v repo' and '--version repo' find repo, '-x repo' doesn't, and a group's only bool is --help ('auth --help status' finds status, 'auth -h status' doesn't).
-	- Branch: dec08-2026120718074406
-	- Test case: Go [dgb0x] TestGlabCommandPastFlagValues. test.bash [dgb0y].
-	- Verified: [dgb0x] fails with the args[0] reads put back (9 errors) and passes after. Built binaries with a fake glab, 'raw glab --page 2 repo clone gitlab.com/a/b' in a GitLab account's folder: the unfixed build gave glab the token and no warning, and the fixed one gives none and warns. Quick gate passed, all areas: test.bash 2576/0, fuzz 310/0, parity 32/0.
-	- Swept: every read of glab's arguments by place: glabNamedHosts, and glabScopeAuth, where 'raw glab --show-token=true auth status' went unscoped. raw's glab path reads nothing else from them. ghCommandWords' readers are unchanged.
-	- Acceptance signoff: Self-closed: its tests failed before the fix and pass after.
-	- Closed: 20261207-215732
-	- Commit: fc3448c
-
-- Refuse finishing a release whose main push never went, when run from dev with uncommitted changes
-	- ID: 2026120720183799
-	- Type: Enhancement
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261207-201837
-	- Opened by:
-	- Related IDs: 2026120718074289, 2026112017135608
-	- Target OS: All
-	- Requirements [Feature]: A release tagged here whose push of main never went, rerun bare from dev with an edit, commits the edit onto dev and pushes it, pushes main and the tag, warns that dev gained commits during the release, and exits 0. The release goes out, but dev stays behind it. Refuse before the plan instead, as from dev when only bringing dev up is left.
-	- Origin: The resume from 2026111016332417, and the refusal scope 2026112017135608 chose. Seen 2026-12-07 on b23 in a fixture with a bare origin, while fixing 2026120718074289. Confirmed.
-	- Against: 2026112017135608's decision that only the default branch is refused, since a park elsewhere doesn't reach the release. That still holds for the release here, so refusing dev narrows it.
-	- Closed reason: Done
-	- Decisions: Refuse from dev here too, the same way as 2026120718074289. It's the same class, a park on dev that keeps the resume from bringing dev up, and refusing is easy to undo. Picked in round dec08 rather than answered by a person. Check: entry filed.
-	- Test case: test.bash [dgay9], [dgaya].
-	- Verified: [dgay9] and [dgaya] fail on the build before the fix and pass with it, run by hand on the same setup. The quick gate passed with every area: test.bash 2563/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
-	- Swept: every resume that still fast-forwards dev now refuses a dirty dev: this one and 2026120718074289's. The dev-push resume, with dev already on the release, still parks on dev, per 2026112017135608. A feature branch's park stays off the release. The changelog says so.
-	- Branch: dec08-2026120718074289
-	- Acceptance signoff: Self-closed: its tests failed before the fix and pass after, and the sweep is answered.
-	- Closed: 20261207-203249
-	- Commit: 37aca2a
-
-- Code Review 20261207 item 1: A bare release from a dirty dev that's behind a tagged main pushes the edit to dev and cuts no release, at exit 0
-	- ID: 2026120718074289
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: High
-	- Opened: 20261207-180742
-	- Opened by:
-	- Related IDs: 2026120313540077, 2026120409435947
-	- Target OS: All
-	- Steps to reproduce [Bug]: Merge dev into main with plain git, tag v1.1.0 and push both, so dev here and on origin is behind main. Stay on dev with an uncommitted edit and run 'gitsby -q release'.
-	- Incorrect behavior [Bug]: It says dev is behind v1.1.0 and it's bringing it up, then commits the edit onto dev and pushes it, pushes main and the tag again, warns that dev gained commits during the release, and exits 0. No release is cut and dev isn't brought up.
-	- Expected behavior [Bug]: Refuse before doing anything, as it does on the default branch, or cut the release as the build before 56a5484 did: commit, merge, tag v1.1.1 and bring dev up.
-	- Reproduced [Bug]: 2026-12-07 on b23, in a fixture with a bare origin. The 56a5484 build cut v1.1.1. Confirmed.
-	- Possible cause [Bug]: releasePreflight's dirty-tree refusal in the resume branch checks only the default branch, and the park commit then makes devLeft's dev look moved.
-	- Origin: b2582c2 and f03da69 (Code Review 20261203 item 14 and 2026120409435947). The resume refuses uncommitted changes only on the default branch. Regression. The leftMain case, a tag never pushed, run from a dirty dev, does the same on both builds and is older (nov20c).
-	- Closed reason: Done
-	- Actual cause [Bug]: The resume's refusal for uncommitted changes looked at the default branch only. When bringing dev up is all that's left, the park ahead of the pushes committed the edit onto dev and pushed it, so dev was no longer behind the release and the fast-forward was skipped with a warning.
-	- Actual fix [Bug]: That resume, run from dev with uncommitted changes, or staged ones under --staged, refuses before the plan, as from the default branch. It names the release and says the commit would keep dev from fast-forwarding to it, and to set the changes aside with 'git stash --include-untracked'. The changelog says so.
-	- Test case: test.bash [dgay1], [dgay2].
-	- Verified: [dgay1] and [dgay2] fail on the build before the fix and pass with it, run by hand on the same setup. The quick gate passed with every area: test.bash 2561/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
-	- Decisions: Refuse, the first of the item's two options, rather than cut the next release. A stopped release's tag may not have reached origin, and cutting the next release would never push it. Refusing matches the default branch's case, and the cost is a stash and a pop. Check: entry filed.
-	- Against: 2026112017135608's decision that only the default branch is refused, since a park elsewhere doesn't reach the release. That decision came before this resume, whose only work is on dev, so the park there undoes it.
-	- Branch: dec08-2026120718074289
-	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
-	- Closed: 20261207-202430
-	- Swept: every resume against a park on the current branch. The default branch was already refused. A feature branch's park stays off the release. On dev, the dev-push resume pushes dev as it is, per 2026112017135608. The resume of a main push that never went, run from dev, left dev behind the same way, and is fixed under 2026120720183799.
-	- Commit: 37aca2a
-
-- Code Review 20261207 item 6: A gh flag with a value before the subcommand hides it, so gh's own helper gives the account's token to any host
-	- ID: 2026120718074386
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
-	- Opened: 20261207-180743
-	- Opened by:
-	- Related IDs: 2026120317325583, 2026120419332699, 2026120510143856
-	- Target OS: All
-	- Steps to reproduce [Bug]: In an Enterprise account's folder with GH_HOST set, run 'gitsby raw gh pr -b xx checkout 1' or 'raw gh repo --branch main sync', where the fetch asks for another host.
-	- Incorrect behavior [Bug]: gitsby reads the command as 'pr xx' and sets no GH_PATH. gh's own helper answers the other host with the account's token.
-	- Expected behavior [Bug]: The same as 'raw gh pr checkout 1', which gets GH_PATH and gives the other host nothing.
-	- Reproduced [Bug]: 2026-12-07 on b23, with real gh 2.96 and a local listener. Confirmed.
-	- Origin: ee4dbc3 (2026120317325583), kept by 9f622c2. ghCommandWords skips a value only after -R and --repo. The same class as 2026120419332699 and 2026120510143856, a spelling gh reads one way and gitsby another. ghAliasAt has the same twin ('gh -b xx co 1'). Missed twin. Item 5 is the other side of the same GH_PATH scope.
-	- Actual cause [Bug]: ghCommandWords skipped a value only after -R and --repo, and took an empty word as a command word. cobra 1.10, which gh 2.96 uses, takes the next word as the value of any '--name' or '-x' with no '=' ahead of the command words, a flag it doesn't know included, unless it's a bool of that level: --help, and --version at the top. It skips an empty word.
-	- Actual fix [Bug]: ghCommandWords finds the 2 command words as cobra's Find does (ghNextWord in account.go), the second one from the start again without the first, with each level's bools. ghStartsGit, ghAliasAt and ghMayBeAlias read it. So does ghNamedHosts, which took the first word from a fixed place, so 'raw gh -u up repo clone host/a/b' missed the host and gh kept the token while pointed at it.
-	- Decisions: Follow cobra's rule, a flag it doesn't know taking a value included, rather than a list of gh's flags that take one, since cobra decides by the flags of the level it's at, and a subcommand's flags aren't known there. Read from cobra v1.10.2's stripFlags and argsMinusFirstX, and checked on gh 2.96.
-	- Test case: Go [dgayq] TestGhCommandPastFlagValues. test.bash [dfh5s] and [dfh5t] cases 'a git raw gh pr -b xx checkout starts'.
-	- Verified: [dgayq] fails on the unfixed code (21 errors) and passes after. The [dfh5s] pr -b case fails on the unfixed build (token walk alone 53/3, with item 5's 2 cases) and passes after (56/0). Real gh 2.96 with realtool-ghfetch-rig.bash, made-up tokens and a local listener: under 'raw gh pr -b xx checkout 1', 'raw gh repo --branch main sync' and 'raw gh -b xx co 1' in an Enterprise account's folder, the unfixed build's fetch helper answered another host with the account's token, and the fixed one passed gitsby as the helper and gave that host nothing. gh 2.96 runs the subcommand for 'pr -b xx checkout', an empty word first, '-u up repo clone' and 'issue -R a/b transfer', and not for '-x alias list' or 'pr --branch checkout'. Quick gate passed, all areas: test.bash 2567/0, fuzz 310/0, parity 32/0. gosec on src-go: 34, as on dev.
-	- Swept: every reader of gh's command words: ghStartsGit, ghAliasAt, and through it ghMayBeAlias and ghExpandAliases, and ghNamedHosts, the one that read a fixed place. glabNamedHosts reads glab's first word the same way and was left alone: GITLAB_API_HOST pins glab's token to the account's host whatever host glab is told, so a missed host there costs the warning, not the token. cliNamedHosts reads flag values by name and doesn't need the words.
-	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
-	- Closed: 20261207-205307
-	- Branch: dec08-2026120718074386
-	- Closed reason: Done
-	- Commit: 7f6fccc
-
-- Code Review 20261207 item 5: Under raw gh and repo create, gh's own login for any host but the grant's is never used
-	- ID: 2026120718074366
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
-	- Opened: 20261207-180743
-	- Opened by:
-	- Related IDs: 2026120317325583
-	- Target OS: All
-	- Steps to reproduce [Bug]: In a github.com account's repo, with a gh login for another host, run 'gitsby raw gh repo clone https://<other host>/acme/proj'. Or, in a Gitea account's folder, 'raw gh repo clone acme/private' or 'repo create acme/newproj' on GitHub.
-	- Incorrect behavior [Bug]: GH_PATH names gitsby, which answers only for the grant's host, so the clone or push to the other host gets no login and fails. This is the case where gitsby says it isn't acting as the account.
-	- Expected behavior [Bug]: gh's stored login answers, as on 56a5484.
-	- Reproduced [Bug]: 2026-12-07 on b23, with real gh 2.96, a local listener and a made-up token, and with stand-ins for the Gitea cases. Confirmed.
-	- Possible cause [Bug]: grantEnv sets GH_PATH whenever the run holds a grant, whether or not gh itself got the token.
-	- Origin: ee4dbc3 (2026120317325583). design.md and accounts.md give the cost only as a submodule on a second host. The tokwalk fake gh never runs GH_PATH, so the walk can't see it. Regression.
-	- Closed reason: Done
-	- Actual cause [Bug]: grantEnv set GH_PATH whenever the run held a grant. gh gets the grant's token only while it's pointed nowhere else and the account is on GitHub, so where gh held none, gitsby's helper answered only the grant's host and gh's own login for the other host was never asked.
-	- Actual fix [Bug]: gh gets GH_PATH only while it holds the grant's token (tokenGrant.ghHolds in account.go), and raw gh reads gh's aliases only then. Elsewhere gh's own helper answers as under plain gh, as on 56a5484. design.md, accounts.md and the changelog line for 2026120317325583 say so.
-	- Against: 2026120317325583's Decisions, 'GH_PATH goes in only while the run holds a grant'. Narrowed to while gh holds the grant's token. Where gh holds none, its helper has no token of the grant's to give, so the token still goes only to the grant's host.
-	- Decisions: Whether gh holds the token is read from the pairs the grant gives gh, by value, rather than kept in a second field, and not through tokenEnvVar, which reads GH_HOST at the time it's called. Not taken: gitsby handing another host's request on to the real gh without the token. That would also keep gh's own login for a submodule on a second host while gh holds the token, which design.md gives as the cost and this item didn't ask about.
-	- Test case: Go [dgayr] TestGhPathOnlyWhileGhHoldsTheToken. test.bash [dgays], 2 cases: 'raw gh repo clone' of another host in a github.com account's folder, and 'raw gh repo sync' asking for github.com in a Gitea account's folder.
-		- 20261207: [dg6n6], [dg6n7], [dg6p9], [dg7gj], [dg7gm], [dg7hc] and [dg7hd] give gh the token as selectAccount does (testGhGrant in githost_test.go), since GH_PATH now needs it. What they check is unchanged.
-	- Verified: [dgayr] fails on the unfixed code and passes after. Both [dgays] cases fail on the unfixed build and pass after. The walk's fake gh now names GH_PATH on 'repo clone' too, scoped to the URL's host, as gh 2.96 does, and answers from its own login where TW_GHSTORE names the host. Not run against real gh. Quick gate passed, all areas: test.bash 2567/0, fuzz 310/0, parity 32/0. gosec on src-go: 34, as on dev.
-	- Swept: grantEnv is the only place GH_PATH is set, and readGhAliases the only other place that asks whether gh may get it. Both spawn sites that hand gh its environment, named() and handover, go through grantEnv, so gitsby's own 'repo create --push' is covered too.
-	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after. The Against narrows a decision without changing where the grant's token may go.
-	- Closed: 20261207-205307
-	- Branch: dec08-2026120718074386
-	- Commit: 7f6fccc
-
-- Code Review 20261207 item 4: account apply replaces a dangling ~/.gitconfig link with a plain file
-	- ID: 2026120718074346
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
-	- Opened: 20261207-180743
-	- Opened by:
-	- Related IDs: 2026111016332355
-	- Target OS: Linux, macOS
-	- Steps to reproduce [Bug]: In a fresh HOME, link ~/.gitconfig to a file in a folder that isn't there, such as an unmounted volume. Run 'gitsby -q account apply'.
-	- Incorrect behavior [Bug]: Exit 0, and ~/.gitconfig is now a plain file. Once the volume is back, nothing in the real file applies.
-	- Expected behavior [Bug]: Refuse and keep the link, as git does ('could not lock config file') and as account set does for a dangling accounts file.
-	- Reproduced [Bug]: 2026-12-07 on b23. Confirmed.
-	- Possible cause [Bug]: replaceGlobalRules keeps the link path when EvalSymlinks fails, and the rename replaces the link.
-	- Origin: a4fa440 (2026111016332355), whose fix follows a live link only. [dffzx] covers a live link. Last round listed this case as not reached. Missed edge of that fix.
-	- Closed reason: Done
-	- Actual cause [Bug]: As guessed. lockBeside keeps the path it was given when EvalSymlinks fails, so for a link to nothing the edited copy was renamed over the link itself.
-	- Actual fix [Bug]: Under the lock, replaceGlobalRules refuses a file that is still a link, with the account set refusal's wording, and names where the link points. The link stays, nothing is written beside it, and the error says the global config was kept. A link that can't be followed for another reason, such as a loop, is refused too, with the reason. Changelog under Fixed.
-	- Decisions: A link whose folder is there is refused too, though git would create the file there. That matches account set for a dangling accounts file, and what belongs there may simply be missing. A dangling ~/.gitconfig beside a real ~/.config/git/config still sends the rules to the latter, as git config --global does. The accounts file's broken-link refusal now goes through the same helper, with its text unchanged.
-	- Test case: test.bash [dgaz9], [dgaza], [dgazb], [dgazc]. Go TestUnfollowedLink [dgazd].
-	- Verified: [dgaz9] to [dgazc] fail on the unfixed build (test.bash 2566/4, those 4 only) and pass after. [dgazd] passes on the fix. Quick gate, all areas: test.bash 2571/0, fuzz 310/0, parity 32/0. gosec on src-go: 34, as on dev. Not run on macOS.
-	- Swept: every lockBeside and os.Rename call in src-go. The accounts file lock reaches a dangling link only on a create, which configRefusal already refuses, and replaceOldFormat never reads one. A fragment that is a link is replaced on purpose, per 2026110912215201. Other global files with a dangling link hold none of our rules, so apply leaves them before the lock.
-	- Branch: dec08-2026120718074346
-	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
-	- Closed: 20261207-211044
-	- Commit: 5cdc5ec
-
-- Code Review 20261207 item 3: account set or unset on a file with a repeated key can change which value is read, for any account, at exit 0
-	- ID: 2026120718074326
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
-	- Opened: 20261207-180743
-	- Opened by:
-	- Related IDs: 2026120313535905, 2026120402331271
-	- Target OS: All
-	- Steps to reproduce [Bug]: A dotted file with account.w.email given a@x, then b@x, then a@x, and a path rule. Run 'account set w user zz'. Also: a w block with name New after a dotted account.w.name: Old, then 'account set v user zz' on another account.
-	- Incorrect behavior [Bug]: The first file reads a@x before and b@x after. The plan names the dropped third line, but since it repeats line 2 it looks harmless. The second file's w name goes from New to Old. Both exit 0.
-	- Expected behavior [Bug]: Every value but the edited key reads the same after the save, or the save is refused and names the line.
-	- Reproduced [Bug]: 2026-12-07 on b23, with the real binary and about 10,000 generated files. Every failure had a repeated key with differing values. Confirmed.
-	- Possible cause [Bug]: The save doesn't hold its new text to the whole reading, as the conversions now do.
-	- Origin: f10f079 (Code Review 20261203 item 6) made the read take the last line while the rewrite still drops folded lines. That half is a regression. The regrouping half is older and the same on 56a5484. Bears on last round's Decided against line 'account set reshaping dotted lines into blocks: values unchanged', which is false when a key repeats.
-	- Closed reason: Done
-	- Actual cause [Bug]: A save that rewrites the file writes the module's text, which drops folded lines and puts the dotted lines and blocks of one account in its own order. The read takes a key's last line, so where a key had 2 values another line became the last one. Nothing compared the reading before and after the save.
-	- Actual fix [Bug]: movedRefusal in accountcmd.go reads the save's text the way the load reads the file, and compares every setting with the file's, the edited key aside, each account's folder rules in order. Any difference refuses before the plan, naming the key, both values and the line read now. account set and unset both go through it. accounts.md and the changelog say so.
-	- Decisions: Refused rather than written some other way, since the module decides the rewrite's layout, and either value could be the one meant. Both texts are read by the loader itself rather than checked against a list of cases. The order of 2 accounts' folder rules against each other isn't compared, only each account's own.
-	- Against: Last round's Decided against line 'account set reshaping dotted lines into blocks: values unchanged' holds only where no key is given twice with 2 values. Such a save is now refused.
-	- Branch: dec08-2026120718074326
-	- Test case: Go [dgb00] TestSaveRefusesToMoveAnotherKeysReading, [dgb01] TestAccountEditKeepsTheReading.
-	- Verified: [dgb00] and [dgb01] fail with movedRefusal giving back nothing, and pass with it. Without it 34 of [dgb01]'s 400 generated edits changed another setting; with it the same count is refused and none changes. Quick gate, every area: test.bash 2571/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
-	- Swept: src-go writes the accounts file in 2 places: SaveFileKeepLines for account set and unset, which both check, and createNew for a file not there yet, which has no reading to keep. The flat and 2.x conversions already compare readings. [dgb01] also checks that the edited key reads what was set, or nothing after unset, and none failed.
-	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
-	- Closed: 20261207-213044
-	- Commit: d3a3215
-
-- Code Review 20261207 item 2: A wrapper in GIT_SSH_COMMAND or core.sshCommand, such as 'tsh ssh' or 'autossh -M 0', makes the ssh -G read name the wrong host
-	- ID: 2026120718074308
-	- Type: Bug
-	- Status: Closed
-	- Closed reason: Done
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
-	- Opened: 20261207-180743
-	- Opened by:
-	- Related IDs: 2026120313540184
-	- Target OS: All
-	- Steps to reproduce [Bug]: In a Gitea account's folder with origin `git@gitea.walk.test:acme/proj.git`, run whoami under GIT_SSH_COMMAND='tsh ssh', then 'autossh -M 0', then 'sshpass -f ~/.pw ssh'.
-	- Incorrect behavior [Bug]: The wrapper's words become ssh's destination. whoami names host 'ssh' or '0.0.0.0', says no token is used, and the account isn't applied. With sshpass the SSH line is gone. Exit 0.
-	- Expected behavior [Bug]: The remote's own host, as before 56a5484 and as git connects.
-	- Reproduced [Bug]: 2026-12-07 on b23, with stand-ins. 56a5484 reads gitea.walk.test in every case. Confirmed.
-	- Possible cause [Bug]: sshConfigArgs in remote.go passes the command's words whenever the program isn't plink. git itself probes an unknown program with -G and falls back to no options.
-	- Origin: 552c025 (Code Review 20261203 item 19), whose Decisions picked PATH's ssh with the command's words and didn't consider a program that isn't ssh. sshTakesOptions rules out only plink. Regression.
-	- Actual cause [Bug]: sshConfigArgs handed PATH's ssh every word after the command's program, whatever the program was. A wrapper's words are its own, so ssh read 'ssh' (from 'tsh ssh') or '0' (from 'autossh -M 0') as the host, and took '-f <file>' (from sshpass) as its own -f and failed.
-	- Actual fix [Bug]: sshConfigArgs passes the command's words only when its program is ssh by name, as git reads the name: any folder, any case, '.exe' or not (sshProgram in remote.go). Any other program gets plain 'ssh -G', as before 552c025. design.md says so under the ssh identity notes.
-	- Against: 2026120313540184, 'The -G read runs PATH's ssh with the command's words'. Still PATH's ssh, and still the words when the program is ssh. That decision weighed only ssh's own -F and -o.
-	- Decisions: Going by the program's name rather than running the wrapper's own -G, as git's probe of an unknown program does. That keeps the recorded call not to run the command's program, and costs no extra spawn. A wrapper's own -F or -o for ssh isn't read, as before 552c025.
-		- GIT_SSH_VARIANT=ssh doesn't let a wrapper's words in. It says the program takes ssh's options, not that its words are ssh's.
-	- Branch: dec08-2026120718074308
-	- Test case: Go [dgb0d] TestSSHConfigReadSkipsAWrappersWords, with real ssh: the alias lookup and the SSH line's read name gitea.walk.test for 'tsh ssh', 'autossh -M 0', 'sshpass -f ~/.pw ssh' and '/opt/ssh-wrap -l bob', ssh by name or path still has its words read, and git hands the wrapper that host.
-		- Note: 2026-12-08, Go [dg6bc] TestSSHConfigReadTakesTheSSHCommand: its '/opt/ssh-wrap -F c' assert changed from 'ssh -F c -G -- h' to 'ssh -G -- h', since that program isn't ssh, as this item asks. A '/usr/bin/ssh -F c' case keeps the words-by-path check.
-	- Verified: [dgb0d] fails on the unfixed remote.go, with hosts 'ssh' and '0.0.0.0', no host for sshpass, and user bob for the wrapper's '-l bob', and passes after. Quick gate passed, all areas: test.bash 2571/0, fuzz 310/0, parity 32/0, with [dgb0d] run in the image. gosec 34, as on dev.
-	- Swept: every ssh -G read goes through sshConfigArgs, from resolveSSHHost (the alias lookup) and showSSHLine. sshConfigText runs nothing else. The login probe runs the command's own program with its words, which is what git runs. sshTakesOptions takes its name from the same sshProgram.
-	- Note: Examined and left alone: remoteEnv adds the time limit options to a wrapper's command, and the login probe hands a wrapper -T and -o, as git does once its own -G probe answers. Wrappers such as autossh and sshpass pass them on to ssh. The SSH line still takes a key from an '-i' among a wrapper's words, which those wrappers also pass on.
-	- Acceptance signoff: Self-closed: reproduced against real ssh, its test failed before the fix and passes after, and the sweep is answered.
-	- Closed: 20261207-213612
-	- Commit: e8799b9
-
 - Code Review 20261207 item 18: 3 new history footer lines have one tab where the rest have 2
 	- ID: 2026120718074617
 	- Type: Bug
@@ -317,278 +96,6 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Reproduced [Bug]: 2026-12-07 on b23. The [df04v] rise is a 'git config --get core.sshCommand' on every non-GitHub ssh remote, seen with strace. The br merge rise isn't traced. Confirmed.
 	- Origin: 552c025 (Code Review 20261203 item 19) for [df04v]. Regression of cost.
 
-- Code Review 20261207 item 16: design.md and accounts.md say a host other than the grant's gets nothing under raw gh, but a gh shell alias still gets the token there
-	- ID: 2026120718074579
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261207-180745
-	- Opened by:
-	- Related IDs: 2026120317325583, 2026120419332699
-	- Target OS: All
-	- Steps to reproduce [Bug]: 'gh alias set --shell shx "gh pr checkout $1"', then 'gitsby raw gh shx 1' in an Enterprise account's folder, where the fetch asks for another host.
-	- Incorrect behavior [Bug]: gh's own helper answers the other host with the account's token. The no-GH_PATH call for shell aliases and extensions is decided, but the token table in design.md and accounts.md says other hosts get nothing.
-	- Expected behavior [Bug]: The docs name the exception, or shell aliases get GH_PATH too.
-	- Reproduced [Bug]: 2026-12-07 on b23, with real gh 2.96. Confirmed.
-	- Origin: ee4dbc3 and 2026120419332699's docs. New ground.
-	- Closed reason: Done
-	- Actual fix [Bug]: design.md, in the GH_PATH text and the token table's row for a git the tool starts, accounts.md and the changelog name the exception: a fetch a gh shell alias or an extension starts gets gh's own helper, which answers any host with an Enterprise token.
-	- Decisions: The docs name the exception, the first of the item's 2 options, since the no-GH_PATH call for shell aliases and extensions stands (2026120317325583, 2026120419332699): gitsby can't see what a shell alias runs, and an extension runs GH_PATH as gh.
-	- Test case: None, docs only. The behavior they name is pinned by [dg7gj]'s shell alias cases.
-	- Acceptance signoff: Self-closed: docs only, naming a decided behavior.
-	- Closed: 20261207-205307
-	- Branch: dec08-2026120718074386
-	- Commit: 7f6fccc
-
-- Code Review 20261207 item 15: fAssertNotPlan passes when the run prints no plan
-	- ID: 2026120718074560
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261207-180745
-	- Opened by:
-	- Related IDs: 2026120313540336
-	- Target OS: All
-	- Steps to reproduce [Bug]: Run fAssertNotPlan against a command that panics, or one that reads a missing file.
-	- Incorrect behavior [Bug]: PASS. fPlanOf is awk, which exits 0 on empty input. [df028] and [daepr] have no plan check beside them.
-	- Expected behavior [Bug]: FAIL when there's no plan.
-	- Reproduced [Bug]: 2026-12-07 on b23, with the real functions in a harness. Confirmed.
-	- Origin: a55f9c3, the sweep for Code Review 20261203 item 26. Missed twin.
-	- Closed reason: Done
-	- Actual cause [Bug]: fAssertNotPlan read fPlanOf's exit status, but fPlanOf is awk, which exits 0 whether or not it found a plan, so a run with no plan read as one without the step.
-	- Actual fix [Bug]: fPlanOf fails when it finds no plan line, so every check that reads its status fails on a run with no plan.
-	- Test case: test.bash [dgb4g] runs the real fPlanOf and fAssertNotPlan over a panic, a missing log, a plan with no steps, and a plan with and without the step.
-	- Verified: [dgb4g] fails with the old fPlanOf and passes with the new one. All 10 fAssertNotPlan checks pass with a plan required. The quick run with lint and suite passed, test.bash 2595/0.
-	- Swept: every fPlanOf caller in test.bash and parity.bash's fPlanBlock. fAssertPlan, fPlanRan, fPlanEnds and fStagedListsAre already fail on an empty plan, by a positive grep, an empty-line test, a word count and an exact match. parity's fSamePlan already requires a non-empty plan.
-	- Branch: dec08-2026120718074560
-	- Acceptance signoff: Self-closed: reproduced, its test failed before the fix and passes after, and the sweep is answered.
-	- Closed: 20261207-235323
-	- Commit: 1b81688
-
-- Code Review 20261207 item 14: A 2.x file kept for a line the copy can't follow gets 'Put the value on line N in quotes', which can't help
-	- ID: 2026120718074541
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261207-180745
-	- Opened by:
-	- Related IDs: 2026120313540483
-	- Target OS: All
-	- Steps to reproduce [Bug]: A 2.x file with a quoted key such as '"email": "e@x"', or an email key with 2 star items under it. Run account list, then account set.
-	- Incorrect behavior [Bug]: The Fix asks to quote a value already quoted, or points at a line with no value. It comes back every run.
-	- Expected behavior [Bug]: The Fix fits why the file was kept.
-	- Reproduced [Bug]: 2026-12-07 on b23. Confirmed.
-	- Origin: 9eb1c44 (Code Review 20261203 enhancement 4) recorded this Fix as wrong for some kinds. Items 20 and 21 fixed those. The kinds design.md keeps on purpose still get it. Missed twin.
-	- Actual cause [Bug]: convert2x handed back only the line, so the load gave every kept 2.x file the Fix for a value cut at a '#' or split at a ','. A quoted name, a selector, a fence, '* items' under a key read as one value, a line 2.x skipped and a name starting with a digit all got it.
-	- Actual fix [Bug]: keptAt in oldreading.go works out why the named line keeps the file, whichever check named it, and the load takes its Why and Fix from that. account set's refusal repeats them. Where an earlier line is the one to fix, such as one the copy can't follow or one 2.x skipped, that line is named. design.md has a row for a name starting with a digit, '-' or '_', and a line on the Fix.
-	- Decisions: Where the copy can't follow the line, the Why says the conversion can't check it, since how the old format read it isn't known. A line 2.x skipped says so. Every Why still starts with 'line N'.
-		- A line with no value of its own, or one read the same under another block, gets a Fix to check its indent, since nothing finer was found for it.
-		- A value no quote fits, as in [dfhjm], keeps the quote Fix, which this item didn't ask about.
-	- Test case: Go [dgb3j] TestOld2xKeptFixFits, which also follows each Fix and sees the file convert. [dg532] FuzzOld2xWholeFile holds a quote Fix to a line with a value of its own, with its finds kept under testdata/fuzz/FuzzOld2xWholeFile/. test.bash [dgb3k].
-	- Swept: The load's notice in config.go and account set's refusal in accountcmd.go, which repeats it, are the 2 places a kept 2.x file shows a Fix. Every check that names a kept 2.x line goes through keptAt: trim2xEdges, quote2xRuns, readings2xDiffer and the whole reading. The flat layout's 'Retype the value' Fix has one kept kind, a value that reads differently, so it fits.
-	- Progress log: A fuzz with the new property found 8 more files where the quote Fix named a line with no value. Each gets a Fix that fits now. One kind could convert, filed as 2026120723364446.
-	- Branch: dec08-2026120718074541
-	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
-	- Closed: 20261207-233712
-	- Closed reason: Done
-	- Verified: [dgb3j] and 9 of [dg532]'s seeds fail with the old Fix put back in config.go, and pass with the new one. [dgb3k]'s command fails on a binary built from dec08 and passes on one built after. After the last change, FuzzOld2xWholeFile ran 3 minutes, about 230,000 runs, and found nothing. Quick gate, every area: test.bash 2594/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
-	- Commit: c90cb52
-
-- Code Review 20261207 item 13: A fenced value whose body sits at its key's indent makes the repeated-key reads find keys inside the fence
-	- ID: 2026120718074521
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261207-180745
-	- Opened by:
-	- Related IDs: 2026120313535905, 2026120402331271
-	- Target OS: All
-	- Steps to reproduce [Bug]: A w block with name A, then a name fence holding 'name: B', then name A. Or a dotted name fence holding 'account.w.email: x@y', then account set w user u.
-	- Incorrect behavior [Bug]: The first reads B and says the line inside the fence is the one read. The second plan says it removes the fenced line, while the save keeps it in the fence.
-	- Expected behavior [Bug]: Lines inside a fence aren't read as keys.
-	- Reproduced [Bug]: 2026-12-07 on b23. Confirmed. A fence indented under its key is fine.
-	- Origin: f10f079 and 645ec49 (Code Review 20261203 item 6 and 2026120402331271), allBindings and leafBindings in shcl.go. New ground in code last round added.
-	- Closed reason: Done
-	- Actual cause [Bug]: allBindings swaps each line found for a probe key and parses again. For a fenced value only the key line went, so the fence opened nowhere and a body line at the key's indent read as a key. foldedLines goes through the same search.
-	- Actual fix [Bug]: A binding notes when its value is fenced, and allBindings blanks the fence's lines along with its key line. valueEnd in shcl.go finds the last one by asking the module, a line at a time, whether a key put there still reads as the fence's text.
-	- Decisions: The fence's end is asked of the module rather than scanned for, as 2026120313535905 decided for the folds. It costs a parse per fence line, only for fenced values.
-	- Branch: dec08-2026120718074326
-	- Test case: Go [dgb02] TestFenceBodyIsNotAKey.
-	- Verified: [dgb02] fails with the fence lines left in place, on both the read and the plans, and passes with them blanked. Quick gate, every area: test.bash 2571/0, fuzz 310/0, parity 32/0.
-	- Swept: allBindings is the one place that swaps lines. everyBinding (the load, account set's count, movedRefusal) and foldedLines (both plans) go through it. A fence indented under its key was already read right and is pinned in [dgb02].
-	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
-	- Closed: 20261207-213044
-	- Commit: d3a3215
-
-- Code Review 20261207 item 12: br create or br hotfix stopped after its checkout -b can't be finished by running it again
-	- ID: 2026120718074502
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261207-180745
-	- Opened by:
-	- Related IDs: 2026120313535969
-	- Target OS: All
-	- Steps to reproduce [Bug]: Stop 'br create newb' right after 'git checkout -b newb', then run it again.
-	- Incorrect behavior [Bug]: 'Branch newb already exists; use: gitsby br switch newb'. That gives 'Already on newb' and Done, with newb still unpublished.
-	- Expected behavior [Bug]: The rerun finishes the publish, or the refusal says the next sync or pr create publishes it.
-	- Reproduced [Bug]: 2026-12-07 on b23, with a SIGINT wrapper, from a dirty feature branch and a dirty dev. Confirmed. Nothing is lost.
-	- Origin: 2026120313535969's sweep says these commands pull and then branch, which a rerun does again. For br create it doesn't. Missed twin.
-	- Closed reason: Done
-	- Actual cause [Bug]: br create and br hotfix refuse a name that's already here, and named br switch, which doesn't publish. So a run stopped after its checkout -b left the branch only here, and neither a rerun nor the command it named published it.
-	- Actual fix [Bug]: When the branch is here, origin doesn't have it, and it has no upstream, the refusal says origin doesn't have it yet and names gitsby sync to publish it, after gitsby br switch when it isn't the current branch. The changelog says so.
-	- Decisions: The refusal, the item's second way, rather than a rerun that publishes. A branch made here by hand reads the same as a stopped br create, and a rerun that finished would publish a branch nobody asked to publish. sync is what an offline br create already names for publishing.
-		- 20261207: test.bash [dfnew] reads the switch line off its own line, where it read it after 'already exists; use:'. The words it checks are as they were.
-	- Test case: test.bash [dgb1k], [dgb1m], [dgb1n].
-	- Verified: [dgb1k], [dgb1m] and [dgb1n] fail on the build before the fix and pass with it. [dgb1n] pastes the printed lines and checks that origin has the branch with its commit, and that it tracks origin's. The quick gate passed with every area: test.bash 2586/0, fuzz 310/0, parity 32/0. gosec 34, as on dev, none in the changed files.
-	- Swept: checkNewBranchName is the one place br create and br hotfix refuse a name that's taken, and br hotfix's name gets its prefix before it. The rest of 2026120313535969's sweep holds: br switch's checkout and pull, and br create's and br hotfix's pull, are done again by a rerun. A name on origin, or with an upstream, keeps the br switch line.
-	- Branch: dec08-2026120718074425
-	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
-	- Closed: 20261207-222953
-	- Commit: 72269d7
-
-- Code Review 20261207 item 11: With a relative GIT_DIR exported from a subfolder, sync leaves a removed submodule staged
-	- ID: 2026120718074483
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261207-180744
-	- Opened by:
-	- Related IDs: 2026120313535821, 2026120313540140
-	- Target OS: All
-	- Steps to reproduce [Bug]: origin drops submodule sub, the user pulls, then from docs/ runs 'GIT_DIR=../.git GIT_WORK_TREE=.. gitsby -q sync'.
-	- Incorrect behavior [Bug]: The unstage runs under -C at the top and fails 'not a git repository: ../.git', exit 1, with the gone gitlink still staged, so a later git commit takes it back.
-	- Expected behavior [Bug]: The same as with an absolute GIT_DIR, which works.
-	- Reproduced [Bug]: 2026-12-07 on b23. Confirmed.
-	- Origin: 0790d39 (Code Review 20261203 item 2). Item 17's sweep left the unstage and goneFolder's status alone as 'GIT_DIR is right' there, which holds only for an absolute or top-relative GIT_DIR. Missed twin.
-	- Closed reason: Done
-	- Actual cause [Bug]: git reads a relative GIT_DIR or GIT_WORK_TREE from the folder -C takes it to. The unstage after git add --all and goneFolder's status ran with -C on the top, so from a subfolder they named no repo. The unstage failed with the folder still staged, and treeDirty took a folder holding only the dropped submodule as work, so br switch refused to leave dev.
-	- Actual fix [Bug]: topGit in exec.go runs git with -C on the top, with a relative GIT_DIR passed as git rev-parse --absolute-git-dir gives it from the folder gitsby started in, and a relative GIT_WORK_TREE as the top. The unstage (stepTop) and goneFolder (topOutOK) go through it. design.md and the changelog say so.
-	- Test case: test.bash [dgb2z], [dgb30]. Go [dgb31] TestTopGitReadsRelativeGitDir.
-	- Swept: every git -C in src-go outside tests, by grep for '"-C"', plus every cmd.Dir and os.Chdir. On this repo's top: only the unstage and goneFolder's status. otherGit drops GIT_DIR. valueOutsideFragments keeps only global and system values. raw's -C and its Chdir are the user's own, where git reads a relative GIT_DIR from that folder too. [dgb31] fails on a '"-C", a.workTop' outside exec.go.
-	- Decisions: Made absolute per call rather than once for the run, since raw passes the user's -C on to git, which reads a relative GIT_DIR from there. Only GIT_DIR and GIT_WORK_TREE: git 2.51 reads GIT_INDEX_FILE, GIT_OBJECT_DIRECTORY and GIT_COMMON_DIR from the top with or without -C. The git dir comes from git rather than a path join, which a symlinked folder would get wrong, and costs a spawn only when GIT_DIR is relative. 2026120313535821's -C on the top stays, so the step line is unchanged.
-	- Branch: dec08-2026120718074483
-	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
-	- Closed: 20261207-230237
-	- Verified: [dgb2z] and [dgb30] fail on the build before the fix and pass with it. [dgb31] fails with envAtTop changing nothing, and with goneFolder's -C put back outside topGit. The quick gate with every area passed: test.bash 2593/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
-	- Commit: 423e528
-
-- Code Review 20261207 item 10: The hand-merge lines for a hotfix's back-merge say a plain git merge, which merge.ff=only refuses
-	- ID: 2026120718074464
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261207-180744
-	- Opened by:
-	- Related IDs: 2026120313540162, 2026120403354205
-	- Target OS: All
-	- Steps to reproduce [Bug]: Under merge.ff=only, with dev and a hotfix both changing one file, run 'br merge Fix' from the hotfix, then paste the lines it prints.
-	- Incorrect behavior [Bug]: 'Merge it by hand: git checkout dev / git merge origin/main', and the merge fails 'Not possible to fast-forward'.
-	- Expected behavior [Bug]: The lines say --no-ff, as the step and its plan line do. design.md says the back-merge makes a merge commit whatever merge.ff says.
-	- Reproduced [Bug]: 2026-12-07 on b23, for the conflict warning. The rest have the same text. Confirmed.
-	- Origin: b2582c2 and a6fbfa3 (Code Review 20261203 item 18 and 2026120403354205) fixed the step and plan line only. Sites: branchcmd.go's conflict warning, the didn't-merge and abort-failed Fixes, main.go's hint from main, and the merge-the-other-way lines in branchcmd.go and release.go. Missed twin.
-	- Closed reason: Done
-	- Actual cause [Bug]: The lines printed for a merge by hand were written apart from the merge the run makes, and kept a plain git merge when the run took --no-ff. Under merge.ff=only git refuses a plain merge of branches that have split, which each of these is.
-	- Actual fix [Bug]: Every git merge printed for pasting says --no-ff: the back-merge's conflict warning, its didn't-merge and abort-failed Fixes, br merge's hint from main, the merge the other way in br merge and release, and the unrelated-histories hints of br merge and pr create. Go [dgb1b] reads every string in the source and fails on a git merge without --no-ff, --ff-only or --abort. design.md and the changelog say so.
-	- Test case: Go TestPastedMergesMakeOne [dgb1b]; test.bash [dgb1e] to [dgb1h], [dgb1j].
-	- Verified: [dgb1b] names all 8 sites on the tree before the fix and passes with it. [dgb1e] to [dgb1h] and [dgb1j] fail on the build before the fix and pass with it. [dgb1g], [dgb1h] and [dgb1j] paste the printed lines under merge.ff=only. The quick gate passed with every area: test.bash 2586/0, fuzz 310/0, parity 32/0. gosec 34, as on dev, none in the changed files.
-	- Swept: every string in src-go that has 'git merge', through [dgb1b]. The 2 unrelated-histories hints weren't in the item. git refuses them the same way under merge.ff=only (run 2026-12-07). Plan and step lines already said --no-ff or --ff-only.
-	- Decisions: The unrelated-histories hints take --no-ff too, since git refuses them as printed under merge.ff=only.
-		- 20261207: test.bash [dg5mr], [dcnqe], [df35s], [dfjg8] and [dfj9a] match the merge line with --no-ff, where they matched a plain git merge. The rest of each check is as it was.
-	- Branch: dec08-2026120718074425
-	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
-	- Closed: 20261207-222953
-	- Commit: 72269d7
-
-- Code Review 20261207 item 9: pr <number> on Gitea fetches the base branch by name, which fails when the base is gone and leaves a tracking ref nothing updates
-	- ID: 2026120718074445
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261207-180744
-	- Opened by:
-	- Related IDs: 2026120716011645
-	- Target OS: All
-	- Steps to reproduce [Bug]: A merged PR into a branch since deleted, with tea giving a base-commit, then 'pr 7'. Also: a 'git clone --single-branch -b main' clone and a PR into dev.
-	- Incorrect behavior [Bug]: The first fails 'couldn't find remote ref refs/heads/gone', exit 1, though the stored merge base comes in with the PR head. The second leaves refs/remotes/origin/dev, which 'git fetch --prune' never updates or removes, and mergeTarget then reads dev from it.
-	- Expected behavior [Bug]: Fetch the PR head alone, diff from base-commit when it's there, and fetch the base only for the fallback, without writing a tracking ref.
-	- Reproduced [Bug]: 2026-12-07 on b23, with a tea stand-in. Confirmed.
-	- Origin: 0748253 and e634007 (2026120716011645), merged the same day. Its decision that a failed fetch fails the run was about the PR head. New ground.
-	- Closed reason: Done
-	- Actual cause [Bug]: pr <n> on Gitea fetched the PR's head together with its base by name, into origin's copy of the base. A base deleted since failed the whole fetch, though the stored merge base comes with the head. In a clone whose fetch maps only main, it made a copy of the base that no fetch updates or prunes.
-	- Actual fix [Bug]: The head is fetched alone, and the diff runs from the stored merge base when the clone then has it. Only without one is the base fetched, by name with no refspec, so git moves only a copy the clone's own fetch already maps. design.md says so.
-	- Branch: dec08-2026120718074445
-	- Test case: Go TestTeaPrDiff [dgaqv]; test.bash [dgb2c], [dgb2d], [dgb2e].
-		- 20261207: [dgaqv] runs in a clone of main alone, made after its fixture, and checks origin's refs there after every case. Its gone-base case with a stored merge base wants the diff, where it wanted the fetch's failure; a new case without one keeps that failure. Its fallback cases want the base fetched by name and a diff from FETCH_HEAD...<head>, where they wanted one fetch with a refspec and refs/remotes/origin/dev...FETCH_HEAD. Its FETCH_HEAD check holds only where the base isn't fetched. Its last check, that the merged case moved origin/dev, gave way to the refs check, since that case no longer fetches the base. What else it checks is unchanged.
-	- Verified: [dgaqv] fails on the unfixed pr.go: the gone base with a stored merge base fails at the fetch, every fallback case leaves refs/remotes/origin/dev in the clone of main, and the base deleted after the merge fails at the fetch. It passes with the fix. [dgb2d] and [dgb2e] fail on the unfixed build and pass with the fix. Quick gate passed, all areas: test.bash 2591/0, fuzz 310/0, parity 32/0. gosec on src-go: 34, as on dev.
-	- Swept: every git fetch in src-go: the two in teaPrDiff and the start fetch in remote.go, which names no refspec. Every other refs/remotes/origin/ use only reads. Examined and left alone: pr ok's refusal for a base this clone has no copy of prints a fetch into refs/remotes/origin/<base>, which the checkout after the merge needs.
-	- Decisions: No --refmap=, so the fallback still moves a copy the clone's fetch maps, as 'git fetch origin <branch>' does. A failed base fetch still fails the run, since without a stored merge base there's nothing to diff from. The head is held by its id across the base's fetch, rather than both fetched at once and FETCH_HEAD's second line read.
-	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
-	- Closed: 20261207-224755
-	- Commit: da985e3
-
-- Code Review 20261207 item 8: pr ok on a merged PR refuses because main is in another worktree, though the back-merge never checks main out
-	- ID: 2026120718074425
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261207-180744
-	- Opened by:
-	- Related IDs: 2026120313535969
-	- Target OS: All
-	- Steps to reproduce [Bug]: origin's main has a merged PR that dev lacks, main is checked out in a second worktree, and the current branch has no upstream. Run 'gitsby -q pr ok 7'.
-	- Incorrect behavior [Bug]: It says it's merging the PR back into dev, then refuses: main is checked out in another worktree. Nothing is done.
-	- Expected behavior [Bug]: The back-merge into dev, which checks out only dev.
-	- Reproduced [Bug]: 2026-12-07 on b23, with a tea stand-in and a bare origin. Confirmed.
-	- Origin: b2582c2 (Code Review 20261203 item 9). previewPr and cmdPrAccept read backOnly, and checkoutsAhead doesn't. Missed twin.
-	- Closed reason: Done
-	- Actual cause [Bug]: checkoutsAhead listed what a pr ok that merges checks out, which from a branch with no upstream is the PR's base, also for a merged PR's rerun, which only merges back into dev. So a base checked out in another worktree was refused before the plan.
-	- Actual fix [Bug]: checkoutsAhead lists only dev for a merged PR's rerun, as its plan and run do. design.md says so.
-	- Test case: test.bash [dgb1c], [dgb1d].
-	- Verified: [dgb1c] and [dgb1d] fail on the build before the fix and pass with it. The quick gate passed with every area: test.bash 2586/0, fuzz 310/0, parity 32/0. gosec 34, as on dev, none in the changed files.
-	- Swept: every reader of what pr ok will do. previewPr, cmdPrAccept and now checkoutsAhead read backOnly. plannedPushes and mergePushesOwn read prOkBackMerges, which is the back-merge, right for the rerun too. The other prOkMoves readers, prLocalCleanArgs and the base-fetch refusal, are reached only by a merging run.
-	- Branch: dec08-2026120718074425
-	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
-	- Closed: 20261207-222953
-	- Commit: 72269d7
-
-- Code Review 20261207 item 7: An https origin with an explicit :443 gets no token, while whoami says the account applies
-	- ID: 2026120718074406
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261207-180744
-	- Opened by:
-	- Related IDs: 2026120313535864
-	- Target OS: All
-	- Steps to reproduce [Bug]: In a Gitea account's folder, set origin to `https://gitea.walk.test:443/acme/proj.git` and run 'gitsby raw git credential fill' for it.
-	- Incorrect behavior [Bug]: 'could not read Username'. git sends host=gitea.walk.test:443, and the host check wants gitea.walk.test.
-	- Expected behavior [Bug]: The token, as on 56a5484, since git matched the helper key.
-	- Reproduced [Bug]: 2026-12-07 on b23. Confirmed.
-	- Origin: e147359 (Code Review 20261203 item 4). Twins: ghCredential, and account apply's fragment helper, which had the same strict compare before 56a5484. Regression.
-	- Closed reason: Done
-	- Actual cause [Bug]: git drops https's port 443, or a bare ':', when it matches a helper key that names no port, but keeps it in the host it asks about. gitsby's helper, the fragment's helper and gh's fetch helper (ghCredential) compared that host with one that has no port.
-	- Actual fix [Bug]: Both sh helpers read the host through helperHost (account.go), and ghCredential and sameService through noHTTPSPort (githost.go), which drop ':443' and a bare ':'. design.md's token text says so.
-	- Decisions: Fold only ':443' and a bare ':'. git also folds a zero-padded 443 such as ':0443', which gets no token and asks, the safe side, and keeps the sh line short. sameService folds them too, so the fragment helper still agrees with it ([dfh5x]). GITSBY_GRANT_TOKEN keeps its name, since its variables mean what they did, and a helper line from either build answers only for its own key's host. No changelog line, since the strict checks came after v3.0.0-beta.1.
-	- Against: 2026111910223247's 'compared in lower case, with the port if git gives one'. It holds for every port but https's own, which names the same server, so its aim, never the wrong token, holds.
-	- Branch: dec08-2026120718074406
-	- Test case: Go [dgb0w] TestHelpersTakeHTTPSPort, and its port cases in [dfh5x]. test.bash [dfh5t] 'raw git asked for the Gitea host on port 443, in a folder whose origin names that port' and its plain git twin, and [dfh5s] cases for port 8443.
-	- Verified: [dgb0w] fails with the port fold taken out (9 errors) and passes after. The issue's steps with built binaries, raw git and plain git after account apply: the unfixed build asks for a password for gitea.walk.test:443, and the fixed one gives the token. Port 8443 gets nothing from either. Quick gate passed, all areas: test.bash 2576/0, fuzz 310/0, parity 32/0. gosec on src-go: 34, as on dev.
-	- Swept: every host check a token answer goes through: grantHelper, fragmentHelper, ghCredential, and sameService, which tokenElsewhere, accountServesHost and ownTokenFileServes call. GITSBY_TOKEN_HOST and gitsby.host never hold a port, since an account's host can't hold ':' (hostWordOK) and originHost drops it. Left alone: an origin on another port gets no helper at all, filed as 2026120721522000.
-	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
-	- Closed: 20261207-215724
-	- Commit: fc3448c
-
 - Code Review 20261207 enhancement 6: design.md's table of edits kept over the pipeline's pull has no row for an untracked file in the way
 	- ID: 2026120718074731
 	- Type: Enhancement
@@ -612,52 +119,6 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Requirements [Feature]: 3 items had the template's 'Closed reason [Closed]:' label, which the helper doesn't read as a Closed reason. Those were fixed with this review. The check fails on a closed item with no 'Closed reason:' row.
 	- Origin: bb50d37 and 9cacbe1. The rule is in memory.md's Backlog statuses decision, and nothing checks it.
 
-- Code Review 20261207 enhancement 4: With tea, a PR number above the newest one should be refused at once
-	- ID: 2026120718074692
-	- Type: Enhancement
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261207-180746
-	- Opened by:
-	- Related IDs: 2026120619033412
-	- Requirements [Feature]: tea's list is newest first, so a number above the first index on page 1 can't exist. Refuse at once with a plain 'no such PR'. Today tea before 0.12.0 gets the 'update tea' refusal, and tea 0.12 or later walks up to 100 pages before refusing.
-	- Origin: 8593658 (2026120619033412). New ground.
-	- Closed reason: Done
-	- Actual fix [Bug]: readTeaPr refuses a number above the first index on tea's first page with 'There's no PR #<n>. The newest is #<first>.', with any tea, after one list call. design.md and the changelog say so.
-	- Branch: dec08-2026120718074445
-	- Test case: Go TestReadTeaPr [dganx]; test.bash [dgb2f], [dgb2g].
-		- 20261207: [dganx]'s PR 121 case wants the new refusal after 1 list call, where it wanted 'Can't read PR #121' after 4. Its stand-in now leaves out #30, so a case for #30 keeps the walk to the end and that refusal. What else it checks is unchanged.
-	- Verified: [dganx]'s cases for 121, 0121, and 121 with paging dropped fail on the unfixed pr.go and pass with the fix. [dgb2f] and [dgb2g] fail on the unfixed build and pass with the fix. Quick gate passed, all areas. gosec 34, as on dev.
-	- Swept: readTeaPr is the one walk of tea's list by number, and readPr and teaPrDiff both go through it. openPrForBranch reads tea's list by branch.
-	- Decisions: Gitea lists by creation time, newest first (applySorts' default, models/issues/issue_search.go), and numbers in that order, so nothing above the first can be a PR. Issues share the counter, so the message says no PR, not no such number. A number too big to compare walks the list as before.
-	- Acceptance signoff: Self-closed: the requirement is met as written, and its tests failed before the change and pass after.
-	- Closed: 20261207-224804
-	- Commit: da985e3
-
-- Code Review 20261207 enhancement 3: FuzzOld2xWholeFile judges with the conversion's own comparison
-	- ID: 2026120718074673
-	- Type: Enhancement
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261207-180746
-	- Opened by:
-	- Related IDs: 2026120313540483, 2026120317325635
-	- Requirements [Feature]: The fuzz compares readings with an independent check, as 2026120317325635 did for the flat fuzz. With readingsDiffer's second loop deleted, every 2.x test and both fuzz targets' seeds still passed.
-	- Origin: 2.x twin of 2026120317325635, whose Swept row says the 2.x fuzz already compares with the real module. That's true only of the old side.
-	- Closed reason: Done
-	- Progress log: realReadingNow and sameReading in oldreading_test.go read the converted file by walking the module's names and counts, and compare every path and value both ways. FuzzOld2xWholeFile, [dg530] and [dg5h9] check with them beside readingsDiffer.
-	- Decisions: readingsDiffer's check stays in those tests, and the new one is added beside it.
-	- Test case: Go [dg532] FuzzOld2xWholeFile, with the seed 624b0c32d8fc63d8 it found. [dg530] TestOld2xWholeReading and [dg5h9] TestOld2xLineKindsConvert use it too.
-	- Verified: With readingsDiffer's second loop deleted, FuzzOld2xWholeFile found a file that converted with an extra value in 2 seconds. That input is a seed now. It fails with the loop deleted and passes with it.
-	- Verified: With readingsDiffer's second loop deleted, FuzzOld2xWholeFile found a file that converted with an extra value in 2 seconds. That input is a seed now. It fails with the loop deleted and passes with it. Quick gate, every area: test.bash 2594/0, fuzz 310/0, parity 32/0.
-	- Swept: [dg530] and [dg5h9] are the other checks of a converted 2.x file. FuzzOldFlatWholeFile compares with v2.1.0's own reader since 2026120317325635.
-	- Branch: dec08-2026120718074541
-	- Acceptance signoff: Self-closed: the fuzz fails on an injected fault it passed before.
-	- Closed: 20261207-233727
-	- Commit: c90cb52
-
 - Code Review 20261207 enhancement 2: The suite's self-checks read a command by one spelling
 	- ID: 2026120718074654
 	- Type: Enhancement
@@ -669,28 +130,6 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Related IDs: 2026120313540055, 2026120313540336, 2026120313540356, 2026120522014579, 2026120313535969
 	- Requirements [Feature]: [dg5jg] flagged 1 of 14 weak check forms, missing item 13's own 'fAssertFail ... ls-remote --exit-code' and item 27's ungated '${goBin}' pipe. [dg87g] misses 'git --no-pager log', 'git -P log', '--git-dir=', '-C"dir"' and '--format=' without -s, and skips n8git_backup-and-publish. fStopEach's git shim takes the value of -c or -C as the subcommand, so a commit step written 'git -c ... commit' is never a stop point. None of the missed forms is in the suites today.
 	- Origin: a55f9c3, e05e742 and the dec04 stop harness. Missed spellings, not a regression.
-
-- Code Review 20261207 enhancement 1: fAssertFail and '! gitsby' checks pass on a Go panic
-	- ID: 2026120718074636
-	- Type: Enhancement
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261207-180746
-	- Opened by:
-	- Related IDs: 2026120313540055, 2026120313540336, 2026120313540356
-	- Requirements [Feature]: A refusal check fails when the output has a Go panic or goroutine dump. fAssertFail has 138 uses, and only [dafva] looks for a panic. The exit code can't tell them apart, since steps and raw pass a child's code through.
-	- Origin: Long-standing. The same class as Code Review 20261203 items 13, 26 and 27, a check that passes on nothing.
-	- Closed reason: Done
-	- Decisions: A refusal is judged by the run's own output. A crash log in the release build, through debug.SetCrashOutput, would cover every run, but puts a test hook in the product, so it was left out.
-	- Note: fAssertFail keeps the run's output and fails on a Go panic or goroutine dump. The negated gitsby runs inside a bash -c go through fRefuses, which does the same. [dg5jg] flags a negated gitsby run.
-	- Test case: test.bash [dgb4v] runs the real fAssertFail and fRefuses over a refusal, a panic, a goroutine dump and a success. [dg5jg] fails on a negated gitsby run.
-	- Verified: [dgb4v] fails with the old fAssertFail and passes with the new one. A real Go panic fails both. On a build with a panic at the Nothing to publish here guard, [dab8t] and [dab8z] fail as a Go panic. [dg5jg] names the 12 old lines and none after. The quick gate with every area passed: test.bash 2596/0, fuzz 310/0, parity 32/0.
-	- Swept: all 139 fAssertFail checks go through the one function. [daggh] silences only its setup run. 15 negated gitsby runs on 12 lines of test.bash now use fRefuses, and fuzz.bash and parity.bash have none. Left alone: the fAssertOut refusal checks, which want a message a panic doesn't print, and fixtures that keep the exit code.
-	- Branch: dec08-2026120718074636
-	- Acceptance signoff: Self-closed: the new checks fail on a real panic and pass on a refusal, and the sweep is answered.
-	- Closed: 20261208-000625
-	- Commit: f13e1ce
 
 - Code Review 20261203 enhancement 5: Drop net/url from the URL host read, which adds 98 KB to the release binary
 	- ID: 2026120313540504
@@ -774,6 +213,35 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: every `raw` tool shares `cmdPassthrough`, git included. 2026-10-22: `rawActive` has one reader, `cmdPassthrough`, and the variable is unset in all 4 hermetic suites. Other commands still run gh and tea by bare name, so a gh link to gitsby gives a confusing error there; logged as 2026102111572785. Not a loop, since only `raw` hands over.
 	- Acceptance signoff: Hand test on b28l, run in the 2026-10-23 round as asked.
 	- Closed: 20261023-195424
+
+- Code Review 20261207 item 1: A bare release from a dirty dev that's behind a tagged main pushes the edit to dev and cuts no release, at exit 0
+	- ID: 2026120718074289
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: High
+	- Opened: 20261207-180742
+	- Opened by:
+	- Related IDs: 2026120313540077, 2026120409435947
+	- Target OS: All
+	- Steps to reproduce [Bug]: Merge dev into main with plain git, tag v1.1.0 and push both, so dev here and on origin is behind main. Stay on dev with an uncommitted edit and run 'gitsby -q release'.
+	- Incorrect behavior [Bug]: It says dev is behind v1.1.0 and it's bringing it up, then commits the edit onto dev and pushes it, pushes main and the tag again, warns that dev gained commits during the release, and exits 0. No release is cut and dev isn't brought up.
+	- Expected behavior [Bug]: Refuse before doing anything, as it does on the default branch, or cut the release as the build before 56a5484 did: commit, merge, tag v1.1.1 and bring dev up.
+	- Reproduced [Bug]: 2026-12-07 on b23, in a fixture with a bare origin. The 56a5484 build cut v1.1.1. Confirmed.
+	- Possible cause [Bug]: releasePreflight's dirty-tree refusal in the resume branch checks only the default branch, and the park commit then makes devLeft's dev look moved.
+	- Origin: b2582c2 and f03da69 (Code Review 20261203 item 14 and 2026120409435947). The resume refuses uncommitted changes only on the default branch. Regression. The leftMain case, a tag never pushed, run from a dirty dev, does the same on both builds and is older (nov20c).
+	- Closed reason: Done
+	- Actual cause [Bug]: The resume's refusal for uncommitted changes looked at the default branch only. When bringing dev up is all that's left, the park ahead of the pushes committed the edit onto dev and pushed it, so dev was no longer behind the release and the fast-forward was skipped with a warning.
+	- Actual fix [Bug]: That resume, run from dev with uncommitted changes, or staged ones under --staged, refuses before the plan, as from the default branch. It names the release and says the commit would keep dev from fast-forwarding to it, and to set the changes aside with 'git stash --include-untracked'. The changelog says so.
+	- Test case: test.bash [dgay1], [dgay2].
+	- Verified: [dgay1] and [dgay2] fail on the build before the fix and pass with it, run by hand on the same setup. The quick gate passed with every area: test.bash 2561/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
+	- Decisions: Refuse, the first of the item's two options, rather than cut the next release. A stopped release's tag may not have reached origin, and cutting the next release would never push it. Refusing matches the default branch's case, and the cost is a stash and a pop. Check: entry filed.
+	- Against: 2026112017135608's decision that only the default branch is refused, since a park elsewhere doesn't reach the release. That decision came before this resume, whose only work is on dev, so the park there undoes it.
+	- Branch: dec08-2026120718074289
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed: 20261207-202430
+	- Swept: every resume against a park on the current branch. The default branch was already refused. A feature branch's park stays off the release. On dev, the dev-push resume pushes dev as it is, per 2026112017135608. The resume of a main push that never went, run from dev, left dev behind the same way, and is fixed under 2026120720183799.
+	- Commit: 37aca2a
 
 - gitsby answers gh's auth git-credential get for an http remote, so the grant token goes out in cleartext
 	- ID: 2026120419500452
@@ -2604,6 +2072,152 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept (2026-10-05, `pr create` and `release`): every step after their commit. In release.go the pulls of `dev` and the default branch, both checkouts, the merge and its back-out, the tag, both pushes, and the fast-forward of `dev`. Its nothing-new check read the whole tree as work to release, and now reads the index under the flag. In pr.go the push and the `gh` or `tea` call. `pr ok` reads the whole tree to refuse, and refuses the flag. The line above about pr.go and release.go held only while they refused the flag.
 	- Acceptance signoff: 2026-10-05, all 3 choices answered.
 	- Closed: 2026-10-05
+
+- Code Review 20261207 item 6: A gh flag with a value before the subcommand hides it, so gh's own helper gives the account's token to any host
+	- ID: 2026120718074386
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261207-180743
+	- Opened by:
+	- Related IDs: 2026120317325583, 2026120419332699, 2026120510143856
+	- Target OS: All
+	- Steps to reproduce [Bug]: In an Enterprise account's folder with GH_HOST set, run 'gitsby raw gh pr -b xx checkout 1' or 'raw gh repo --branch main sync', where the fetch asks for another host.
+	- Incorrect behavior [Bug]: gitsby reads the command as 'pr xx' and sets no GH_PATH. gh's own helper answers the other host with the account's token.
+	- Expected behavior [Bug]: The same as 'raw gh pr checkout 1', which gets GH_PATH and gives the other host nothing.
+	- Reproduced [Bug]: 2026-12-07 on b23, with real gh 2.96 and a local listener. Confirmed.
+	- Origin: ee4dbc3 (2026120317325583), kept by 9f622c2. ghCommandWords skips a value only after -R and --repo. The same class as 2026120419332699 and 2026120510143856, a spelling gh reads one way and gitsby another. ghAliasAt has the same twin ('gh -b xx co 1'). Missed twin. Item 5 is the other side of the same GH_PATH scope.
+	- Actual cause [Bug]: ghCommandWords skipped a value only after -R and --repo, and took an empty word as a command word. cobra 1.10, which gh 2.96 uses, takes the next word as the value of any '--name' or '-x' with no '=' ahead of the command words, a flag it doesn't know included, unless it's a bool of that level: --help, and --version at the top. It skips an empty word.
+	- Actual fix [Bug]: ghCommandWords finds the 2 command words as cobra's Find does (ghNextWord in account.go), the second one from the start again without the first, with each level's bools. ghStartsGit, ghAliasAt and ghMayBeAlias read it. So does ghNamedHosts, which took the first word from a fixed place, so 'raw gh -u up repo clone host/a/b' missed the host and gh kept the token while pointed at it.
+	- Decisions: Follow cobra's rule, a flag it doesn't know taking a value included, rather than a list of gh's flags that take one, since cobra decides by the flags of the level it's at, and a subcommand's flags aren't known there. Read from cobra v1.10.2's stripFlags and argsMinusFirstX, and checked on gh 2.96.
+	- Test case: Go [dgayq] TestGhCommandPastFlagValues. test.bash [dfh5s] and [dfh5t] cases 'a git raw gh pr -b xx checkout starts'.
+	- Verified: [dgayq] fails on the unfixed code (21 errors) and passes after. The [dfh5s] pr -b case fails on the unfixed build (token walk alone 53/3, with item 5's 2 cases) and passes after (56/0). Real gh 2.96 with realtool-ghfetch-rig.bash, made-up tokens and a local listener: under 'raw gh pr -b xx checkout 1', 'raw gh repo --branch main sync' and 'raw gh -b xx co 1' in an Enterprise account's folder, the unfixed build's fetch helper answered another host with the account's token, and the fixed one passed gitsby as the helper and gave that host nothing. gh 2.96 runs the subcommand for 'pr -b xx checkout', an empty word first, '-u up repo clone' and 'issue -R a/b transfer', and not for '-x alias list' or 'pr --branch checkout'. Quick gate passed, all areas: test.bash 2567/0, fuzz 310/0, parity 32/0. gosec on src-go: 34, as on dev.
+	- Swept: every reader of gh's command words: ghStartsGit, ghAliasAt, and through it ghMayBeAlias and ghExpandAliases, and ghNamedHosts, the one that read a fixed place. glabNamedHosts reads glab's first word the same way and was left alone: GITLAB_API_HOST pins glab's token to the account's host whatever host glab is told, so a missed host there costs the warning, not the token. cliNamedHosts reads flag values by name and doesn't need the words.
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed: 20261207-205307
+	- Branch: dec08-2026120718074386
+	- Closed reason: Done
+	- Commit: 7f6fccc
+
+- Code Review 20261207 item 5: Under raw gh and repo create, gh's own login for any host but the grant's is never used
+	- ID: 2026120718074366
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261207-180743
+	- Opened by:
+	- Related IDs: 2026120317325583
+	- Target OS: All
+	- Steps to reproduce [Bug]: In a github.com account's repo, with a gh login for another host, run 'gitsby raw gh repo clone https://<other host>/acme/proj'. Or, in a Gitea account's folder, 'raw gh repo clone acme/private' or 'repo create acme/newproj' on GitHub.
+	- Incorrect behavior [Bug]: GH_PATH names gitsby, which answers only for the grant's host, so the clone or push to the other host gets no login and fails. This is the case where gitsby says it isn't acting as the account.
+	- Expected behavior [Bug]: gh's stored login answers, as on 56a5484.
+	- Reproduced [Bug]: 2026-12-07 on b23, with real gh 2.96, a local listener and a made-up token, and with stand-ins for the Gitea cases. Confirmed.
+	- Possible cause [Bug]: grantEnv sets GH_PATH whenever the run holds a grant, whether or not gh itself got the token.
+	- Origin: ee4dbc3 (2026120317325583). design.md and accounts.md give the cost only as a submodule on a second host. The tokwalk fake gh never runs GH_PATH, so the walk can't see it. Regression.
+	- Closed reason: Done
+	- Actual cause [Bug]: grantEnv set GH_PATH whenever the run held a grant. gh gets the grant's token only while it's pointed nowhere else and the account is on GitHub, so where gh held none, gitsby's helper answered only the grant's host and gh's own login for the other host was never asked.
+	- Actual fix [Bug]: gh gets GH_PATH only while it holds the grant's token (tokenGrant.ghHolds in account.go), and raw gh reads gh's aliases only then. Elsewhere gh's own helper answers as under plain gh, as on 56a5484. design.md, accounts.md and the changelog line for 2026120317325583 say so.
+	- Against: 2026120317325583's Decisions, 'GH_PATH goes in only while the run holds a grant'. Narrowed to while gh holds the grant's token. Where gh holds none, its helper has no token of the grant's to give, so the token still goes only to the grant's host.
+	- Decisions: Whether gh holds the token is read from the pairs the grant gives gh, by value, rather than kept in a second field, and not through tokenEnvVar, which reads GH_HOST at the time it's called. Not taken: gitsby handing another host's request on to the real gh without the token. That would also keep gh's own login for a submodule on a second host while gh holds the token, which design.md gives as the cost and this item didn't ask about.
+	- Test case: Go [dgayr] TestGhPathOnlyWhileGhHoldsTheToken. test.bash [dgays], 2 cases: 'raw gh repo clone' of another host in a github.com account's folder, and 'raw gh repo sync' asking for github.com in a Gitea account's folder.
+		- 20261207: [dg6n6], [dg6n7], [dg6p9], [dg7gj], [dg7gm], [dg7hc] and [dg7hd] give gh the token as selectAccount does (testGhGrant in githost_test.go), since GH_PATH now needs it. What they check is unchanged.
+	- Verified: [dgayr] fails on the unfixed code and passes after. Both [dgays] cases fail on the unfixed build and pass after. The walk's fake gh now names GH_PATH on 'repo clone' too, scoped to the URL's host, as gh 2.96 does, and answers from its own login where TW_GHSTORE names the host. Not run against real gh. Quick gate passed, all areas: test.bash 2567/0, fuzz 310/0, parity 32/0. gosec on src-go: 34, as on dev.
+	- Swept: grantEnv is the only place GH_PATH is set, and readGhAliases the only other place that asks whether gh may get it. Both spawn sites that hand gh its environment, named() and handover, go through grantEnv, so gitsby's own 'repo create --push' is covered too.
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after. The Against narrows a decision without changing where the grant's token may go.
+	- Closed: 20261207-205307
+	- Branch: dec08-2026120718074386
+	- Commit: 7f6fccc
+
+- Code Review 20261207 item 4: account apply replaces a dangling ~/.gitconfig link with a plain file
+	- ID: 2026120718074346
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261207-180743
+	- Opened by:
+	- Related IDs: 2026111016332355
+	- Target OS: Linux, macOS
+	- Steps to reproduce [Bug]: In a fresh HOME, link ~/.gitconfig to a file in a folder that isn't there, such as an unmounted volume. Run 'gitsby -q account apply'.
+	- Incorrect behavior [Bug]: Exit 0, and ~/.gitconfig is now a plain file. Once the volume is back, nothing in the real file applies.
+	- Expected behavior [Bug]: Refuse and keep the link, as git does ('could not lock config file') and as account set does for a dangling accounts file.
+	- Reproduced [Bug]: 2026-12-07 on b23. Confirmed.
+	- Possible cause [Bug]: replaceGlobalRules keeps the link path when EvalSymlinks fails, and the rename replaces the link.
+	- Origin: a4fa440 (2026111016332355), whose fix follows a live link only. [dffzx] covers a live link. Last round listed this case as not reached. Missed edge of that fix.
+	- Closed reason: Done
+	- Actual cause [Bug]: As guessed. lockBeside keeps the path it was given when EvalSymlinks fails, so for a link to nothing the edited copy was renamed over the link itself.
+	- Actual fix [Bug]: Under the lock, replaceGlobalRules refuses a file that is still a link, with the account set refusal's wording, and names where the link points. The link stays, nothing is written beside it, and the error says the global config was kept. A link that can't be followed for another reason, such as a loop, is refused too, with the reason. Changelog under Fixed.
+	- Decisions: A link whose folder is there is refused too, though git would create the file there. That matches account set for a dangling accounts file, and what belongs there may simply be missing. A dangling ~/.gitconfig beside a real ~/.config/git/config still sends the rules to the latter, as git config --global does. The accounts file's broken-link refusal now goes through the same helper, with its text unchanged.
+	- Test case: test.bash [dgaz9], [dgaza], [dgazb], [dgazc]. Go TestUnfollowedLink [dgazd].
+	- Verified: [dgaz9] to [dgazc] fail on the unfixed build (test.bash 2566/4, those 4 only) and pass after. [dgazd] passes on the fix. Quick gate, all areas: test.bash 2571/0, fuzz 310/0, parity 32/0. gosec on src-go: 34, as on dev. Not run on macOS.
+	- Swept: every lockBeside and os.Rename call in src-go. The accounts file lock reaches a dangling link only on a create, which configRefusal already refuses, and replaceOldFormat never reads one. A fragment that is a link is replaced on purpose, per 2026110912215201. Other global files with a dangling link hold none of our rules, so apply leaves them before the lock.
+	- Branch: dec08-2026120718074346
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261207-211044
+	- Commit: 5cdc5ec
+
+- Code Review 20261207 item 3: account set or unset on a file with a repeated key can change which value is read, for any account, at exit 0
+	- ID: 2026120718074326
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261207-180743
+	- Opened by:
+	- Related IDs: 2026120313535905, 2026120402331271
+	- Target OS: All
+	- Steps to reproduce [Bug]: A dotted file with account.w.email given a@x, then b@x, then a@x, and a path rule. Run 'account set w user zz'. Also: a w block with name New after a dotted account.w.name: Old, then 'account set v user zz' on another account.
+	- Incorrect behavior [Bug]: The first file reads a@x before and b@x after. The plan names the dropped third line, but since it repeats line 2 it looks harmless. The second file's w name goes from New to Old. Both exit 0.
+	- Expected behavior [Bug]: Every value but the edited key reads the same after the save, or the save is refused and names the line.
+	- Reproduced [Bug]: 2026-12-07 on b23, with the real binary and about 10,000 generated files. Every failure had a repeated key with differing values. Confirmed.
+	- Possible cause [Bug]: The save doesn't hold its new text to the whole reading, as the conversions now do.
+	- Origin: f10f079 (Code Review 20261203 item 6) made the read take the last line while the rewrite still drops folded lines. That half is a regression. The regrouping half is older and the same on 56a5484. Bears on last round's Decided against line 'account set reshaping dotted lines into blocks: values unchanged', which is false when a key repeats.
+	- Closed reason: Done
+	- Actual cause [Bug]: A save that rewrites the file writes the module's text, which drops folded lines and puts the dotted lines and blocks of one account in its own order. The read takes a key's last line, so where a key had 2 values another line became the last one. Nothing compared the reading before and after the save.
+	- Actual fix [Bug]: movedRefusal in accountcmd.go reads the save's text the way the load reads the file, and compares every setting with the file's, the edited key aside, each account's folder rules in order. Any difference refuses before the plan, naming the key, both values and the line read now. account set and unset both go through it. accounts.md and the changelog say so.
+	- Decisions: Refused rather than written some other way, since the module decides the rewrite's layout, and either value could be the one meant. Both texts are read by the loader itself rather than checked against a list of cases. The order of 2 accounts' folder rules against each other isn't compared, only each account's own.
+	- Against: Last round's Decided against line 'account set reshaping dotted lines into blocks: values unchanged' holds only where no key is given twice with 2 values. Such a save is now refused.
+	- Branch: dec08-2026120718074326
+	- Test case: Go [dgb00] TestSaveRefusesToMoveAnotherKeysReading, [dgb01] TestAccountEditKeepsTheReading.
+	- Verified: [dgb00] and [dgb01] fail with movedRefusal giving back nothing, and pass with it. Without it 34 of [dgb01]'s 400 generated edits changed another setting; with it the same count is refused and none changes. Quick gate, every area: test.bash 2571/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
+	- Swept: src-go writes the accounts file in 2 places: SaveFileKeepLines for account set and unset, which both check, and createNew for a file not there yet, which has no reading to keep. The flat and 2.x conversions already compare readings. [dgb01] also checks that the edited key reads what was set, or nothing after unset, and none failed.
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261207-213044
+	- Commit: d3a3215
+
+- Code Review 20261207 item 2: A wrapper in GIT_SSH_COMMAND or core.sshCommand, such as 'tsh ssh' or 'autossh -M 0', makes the ssh -G read name the wrong host
+	- ID: 2026120718074308
+	- Type: Bug
+	- Status: Closed
+	- Closed reason: Done
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261207-180743
+	- Opened by:
+	- Related IDs: 2026120313540184
+	- Target OS: All
+	- Steps to reproduce [Bug]: In a Gitea account's folder with origin `git@gitea.walk.test:acme/proj.git`, run whoami under GIT_SSH_COMMAND='tsh ssh', then 'autossh -M 0', then 'sshpass -f ~/.pw ssh'.
+	- Incorrect behavior [Bug]: The wrapper's words become ssh's destination. whoami names host 'ssh' or '0.0.0.0', says no token is used, and the account isn't applied. With sshpass the SSH line is gone. Exit 0.
+	- Expected behavior [Bug]: The remote's own host, as before 56a5484 and as git connects.
+	- Reproduced [Bug]: 2026-12-07 on b23, with stand-ins. 56a5484 reads gitea.walk.test in every case. Confirmed.
+	- Possible cause [Bug]: sshConfigArgs in remote.go passes the command's words whenever the program isn't plink. git itself probes an unknown program with -G and falls back to no options.
+	- Origin: 552c025 (Code Review 20261203 item 19), whose Decisions picked PATH's ssh with the command's words and didn't consider a program that isn't ssh. sshTakesOptions rules out only plink. Regression.
+	- Actual cause [Bug]: sshConfigArgs handed PATH's ssh every word after the command's program, whatever the program was. A wrapper's words are its own, so ssh read 'ssh' (from 'tsh ssh') or '0' (from 'autossh -M 0') as the host, and took '-f <file>' (from sshpass) as its own -f and failed.
+	- Actual fix [Bug]: sshConfigArgs passes the command's words only when its program is ssh by name, as git reads the name: any folder, any case, '.exe' or not (sshProgram in remote.go). Any other program gets plain 'ssh -G', as before 552c025. design.md says so under the ssh identity notes.
+	- Against: 2026120313540184, 'The -G read runs PATH's ssh with the command's words'. Still PATH's ssh, and still the words when the program is ssh. That decision weighed only ssh's own -F and -o.
+	- Decisions: Going by the program's name rather than running the wrapper's own -G, as git's probe of an unknown program does. That keeps the recorded call not to run the command's program, and costs no extra spawn. A wrapper's own -F or -o for ssh isn't read, as before 552c025.
+		- GIT_SSH_VARIANT=ssh doesn't let a wrapper's words in. It says the program takes ssh's options, not that its words are ssh's.
+	- Branch: dec08-2026120718074308
+	- Test case: Go [dgb0d] TestSSHConfigReadSkipsAWrappersWords, with real ssh: the alias lookup and the SSH line's read name gitea.walk.test for 'tsh ssh', 'autossh -M 0', 'sshpass -f ~/.pw ssh' and '/opt/ssh-wrap -l bob', ssh by name or path still has its words read, and git hands the wrapper that host.
+		- Note: 2026-12-08, Go [dg6bc] TestSSHConfigReadTakesTheSSHCommand: its '/opt/ssh-wrap -F c' assert changed from 'ssh -F c -G -- h' to 'ssh -G -- h', since that program isn't ssh, as this item asks. A '/usr/bin/ssh -F c' case keeps the words-by-path check.
+	- Verified: [dgb0d] fails on the unfixed remote.go, with hosts 'ssh' and '0.0.0.0', no host for sshpass, and user bob for the wrapper's '-l bob', and passes after. Quick gate passed, all areas: test.bash 2571/0, fuzz 310/0, parity 32/0, with [dgb0d] run in the image. gosec 34, as on dev.
+	- Swept: every ssh -G read goes through sshConfigArgs, from resolveSSHHost (the alias lookup) and showSSHLine. sshConfigText runs nothing else. The login probe runs the command's own program with its words, which is what git runs. sshTakesOptions takes its name from the same sshProgram.
+	- Note: Examined and left alone: remoteEnv adds the time limit options to a wrapper's command, and the login probe hands a wrapper -T and -o, as git does once its own -G probe answers. Wrappers such as autossh and sshpass pass them on to ssh. The SSH line still takes a key from an '-i' among a wrapper's words, which those wrappers also pass on.
+	- Acceptance signoff: Self-closed: reproduced against real ssh, its test failed before the fix and passes after, and the sweep is answered.
+	- Closed: 20261207-213612
+	- Commit: e8799b9
 
 - release.bash's 2 build-epoch reads miss the log.showSignature pin, so a release cross-build fails on a signed commit
 	- ID: 2026120522014579
@@ -6079,6 +5693,301 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: stage 7's harness on gover after round 4, 2026-10-04. b26: Go tests pass, and test.bash against the universal build 1255/0. vmFreeBSD, vmDebARM64 and vm925w: Go tests pass. The Unix boxes ran Go tests only this time, since no Unix builds were passed. Their full test.bash ran earlier the same day and failed only `[db712]`, fixed since.
 	- Acceptance signoff: Self-closed: tested on every box, and its one question is answered.
 	- Closed: 20261004-190953
+
+- glabNamedHosts reads glab's command from args[0], so a flag with a value before the subcommand hides the other host's warning
+	- ID: 2026120720544548
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261207-205445
+	- Opened by:
+	- Origin: Twin of 2026120718074386, left alone by its fix in round dec08. glab's token stays pinned to the account's host, so only the warning is lost.
+	- Closed reason: Done
+	- Related IDs: 2026120718074386
+	- Target OS: All
+	- Actual cause [Bug]: glabNamedHosts took glab's command from args[0], and glabScopeAuth took 'auth status' from args[0] and args[1]. glab 1.53 finds its command words as cobra does, so a flag and its value before them, such as '--page 2 repo clone host/a/b', hid the command.
+	- Actual fix [Bug]: glabCommandWords (githost.go) finds them through cobraCommandWords, which ghCommandWords now shares, with glab's top-level bools, --help, --version and -v. glabNamedHosts and glabScopeAuth read it. ghNextWord is now cobraNextWord, and takes its bools as typed, so '-v' can be one. design.md says so.
+	- Decisions: glab's bools come from glab 1.53: '-v repo' and '--version repo' find repo, '-x repo' doesn't, and a group's only bool is --help ('auth --help status' finds status, 'auth -h status' doesn't).
+	- Branch: dec08-2026120718074406
+	- Test case: Go [dgb0x] TestGlabCommandPastFlagValues. test.bash [dgb0y].
+	- Verified: [dgb0x] fails with the args[0] reads put back (9 errors) and passes after. Built binaries with a fake glab, 'raw glab --page 2 repo clone gitlab.com/a/b' in a GitLab account's folder: the unfixed build gave glab the token and no warning, and the fixed one gives none and warns. Quick gate passed, all areas: test.bash 2576/0, fuzz 310/0, parity 32/0.
+	- Swept: every read of glab's arguments by place: glabNamedHosts, and glabScopeAuth, where 'raw glab --show-token=true auth status' went unscoped. raw's glab path reads nothing else from them. ghCommandWords' readers are unchanged.
+	- Acceptance signoff: Self-closed: its tests failed before the fix and pass after.
+	- Closed: 20261207-215732
+	- Commit: fc3448c
+
+- Code Review 20261207 item 16: design.md and accounts.md say a host other than the grant's gets nothing under raw gh, but a gh shell alias still gets the token there
+	- ID: 2026120718074579
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261207-180745
+	- Opened by:
+	- Related IDs: 2026120317325583, 2026120419332699
+	- Target OS: All
+	- Steps to reproduce [Bug]: 'gh alias set --shell shx "gh pr checkout $1"', then 'gitsby raw gh shx 1' in an Enterprise account's folder, where the fetch asks for another host.
+	- Incorrect behavior [Bug]: gh's own helper answers the other host with the account's token. The no-GH_PATH call for shell aliases and extensions is decided, but the token table in design.md and accounts.md says other hosts get nothing.
+	- Expected behavior [Bug]: The docs name the exception, or shell aliases get GH_PATH too.
+	- Reproduced [Bug]: 2026-12-07 on b23, with real gh 2.96. Confirmed.
+	- Origin: ee4dbc3 and 2026120419332699's docs. New ground.
+	- Closed reason: Done
+	- Actual fix [Bug]: design.md, in the GH_PATH text and the token table's row for a git the tool starts, accounts.md and the changelog name the exception: a fetch a gh shell alias or an extension starts gets gh's own helper, which answers any host with an Enterprise token.
+	- Decisions: The docs name the exception, the first of the item's 2 options, since the no-GH_PATH call for shell aliases and extensions stands (2026120317325583, 2026120419332699): gitsby can't see what a shell alias runs, and an extension runs GH_PATH as gh.
+	- Test case: None, docs only. The behavior they name is pinned by [dg7gj]'s shell alias cases.
+	- Acceptance signoff: Self-closed: docs only, naming a decided behavior.
+	- Closed: 20261207-205307
+	- Branch: dec08-2026120718074386
+	- Commit: 7f6fccc
+
+- Code Review 20261207 item 15: fAssertNotPlan passes when the run prints no plan
+	- ID: 2026120718074560
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261207-180745
+	- Opened by:
+	- Related IDs: 2026120313540336
+	- Target OS: All
+	- Steps to reproduce [Bug]: Run fAssertNotPlan against a command that panics, or one that reads a missing file.
+	- Incorrect behavior [Bug]: PASS. fPlanOf is awk, which exits 0 on empty input. [df028] and [daepr] have no plan check beside them.
+	- Expected behavior [Bug]: FAIL when there's no plan.
+	- Reproduced [Bug]: 2026-12-07 on b23, with the real functions in a harness. Confirmed.
+	- Origin: a55f9c3, the sweep for Code Review 20261203 item 26. Missed twin.
+	- Closed reason: Done
+	- Actual cause [Bug]: fAssertNotPlan read fPlanOf's exit status, but fPlanOf is awk, which exits 0 whether or not it found a plan, so a run with no plan read as one without the step.
+	- Actual fix [Bug]: fPlanOf fails when it finds no plan line, so every check that reads its status fails on a run with no plan.
+	- Test case: test.bash [dgb4g] runs the real fPlanOf and fAssertNotPlan over a panic, a missing log, a plan with no steps, and a plan with and without the step.
+	- Verified: [dgb4g] fails with the old fPlanOf and passes with the new one. All 10 fAssertNotPlan checks pass with a plan required. The quick run with lint and suite passed, test.bash 2595/0.
+	- Swept: every fPlanOf caller in test.bash and parity.bash's fPlanBlock. fAssertPlan, fPlanRan, fPlanEnds and fStagedListsAre already fail on an empty plan, by a positive grep, an empty-line test, a word count and an exact match. parity's fSamePlan already requires a non-empty plan.
+	- Branch: dec08-2026120718074560
+	- Acceptance signoff: Self-closed: reproduced, its test failed before the fix and passes after, and the sweep is answered.
+	- Closed: 20261207-235323
+	- Commit: 1b81688
+
+- Code Review 20261207 item 14: A 2.x file kept for a line the copy can't follow gets 'Put the value on line N in quotes', which can't help
+	- ID: 2026120718074541
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261207-180745
+	- Opened by:
+	- Related IDs: 2026120313540483
+	- Target OS: All
+	- Steps to reproduce [Bug]: A 2.x file with a quoted key such as '"email": "e@x"', or an email key with 2 star items under it. Run account list, then account set.
+	- Incorrect behavior [Bug]: The Fix asks to quote a value already quoted, or points at a line with no value. It comes back every run.
+	- Expected behavior [Bug]: The Fix fits why the file was kept.
+	- Reproduced [Bug]: 2026-12-07 on b23. Confirmed.
+	- Origin: 9eb1c44 (Code Review 20261203 enhancement 4) recorded this Fix as wrong for some kinds. Items 20 and 21 fixed those. The kinds design.md keeps on purpose still get it. Missed twin.
+	- Actual cause [Bug]: convert2x handed back only the line, so the load gave every kept 2.x file the Fix for a value cut at a '#' or split at a ','. A quoted name, a selector, a fence, '* items' under a key read as one value, a line 2.x skipped and a name starting with a digit all got it.
+	- Actual fix [Bug]: keptAt in oldreading.go works out why the named line keeps the file, whichever check named it, and the load takes its Why and Fix from that. account set's refusal repeats them. Where an earlier line is the one to fix, such as one the copy can't follow or one 2.x skipped, that line is named. design.md has a row for a name starting with a digit, '-' or '_', and a line on the Fix.
+	- Decisions: Where the copy can't follow the line, the Why says the conversion can't check it, since how the old format read it isn't known. A line 2.x skipped says so. Every Why still starts with 'line N'.
+		- A line with no value of its own, or one read the same under another block, gets a Fix to check its indent, since nothing finer was found for it.
+		- A value no quote fits, as in [dfhjm], keeps the quote Fix, which this item didn't ask about.
+	- Test case: Go [dgb3j] TestOld2xKeptFixFits, which also follows each Fix and sees the file convert. [dg532] FuzzOld2xWholeFile holds a quote Fix to a line with a value of its own, with its finds kept under testdata/fuzz/FuzzOld2xWholeFile/. test.bash [dgb3k].
+	- Swept: The load's notice in config.go and account set's refusal in accountcmd.go, which repeats it, are the 2 places a kept 2.x file shows a Fix. Every check that names a kept 2.x line goes through keptAt: trim2xEdges, quote2xRuns, readings2xDiffer and the whole reading. The flat layout's 'Retype the value' Fix has one kept kind, a value that reads differently, so it fits.
+	- Progress log: A fuzz with the new property found 8 more files where the quote Fix named a line with no value. Each gets a Fix that fits now. One kind could convert, filed as 2026120723364446.
+	- Branch: dec08-2026120718074541
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261207-233712
+	- Closed reason: Done
+	- Verified: [dgb3j] and 9 of [dg532]'s seeds fail with the old Fix put back in config.go, and pass with the new one. [dgb3k]'s command fails on a binary built from dec08 and passes on one built after. After the last change, FuzzOld2xWholeFile ran 3 minutes, about 230,000 runs, and found nothing. Quick gate, every area: test.bash 2594/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
+	- Commit: c90cb52
+
+- Code Review 20261207 item 13: A fenced value whose body sits at its key's indent makes the repeated-key reads find keys inside the fence
+	- ID: 2026120718074521
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261207-180745
+	- Opened by:
+	- Related IDs: 2026120313535905, 2026120402331271
+	- Target OS: All
+	- Steps to reproduce [Bug]: A w block with name A, then a name fence holding 'name: B', then name A. Or a dotted name fence holding 'account.w.email: x@y', then account set w user u.
+	- Incorrect behavior [Bug]: The first reads B and says the line inside the fence is the one read. The second plan says it removes the fenced line, while the save keeps it in the fence.
+	- Expected behavior [Bug]: Lines inside a fence aren't read as keys.
+	- Reproduced [Bug]: 2026-12-07 on b23. Confirmed. A fence indented under its key is fine.
+	- Origin: f10f079 and 645ec49 (Code Review 20261203 item 6 and 2026120402331271), allBindings and leafBindings in shcl.go. New ground in code last round added.
+	- Closed reason: Done
+	- Actual cause [Bug]: allBindings swaps each line found for a probe key and parses again. For a fenced value only the key line went, so the fence opened nowhere and a body line at the key's indent read as a key. foldedLines goes through the same search.
+	- Actual fix [Bug]: A binding notes when its value is fenced, and allBindings blanks the fence's lines along with its key line. valueEnd in shcl.go finds the last one by asking the module, a line at a time, whether a key put there still reads as the fence's text.
+	- Decisions: The fence's end is asked of the module rather than scanned for, as 2026120313535905 decided for the folds. It costs a parse per fence line, only for fenced values.
+	- Branch: dec08-2026120718074326
+	- Test case: Go [dgb02] TestFenceBodyIsNotAKey.
+	- Verified: [dgb02] fails with the fence lines left in place, on both the read and the plans, and passes with them blanked. Quick gate, every area: test.bash 2571/0, fuzz 310/0, parity 32/0.
+	- Swept: allBindings is the one place that swaps lines. everyBinding (the load, account set's count, movedRefusal) and foldedLines (both plans) go through it. A fence indented under its key was already read right and is pinned in [dgb02].
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261207-213044
+	- Commit: d3a3215
+
+- Code Review 20261207 item 12: br create or br hotfix stopped after its checkout -b can't be finished by running it again
+	- ID: 2026120718074502
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261207-180745
+	- Opened by:
+	- Related IDs: 2026120313535969
+	- Target OS: All
+	- Steps to reproduce [Bug]: Stop 'br create newb' right after 'git checkout -b newb', then run it again.
+	- Incorrect behavior [Bug]: 'Branch newb already exists; use: gitsby br switch newb'. That gives 'Already on newb' and Done, with newb still unpublished.
+	- Expected behavior [Bug]: The rerun finishes the publish, or the refusal says the next sync or pr create publishes it.
+	- Reproduced [Bug]: 2026-12-07 on b23, with a SIGINT wrapper, from a dirty feature branch and a dirty dev. Confirmed. Nothing is lost.
+	- Origin: 2026120313535969's sweep says these commands pull and then branch, which a rerun does again. For br create it doesn't. Missed twin.
+	- Closed reason: Done
+	- Actual cause [Bug]: br create and br hotfix refuse a name that's already here, and named br switch, which doesn't publish. So a run stopped after its checkout -b left the branch only here, and neither a rerun nor the command it named published it.
+	- Actual fix [Bug]: When the branch is here, origin doesn't have it, and it has no upstream, the refusal says origin doesn't have it yet and names gitsby sync to publish it, after gitsby br switch when it isn't the current branch. The changelog says so.
+	- Decisions: The refusal, the item's second way, rather than a rerun that publishes. A branch made here by hand reads the same as a stopped br create, and a rerun that finished would publish a branch nobody asked to publish. sync is what an offline br create already names for publishing.
+		- 20261207: test.bash [dfnew] reads the switch line off its own line, where it read it after 'already exists; use:'. The words it checks are as they were.
+	- Test case: test.bash [dgb1k], [dgb1m], [dgb1n].
+	- Verified: [dgb1k], [dgb1m] and [dgb1n] fail on the build before the fix and pass with it. [dgb1n] pastes the printed lines and checks that origin has the branch with its commit, and that it tracks origin's. The quick gate passed with every area: test.bash 2586/0, fuzz 310/0, parity 32/0. gosec 34, as on dev, none in the changed files.
+	- Swept: checkNewBranchName is the one place br create and br hotfix refuse a name that's taken, and br hotfix's name gets its prefix before it. The rest of 2026120313535969's sweep holds: br switch's checkout and pull, and br create's and br hotfix's pull, are done again by a rerun. A name on origin, or with an upstream, keeps the br switch line.
+	- Branch: dec08-2026120718074425
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed: 20261207-222953
+	- Commit: 72269d7
+
+- Code Review 20261207 item 11: With a relative GIT_DIR exported from a subfolder, sync leaves a removed submodule staged
+	- ID: 2026120718074483
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261207-180744
+	- Opened by:
+	- Related IDs: 2026120313535821, 2026120313540140
+	- Target OS: All
+	- Steps to reproduce [Bug]: origin drops submodule sub, the user pulls, then from docs/ runs 'GIT_DIR=../.git GIT_WORK_TREE=.. gitsby -q sync'.
+	- Incorrect behavior [Bug]: The unstage runs under -C at the top and fails 'not a git repository: ../.git', exit 1, with the gone gitlink still staged, so a later git commit takes it back.
+	- Expected behavior [Bug]: The same as with an absolute GIT_DIR, which works.
+	- Reproduced [Bug]: 2026-12-07 on b23. Confirmed.
+	- Origin: 0790d39 (Code Review 20261203 item 2). Item 17's sweep left the unstage and goneFolder's status alone as 'GIT_DIR is right' there, which holds only for an absolute or top-relative GIT_DIR. Missed twin.
+	- Closed reason: Done
+	- Actual cause [Bug]: git reads a relative GIT_DIR or GIT_WORK_TREE from the folder -C takes it to. The unstage after git add --all and goneFolder's status ran with -C on the top, so from a subfolder they named no repo. The unstage failed with the folder still staged, and treeDirty took a folder holding only the dropped submodule as work, so br switch refused to leave dev.
+	- Actual fix [Bug]: topGit in exec.go runs git with -C on the top, with a relative GIT_DIR passed as git rev-parse --absolute-git-dir gives it from the folder gitsby started in, and a relative GIT_WORK_TREE as the top. The unstage (stepTop) and goneFolder (topOutOK) go through it. design.md and the changelog say so.
+	- Test case: test.bash [dgb2z], [dgb30]. Go [dgb31] TestTopGitReadsRelativeGitDir.
+	- Swept: every git -C in src-go outside tests, by grep for '"-C"', plus every cmd.Dir and os.Chdir. On this repo's top: only the unstage and goneFolder's status. otherGit drops GIT_DIR. valueOutsideFragments keeps only global and system values. raw's -C and its Chdir are the user's own, where git reads a relative GIT_DIR from that folder too. [dgb31] fails on a '"-C", a.workTop' outside exec.go.
+	- Decisions: Made absolute per call rather than once for the run, since raw passes the user's -C on to git, which reads a relative GIT_DIR from there. Only GIT_DIR and GIT_WORK_TREE: git 2.51 reads GIT_INDEX_FILE, GIT_OBJECT_DIRECTORY and GIT_COMMON_DIR from the top with or without -C. The git dir comes from git rather than a path join, which a symlinked folder would get wrong, and costs a spawn only when GIT_DIR is relative. 2026120313535821's -C on the top stays, so the step line is unchanged.
+	- Branch: dec08-2026120718074483
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed: 20261207-230237
+	- Verified: [dgb2z] and [dgb30] fail on the build before the fix and pass with it. [dgb31] fails with envAtTop changing nothing, and with goneFolder's -C put back outside topGit. The quick gate with every area passed: test.bash 2593/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
+	- Commit: 423e528
+
+- Code Review 20261207 item 10: The hand-merge lines for a hotfix's back-merge say a plain git merge, which merge.ff=only refuses
+	- ID: 2026120718074464
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261207-180744
+	- Opened by:
+	- Related IDs: 2026120313540162, 2026120403354205
+	- Target OS: All
+	- Steps to reproduce [Bug]: Under merge.ff=only, with dev and a hotfix both changing one file, run 'br merge Fix' from the hotfix, then paste the lines it prints.
+	- Incorrect behavior [Bug]: 'Merge it by hand: git checkout dev / git merge origin/main', and the merge fails 'Not possible to fast-forward'.
+	- Expected behavior [Bug]: The lines say --no-ff, as the step and its plan line do. design.md says the back-merge makes a merge commit whatever merge.ff says.
+	- Reproduced [Bug]: 2026-12-07 on b23, for the conflict warning. The rest have the same text. Confirmed.
+	- Origin: b2582c2 and a6fbfa3 (Code Review 20261203 item 18 and 2026120403354205) fixed the step and plan line only. Sites: branchcmd.go's conflict warning, the didn't-merge and abort-failed Fixes, main.go's hint from main, and the merge-the-other-way lines in branchcmd.go and release.go. Missed twin.
+	- Closed reason: Done
+	- Actual cause [Bug]: The lines printed for a merge by hand were written apart from the merge the run makes, and kept a plain git merge when the run took --no-ff. Under merge.ff=only git refuses a plain merge of branches that have split, which each of these is.
+	- Actual fix [Bug]: Every git merge printed for pasting says --no-ff: the back-merge's conflict warning, its didn't-merge and abort-failed Fixes, br merge's hint from main, the merge the other way in br merge and release, and the unrelated-histories hints of br merge and pr create. Go [dgb1b] reads every string in the source and fails on a git merge without --no-ff, --ff-only or --abort. design.md and the changelog say so.
+	- Test case: Go TestPastedMergesMakeOne [dgb1b]; test.bash [dgb1e] to [dgb1h], [dgb1j].
+	- Verified: [dgb1b] names all 8 sites on the tree before the fix and passes with it. [dgb1e] to [dgb1h] and [dgb1j] fail on the build before the fix and pass with it. [dgb1g], [dgb1h] and [dgb1j] paste the printed lines under merge.ff=only. The quick gate passed with every area: test.bash 2586/0, fuzz 310/0, parity 32/0. gosec 34, as on dev, none in the changed files.
+	- Swept: every string in src-go that has 'git merge', through [dgb1b]. The 2 unrelated-histories hints weren't in the item. git refuses them the same way under merge.ff=only (run 2026-12-07). Plan and step lines already said --no-ff or --ff-only.
+	- Decisions: The unrelated-histories hints take --no-ff too, since git refuses them as printed under merge.ff=only.
+		- 20261207: test.bash [dg5mr], [dcnqe], [df35s], [dfjg8] and [dfj9a] match the merge line with --no-ff, where they matched a plain git merge. The rest of each check is as it was.
+	- Branch: dec08-2026120718074425
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed: 20261207-222953
+	- Commit: 72269d7
+
+- Code Review 20261207 item 9: pr <number> on Gitea fetches the base branch by name, which fails when the base is gone and leaves a tracking ref nothing updates
+	- ID: 2026120718074445
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261207-180744
+	- Opened by:
+	- Related IDs: 2026120716011645
+	- Target OS: All
+	- Steps to reproduce [Bug]: A merged PR into a branch since deleted, with tea giving a base-commit, then 'pr 7'. Also: a 'git clone --single-branch -b main' clone and a PR into dev.
+	- Incorrect behavior [Bug]: The first fails 'couldn't find remote ref refs/heads/gone', exit 1, though the stored merge base comes in with the PR head. The second leaves refs/remotes/origin/dev, which 'git fetch --prune' never updates or removes, and mergeTarget then reads dev from it.
+	- Expected behavior [Bug]: Fetch the PR head alone, diff from base-commit when it's there, and fetch the base only for the fallback, without writing a tracking ref.
+	- Reproduced [Bug]: 2026-12-07 on b23, with a tea stand-in. Confirmed.
+	- Origin: 0748253 and e634007 (2026120716011645), merged the same day. Its decision that a failed fetch fails the run was about the PR head. New ground.
+	- Closed reason: Done
+	- Actual cause [Bug]: pr <n> on Gitea fetched the PR's head together with its base by name, into origin's copy of the base. A base deleted since failed the whole fetch, though the stored merge base comes with the head. In a clone whose fetch maps only main, it made a copy of the base that no fetch updates or prunes.
+	- Actual fix [Bug]: The head is fetched alone, and the diff runs from the stored merge base when the clone then has it. Only without one is the base fetched, by name with no refspec, so git moves only a copy the clone's own fetch already maps. design.md says so.
+	- Branch: dec08-2026120718074445
+	- Test case: Go TestTeaPrDiff [dgaqv]; test.bash [dgb2c], [dgb2d], [dgb2e].
+		- 20261207: [dgaqv] runs in a clone of main alone, made after its fixture, and checks origin's refs there after every case. Its gone-base case with a stored merge base wants the diff, where it wanted the fetch's failure; a new case without one keeps that failure. Its fallback cases want the base fetched by name and a diff from FETCH_HEAD...<head>, where they wanted one fetch with a refspec and refs/remotes/origin/dev...FETCH_HEAD. Its FETCH_HEAD check holds only where the base isn't fetched. Its last check, that the merged case moved origin/dev, gave way to the refs check, since that case no longer fetches the base. What else it checks is unchanged.
+	- Verified: [dgaqv] fails on the unfixed pr.go: the gone base with a stored merge base fails at the fetch, every fallback case leaves refs/remotes/origin/dev in the clone of main, and the base deleted after the merge fails at the fetch. It passes with the fix. [dgb2d] and [dgb2e] fail on the unfixed build and pass with the fix. Quick gate passed, all areas: test.bash 2591/0, fuzz 310/0, parity 32/0. gosec on src-go: 34, as on dev.
+	- Swept: every git fetch in src-go: the two in teaPrDiff and the start fetch in remote.go, which names no refspec. Every other refs/remotes/origin/ use only reads. Examined and left alone: pr ok's refusal for a base this clone has no copy of prints a fetch into refs/remotes/origin/<base>, which the checkout after the merge needs.
+	- Decisions: No --refmap=, so the fallback still moves a copy the clone's fetch maps, as 'git fetch origin <branch>' does. A failed base fetch still fails the run, since without a stored merge base there's nothing to diff from. The head is held by its id across the base's fetch, rather than both fetched at once and FETCH_HEAD's second line read.
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed: 20261207-224755
+	- Commit: da985e3
+
+- Code Review 20261207 item 8: pr ok on a merged PR refuses because main is in another worktree, though the back-merge never checks main out
+	- ID: 2026120718074425
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261207-180744
+	- Opened by:
+	- Related IDs: 2026120313535969
+	- Target OS: All
+	- Steps to reproduce [Bug]: origin's main has a merged PR that dev lacks, main is checked out in a second worktree, and the current branch has no upstream. Run 'gitsby -q pr ok 7'.
+	- Incorrect behavior [Bug]: It says it's merging the PR back into dev, then refuses: main is checked out in another worktree. Nothing is done.
+	- Expected behavior [Bug]: The back-merge into dev, which checks out only dev.
+	- Reproduced [Bug]: 2026-12-07 on b23, with a tea stand-in and a bare origin. Confirmed.
+	- Origin: b2582c2 (Code Review 20261203 item 9). previewPr and cmdPrAccept read backOnly, and checkoutsAhead doesn't. Missed twin.
+	- Closed reason: Done
+	- Actual cause [Bug]: checkoutsAhead listed what a pr ok that merges checks out, which from a branch with no upstream is the PR's base, also for a merged PR's rerun, which only merges back into dev. So a base checked out in another worktree was refused before the plan.
+	- Actual fix [Bug]: checkoutsAhead lists only dev for a merged PR's rerun, as its plan and run do. design.md says so.
+	- Test case: test.bash [dgb1c], [dgb1d].
+	- Verified: [dgb1c] and [dgb1d] fail on the build before the fix and pass with it. The quick gate passed with every area: test.bash 2586/0, fuzz 310/0, parity 32/0. gosec 34, as on dev, none in the changed files.
+	- Swept: every reader of what pr ok will do. previewPr, cmdPrAccept and now checkoutsAhead read backOnly. plannedPushes and mergePushesOwn read prOkBackMerges, which is the back-merge, right for the rerun too. The other prOkMoves readers, prLocalCleanArgs and the base-fetch refusal, are reached only by a merging run.
+	- Branch: dec08-2026120718074425
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed: 20261207-222953
+	- Commit: 72269d7
+
+- Code Review 20261207 item 7: An https origin with an explicit :443 gets no token, while whoami says the account applies
+	- ID: 2026120718074406
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261207-180744
+	- Opened by:
+	- Related IDs: 2026120313535864
+	- Target OS: All
+	- Steps to reproduce [Bug]: In a Gitea account's folder, set origin to `https://gitea.walk.test:443/acme/proj.git` and run 'gitsby raw git credential fill' for it.
+	- Incorrect behavior [Bug]: 'could not read Username'. git sends host=gitea.walk.test:443, and the host check wants gitea.walk.test.
+	- Expected behavior [Bug]: The token, as on 56a5484, since git matched the helper key.
+	- Reproduced [Bug]: 2026-12-07 on b23. Confirmed.
+	- Origin: e147359 (Code Review 20261203 item 4). Twins: ghCredential, and account apply's fragment helper, which had the same strict compare before 56a5484. Regression.
+	- Closed reason: Done
+	- Actual cause [Bug]: git drops https's port 443, or a bare ':', when it matches a helper key that names no port, but keeps it in the host it asks about. gitsby's helper, the fragment's helper and gh's fetch helper (ghCredential) compared that host with one that has no port.
+	- Actual fix [Bug]: Both sh helpers read the host through helperHost (account.go), and ghCredential and sameService through noHTTPSPort (githost.go), which drop ':443' and a bare ':'. design.md's token text says so.
+	- Decisions: Fold only ':443' and a bare ':'. git also folds a zero-padded 443 such as ':0443', which gets no token and asks, the safe side, and keeps the sh line short. sameService folds them too, so the fragment helper still agrees with it ([dfh5x]). GITSBY_GRANT_TOKEN keeps its name, since its variables mean what they did, and a helper line from either build answers only for its own key's host. No changelog line, since the strict checks came after v3.0.0-beta.1.
+	- Against: 2026111910223247's 'compared in lower case, with the port if git gives one'. It holds for every port but https's own, which names the same server, so its aim, never the wrong token, holds.
+	- Branch: dec08-2026120718074406
+	- Test case: Go [dgb0w] TestHelpersTakeHTTPSPort, and its port cases in [dfh5x]. test.bash [dfh5t] 'raw git asked for the Gitea host on port 443, in a folder whose origin names that port' and its plain git twin, and [dfh5s] cases for port 8443.
+	- Verified: [dgb0w] fails with the port fold taken out (9 errors) and passes after. The issue's steps with built binaries, raw git and plain git after account apply: the unfixed build asks for a password for gitea.walk.test:443, and the fixed one gives the token. Port 8443 gets nothing from either. Quick gate passed, all areas: test.bash 2576/0, fuzz 310/0, parity 32/0. gosec on src-go: 34, as on dev.
+	- Swept: every host check a token answer goes through: grantHelper, fragmentHelper, ghCredential, and sameService, which tokenElsewhere, accountServesHost and ownTokenFileServes call. GITSBY_TOKEN_HOST and gitsby.host never hold a port, since an account's host can't hold ':' (hostWordOK) and originHost drops it. Left alone: an origin on another port gets no helper at all, filed as 2026120721522000.
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261207-215724
+	- Commit: fc3448c
 
 - pr <n> and pr ok can't read a pull request through Debian's tea 0.9.2
 	- ID: 2026120619033412
@@ -11629,6 +11538,97 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Test case: [ddf4q] and [ddf4r] in test.bash.
 	- Acceptance signoff: Self-closed: the intent was clear, and its tests fail before and pass after.
 	- Closed: 20261003-145130
+
+- Refuse finishing a release whose main push never went, when run from dev with uncommitted changes
+	- ID: 2026120720183799
+	- Type: Enhancement
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261207-201837
+	- Opened by:
+	- Related IDs: 2026120718074289, 2026112017135608
+	- Target OS: All
+	- Requirements [Feature]: A release tagged here whose push of main never went, rerun bare from dev with an edit, commits the edit onto dev and pushes it, pushes main and the tag, warns that dev gained commits during the release, and exits 0. The release goes out, but dev stays behind it. Refuse before the plan instead, as from dev when only bringing dev up is left.
+	- Origin: The resume from 2026111016332417, and the refusal scope 2026112017135608 chose. Seen 2026-12-07 on b23 in a fixture with a bare origin, while fixing 2026120718074289. Confirmed.
+	- Against: 2026112017135608's decision that only the default branch is refused, since a park elsewhere doesn't reach the release. That still holds for the release here, so refusing dev narrows it.
+	- Closed reason: Done
+	- Decisions: Refuse from dev here too, the same way as 2026120718074289. It's the same class, a park on dev that keeps the resume from bringing dev up, and refusing is easy to undo. Picked in round dec08 rather than answered by a person. Check: entry filed.
+	- Test case: test.bash [dgay9], [dgaya].
+	- Verified: [dgay9] and [dgaya] fail on the build before the fix and pass with it, run by hand on the same setup. The quick gate passed with every area: test.bash 2563/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
+	- Swept: every resume that still fast-forwards dev now refuses a dirty dev: this one and 2026120718074289's. The dev-push resume, with dev already on the release, still parks on dev, per 2026112017135608. A feature branch's park stays off the release. The changelog says so.
+	- Branch: dec08-2026120718074289
+	- Acceptance signoff: Self-closed: its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed: 20261207-203249
+	- Commit: 37aca2a
+
+- Code Review 20261207 enhancement 4: With tea, a PR number above the newest one should be refused at once
+	- ID: 2026120718074692
+	- Type: Enhancement
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261207-180746
+	- Opened by:
+	- Related IDs: 2026120619033412
+	- Requirements [Feature]: tea's list is newest first, so a number above the first index on page 1 can't exist. Refuse at once with a plain 'no such PR'. Today tea before 0.12.0 gets the 'update tea' refusal, and tea 0.12 or later walks up to 100 pages before refusing.
+	- Origin: 8593658 (2026120619033412). New ground.
+	- Closed reason: Done
+	- Actual fix [Bug]: readTeaPr refuses a number above the first index on tea's first page with 'There's no PR #<n>. The newest is #<first>.', with any tea, after one list call. design.md and the changelog say so.
+	- Branch: dec08-2026120718074445
+	- Test case: Go TestReadTeaPr [dganx]; test.bash [dgb2f], [dgb2g].
+		- 20261207: [dganx]'s PR 121 case wants the new refusal after 1 list call, where it wanted 'Can't read PR #121' after 4. Its stand-in now leaves out #30, so a case for #30 keeps the walk to the end and that refusal. What else it checks is unchanged.
+	- Verified: [dganx]'s cases for 121, 0121, and 121 with paging dropped fail on the unfixed pr.go and pass with the fix. [dgb2f] and [dgb2g] fail on the unfixed build and pass with the fix. Quick gate passed, all areas. gosec 34, as on dev.
+	- Swept: readTeaPr is the one walk of tea's list by number, and readPr and teaPrDiff both go through it. openPrForBranch reads tea's list by branch.
+	- Decisions: Gitea lists by creation time, newest first (applySorts' default, models/issues/issue_search.go), and numbers in that order, so nothing above the first can be a PR. Issues share the counter, so the message says no PR, not no such number. A number too big to compare walks the list as before.
+	- Acceptance signoff: Self-closed: the requirement is met as written, and its tests failed before the change and pass after.
+	- Closed: 20261207-224804
+	- Commit: da985e3
+
+- Code Review 20261207 enhancement 3: FuzzOld2xWholeFile judges with the conversion's own comparison
+	- ID: 2026120718074673
+	- Type: Enhancement
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261207-180746
+	- Opened by:
+	- Related IDs: 2026120313540483, 2026120317325635
+	- Requirements [Feature]: The fuzz compares readings with an independent check, as 2026120317325635 did for the flat fuzz. With readingsDiffer's second loop deleted, every 2.x test and both fuzz targets' seeds still passed.
+	- Origin: 2.x twin of 2026120317325635, whose Swept row says the 2.x fuzz already compares with the real module. That's true only of the old side.
+	- Closed reason: Done
+	- Progress log: realReadingNow and sameReading in oldreading_test.go read the converted file by walking the module's names and counts, and compare every path and value both ways. FuzzOld2xWholeFile, [dg530] and [dg5h9] check with them beside readingsDiffer.
+	- Decisions: readingsDiffer's check stays in those tests, and the new one is added beside it.
+	- Test case: Go [dg532] FuzzOld2xWholeFile, with the seed 624b0c32d8fc63d8 it found. [dg530] TestOld2xWholeReading and [dg5h9] TestOld2xLineKindsConvert use it too.
+	- Verified: With readingsDiffer's second loop deleted, FuzzOld2xWholeFile found a file that converted with an extra value in 2 seconds. That input is a seed now. It fails with the loop deleted and passes with it.
+	- Verified: With readingsDiffer's second loop deleted, FuzzOld2xWholeFile found a file that converted with an extra value in 2 seconds. That input is a seed now. It fails with the loop deleted and passes with it. Quick gate, every area: test.bash 2594/0, fuzz 310/0, parity 32/0.
+	- Swept: [dg530] and [dg5h9] are the other checks of a converted 2.x file. FuzzOldFlatWholeFile compares with v2.1.0's own reader since 2026120317325635.
+	- Branch: dec08-2026120718074541
+	- Acceptance signoff: Self-closed: the fuzz fails on an injected fault it passed before.
+	- Closed: 20261207-233727
+	- Commit: c90cb52
+
+- Code Review 20261207 enhancement 1: fAssertFail and '! gitsby' checks pass on a Go panic
+	- ID: 2026120718074636
+	- Type: Enhancement
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261207-180746
+	- Opened by:
+	- Related IDs: 2026120313540055, 2026120313540336, 2026120313540356
+	- Requirements [Feature]: A refusal check fails when the output has a Go panic or goroutine dump. fAssertFail has 138 uses, and only [dafva] looks for a panic. The exit code can't tell them apart, since steps and raw pass a child's code through.
+	- Origin: Long-standing. The same class as Code Review 20261203 items 13, 26 and 27, a check that passes on nothing.
+	- Closed reason: Done
+	- Decisions: A refusal is judged by the run's own output. A crash log in the release build, through debug.SetCrashOutput, would cover every run, but puts a test hook in the product, so it was left out.
+	- Note: fAssertFail keeps the run's output and fails on a Go panic or goroutine dump. The negated gitsby runs inside a bash -c go through fRefuses, which does the same. [dg5jg] flags a negated gitsby run.
+	- Test case: test.bash [dgb4v] runs the real fAssertFail and fRefuses over a refusal, a panic, a goroutine dump and a success. [dg5jg] fails on a negated gitsby run.
+	- Verified: [dgb4v] fails with the old fAssertFail and passes with the new one. A real Go panic fails both. On a build with a panic at the Nothing to publish here guard, [dab8t] and [dab8z] fail as a Go panic. [dg5jg] names the 12 old lines and none after. The quick gate with every area passed: test.bash 2596/0, fuzz 310/0, parity 32/0.
+	- Swept: all 139 fAssertFail checks go through the one function. [daggh] silences only its setup run. 15 negated gitsby runs on 12 lines of test.bash now use fRefuses, and fuzz.bash and parity.bash have none. Left alone: the fAssertOut refusal checks, which want a message a panic doesn't print, and fixtures that keep the exit code.
+	- Branch: dec08-2026120718074636
+	- Acceptance signoff: Self-closed: the new checks fail on a real panic and pass on a refusal, and the sweep is answered.
+	- Closed: 20261208-000625
+	- Commit: f13e1ce
 
 - Show the pull request's diff in pr <number> on Gitea, as on GitHub and GitLab
 	- ID: 2026120716011645
