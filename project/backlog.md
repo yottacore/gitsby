@@ -673,7 +673,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261207 enhancement 1: fAssertFail and '! gitsby' checks pass on a Go panic
 	- ID: 2026120718074636
 	- Type: Enhancement
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261207-180746
@@ -681,6 +681,15 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Related IDs: 2026120313540055, 2026120313540336, 2026120313540356
 	- Requirements [Feature]: A refusal check fails when the output has a Go panic or goroutine dump. fAssertFail has 138 uses, and only [dafva] looks for a panic. The exit code can't tell them apart, since steps and raw pass a child's code through.
 	- Origin: Long-standing. The same class as Code Review 20261203 items 13, 26 and 27, a check that passes on nothing.
+	- Closed reason: Done
+	- Decisions: A refusal is judged by the run's own output. A crash log in the release build, through debug.SetCrashOutput, would cover every run, but puts a test hook in the product, so it was left out.
+	- Note: fAssertFail keeps the run's output and fails on a Go panic or goroutine dump. The negated gitsby runs inside a bash -c go through fRefuses, which does the same. [dg5jg] flags a negated gitsby run.
+	- Test case: test.bash [dgb4v] runs the real fAssertFail and fRefuses over a refusal, a panic, a goroutine dump and a success. [dg5jg] fails on a negated gitsby run.
+	- Verified: [dgb4v] fails with the old fAssertFail and passes with the new one. A real Go panic fails both. On a build with a panic at the Nothing to publish here guard, [dab8t] and [dab8z] fail as a Go panic. [dg5jg] names the 12 old lines and none after. The quick gate with every area passed: test.bash 2596/0, fuzz 310/0, parity 32/0.
+	- Swept: all 139 fAssertFail checks go through the one function. [daggh] silences only its setup run. 15 negated gitsby runs on 12 lines of test.bash now use fRefuses, and fuzz.bash and parity.bash have none. Left alone: the fAssertOut refusal checks, which want a message a panic doesn't print, and fixtures that keep the exit code.
+	- Branch: dec08-2026120718074636
+	- Acceptance signoff: Self-closed: the new checks fail on a real panic and pass on a refusal, and the sweep is answered.
+	- Closed: 20261208-000625
 
 - Code Review 20261203 enhancement 5: Drop net/url from the URL host read, which adds 98 KB to the release binary
 	- ID: 2026120313540504
