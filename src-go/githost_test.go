@@ -385,8 +385,8 @@ func TestGhNamesOrigin(t *testing.T) { // [dg81x]
 	if got := a.openPrForBranch("feat"); got != "5" {
 		t.Errorf("openPrForBranch = %q, want 5", got)
 	}
-	if head, _, _, _, ok := a.readPr(); !ok || head != "feat" {
-		t.Errorf("readPr = %q, %v", head, ok)
+	if head, _, _, _, err := a.readPr(); err != nil || head != "feat" {
+		t.Errorf("readPr = %q, %v", head, err)
 	}
 	if n, all := callsTo(t, ghLog, " -R github.com/me/proj"), callsTo(t, ghLog, ""); n != 2 || all != 2 {
 		t.Errorf("%d of %d gh reads named origin, want 2 of 2", n, all)
@@ -402,7 +402,7 @@ func TestGhNamesOrigin(t *testing.T) { // [dg81x]
 
 // tea takes main's remote, then upstream, ahead of origin, unless told. And tea 0.9.2 reads no flag after the PR number, so that goes last.
 func TestTeaNamesOrigin(t *testing.T) { // [dg9ea]
-	teaLog := logCalls(t, "tea", `case "$1 $2 $3" in "pulls list --remote") printf '"index"\t"head"\n"5"\t"feat"\n' ;; "pulls --remote origin") printf '"index"\t"head"\t"base"\t"state"\n"5"\t"feat"\t"dev"\t"open"\n' ;; esac`)
+	teaLog := logCalls(t, "tea", `case "$*" in "pulls list --remote origin --state open"*) printf '"index"\t"head"\n"5"\t"feat"\n' ;; "pulls list --remote origin --state all"*"--page 1") printf '"index"\t"head"\t"base"\t"state"\n"5"\t"feat"\t"dev"\t"open"\n' ;; esac`)
 	a := newApp(newPrinter())
 	a.pr.tool, a.pr.cli, a.pr.sub, a.pr.num, a.pr.headBranch, a.pr.title = toolTea, "tea", "create", "5", "feat", "T"
 	a.git.mergeTarget.set("dev")
@@ -424,8 +424,8 @@ func TestTeaNamesOrigin(t *testing.T) { // [dg9ea]
 	if got := a.openPrForBranch("feat"); got != "5" {
 		t.Errorf("openPrForBranch = %q, want 5", got)
 	}
-	if head, base, _, _, ok := a.readPr(); !ok || head != "feat" || base != "dev" {
-		t.Errorf("readPr = %q, %q, %v", head, base, ok)
+	if head, base, _, _, err := a.readPr(); err != nil || head != "feat" || base != "dev" {
+		t.Errorf("readPr = %q, %q, %v", head, base, err)
 	}
 	if n, all := callsTo(t, teaLog, " --remote origin"), callsTo(t, teaLog, ""); n != 2 || all != 2 {
 		t.Errorf("%d of %d tea reads named origin, want 2 of 2", n, all)
@@ -454,8 +454,7 @@ func TestPrOkLine(t *testing.T) { // [dfq5d]
 	}
 }
 
-// 'pr <n>' is the PR and its diff. gh takes a call for each; tea's detail view
-// has the diff in one.
+// 'pr <n>' is the PR and its diff. gh takes a call for each. tea has no diff, and its detail view ignores --fields and --output, so it gets neither.
 func TestPrViewArgsPerTool(t *testing.T) { // [dd5ga]
 	t.Chdir(t.TempDir()) // gh's -R reads origin, and this repo's isn't the test's
 	for _, tc := range []struct {
@@ -464,7 +463,7 @@ func TestPrViewArgsPerTool(t *testing.T) { // [dd5ga]
 		want [][]string
 	}{
 		{"gh", toolGh, [][]string{{"pr", "view", "7"}, {"pr", "diff", "7"}}},
-		{"tea", toolTea, [][]string{{"pulls", "--remote", "origin", "--fields", teaDetailFields, "7"}}},
+		{"tea", toolTea, [][]string{{"pulls", "--remote", "origin", "7"}}},
 	} {
 		a := newApp(newPrinter())
 		a.pr.tool, a.pr.num = tc.tool, "7"
@@ -472,8 +471,56 @@ func TestPrViewArgsPerTool(t *testing.T) { // [dd5ga]
 			t.Errorf("%s prViewArgs = %q, want %q", tc.name, got, tc.want)
 		}
 	}
-	if !strings.Contains(teaDetailFields, "diff") {
-		t.Errorf("tea's detail fields %q leave out the diff", teaDetailFields)
+}
+
+// tea's detail view, pulls <n>, prints its own layout whatever --fields and --output say, in every release, so readPr finds the PR in the list, a page at a time. tea before 0.12.0 drops --page and --limit and repeats the first page, and a PR past it is refused naming the release that pages.
+func TestReadTeaPr(t *testing.T) { // [dganx]
+	teaLog := logCalls(t, "tea", `case "$1 $2" in "pulls list") ;; *) printf '\n  # #1 Some title (open)\n  @me created 2026-12-07 15:52\t**dev** <- **b1**\n' ; exit 0 ;; esac
+page=1 ; limit=30
+while [ $# -gt 0 ] ; do case "$1" in --page) page=$2 ;; --limit) limit=$2 ;; esac ; shift ; done
+[ -n "$TEA_NOPAGE" ] && { page=1 ; limit=30 ; }
+printf '"index"\t"head"\t"base"\t"state"\n'
+i=$((120 - (page - 1) * limit)) ; n=0
+while [ $i -ge 1 ] && [ $n -lt $limit ] ; do
+	head=b$i ; state=open
+	[ $i -eq 9 ] && head=someone:main
+	[ $i -eq 8 ] && state=merged
+	printf '"%s"\t"%s"\t"dev"\t"%s"\n' $i $head $state
+	i=$((i - 1)) ; n=$((n + 1))
+done`)
+	for _, tc := range []struct {
+		num, noPage, head, state string
+		fork                     bool
+		calls                    int
+		refusal                  string
+	}{
+		{"118", "", "b118", "open", false, 1, ""},
+		{"7", "", "b7", "open", false, 3, ""},
+		{"007", "", "b7", "open", false, 3, ""},
+		{"9", "", "main", "open", true, 3, ""},
+		{"8", "", "b8", "merged", false, 3, ""},
+		{"121", "", "", "", false, 4, "Can't read PR #121"},
+		{"100", "1", "b100", "open", false, 1, ""},
+		{"7", "1", "", "", false, 2, "update tea to 0.12.0 or later"},
+	} {
+		t.Setenv("TEA_NOPAGE", tc.noPage)
+		if err := os.Remove(teaLog); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		a := newApp(newPrinter())
+		a.pr.tool, a.pr.cli, a.pr.num = toolTea, "tea", tc.num
+		head, base, state, fork, err := a.readPr()
+		label := fmt.Sprintf("PR %s, paging dropped %q", tc.num, tc.noPage)
+		if tc.refusal != "" {
+			if err == nil || !strings.Contains(err.Error(), tc.refusal) {
+				t.Errorf("%s: err = %v, want one saying %q", label, err, tc.refusal)
+			}
+		} else if err != nil || head != tc.head || base != "dev" || state != tc.state || fork != tc.fork {
+			t.Errorf("%s: readPr = %q, %q, %q, %v, %v; want %q, dev, %q, %v", label, head, base, state, fork, err, tc.head, tc.state, tc.fork)
+		}
+		if n, all := callsTo(t, teaLog, "pulls list --remote origin --state all --fields index,head,base,state --output tsv --limit 50 --page "), callsTo(t, teaLog, ""); n != tc.calls || all != tc.calls {
+			t.Errorf("%s: %d of %d tea calls were list pages, want %d", label, n, all, tc.calls)
+		}
 	}
 }
 

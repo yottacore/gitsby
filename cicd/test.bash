@@ -11043,10 +11043,16 @@ case "$1 $2" in
 "logins list") [[ -n "${FAKE_TEA_FAIL:-}" ]] && { echo "${FAKE_TEA_FAIL}" >&2; exit 1; }
                printf '"Name"\t"URL"\t"SSHHost"\t"User"\t"Default"\n' ;
                printf '"work"\t"%s"\t""\t"%s"\t"true"\n' "${FAKE_TEA_URL:-https://git.example.test}" "${FAKE_TEA_USER:-giteauser}" ;;
-"pulls list")  printf '"index"\t"head"\n' ; [[ -n "${FAKE_TEA_FORKPR:-}" ]] && printf '"%s"\t"someone:%s"\n' "${FAKE_TEA_FORKPR}" "${FAKE_TEA_HEAD:-feat}"
+"pulls list")  if [[ " $* " == *" --state all "* ]]; then	## readPr's: PR 7, then 6, newest first. tea before 0.12.0 drops --page.
+                 printf '"index"\t"head"\t"base"\t"state"\n'
+                 [[ " $* " == *" --page 1 "* || -n "${FAKE_TEA_NOPAGE:-}" ]] && printf '"7"\t"%s"\t"%s"\t"open"\n"6"\t"old"\t"dev"\t"merged"\n' "${FAKE_TEA_HEAD:-feat}" "${FAKE_TEA_BASE:-dev}"
+                 exit 0
+               fi
+               printf '"index"\t"head"\n' ; [[ -n "${FAKE_TEA_FORKPR:-}" ]] && printf '"%s"\t"someone:%s"\n' "${FAKE_TEA_FORKPR}" "${FAKE_TEA_HEAD:-feat}"
                [[ -n "${FAKE_TEA_EXISTING:-}" ]] && printf '"%s"\t"%s"\n' "${FAKE_TEA_EXISTING}" "${FAKE_TEA_HEAD:-feat}" ;;
 "pulls -"*)    [[ "${*: -1}" =~ ^[0-9]+$ ]] || exit 1	## tea 0.9.2 reads no flag after the number
-               printf '"index"\t"head"\t"base"\t"state"\n"%s"\t"%s"\t"%s"\t"open"\n' "${*: -1}" "${FAKE_TEA_HEAD:-feat}" "${FAKE_TEA_BASE:-dev}" ;;
+               ## The detail view, whatever --fields and --output say, as in every tea release.
+               printf '\n  # #%s Some title (open)\n  @giteauser created 2026-12-07 15:52\t**%s** <- **%s**\n' "${*: -1}" "${FAKE_TEA_BASE:-dev}" "${FAKE_TEA_HEAD:-feat}" ;;
 *)             [[ -n "${FAKE_TEA_ENV:-}" ]] && echo "url=${GITEA_INSTANCE_URL:-} token=${GITEA_TOKEN:-}" ;;
 esac
 exit 0
@@ -11282,6 +11288,12 @@ GLEOF
 	## the base this clone has no copy of. tea puts the fork's owner before the branch.
 	fAssertOut "[dfq12] pr ok reads a fork's head through tea, and doesn't refuse its main"  "goes into 'tbgone', which this clone has no copy of" \
 		bash -c "cd '${fgRepo}' && PATH='${fgPath}' FAKE_TEA_HEAD=someone:main FAKE_TEA_BASE=tbgone '${gitsby}' -q -NoFetch pr ok 7 2>&1 || true"
+	## tea's detail view prints no table, so pr ok reads the PR from the list. Before 0.12.0 tea lists
+	## only the first page, so a PR past it is refused naming the release that pages.
+	fAssertOut "[dgany] pr ok on a PR tea 0.9.2 doesn't list names the tea it needs" "update tea to 0.12.0 or later" \
+		bash -c "cd '${fgRepo}' && PATH='${fgPath}' FAKE_TEA_NOPAGE=1 '${gitsby}' -q -NoFetch pr ok 3 2>&1 || true"
+	: > "${fg}/teadetail.log"
+	fAssert "[dganz] pr <n> through tea asks for no fields its detail view ignores"  bash -c "cd '${fgRepo}' && PATH='${fgPath}' FAKE_TEA_LOG='${fg}/teadetail.log' '${gitsby}' -q -NoFetch pr 7 >/dev/null && [[ \"\$(cat '${fg}/teadetail.log')\" == 'pulls --remote origin 7' ]]"
 	## Left to itself tea takes main's remote, then upstream, ahead of origin.
 	: > "${fg}/teaorigin.log"
 	fAssert "[dg9ed] every tea call names origin"  bash -c "cd '${fgRepo}' && export PATH='${fgPath}' FAKE_TEA_LOG='${fg}/teaorigin.log' && '${gitsby}' -q -NoFetch pr >/dev/null && '${gitsby}' -q -NoFetch pr 7 >/dev/null && { '${gitsby}' -q -NoFetch pr ok 7 >/dev/null 2>&1 || true; } && [[ \"\$(grep -c '^pulls' '${fg}/teaorigin.log')\" == 3 && \"\$(grep -c '^pulls\\( list\\)\\? --remote origin\\b' '${fg}/teaorigin.log')\" == 3 ]]"
