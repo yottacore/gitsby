@@ -4686,6 +4686,22 @@ GHEOF
 		bash -c "cd '${rs}/c' && '${gitsby}' -q release 2>&1"
 	fAssert    "[dg5mg] which pushes its tag and brings dev up to it" \
 		bash -c "cd '${rs}/origin.git' && [[ \"\$(git rev-parse refs/heads/dev)\" == \"\$(git rev-parse refs/heads/main)\" && \"\$(git rev-parse 'refs/tags/v1.1.0^{commit}')\" == \"\$(git rev-parse refs/heads/main)\" ]]"
+	## Run from dev with an edit, the park committed it onto dev and pushed it, so dev couldn't fast-forward to the release. It warned that dev gained commits and exited 0, with no release cut and dev still behind.
+	local rsd="${work}/$1-relstopdirty"
+	fStopRepo "${rsd}"
+	( cd "${rsd}/c" || exit 1; git checkout --quiet main && git merge --quiet --no-ff dev -m "Release v1.1.0" && git tag -a v1.1.0 -m v1.1.0 && git push --quiet origin main v1.1.0 && git checkout --quiet dev && echo edit > a.txt )
+	fAssertOut "[dgay1] from dev with an edit, a bare release that would bring dev up refuses"  "^gitsby: 'dev' is behind release v1\.1\.0, and 'dev' has uncommitted changes\. Nothing was done\.$" \
+		bash -c "cd '${rsd}/c' && '${gitsby}' -q release 2>&1"
+	fAssert    "[dgay2] and commits and pushes nothing" \
+		bash -c "cd '${rsd}/c' && [[ \"\$(git rev-parse dev)\" == \"\$(git rev-parse origin/dev)\" && \"\$(git rev-parse dev)\" == \"\$(git -C '${rsd}/origin.git' rev-parse refs/heads/dev)\" && \"\$(cat a.txt)\" == edit ]] && git merge-base --is-ancestor dev main && [[ -z \"\$(git tag --list 'v1.1.1')\$(git -C '${rsd}/origin.git' tag --list 'v1.1.1')\" ]]"
+	## The same from a release whose main push never went. The release went out, but dev stayed behind it, with a warning that it gained commits.
+	local rsm="${work}/$1-relstopmain"
+	fStopRepo "${rsm}"
+	( cd "${rsm}/c" || exit 1; git checkout --quiet main && git merge --quiet --no-ff dev -m "Release v1.1.0" && git tag -a v1.1.0 -m v1.1.0 && git checkout --quiet dev && echo edit > a.txt )
+	fAssertOut "[dgay9] from dev with an edit, finishing a release whose main push never went refuses"  "^gitsby: Release v1\.1\.0 is tagged here but never reached origin, and 'dev' has uncommitted changes\. Nothing was done\.$" \
+		bash -c "cd '${rsm}/c' && '${gitsby}' -q release 2>&1"
+	fAssert    "[dgaya] and commits and pushes nothing" \
+		bash -c "cd '${rsm}/c' && [[ \"\$(git rev-parse dev)\" == \"\$(git -C '${rsm}/origin.git' rev-parse refs/heads/dev)\" && \"\$(cat a.txt)\" == edit ]] && git merge-base --is-ancestor dev main && ! git -C '${rsm}/origin.git' rev-parse -q --verify refs/tags/v1.1.0 && ! git -C '${rsm}/origin.git' merge-base --is-ancestor \"\$(git rev-parse main)\" refs/heads/main 2>/dev/null"
 	## merge.ff=only refused the back-merge, which then read as a conflict and a merge left open.
 	local ffo="${work}/$1-ffonly"
 	fStopHotfix "${ffo}"

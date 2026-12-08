@@ -33,10 +33,32 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- Refuse finishing a release whose main push never went, when run from dev with uncommitted changes
+	- ID: 2026120720183799
+	- Type: Enhancement
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261207-201837
+	- Opened by:
+	- Related IDs: 2026120718074289, 2026112017135608
+	- Target OS: All
+	- Requirements [Feature]: A release tagged here whose push of main never went, rerun bare from dev with an edit, commits the edit onto dev and pushes it, pushes main and the tag, warns that dev gained commits during the release, and exits 0. The release goes out, but dev stays behind it. Refuse before the plan instead, as from dev when only bringing dev up is left.
+	- Origin: The resume from 2026111016332417, and the refusal scope 2026112017135608 chose. Seen 2026-12-07 on b23 in a fixture with a bare origin, while fixing 2026120718074289. Confirmed.
+	- Against: 2026112017135608's decision that only the default branch is refused, since a park elsewhere doesn't reach the release. That still holds for the release here, so refusing dev narrows it.
+	- Closed reason: Done
+	- Decisions: Refuse from dev here too, the same way as 2026120718074289. It's the same class, a park on dev that keeps the resume from bringing dev up, and refusing is easy to undo. Picked in round dec08 rather than answered by a person. Check: entry filed.
+	- Test case: test.bash [dgay9], [dgaya].
+	- Verified: [dgay9] and [dgaya] fail on the build before the fix and pass with it, run by hand on the same setup. The quick gate passed with every area: test.bash 2563/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
+	- Swept: every resume that still fast-forwards dev now refuses a dirty dev: this one and 2026120718074289's. The dev-push resume, with dev already on the release, still parks on dev, per 2026112017135608. A feature branch's park stays off the release. The changelog says so.
+	- Branch: dec08-2026120718074289
+	- Acceptance signoff: Self-closed: its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed: 20261207-203249
+
 - Code Review 20261207 item 1: A bare release from a dirty dev that's behind a tagged main pushes the edit to dev and cuts no release, at exit 0
 	- ID: 2026120718074289
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: High
 	- Opened: 20261207-180742
@@ -49,6 +71,17 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Reproduced [Bug]: 2026-12-07 on b23, in a fixture with a bare origin. The 56a5484 build cut v1.1.1. Confirmed.
 	- Possible cause [Bug]: releasePreflight's dirty-tree refusal in the resume branch checks only the default branch, and the park commit then makes devLeft's dev look moved.
 	- Origin: b2582c2 and f03da69 (Code Review 20261203 item 14 and 2026120409435947). The resume refuses uncommitted changes only on the default branch. Regression. The leftMain case, a tag never pushed, run from a dirty dev, does the same on both builds and is older (nov20c).
+	- Closed reason: Done
+	- Actual cause [Bug]: The resume's refusal for uncommitted changes looked at the default branch only. When bringing dev up is all that's left, the park ahead of the pushes committed the edit onto dev and pushed it, so dev was no longer behind the release and the fast-forward was skipped with a warning.
+	- Actual fix [Bug]: That resume, run from dev with uncommitted changes, or staged ones under --staged, refuses before the plan, as from the default branch. It names the release and says the commit would keep dev from fast-forwarding to it, and to set the changes aside with 'git stash --include-untracked'. The changelog says so.
+	- Test case: test.bash [dgay1], [dgay2].
+	- Verified: [dgay1] and [dgay2] fail on the build before the fix and pass with it, run by hand on the same setup. The quick gate passed with every area: test.bash 2561/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
+	- Decisions: Refuse, the first of the item's two options, rather than cut the next release. A stopped release's tag may not have reached origin, and cutting the next release would never push it. Refusing matches the default branch's case, and the cost is a stash and a pop. Check: entry filed.
+	- Against: 2026112017135608's decision that only the default branch is refused, since a park elsewhere doesn't reach the release. That decision came before this resume, whose only work is on dev, so the park there undoes it.
+	- Branch: dec08-2026120718074289
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed: 20261207-202430
+	- Swept: every resume against a park on the current branch. The default branch was already refused. A feature branch's park stays off the release. On dev, the dev-push resume pushes dev as it is, per 2026112017135608. The resume of a main push that never went, run from dev, left dev behind the same way, and is fixed under 2026120720183799.
 
 - Code Review 20261207 item 6: A gh flag with a value before the subcommand hides it, so gh's own helper gives the account's token to any host
 	- ID: 2026120718074386

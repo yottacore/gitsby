@@ -121,7 +121,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - After a `release` whose push of `dev` was refused, running `release` again pushes `dev`. It used to tag the same commit with the next version.
 
-- Finishing a `release` whose push was refused, from the default branch with uncommitted changes, now refuses before it starts, and says to set them aside with `git stash`. It used to commit them onto the default branch past the release's tag, push that, and move `dev` onto it.
+- Finishing a `release` whose push was refused, from the default branch with uncommitted changes, now refuses before it starts, and says to set them aside with `git stash`. It used to commit them onto the default branch past the release's tag, push that, and move `dev` onto it. From `dev` with uncommitted changes it refuses the same way. It used to commit them onto `dev` and push them, which left `dev` behind the release.
 
 - The plan for `release` started on `main` no longer ends with `git checkout main`. The run ends on `dev`, as it always has, and the plan's last step now says so.
 
@@ -259,7 +259,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `pr ok` of a pull request into `main` that is already merged finishes the merge back into `dev` when `dev` doesn't have it, as after a run whose `gh pr merge` failed after merging. It used to say only that the pull request was merged.
 
-- `release` run again after it stopped between its push of `main` and bringing `dev` up to the release, finishes it: it pushes the tag and moves `dev`. It used to say there was nothing new to release, and `dev` stayed behind `main`.
+- `release` run again after it stopped between its push of `main` and bringing `dev` up to the release, finishes it: it pushes the tag and moves `dev`. It used to say there was nothing new to release, and `dev` stayed behind `main`. Run from `dev` with uncommitted changes, it refuses before it starts and says to set them aside with `git stash`, as from the default branch.
 
 - The merge back into `dev` after a hotfix makes a merge commit under `merge.ff=only`. It used to be refused, and the run said `dev` was still mid-merge when no merge had started.
 
