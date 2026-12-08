@@ -11604,11 +11604,13 @@ printf 'protocol=https\nhost=%s\n\n' "${TW_ASK}" | git credential fill >/dev/nul
 exit 1
 FSEOF
 	local twItem
-	for twItem in gh/proj gh/gt/proj gh/gt/p443 ghe/proj gl/proj bad/proj loose/gh loose/gt; do git init --quiet "${tw}/trees/${twItem}"; done
+	for twItem in gh/proj gh/gt/proj gh/gt/p443 gh/gt/p3000 ghe/proj gl/proj bad/proj loose/gh loose/gt; do git init --quiet "${tw}/trees/${twItem}"; done
 	git -C "${tw}/trees/gh/proj" remote add origin https://github.com/acme/proj.git
 	git -C "${tw}/trees/gh/gt/proj" remote add origin https://gitea.walk.test/acme/proj.git
 	## git drops https's own port when it matches a helper's key, and keeps it in the host it asks about (2026120718074406).
 	git -C "${tw}/trees/gh/gt/p443" remote add origin https://gitea.walk.test:443/acme/proj.git
+	## Any other port gets no token, since it can be another server, and whoami says so (2026111910223247, 2026120721522000).
+	git -C "${tw}/trees/gh/gt/p3000" remote add origin https://gitea.walk.test:3000/acme/proj.git
 	git -C "${tw}/trees/loose/gh" remote add origin https://github.com/acme/proj.git
 	git -C "${tw}/trees/loose/gt" remote add origin https://gitea.walk.test/acme/proj.git
 	git -C "${tw}/trees/ghe/proj" remote add origin https://ghe.walk.test/acme/proj.git
@@ -11677,10 +11679,12 @@ FSEOF
 		"a git raw gh pr -b xx checkout starts, asking for a second Enterprise host through gh's fetch helper, on Enterprise"
 		"raw git asked for the Gitea host on another port, in a folder whose origin names port 443"
 		"plain git, the same"
+		"raw git asked for the Gitea host on port 3000, in a folder whose origin names that port"
+		"plain git, the same"
 	)
 	local -a twWhere=( gh/gt/proj gh/gt/proj gh/gt/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/proj gh/proj gl/proj
 		ghe/proj ghe/proj gl/feat ghe/proj ghe/proj gl/proj bad/proj bad/proj bad/proj gh/proj loose/gt loose/gh loose/gh
-		ghe/proj gl/proj gh/gt/proj gh/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/gt/p443 gh/gt/p443 )
+		ghe/proj gl/proj gh/gt/proj gh/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/gt/p443 gh/gt/p443 gh/gt/p3000 gh/gt/p3000 )
 	local -a twRun=(
 		"printf 'protocol=https\nhost=github.com\n\n' | env ${twEnv} git credential fill"
 		"printf 'protocol=https\nhost=github.com\n\n' | ${twG} raw git credential fill"
@@ -11715,6 +11719,8 @@ FSEOF
 		"${twGhe} TW_ASK=ghe2.walk.test ${twG} raw gh pr -b xx checkout 1"
 		"printf 'url=https://gitea.walk.test:8443/acme/proj.git\n\n' | ${twG} raw git credential fill"
 		"printf 'url=https://gitea.walk.test:8443/acme/proj.git\n\n' | env ${twEnv} git credential fill"
+		"printf 'url=https://gitea.walk.test:3000/acme/proj.git\n\n' | ${twG} raw git credential fill"
+		"printf 'url=https://gitea.walk.test:3000/acme/proj.git\n\n' | env ${twEnv} git credential fill"
 	)
 	for twItem in "${!twRun[@]}"; do
 		fAssertNotOut "[dfh5s] no token for a host it isn't for: ${twWhat[twItem]}"  'tok_walk_' \
@@ -11772,6 +11778,9 @@ FSEOF
 		fAssertOut "[dfh5t] and the token still goes to its own host: ${twWhat[twItem]}"  "tok_walk_${twWant[twItem]}" \
 			bash -c "cd '${tw}/trees/${twWhere[twItem]}' && ${twRun[twItem]}"
 	done
+	fAssert "[dgc20] whoami says git gets no token where origin names port 3000, and says git goes over https where it names 443" \
+		bash -c "cd '${tw}/trees/gh/gt/p3000' && o=\$(${twG} whoami) && grep -q 'Note: Git gets no token from it here' <<< \"\${o}\" && grep -q 'port 3000' <<< \"\${o}\" \
+			&& ! grep -q 'git over https' <<< \"\${o}\" && cd '${tw}/trees/gh/gt/p443' && o=\$(${twG} whoami) && grep -q '^Account .*, git over https' <<< \"\${o}\" && ! grep -q 'no token from it' <<< \"\${o}\""
 	## Where gh holds no token, pointed at another host or under a Gitea account, gh's own login answers its helper, as under plain gh, rather than gitsby, which answers only the grant's host (2026120718074366).
 	twWhat=( "a git raw gh repo clone starts for another host, in a github.com account's folder" "a git raw gh repo sync starts, asking for github.com, in a Gitea account's folder" )
 	twWhere=( gh/proj gh/gt/proj )

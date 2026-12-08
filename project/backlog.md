@@ -85,7 +85,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - An https origin on a port other than 443 gets no token, while whoami says the account applies
 	- ID: 2026120721522000
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261207-215220
@@ -97,6 +97,16 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: The account's token, or a whoami line that says the port keeps it from applying.
 	- Reproduced [Bug]: 2026-12-07 on b23, the same before and after 2026120718074406. Confirmed.
 	- Origin: The grant's host is origin's without its port, and the helper key names no port, so git never asks either helper about another port. 2026111910223247 decided that a remote on another port than the helper's gets nothing, which this would touch.
+	- Closed reason: Done
+	- Actual cause [Bug]: The helpers' keys name https and the host with no port, so git asks them nothing for an https origin on another port, or for a plain http one. The identity block still added 'git over https' beside the account, since it looked only at whether the run held a token.
+	- Actual fix [Bug]: The token stays withheld, per 2026111910223247. gitTokenGap (show.go) reads origin, or a clone's URL, and where git gets no token the Account line drops 'git over https' and a Note line says why: the port, or plain http. raw's one line is unchanged.
+	- Decisions: Keep 2026111910223247's call that another port gets no token, since it can be another server. Plain http is the same class and gets the same note. A ':0443' gets the note too, since the helpers don't fold it. No Fix line, since a server on another port has no https URL on 443 to switch to. raw keeps 'acting as', since gh and tea still use the token through their own APIs. A changelog line under Fixed, since beta.1 said 'git over https' there too.
+	- Test case: Go [dgc1y] TestGitTokenGapMatchesGit, which runs real git credential fill for each URL and checks gitTokenGap agrees, and [dgc1z] TestAccountLineSaysWhyGitGetsNoToken. test.bash [dgc20] (whoami in a folder whose origin names port 3000, and one naming 443), and 2 [dfh5s] cases for port 3000.
+	- Verified: [dgc1z] fails with the note taken out and passes after. [dgc1y] fails with ':0443' folded, or with the http case taken out. The unfixed build's whoami says 'git over https' on port 3000 and on plain http, and the fixed one prints the note, and 'git over https' on 443. Quick gate passed, all areas: test.bash 2603/0, fuzz 310/0, parity 32/0. gosec on src-go: 34, as on dev.
+	- Swept: every line that says the account's token reaches git: showAccountApplied's 'git over https' (the only one), raw's 'acting as' line (left, see Decisions), and the convertibleToHTTPS note, which is for ssh origins only.
+	- Branch: dec08b-2026120721522000
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261208-153724
 
 - Code Review 20261207 item 18: 3 new history footer lines have one tab where the rest have 2
 	- ID: 2026120718074617

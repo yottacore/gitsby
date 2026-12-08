@@ -56,3 +56,25 @@ func TestShowChangesStatusFails(t *testing.T) { // [dg3kj]
 		t.Errorf("with git status failing: got %q, want the unknown line with git's reason", got)
 	}
 }
+
+// whoami's Account line said git went over https with the account's token on an origin whose port gets none, with no hint why (2026120721522000).
+func TestAccountLineSaysWhyGitGetsNoToken(t *testing.T) { // [dgc1z]
+	t.Chdir(t.TempDir())
+	show := func(url string) string {
+		var out bytes.Buffer
+		a := newApp(&printer{out: &out, err: &out})
+		a.git.originURL.set(url)
+		a.acct.ghWho, a.acct.source, a.acct.usedHTTPSAuth = "alice", "an account block named 'w'", true
+		a.showAccountLine()
+		return strings.Join(strings.Fields(out.String()), " ")
+	}
+	for _, url := range []string{"https://gitea.example.test:3000/acme/proj.git", "http://gitea.example.test/acme/proj.git"} {
+		got := show(url)
+		if strings.Contains(got, "git over https") || !strings.Contains(got, "Note: Git gets no token from it here.") {
+			t.Errorf("%s: got %q, want the note and no 'git over https'", url, got)
+		}
+	}
+	if got := show("https://gitea.example.test:443/acme/proj.git"); !strings.Contains(got, "git over https") || strings.Contains(got, "no token") {
+		t.Errorf("port 443: got %q, want 'git over https' and no note", got)
+	}
+}

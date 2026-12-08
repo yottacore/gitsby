@@ -265,6 +265,17 @@ func (a *app) authHost() string {
 	return a.accountHost()
 }
 
+// authURL is the URL authHost reads its host from: a clone's own argument, or origin. "" when that has no host, such as 'owner/name' or no remote.
+func (a *app) authURL() string {
+	if a.cmd.name == "repo-clone" {
+		if parseRemote(a.cmd.arg, a.sshArgv).host != "" {
+			return a.cmd.arg
+		}
+		return ""
+	}
+	return a.originURL()
+}
+
 // hostTokenVar is where the credential helper reads the token, on every host. Ours,
 // so git gets the token whether or not gh may have it.
 // Never GITSBY_HOST_TOKEN again: builds before 2026120313535864 set that one without grantHostVar, so nested under this run they swapped the token but not the host. A helper line from another build reads its own names, so a change to what the helper checks takes a new name here. Backlog 2026120317325610.
