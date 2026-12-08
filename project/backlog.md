@@ -207,6 +207,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: src-go writes the accounts file in 2 places: SaveFileKeepLines for account set and unset, which both check, and createNew for a file not there yet, which has no reading to keep. The flat and 2.x conversions already compare readings. [dgb01] also checks that the edited key reads what was set, or nothing after unset, and none failed.
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
 	- Closed: 20261207-213044
+	- Commit: d3a3215
 
 - Code Review 20261207 item 2: A wrapper in GIT_SSH_COMMAND or core.sshCommand, such as 'tsh ssh' or 'autossh -M 0', makes the ssh -G read name the wrong host
 	- ID: 2026120718074308
@@ -337,6 +338,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: allBindings is the one place that swaps lines. everyBinding (the load, account set's count, movedRefusal) and foldedLines (both plans) go through it. A fence indented under its key was already read right and is pinned in [dgb02].
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
 	- Closed: 20261207-213044
+	- Commit: d3a3215
 
 - Code Review 20261207 item 12: br create or br hotfix stopped after its checkout -b can't be finished by running it again
 	- ID: 2026120718074502
