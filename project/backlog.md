@@ -195,7 +195,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261207 enhancement 2: The suite's self-checks read a command by one spelling
 	- ID: 2026120718074654
 	- Type: Enhancement
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261207-180746
@@ -203,6 +203,14 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Related IDs: 2026120313540055, 2026120313540336, 2026120313540356, 2026120522014579, 2026120313535969
 	- Requirements [Feature]: [dg5jg] flagged 1 of 14 weak check forms, missing item 13's own 'fAssertFail ... ls-remote --exit-code' and item 27's ungated '${goBin}' pipe. [dg87g] misses 'git --no-pager log', 'git -P log', '--git-dir=', '-C"dir"' and '--format=' without -s, and skips n8git_backup-and-publish. fStopEach's git shim takes the value of -c or -C as the subcommand, so a commit step written 'git -c ... commit' is never a stop point. None of the missed forms is in the suites today.
 	- Origin: a55f9c3, e05e742 and the dec04 stop harness. Missed spellings, not a regression.
+	- Closed reason: Done
+	- Decisions: n8git_backup-and-publish is walked, and its one read, whether HEAD is ahead of its upstream, takes the pin too, though only its emptiness is read. The file is shared, so the other copies lack the line until the next sync. Each walk takes files as arguments, so its test feeds it planted lines. The forms a check flags grew past the item's list: an ls-remote compared with an empty string, a negated grep over a process substitution, a negated glob match over a command, and an fAssertFail whose probe follows '&&'.
+	- Test case: test.bash [dgc2q] (18 blind forms flagged, 5 sound ones not), [dgc2r] (10 unpinned reads behind git options or show --format= found, 3 pinned or plain ones not) and [dgc2s] (a commit, branch and tag behind -c, -C and --git-dir= count as stops, a log doesn't).
+	- Verified: run against HEAD's code, [dg5jg]'s walk flagged 9 of the 18 forms, [dg87g]'s regex matched 2 of the 10 reads, and the stop shim counted 1 of 3 steps. All three checks pass with the change, and [dg5md] and [dg5me] still pass now that gitsby's 'git -c ... commit' and 'git -C ...' steps are stops. The quick gate with every area passed: test.bash 2608/0, fuzz 310/0, parity 32/0.
+	- Swept: the 3 walks the item names, and the 6 git stubs in test.bash. fStopEach's is the only one that looks for the command past the options. [dae4e]'s reads $1 as the fetch, so a fetch behind an option would fail it rather than pass it. The option list matches gitArgOpts in main.go. Neither walk flags anything in the suites or the pipeline today, beyond the n8git read.
+	- Branch: dec08b-2026120718074654
+	- Acceptance signoff: Self-closed: each check fails on HEAD's walk and passes after.
+	- Closed: 20261208-155936
 
 - Code Review 20261203 enhancement 5: Drop net/url from the URL host read, which adds 98 KB to the release binary
 	- ID: 2026120313540504

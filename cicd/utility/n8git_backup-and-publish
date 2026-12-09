@@ -406,7 +406,7 @@ fMain(){
 	if ! git rev-parse --abbrev-ref @{u} >/dev/null 2>&1; then
 		fEcho; fEcho "git push -u origin HEAD ..."
 		fGitRemote push -u origin HEAD
-	elif [[ -n "$(git log @{u}.. 2>/dev/null)" ]]; then
+	elif [[ -n "$(git -c log.showSignature=false log @{u}.. 2>/dev/null)" ]]; then
 		fEcho; fEcho "git push origin ..."
 		fGitRemote push origin
 	fi
@@ -857,3 +857,5 @@ fMain  "${@}"
 ##		- 20261204: The staged part of the stash is merged back rather than patched,
 ##		  through include/stash-pop.bash, so only a staged edit on the lines the
 ##		  pull changed stops the run.
+##		- 20261208: The ahead-of-origin read turns log.showSignature off, as every
+##		  other read of commit text in the pipeline does.

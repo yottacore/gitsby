@@ -208,13 +208,16 @@ fPasteRun(){ local dir="$1" out="$2" range="/$3/,\$" line=""
 		( cd "${dir}" || exit 1; export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=merge.ff GIT_CONFIG_VALUE_0=only GIT_MERGE_AUTOEDIT=no; eval "${line}" ) > /dev/null 2>&1 || true
 	done < <(sed -nE "${range} s/^ {2,}((git|${APP_NAME}) .*)\$/\1/p" "${out}")
 }
-fStopEach(){ local top="$1" mk="$2" prep="$3" n=1 d="" stops=0; shift 3
-	local shim="${top}/shim"
-	mkdir -p "${shim}"
-	fStub "${shim}/git" <<-EOF
+## The git that counts each step that writes in STOP_COUNT and kills its caller at step STOP_AT. A global option's value, as in -c x=y or -C dir, isn't the command, so gitsby's 'git -c ... commit' counts too.
+fStopShim(){
+	fStub "$1" <<-EOF
 		#!/usr/bin/env bash
 		'$(command -v git)' "\$@"; rc=\$?
-		sub=""; for a in "\$@"; do case "\${a}" in -*) ;; *) sub="\${a}"; break ;; esac; done
+		sub=""; skip=0
+		for a in "\$@"; do
+			if ((skip)); then skip=0; continue; fi
+			case "\${a}" in -C|-c|--git-dir|--work-tree|--namespace|--config-env|--super-prefix|--attr-source) skip=1 ;; -*) ;; *) sub="\${a}"; break ;; esac
+		done
 		case "\${sub}" in
 			merge|push|checkout|switch|branch|tag|pull|commit|reset|fetch)
 				n=\$(( \$(cat "\${STOP_COUNT}" 2> /dev/null || echo 0) + 1 )); echo "\${n}" > "\${STOP_COUNT}"
@@ -222,6 +225,11 @@ fStopEach(){ local top="$1" mk="$2" prep="$3" n=1 d="" stops=0; shift 3
 		esac
 		exit "\${rc}"
 	EOF
+}
+fStopEach(){ local top="$1" mk="$2" prep="$3" n=1 d="" stops=0; shift 3
+	local shim="${top}/shim"
+	mkdir -p "${shim}"
+	fStopShim "${shim}/git"
 	"${mk}" "${top}/whole"
 	( cd "${top}/whole/c" || exit 1; "${gitsby}" -q "$@" > /dev/null 2>&1 ) || { echo "the run never stopped failed"; return 0; }
 	fStopState "${top}/whole" > "${top}/whole.state"
@@ -436,9 +444,13 @@ fLabelsCapitalized(){ local f="" line="" word="" n=0 bad=0
 	done < <(cd "${root}" && git ls-files -- 'cicd/*.bash' 'cicd/*.ps1' install.bash install.ps1 ':!cicd/test.bash')
 	((n > 0 && bad == 0))
 }
-## Succeeds when every git read of commit text in the pipeline scripts and installers turns log.showSignature off, and the walk found at least one. Under the setting a signed commit puts "No signature" ahead of the value read. test.bash is left out, since its fixtures read their own repos.
+## Succeeds when every git read of commit text in the pipeline scripts and installers turns log.showSignature off, and the walk found at least one. Under the setting a signed commit puts "No signature" ahead of the value read. test.bash is left out, since its fixtures read their own repos. Any git option may come ahead of the command, attached or not, as in -P, --no-pager, --git-dir=x or -C"x". Files given, relative to root, take the place of the walk.
 fSigReadsPinned(){ local f="" line="" n=0 bad=0
-	local re='(^|[^[:alnum:]_.-])git([[:space:]]+-[Cc][[:space:]]+("[^"]*"|[^[:space:]]+))*[[:space:]]+(log|whatchanged|shortlog|show[[:space:]][^|;]*(-s|--format|--pretty|--no-patch))([[:space:]]|\)|$)'
+	local val='("[^"]*"|'"'"'[^'"'"']*'"'"'|[^[:space:]"'"'"']+)+'
+	local opt="-[Cc][[:space:]]*${val}|--(git-dir|work-tree|namespace|config-env|super-prefix|attr-source)([[:space:]]+|=)${val}|--?[[:alnum:]][[:alnum:]-]*(=${val})?"
+	local re="(^|[^[:alnum:]_.-])git([[:space:]]+(${opt}))*[[:space:]]+((log|whatchanged|shortlog)([[:space:]]|\\)|\$)|show[[:space:]][^|;]*(-s|--format|--pretty|--oneline|--no-patch)([[:space:]=\"']|\\)|\$))"
+	local -a files=("$@")
+	((${#files[@]})) || mapfile -t files < <(cd "${root}" && git ls-files -- 'cicd/*.bash' 'cicd/*.sh' 'cicd/*.ps1' cicd/utility/n8git_backup-and-publish install.bash install.ps1 ':!cicd/test.bash')
 	while IFS= read -r f; do
 		while IFS= read -r line; do
 			[[ "${line}" =~ ^[[:space:]]*# ]] && continue
@@ -447,7 +459,7 @@ fSigReadsPinned(){ local f="" line="" n=0 bad=0
 			[[ "${line}" == *log.showSignature=false* ]] && continue
 			echo "read without log.showSignature=false: ${f}: ${line#"${line%%[![:space:]]*}"}"; bad=1
 		done < "${root}/${f}"
-	done < <(cd "${root}" && git ls-files -- 'cicd/*.bash' 'cicd/*.sh' 'cicd/*.ps1' install.bash install.ps1 ':!cicd/test.bash')
+	done < <(printf '%s\n' "${files[@]}")
 	((n > 0 && bad == 0))
 }
 ## Succeeds when every fDie message in the pipeline scripts, and every error a utility script
@@ -1787,20 +1799,23 @@ fBsdText(){
 ## aside (2026120313540336). A gitsby run piped in fAssert needs pipefail, or a run that fails
 ## but prints the text passes (2026120313540356). fAssertFail on a probe after the run passes when
 ## the probe can't run. The brackets keep this file from matching itself.
+## A gitsby run is "${gitsby}" or "${goBin}", and an fAssertFail on ls-remote passes on an origin it can't reach. Files given, relative to root, take the place of the 3 suites (2026120718074654).
 fBlindChecks(){
 	local f=""
-	for f in cicd/test.bash cicd/fuzz.bash cicd/parity.bash; do
+	local -a files=("$@")
+	((${#files[@]})) || files=(cicd/test.bash cicd/fuzz.bash cicd/parity.bash)
+	for f in "${files[@]}"; do
 		[[ -f "${root}/${f}" ]] || { echo "${f}: missing"; continue; }
 		awk -v f="${f}" '
 			/^[ \t]*#/ { next }
 			{ if (!len) start = FNR; line = line $0; len++ }
 			/\\$/ { next }
 			{ l = line; gsub(/[0-9]?>&[0-9]/, "", l)
-			  if (l ~ /![ \t]+git[^|;&]*[ \t]l[s]-remote/ || l ~ /-z[ \t]+\\?"\\?\$\(git[^)]*l[s]-remote/ || l ~ /l[s]-remote[^]]*\)\\?"[ \t]*!=/) print f ":" start ": ls-remote read as absent"
-			  if (l ~ /![ \t]+([^g|;&!=]|g[^r])[^|;&]*\|[^|;&]*g[r]ep/ || l ~ /![ \t]+g[r]ep[^|;&]*<<<[ \t]*\\?"\\?\$\(([^g]|g[^r])/) print f ":" start ": negated grep over a command"
-			  if (l ~ /fAssert(Fail)?[ \t]/ && l ~ /gitsby\}'\''?[^|;&]*\|[^|]/ && l !~ /pipefail/) print f ":" start ": gitsby piped without pipefail"
+			  if (l ~ /![ \t]+git[^|;&]*[ \t]l[s]-remote/ || l ~ /-z[ \t]+\\?"\\?\$\(git[^)]*l[s]-remote/ || l ~ /l[s]-remote[^]]*\)\\?"[ \t]*==?[ \t]*\\?"\\?"/ || l ~ /l[s]-remote[^]]*\)\\?"[ \t]*!=/ || (l ~ /fAssertFail[ \t]/ && l ~ /git[ \t]+([^|;&]*[ \t])?l[s]-remote/)) print f ":" start ": ls-remote read as absent"
+			  if (l ~ /![ \t]+([^g|;&!=]|g[^r])[^|;&]*\|[^|;&]*g[r]ep/ || l ~ /![ \t]+g[r]ep[^|;&]*<<<[ \t]*\\?"\\?\$\(([^g]|g[^r])/ || l ~ /![ \t]+g[r]ep[^|;&]*<[ \t]*<\(/ || l ~ /\[\[[ \t]+\\?"\\?\$\([^)]*\)\\?"[ \t]*!=[ \t]*\*/) print f ":" start ": negated grep over a command"
+			  if (l ~ /fAssert(Fail)?[ \t]/ && l ~ /(gitsby|goBin)\}[^|;&]*\|[^|]/ && l !~ /pipefail/) print f ":" start ": gitsby piped without pipefail"
 			  if (l ~ /![ \t]+[^ \t|;&]*\$\{(gitsby|goBin)\}/) print f ":" start ": gitsby run negated, so a panic reads as a refusal"
-			  if (l ~ /fAssertFail[ \t]/ && l ~ /gitsby\}'\''[^;]*; /) { t = l; while (match(t, /; /)) t = substr(t, RSTART + 2); if (t !~ /gitsby|exit/) print f ":" start ": fAssertFail ends on a probe" }
+			  if (l ~ /fAssertFail[ \t]/ && l ~ /(gitsby|goBin)\}[^;&]*(;|&&) /) { t = l; while (match(t, /(;|&&) /)) t = substr(t, RSTART + RLENGTH); if (t !~ /gitsby|goBin|exit/) print f ":" start ": fAssertFail ends on a probe" }
 			  line = ""; len = 0 }' "${root}/${f}"
 	done
 }
@@ -4704,6 +4719,16 @@ GHEOF
 		if [[ -z "${stopOut}" ]]; then fOk "[dg5md] a hotfix br merge stopped after any step, run again from its branch, ends where one never stopped does"; else fFail "[dg5md] a hotfix br merge stopped after any step, run again from its branch, ends where one never stopped does: ${stopOut%%$'\n'*}"; fi
 		stopOut="$(fStopEach "${work}/$1-stoprelease" fStopRepo true release v1.1.0)"
 		if [[ -z "${stopOut}" ]]; then fOk "[dg5me] a release stopped after any step, run again, ends where one never stopped does"; else fFail "[dg5me] a release stopped after any step, run again, ends where one never stopped does: ${stopOut%%$'\n'*}"; fi
+		## A step behind git's own options, as gitsby's 'git -c ... commit' is, was never a stop.
+		local stopShimDir="${work}/$1-stopshim"
+		mkdir -p "${stopShimDir}" && fStopShim "${stopShimDir}/git" && git init --quiet "${stopShimDir}/r"
+		( cd "${stopShimDir}/r" || exit 1; export STOP_COUNT="${stopShimDir}/count" STOP_AT=0
+			"${stopShimDir}/git" -c user.name=t -c user.email=t@t commit --quiet --allow-empty -m a
+			"${stopShimDir}/git" -C "${stopShimDir}/r" branch b
+			"${stopShimDir}/git" --git-dir=.git tag t1
+			"${stopShimDir}/git" -C "${stopShimDir}/r" log -1 > /dev/null ) || true
+		fAssert "[dgc2s] the stop check counts a step that writes behind -c, -C or --git-dir= as a stop, and a read as none" \
+			test "$(cat "${stopShimDir}/count" 2> /dev/null)" == 3
 	else
 		fSkipBlock "stopping a run after each step (the stub's parent is cmd)"
 	fi
@@ -8176,6 +8201,18 @@ LGEOF
 	fAssert "[dg87f] release.bash reads both build epochs as digits alone under log.showSignature" \
 		bash -c '[[ "$1" =~ ^[0-9]+\|[0-9]+\|$ ]]' _ "${relSigGot}"
 	fAssert "[dg87g] and every git read of commit text in the pipeline and installers turns it off"  fSigReadsPinned
+	## Git's own options ahead of the command, and show's format attached by =, hid a read from that walk.
+	local sigFormDir="${work}/$1-sigforms"
+	mkdir -p "${sigFormDir}"
+	# shellcheck disable=SC2016  ## lines for the walk to read, never run.
+	printf '%s\n' 'a="$(git --no-pager log -1 --format=%ct)"' 'a="$(git -P log -1)"' 'a="$(git --git-dir="${d}/.git" log -1)"' 'a="$(git --git-dir "${d}/.git" log -1)"' \
+		'a="$(git -C"${d}" log -1)"' 'a="$(git -C "${d}" -c core.x=y log -1)"' 'a="$(git show --format=%ct HEAD)"' 'a="$(git show --pretty=format:%H HEAD)"' \
+		'a="$(git --work-tree=x shortlog -s)"' 'a="$(git -C "${d}" show --no-patch --format=%H)"' > "${sigFormDir}/bare.bash"
+	# shellcheck disable=SC2016  ## lines for the walk to read, never run.
+	printf '%s\n' 'a="$(git --no-pager -c log.showSignature=false log -1)"' 'a="$(git -C"${d}" -c log.showSignature=false show --format=%ct HEAD)"' 'a="$(git show HEAD:a.txt)"' > "${sigFormDir}/pinned.bash"
+	# shellcheck disable=SC2016  ## the inner shell does the expanding.
+	fAssert "[dgc2r] and that walk finds a read behind -P, --no-pager, --git-dir, -C\"dir\" or -c, and a show with --format= alone" \
+		bash -c '[[ "$1" == 10 && -z "$2" ]]' _ "$(root="${sigFormDir}" fSigReadsPinned bare.bash | grep -c '^read without')" "$(root="${sigFormDir}" fSigReadsPinned pinned.bash)"
 	## The README's build line reads the epoch the same way, so on a signed commit it needs the pin too.
 	local readmeEpochRead=""
 	readmeEpochRead="$(grep -m1 '^CGO_ENABLED=0 GOAMD64=v1 go build ' "${root}/README.md" | grep -oE '\$\(git [^)]*\)')"
@@ -9401,6 +9438,39 @@ LGEOF
 		test -z "$(fBsdText)"
 	fAssert "[dg5jg] no check in the suites reads a failed probe as a pass: an ls-remote read as absent, a negated grep over a command, a gitsby run piped without pipefail, an fAssertFail ending on a probe, or a gitsby run negated" \
 		test -z "$(fBlindChecks)"
+	## Each form below passes when its probe can't run. The lines start with # so this file's own walk skips them.
+	local blindDir="${work}/$1-blindforms"
+	mkdir -p "${blindDir}/cicd"
+	sed 's/^#//' > "${blindDir}/cicd/bad.bash" <<-'EOF'
+		#fAssertFail "[x1]" git -C "${o}" ls-remote --exit-code origin refs/heads/f
+		#fAssert "[x2]" bash -c "! git ls-remote origin f"
+		#fAssert "[x3]" test -z "$(git ls-remote origin f)"
+		#fAssert "[x4]" bash -c '[[ "$(git ls-remote origin f)" == "" ]]'
+		#fAssert "[x5]" bash -c '[[ "$(git ls-remote origin f)" != *f* ]]'
+		#fAssert "[x6]" bash -c "! git log | grep x"
+		#fAssert "[x7]" bash -c '! grep -c x <<< "$(git log)"'
+		#fAssert "[x8]" bash -c '! grep -c x < <(git log)'
+		#fAssert "[x9]" bash -c '[[ "$(git log)" != *x* ]]'
+		#fAssert "[x10]" bash -c "cd x && '${gitsby}' -q st | grep -c y"
+		#fAssert "[x11]" bash -c "cd x && '${goBin}' -q st | grep -c y"
+		#fAssert "[x12]" bash -c "cd x && \"${goBin}\" -q st | grep -c y"
+		#fAssert "[x13]" bash -c "! '${goBin}' -q st"
+		#fAssert "[x14]" bash -c "! \"\${gitsby}\" -q st"
+		#fAssertFail "[x15]" bash -c "cd x && '${gitsby}' -q push; git rev-parse -q --verify refs/x"
+		#fAssertFail "[x16]" bash -c "cd x && '${goBin}' -q push; git rev-parse -q --verify refs/x"
+		#fAssertFail "[x17]" bash -c "cd x && '${gitsby}' -q push && git rev-parse -q --verify refs/x"
+		#fAssertFail "[x18]" bash -c "cd x && \"${gitsby}\" -q push; test -f y"
+	EOF
+	sed 's/^#//' > "${blindDir}/cicd/good.bash" <<-'EOF'
+		#fAssert "[y1]" bash -c "git ls-remote --exit-code origin f > /dev/null; [[ \$? == 2 ]]"
+		#fAssertFail "[y2]" bash -c "cd x && '${gitsby}' -q br land; rc=\$?; git checkout --quiet dev; exit \$rc"
+		#fAssert "[y3]" bash -c "set -o pipefail; cd x && '${goBin}' -q st | grep -c y"
+		#fAssertFail "[y4]" bash -c "cd x && '${gitsby}' -q a && '${gitsby}' -q b"
+		#fAssert "[y5]" bash -c '! grep -c x "${f}"'
+	EOF
+	# shellcheck disable=SC2016  ## the inner shell does the expanding.
+	fAssert "[dgc2q] and that walk flags each of 18 blind forms, by either run's name, and none of 5 sound ones" \
+		bash -c '[[ "$1" == 18 && -z "$2" ]]' _ "$(root="${blindDir}" fBlindChecks cicd/bad.bash | cut -d: -f2 | sort -u | grep -c .)" "$(root="${blindDir}" fBlindChecks cicd/good.bash)"
 	## A run that panicked, or a log that isn't there, has no plan, so a step it leaves out proves nothing.
 	fNotPlanJudges(){ local plan='Going to do:\n    git push origin dev\n[ git push origin dev ... ]\n'; [[ "$(bash -c "$(declare -f fPlanOf fAssertNotPlan); fOk(){ printf 'ok '; }; fFail(){ printf 'fail '; }; fAssertNotPlan d 'git fetch' printf 'panic: boom\n'; fAssertNotPlan d 'git fetch' cat '${work}/no-such.log'; fAssertNotPlan d 'git fetch' printf 'Going to do:\n[ git push ... ]\n'; fAssertNotPlan d 'git fetch' printf '${plan}'; fAssertNotPlan d 'git push' printf '${plan}'")" == 'fail fail fail ok fail ' ]] ;}
 	## A run that panicked exits non-zero like a refusal, so a refusal check that reads only the status passes on a crash.
@@ -12532,3 +12602,4 @@ fEcho_Clean "passed: ${pass}, failed: ${fail}, skipped: ${skips}"
 ##		- 20261208 JC: A refusal check fails on a Go panic or goroutine dump, through fAssertFail and fRefuses, [dgb4v]. [dg5jg] flags a negated gitsby run.
 ##		- 20261208 JC: arm64 builds only with --long or a hands-off full run, [dgbzd] to [dgbzg]. [dedn8], [dedn9], [dedna], [de4bt] and [ddg83] follow.
 ##		- 20261208 JC: The backlog gate fails a closed item with no Closed reason row, [dgc2a] and [dgc2b].
+##		- 20261208 JC: The stop check counts a step behind git -c or -C, [dgc2s]. [dg87g] reads past any git option and show --format=, and walks n8git, [dgc2r]. [dg5jg] reads goBin as a run, an fAssertFail on ls-remote, and 4 more forms, [dgc2q].
