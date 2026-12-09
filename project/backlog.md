@@ -33,6 +33,24 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- Through a gh shell alias, raw gh auth status still checks every host gh is logged in to with the account's token
+	- ID: 2026120915174535
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261209-151700
+	- Opened by:
+	- Prereq IDs: 2026120915011314
+	- Related IDs: 2026120915011314, 2026120915011263
+	- Target OS: All
+	- Steps to reproduce [Bug]: Set a gh alias sas to '!gh auth status'. In an Enterprise account's folder with GH_HOST set, and another host in gh's hosts.yml, run 'gitsby raw gh sas'.
+	- Incorrect behavior [Bug]: The gh the alias runs checks every host in hosts.yml, so the other host's API gets the token. The --hostname that 2026120915011314's fix adds can't reach it, since gitsby can't read what a shell alias runs.
+	- Expected behavior [Bug]: The token goes to the account's host only.
+	- Reproduced [Bug]: 2026-12-09 on b23, real gh 2.96 with a fake token and a dead proxy, without gitsby: GH_HOST and GH_ENTERPRISE_TOKEN set, 'gh sas --hostname <account host>' still asked the other host. Not yet run through the built gitsby.
+	- Origin: 5ad79da (round nov19b), where a shell alias kept the token. The rest of the auth status walk is 2026120915011314. Confirmed for gh alone, Plausible through gitsby.
+	- Sweep: a gh extension or script that runs gh auth status.
+
 - Code Review 20261209 item 1: raw gh auth status gives the account's token to every other host gh is logged in to
 	- ID: 2026120915011314
 	- Type: Bug
