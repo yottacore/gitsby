@@ -269,7 +269,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261208 item 8: cicd.bash's plan line names both Windows boxes as if both run, and --long's help names a --quick run with --remote-host
 	- ID: 2026120818224840
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261208-182248
@@ -281,6 +281,17 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: The plan says the first free of b29w and vm925w, as before, since remote-tests.bash runs one. The help doesn't name a run that's refused.
 	- Reproduced [Bug]: From the help text and [dgbze], which pins the plan text. Confirmed.
 	- Origin: b6b55e9 (2026120814214302), in the delta. Regression.
+	- Closed reason: Done
+	- Actual cause [Bug]: The plan's arm64-skip line printed every box handed to the harness, both Windows ones included. The help line covered --quick in a sentence about --remote-host, which --quick refuses.
+	- Actual fix [Bug]: The plan says 'first free of' for the Windows boxes whenever it lists more than one, on the arm64-skip line and the --remote-host line. The help says a plain or --quick run builds no arm64, except a plain run whose --remote-host names that box.
+	- Decisions: The --remote-host plan line gets the same wording when it names both Windows boxes, since the harness runs one there too.
+	- Branch: dec09-2026120818224840
+	- Test case: test.bash [dgbze] changed to the new plan text, new [dgcbm] (--remote-host naming both Windows boxes) and [dgcbn] (the help line).
+	- Verified: [dgbze], [dgcbm] and [dgcbn] fail on cicd.bash before the fix (test.bash 2628/3) and pass after. --backlog-run-quick lint suite passed.
+	- Swept: every 'Remote tests' plan line in cicd.bash. The full-run line already said first free, and the --quick and --no-remote lines name no boxes. config.bash and remote-tests.bash already say the first free Windows box runs.
+	- Acceptance signoff: Self-closed: its checks fail before the fix and pass after.
+	- Closed: 20261208-204622
+	- 2026-12-08: [dgbze]'s plan text changed from '(b26 vmFreeBSD b29w vm925w; not vmDebARM64 ...)' to '(b26 vmFreeBSD; first free of b29w vm925w; not vmDebARM64 ...)'. The rest of the check is unchanged.
 
 - Code Review 20261208 item 9: Nothing pins whoami's port note dropping a user and password from the origin
 	- ID: 2026120818224823

@@ -10318,7 +10318,7 @@ sys.exit(0 if 0 < ms < 120000 else 1)' "${root}/assets/demo.gif"
 		fRemoteBoxes "${gateDir}/cicd/config.bash"
 		fGateOnly remote
 		fAssert "[dgbze] a plain run's stage 7 builds no arm64, and hands the harness every box but the arm64 one, saying so" \
-			bash -c "[[ '${gateRc}' == 0 && ! -e '${gateDir}/src-go/gitsby-darwin-universal' ]] && ! grep -qE '^macho-universal|^go build .*(-arm64|linux-arm64)' '${gateCalls}' && grep -qxF 'remote-tests.bash --mac-bin ${gateDir}/src-go/gitsby-darwin-universal --bin freebsd/amd64 ${gateDir}/src-go/gitsby-freebsd-amd64 --host b26 --host vmFreeBSD --host b29w --host vm925w' '${gateCalls}' && grep -qxF 'Remote tests ........: cicd/remote-tests.bash (b26 vmFreeBSD b29w vm925w; not vmDebARM64, which runs with --long or --remote-host)' '${gateOut}'"
+			bash -c "[[ '${gateRc}' == 0 && ! -e '${gateDir}/src-go/gitsby-darwin-universal' ]] && ! grep -qE '^macho-universal|^go build .*(-arm64|linux-arm64)' '${gateCalls}' && grep -qxF 'remote-tests.bash --mac-bin ${gateDir}/src-go/gitsby-darwin-universal --bin freebsd/amd64 ${gateDir}/src-go/gitsby-freebsd-amd64 --host b26 --host vmFreeBSD --host b29w --host vm925w' '${gateCalls}' && grep -qxF 'Remote tests ........: cicd/remote-tests.bash (b26 vmFreeBSD; first free of b29w vm925w; not vmDebARM64, which runs with --long or --remote-host)' '${gateOut}'"
 		fGateOnly remote --long
 		fAssert "[ddg83] stage 7 with --long builds the universal Mac binary and the Unix ones, hands them to the remote harness and removes them" \
 			bash -c "[[ '${gateRc}' == 0 && ! -e '${gateDir}/src-go/gitsby-darwin-universal' && ! -e '${gateDir}/src-go/gitsby-freebsd-amd64' && ! -e '${gateDir}/src-go/gitsby-linux-arm64' ]] && grep -qE '^\\[ [0-9]{8}-[0-9]{6}\\.[0-9]{2}: Step 1 of 1; Starting Remote tests \\]\$' '${gateOut}' && grep -qF 'macho-universal.bash ${gateDir}/src-go/gitsby-darwin-universal ' '${gateCalls}' && grep -qxF 'remote-tests.bash --mac-bin ${gateDir}/src-go/gitsby-darwin-universal --bin freebsd/amd64 ${gateDir}/src-go/gitsby-freebsd-amd64 --bin linux/arm64 ${gateDir}/src-go/gitsby-linux-arm64' '${gateCalls}'"
@@ -10340,6 +10340,11 @@ sys.exit(0 if 0 < ms < 120000 else 1)' "${root}/assets/demo.gif"
 		fAssert "[dg866] --remote-host hands the harness the box it names, as config.bash spells it, with only the build that box uses" \
 			bash -c "[[ '${gateRc}' == 0 && ! -e '${gateDir}/src-go/gitsby-linux-arm64' ]] && grep -qxF 'remote-tests.bash --bin linux/arm64 ${gateDir}/src-go/gitsby-linux-arm64 --host vmDebARM64' '${gateCalls}' && ! grep -q '^macho-universal' '${gateCalls}' && ! grep -qE '^go build .*gitsby-(darwin|freebsd)' '${gateCalls}' && grep -qxF 'Remote tests ........: cicd/remote-tests.bash (only vmDebARM64, from --remote-host)' '${gateOut}'"
 		fAssert "[dg867] and refuses a box config.bash lacks, or a run with no remote tests, before any step"  fGateRemoteHostRefuses
+		fGateOnly remote --remote-host b26 --remote-host vm925w --remote-host b29w
+		fAssert "[dgcbm] --remote-host naming both Windows boxes says only the first free one runs" \
+			bash -c "[[ '${gateRc}' == 0 ]] && grep -qE '^remote-tests\.bash .*--host b26 --host vm925w --host b29w\$' '${gateCalls}' && grep -qxF 'Remote tests ........: cicd/remote-tests.bash (only b26; first free of vm925w b29w, from --remote-host)' '${gateOut}'"
+		fAssert "[dgcbn] cicd.bash --help gives --remote-host as the arm64 way in for a plain run only, since --quick refuses it" \
+			bash -c "out=\$('${gateDir}/cicd/cicd.bash' --help) && grep -qF 'A plain or --quick run builds no arm64, except a plain run whose --remote-host names that box.' <<< \"\$out\" && ! grep -qF -- '--quick included' <<< \"\$out\""
 		fGateOnly remote --backlog-run-full
 		fAssert "[dgbzf] --backlog-run-full builds arm64 too, and hands the harness every box" \
 			bash -c "[[ '${gateRc}' == 0 ]] && grep -qF 'macho-universal.bash ${gateDir}/src-go/gitsby-darwin-universal ' '${gateCalls}' && grep -qxF 'remote-tests.bash --mac-bin ${gateDir}/src-go/gitsby-darwin-universal --bin freebsd/amd64 ${gateDir}/src-go/gitsby-freebsd-amd64 --bin linux/arm64 ${gateDir}/src-go/gitsby-linux-arm64' '${gateCalls}'"
@@ -12710,3 +12715,4 @@ fEcho_Clean "passed: ${pass}, failed: ${fail}, skipped: ${skips}"
 ##		- 20261208 JC: The publisher with a staged edit and an untracked file in the way leaves that edit unstaged, staged only in the kept stash, [dgc37].
 ##		- 20261208 JC: Checks of the merged stash restore skip on a git before 2.40, and [dgc8v] pins that git's answer with a staged edit and an untracked file in the way. [ddk6c] goes through fRefuses, and [dg5jg] reads a negated run behind env, PATH= or a group, and one turned around by exit 1, [dgc2q].
 ##		- 20261208 JC: A 2.x file kept for a value no quote fits keeps the quote Fix with a quoted name after it, and a '#' Fix names the line it changes, [dgc9v].
+##		- 20261208 JC: Stage 7's plan names the first free Windows box when it skips arm64 or --remote-host names both, [dgbze] changed, [dgcbm], [dgcbn].
