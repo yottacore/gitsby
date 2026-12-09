@@ -345,7 +345,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261208 enhancement 2: backlog-check takes any text as a Closed reason
 	- ID: 2026120818224788
 	- Type: Enhancement
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261208-182247
@@ -353,6 +353,15 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Related IDs: 2026120718074711
 	- Requirements [Feature]: The Closed reason rule wants one of the 6 values the standing decision allows. 'Closed reason: Fixed it, I think' passes today.
 	- Origin: Code Review 20261207 enhancement 5, in the delta. Confirmed in a fixture repo.
+	- Closed reason: Done
+	- Actual fix [Feature]: backlog-check.bash rule 6 also wants the Closed reason to be one of Done, Could not reproduce, Won't fix, Moot, Duplicate or Works as intended, matched exactly with trailing blanks let be. Any other text is a finding, naming the item by ID and showing the value. The real backlog passes it as it is.
+	- Decisions: Superseded is in the directives' list but not the standing decision's 6, so it isn't accepted. Matching is case-sensitive, as the helper reads it.
+	- Branch: dec09-2026120818224788
+	- Test case: test.bash [dgcc2] and [dgcc3].
+	- Verified: [dgcc2] fails with the backlog-check.bash from before this change (it exits 0 on 'Fixed it, I think') and passes with it. --backlog-run-quick passed with every area, in the image. backlog-check.bash passes on the real backlog (502 closed items). test-id.bash --check clean.
+	- Swept: rule 6's scan is the only reader of Closed reason rows. The test.bash fixtures that close items use Done or Moot, so none needed a change.
+	- Closed: 20261208-210000
+	- Acceptance signoff: Self-closed: the item's intent was clear and its tests pass.
 
 - Code Review 20261208 enhancement 3: 3 new claims in the changelog and cicd.bash's help have no check
 	- ID: 2026120818224771

@@ -9355,6 +9355,17 @@ LGEOF
 		bash -c "out=\$('${bl}/cicd/utility/backlog-check.bash' -q --backlog '${bl}/project/no-reason.md' 2>&1); [[ \$? == 1 ]] && [[ \$(grep -c '^  ' <<< \"\$out\") == 3 ]] && grep -qxF '  2026010100000001 Bug one' <<< \"\$out\" && grep -qxF '  Bug three' <<< \"\$out\" && grep -qxF '  Bug four' <<< \"\$out\""
 	fAssertOut "[dgc2b] and passes once each says which, counting the closed items" 'Closed reason: present on every closed item \(4 listed\)' \
 		bash -c "awk '/^\t- Closed reason/ { next } { print } /^\t- Status: Closed\$/ { print \"\t- Closed reason: Done\" }' '${bl}/project/no-reason.md' > '${bl}/project/no-reason-ok.md' && '${bl}/cicd/utility/backlog-check.bash' --backlog '${bl}/project/no-reason-ok.md'"
+	## A closed item whose Closed reason is free text. 'Fixed it, I think' passed with the row-present rule alone. Only the 6 values the standing decision allows count, case and all, with trailing blanks let be.
+	printf '%s\n' '# Backlog' '' '## Issues' '' '- Bug one' $'\t- ID: 2026010100000001' $'\t- Status: Closed' $'\t- Closed reason: Fixed it, I think' $'\t- Acceptance signoff: Self-closed: x' $'\t- Closed: 20260101-120000' '' \
+		'- Bug two' $'\t- Status: Closed' $'\t- Closed reason: done' $'\t- Acceptance signoff: Self-closed: x' $'\t- Closed: 20260101-120000' '' \
+		'- Bug three' $'\t- Status: Closed' $'\t- Closed reason: Won\'t fix  ' $'\t- Acceptance signoff: Self-closed: x' $'\t- Closed: 20260101-120000' '' \
+		'- Bug four' $'\t- Status: Closed' $'\t- Closed reason: Could not reproduce' $'\t- Acceptance signoff: Self-closed: x' $'\t- Closed: 20260101-120000' '' \
+		'- Bug five' $'\t- Status: Closed' $'\t- Closed reason: Done, mostly' $'\t- Acceptance signoff: Self-closed: x' $'\t- Closed: 20260101-120000' '' \
+		'- Bug six' $'\t- Status: Queued' '' > "${bl}/project/bad-reason.md"
+	fAssert "[dgcc2] and fails a closed item whose Closed reason is none of the 6 values, by ID where it has one, leaving the valid ones be" \
+		bash -c "out=\$('${bl}/cicd/utility/backlog-check.bash' -q --backlog '${bl}/project/bad-reason.md' 2>&1); [[ \$? == 1 ]] && [[ \$(grep -c '^  ' <<< \"\$out\") == 3 ]] && grep -qF '  2026010100000001 Bug one' <<< \"\$out\" && grep -qF '  Bug two' <<< \"\$out\" && grep -qF '  Bug five' <<< \"\$out\""
+	fAssertOut "[dgcc3] and passes once each is one of the 6, counting the closed items" 'Closed reason: one of the 6 values on every closed item \(5 listed\)' \
+		bash -c "awk '/^\t- Closed reason/ { next } { print } /^\t- Status: Closed\$/ { print \"\t- Closed reason: Works as intended\" }' '${bl}/project/bad-reason.md' > '${bl}/project/bad-reason-ok.md' && '${bl}/cicd/utility/backlog-check.bash' --backlog '${bl}/project/bad-reason-ok.md'"
 	## A Commit: row naming a commit that isn't on the branch. A round's squash left 109 rows naming commits that never reached dev. One commit here is on a side branch, and one hash is in no repo.
 	local bc="${work}/bl-commit" cA cB cC
 	mkdir -p "${bc}/cicd/utility" "${bc}/project"
