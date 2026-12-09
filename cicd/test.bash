@@ -4749,6 +4749,8 @@ GHEOF
 	( cd "${rsd}/c" || exit 1; git checkout --quiet main && git merge --quiet --no-ff dev -m "Release v1.1.0" && git tag -a v1.1.0 -m v1.1.0 && git push --quiet origin main v1.1.0 && git checkout --quiet dev && echo edit > a.txt )
 	fAssertOut "[dgay1] from dev with an edit, a bare release that would bring dev up refuses"  "^gitsby: 'dev' is behind release v1\.1\.0, and 'dev' has uncommitted changes\. Nothing was done\.$" \
 		bash -c "cd '${rsd}/c' && '${gitsby}' -q release 2>&1"
+	fAssertOut "[dgccg] and says to set the changes aside with git stash, and put them back with git stash pop"  "Fix: +Set them aside with 'git stash --include-untracked', .*'git stash pop' on the branch they belong on\." \
+		bash -c "cd '${rsd}/c' && '${gitsby}' -q release 2>&1 | tr -s ' \n' '  '"
 	fAssert    "[dgay2] and commits and pushes nothing" \
 		bash -c "cd '${rsd}/c' && [[ \"\$(git rev-parse dev)\" == \"\$(git rev-parse origin/dev)\" && \"\$(git rev-parse dev)\" == \"\$(git -C '${rsd}/origin.git' rev-parse refs/heads/dev)\" && \"\$(cat a.txt)\" == edit ]] && git merge-base --is-ancestor dev main && [[ -z \"\$(git tag --list 'v1.1.1')\$(git -C '${rsd}/origin.git' tag --list 'v1.1.1')\" ]]"
 	## The same from a release whose main push never went. The release went out, but dev stayed behind it, with a warning that it gained commits.
@@ -4757,6 +4759,8 @@ GHEOF
 	( cd "${rsm}/c" || exit 1; git checkout --quiet main && git merge --quiet --no-ff dev -m "Release v1.1.0" && git tag -a v1.1.0 -m v1.1.0 && git checkout --quiet dev && echo edit > a.txt )
 	fAssertOut "[dgay9] from dev with an edit, finishing a release whose main push never went refuses"  "^gitsby: Release v1\.1\.0 is tagged here but never reached origin, and 'dev' has uncommitted changes\. Nothing was done\.$" \
 		bash -c "cd '${rsm}/c' && '${gitsby}' -q release 2>&1"
+	fAssertOut "[dgcch] and says to set the changes aside with git stash, and put them back with git stash pop"  "Fix: +Set them aside with 'git stash --include-untracked', .*'git stash pop' on the branch they belong on\." \
+		bash -c "cd '${rsm}/c' && '${gitsby}' -q release 2>&1 | tr -s ' \n' '  '"
 	fAssert    "[dgaya] and commits and pushes nothing" \
 		bash -c "cd '${rsm}/c' && [[ \"\$(git rev-parse dev)\" == \"\$(git -C '${rsm}/origin.git' rev-parse refs/heads/dev)\" && \"\$(cat a.txt)\" == edit ]] && git merge-base --is-ancestor dev main && ! git -C '${rsm}/origin.git' rev-parse -q --verify refs/tags/v1.1.0 && ! git -C '${rsm}/origin.git' merge-base --is-ancestor \"\$(git rev-parse main)\" refs/heads/main 2>/dev/null"
 	## merge.ff=only refused the back-merge, which then read as a conflict and a merge left open.
@@ -4810,6 +4814,12 @@ GHEOF
 	fPasteRun "${bcs}/c" "${bcs}/out" 'To publish it:'
 	fAssert    "[dgb1n] and its lines, pasted, publish it with what it had" \
 		bash -c "cd '${bcs}/c' && [[ \"\$(git rev-parse --symbolic-full-name '@{u}')\" == refs/remotes/origin/newb ]] && [[ \"\$(git -C '${bcs}/origin.git' show refs/heads/newb:d.txt)\" == wip ]]"
+	## br hotfix's name goes through the same refusal, with its hotfix/ prefix.
+	( cd "${bcs}/c" || exit 1; git checkout --quiet main && git checkout --quiet -b hotfix/newh && git checkout --quiet dev )
+	fAssertOut "[dgccj] br hotfix run again on its unpublished branch says origin doesn't have it"  "^${APP_NAME}: Branch 'hotfix/newh' already exists here, but origin doesn't have it yet\. To publish it:$" \
+		bash -c "cd '${bcs}/c' && '${gitsby}' -q br hotfix newh 2>&1"
+	fAssertOut "[dgcck] and names the switch to it"  "^  ${APP_NAME} br switch hotfix/newh$" \
+		bash -c "cd '${bcs}/c' && '${gitsby}' -q br hotfix newh 2>&1"
 	## Under branch.autoSetupMerge=always or inherit, the stopped checkout -b leaves the branch tracking dev, here or origin's, and that upstream read as published.
 	local bct="${work}/$1-createtrack"
 	fStopRepo "${bct}"
@@ -10359,6 +10369,9 @@ sys.exit(0 if 0 < ms < 120000 else 1)' "${root}/assets/demo.gif"
 		fGateOnly remote --backlog-run-full
 		fAssert "[dgbzf] --backlog-run-full builds arm64 too, and hands the harness every box" \
 			bash -c "[[ '${gateRc}' == 0 ]] && grep -qF 'macho-universal.bash ${gateDir}/src-go/gitsby-darwin-universal ' '${gateCalls}' && grep -qxF 'remote-tests.bash --mac-bin ${gateDir}/src-go/gitsby-darwin-universal --bin freebsd/amd64 ${gateDir}/src-go/gitsby-freebsd-amd64 --bin linux/arm64 ${gateDir}/src-go/gitsby-linux-arm64' '${gateCalls}'"
+		fGateOnly remote --slow
+		fAssert "[dgccm] and so does --slow, the other name for --long" \
+			bash -c "[[ '${gateRc}' == 0 ]] && grep -qF 'macho-universal.bash ${gateDir}/src-go/gitsby-darwin-universal ' '${gateCalls}' && grep -qE '^remote-tests\.bash .*--bin linux/arm64 ' '${gateCalls}'"
 		fGateOnly remote --merge-gate
 		fAssert "[dgbzg] and so does --merge-gate" \
 			bash -c "[[ '${gateRc}' == 0 ]] && grep -qF 'macho-universal.bash ${gateDir}/src-go/gitsby-darwin-universal ' '${gateCalls}' && grep -qE '^remote-tests\.bash .*--bin linux/arm64 ' '${gateCalls}'"

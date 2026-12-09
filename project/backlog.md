@@ -367,7 +367,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261208 enhancement 3: 3 new claims in the changelog and cicd.bash's help have no check
 	- ID: 2026120818224771
 	- Type: Enhancement
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261208-182247
@@ -375,6 +375,13 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Related IDs: 2026120720183799, 2026120718074502, 2026120814214302
 	- Requirements [Feature]: A check for each claim. That release from dev with changes says to set them aside with git stash: [dgay1] and [dgay9] match only the head line. That br hotfix gets the unpublished-branch message: only br create is tested, though both go through one function. That --slow turns on arm64: [dgbzd] uses only --long, so dropping --slow from the arm64 line passes.
 	- Origin: The delta, 2026120720183799, 2026120718074502 and 2026120814214302. Read only.
+	- Closed reason: Done
+	- Test case: test.bash [dgccg] and [dgcch] (the release refusals' Fix line names git stash --include-untracked and git stash pop), [dgccj] and [dgcck] (br hotfix on its unpublished branch), [dgccm] (--slow builds arm64).
+	- Verified: Each check fails with its code taken out and passes with it: the Fix line's git stash text out of release.go (dgccg, dgcch), br hotfix's name check out of preflightBranch (dgccj, dgcck), --slow out of cicd.bash's arm64 line (dgccm). --backlog-run-quick lint suite passed. test-id.bash --check clean.
+	- Swept: The third claim in 2026120814214302 was already pinned by [dgcbn] for the help text, which names --remote-host and not --slow, so [dgccm] checks the behavior. The other plain-run claims have their own checks ([dgbzd], [dgbze], [dgbzf], [dgbzg]).
+	- Branch: dec09-2026120818224771
+	- Acceptance signoff: Self-closed: checks only, and each fails before and passes after.
+	- Closed: 20261208-211911
 
 - Code Review 20261203 enhancement 5: Drop net/url from the URL host read, which adds 98 KB to the release binary
 	- ID: 2026120313540504
