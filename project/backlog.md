@@ -201,6 +201,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
 	- Closed: 20261208-194033
 	- Verified: [dgc9k] fails on the old oldreading.go, in all 6 cases with a value no quote fits and in the call under a line with no value, and passes after. [dgc9v]'s commands fail on a binary built from the old oldreading.go and pass on one built after. [dg532]'s new check fails on an existing seed with the old code. After the last change, FuzzOld2xWholeFile ran 160 s, about 125,000 runs, and found nothing. Quick gate, every area: test.bash 2625/0, fuzz 310/0, parity 32/0. gosec 32, under dev's 34, none in oldreading.go.
+	- Commit: 4fc39f3
 
 - Code Review 20261208 item 6: br create run again after a stop still says the branch exists when the new branch tracks dev
 	- ID: 2026120818224877
@@ -288,6 +289,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Closed: 20261208-194046
 	- Progress log: A fuzz find had a line bind, with or without the #, to a block 2.x merged it into, so nothing changed and the first version still named it. Only a changed reading counts now, and that find is kept under testdata/fuzz/FuzzOld2xWholeFile/.
 	- Verified: [dgc9m] fails on the old oldreading.go and passes after, and its call with a second mark fails with the mark dropped in readAbove2x. [dgc9v] fails on a binary built from the old oldreading.go and passes on one built after. [dg532]'s new check fails on the old code, with the find kept as fb3100438d93cdb8. After the last change, FuzzOld2xWholeFile ran 160 s, about 125,000 runs, and found nothing. Quick gate, every area: test.bash 2625/0, fuzz 310/0, parity 32/0.
+	- Commit: 4fc39f3
 
 - Code Review 20261208 enhancement 2: backlog-check takes any text as a Closed reason
 	- ID: 2026120818224788
