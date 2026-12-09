@@ -108,7 +108,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261208 item 3: [dgc37] fails on git before 2.40, and vmDebARM64 runs it at the next long run
 	- ID: 2026120818224934
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on automated testing
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
 	- Opened: 20261208-182249
@@ -120,11 +120,20 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: The check passes on every git the pipeline runs on, as [dg5p0] and [dg5p4] do with the oldgit shim.
 	- Reproduced [Bug]: 2026-12-09 on b23, in a golang:1.26.11-bookworm container with git 2.39.5: staged n.txt. Host git 2.51: nothing staged. Confirmed. The 2026-12-08 full run shows the block that has it running on vmDebARM64, where [dgb2d] failed for old git. [dgc37] joined dev after that run.
 	- Origin: 733473b (Code Review 20261207 enhancement 6), in the delta. Regression. Its Verified row says the older git answer was not in the suite.
+	- Needs external testing: test.bash on vmDebARM64 in the next full run's stage 7: [dgc37], [dgc8v], [dg5nz], [dg81j], [dg5p2] and [dg5p3] pass or skip, and none fails.
+	- Actual cause [Bug]: [dgc37] wants the answer of fStashPopIndex's merge, which needs 'merge-tree --merge-base' from git 2.40. An older git takes the pop --index fallback, as designed, and puts the edit back staged. [dg5nz], [dg81j], [dg5p2] and [dg5p3] want the same merge and fail there too. On git 2.39.5, [dg5p0] failed as well, after [dg5nz]'s run.
+	- Actual fix [Bug]: fHasMergeBase in test.bash asks the git on PATH the merge-tree question fStashPopIndex asks. The 5 checks run only where it answers, and skip elsewhere. New [dgc8v] pins the older git's answer in [dgc37]'s scene with the fOldGit shim on every box, as [dg5p0] and [dg5p4] do: the edit comes back staged, the stash is kept and the file is named. fHasMergeBase is in [df4zw]'s list of box probes.
+	- Decisions: Skip rather than expect the older answer from the box's own git, since the fOldGit checks already pin it on every box, and a check whose answer turns on the box is harder to read. The scenes around a skipped run still run, and the stops [dg5p0] and [dg5p4] check take in the skipped run's pull too.
+	- Note: vmDebARM64 passed [dg5nz] in both 2026-12-08 full runs, and that check fails on git 2.39.5, so its git is most likely 2.40 or later and [dgc37] passes there. Inferred, not run.
+	- Test case: test.bash [dgc8v]. [dgc37], [dg5nz], [dg81j], [dg5p2] and [dg5p3] skip on a git before 2.40.
+	- Verified: The publisher block alone with real git 2.39.5 in golang:1.26.11-bookworm: [dg5nz], [dg5p0], [dg81j] and [dgc37] failed before the fix. After it, those 3 skip and [dg5p0] and [dgc8v] pass. With host git 2.51 all pass. [dgc8v] fails with the fallback's --index taken out. The whole test.bash with a git on PATH that refuses --merge-base: the 5 skip, [dg5p0], [dg5p4] and [dgc8v] pass, and only [de89w] and [de89y] fail, which pass without that git. Quick gate passed, all areas: test.bash 2624/0, fuzz 310/0, parity 32/0.
+	- Swept: The whole test.bash under that git found no other check that needs the merge. [dg5p1], [dfkw1] and [dfkw5] pass on git 2.39.5. Only stage 0, the publisher and [dg81j] use stash-pop.bash.
+	- Branch: dec09-2026120818224934
 
 - Code Review 20261208 item 4: [ddk6c] passes on a Go panic, and the [dg5jg] lint misses a negated run with a variable before it
 	- ID: 2026120818224914
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
 	- Opened: 20261208-182249
@@ -137,6 +146,16 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Reproduced [Bug]: 2026-12-09 on b23, with the real functions in a script file. Confirmed.
 	- Origin: The [dg5jg] rule from 2026120718074636, in the delta, stops at the first space. [ddk6c]'s line is older (483ebc5c). The item's sweep missed it for the variable before the run. Missed twin.
 	- Sweep: Every negated or inverted gitsby run in test.bash, fuzz.bash and parity.bash. [dgb2f] also checks the message, so it's sound.
+	- Actual cause [Bug]: [ddk6c] wrote its refusal as '! PATH=... gitsby ...', so a panic's nonzero exit read as a refusal. The [dg5jg] rule saw a negated run only when nothing with a space came between the '!' and the run.
+	- Actual fix [Bug]: [ddk6c] runs gitsby through 'fRefuses env PATH=...'. fBlindChecks flags a negated run with words before it, such as env or an assignment, one inside a negated ( ) or { }, and one turned around by '&& exit 1' or 'if ...; then exit 1'. A run inside a $( ) capture doesn't count, since its output is read.
+	- Decisions: A captured run is left out, since [dgb2f] and 5 helpers that capture the run and then grep the refusal text already fail on a panic. The old rule flagged '! out="$(...)"' with no space before the run, a false hit that's gone now ([y8] in the fixture).
+	- Test case: test.bash [dgc2q], now 24 blind forms and 9 sound ones, and [dg5jg] over the 3 suites. [dgb4v] pins fRefuses.
+	- Verified: On [dgc2q]'s fixture the old rule flags 18 of the 24 blind forms and 1 sound one, the new rule 24 and none. The new rule on the unfixed suites names only [ddk6c]'s line, and nothing after the fix. [ddk6c]'s command with a stub that panics passes before the fix and fails after. With a stub that refuses it passes both ways. Quick gate passed, all areas: test.bash 2624/0, fuzz 310/0, parity 32/0.
+	- Swept: The new rule over test.bash, fuzz.bash and parity.bash. Before the capture rule it also named [dgb2f] and 5 helpers in test.bash (fGoneRefused, fTmCreateRefused and 3 more) that capture the run and check the refusal text, which are sound. fuzz.bash and parity.bash have none.
+	- Branch: dec09-2026120818224934
+	- Acceptance signoff: Self-closed: reproduced, its checks fail before the fix and pass after, and the sweep is answered.
+	- Closed: 20261208-192511
+	- Closed reason: Done
 
 - Code Review 20261208 item 5: A kept 2.x file gets 'Check the indent of line N' in place of the quote Fix when a later line stops the copy
 	- ID: 2026120818224896

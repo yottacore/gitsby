@@ -1602,6 +1602,8 @@ fOldGit(){
 		exec '$(command -v git)' "\$@"
 	EOF
 }
+## Whether the git on PATH has 'merge-tree --merge-base', from 2.40, asked in the repo $1 as fStashPopIndex asks it. A check of that git's answer skips without it, and the fOldGit checks pin the older answer on every box.
+fHasMergeBase(){ ( cd "$1" && git merge-tree --write-tree --merge-base=HEAD HEAD HEAD ) >/dev/null 2>&1 ;}
 ## A commit pushed to the pipeline fixture's origin from a second clone, adding the line $1 to the
 ## file $2, upstream.txt when left out.
 fGateUpstream(){
@@ -1800,6 +1802,7 @@ fBsdText(){
 ## but prints the text passes (2026120313540356). fAssertFail on a probe after the run passes when
 ## the probe can't run. The brackets keep this file from matching itself.
 ## A gitsby run is "${gitsby}" or "${goBin}", and an fAssertFail on ls-remote passes on an origin it can't reach. Files given, relative to root, take the place of the 3 suites (2026120718074654).
+## A negated run counts with words before it, such as env or PATH=, inside a negated ( ) or { }, or turned around by && exit 1 or if ...; then exit 1. One inside a $( ) capture doesn't, since its output gets read (2026120818224914).
 fBlindChecks(){
 	local f=""
 	local -a files=("$@")
@@ -1814,7 +1817,8 @@ fBlindChecks(){
 			  if (l ~ /![ \t]+git[^|;&]*[ \t]l[s]-remote/ || l ~ /-z[ \t]+\\?"\\?\$\(git[^)]*l[s]-remote/ || l ~ /l[s]-remote[^]]*\)\\?"[ \t]*==?[ \t]*\\?"\\?"/ || l ~ /l[s]-remote[^]]*\)\\?"[ \t]*!=/ || (l ~ /fAssertFail[ \t]/ && l ~ /git[ \t]+([^|;&]*[ \t])?l[s]-remote/)) print f ":" start ": ls-remote read as absent"
 			  if (l ~ /![ \t]+([^g|;&!=]|g[^r])[^|;&]*\|[^|;&]*g[r]ep/ || l ~ /![ \t]+g[r]ep[^|;&]*<<<[ \t]*\\?"\\?\$\(([^g]|g[^r])/ || l ~ /![ \t]+g[r]ep[^|;&]*<[ \t]*<\(/ || l ~ /\[\[[ \t]+\\?"\\?\$\([^)]*\)\\?"[ \t]*!=[ \t]*\*/) print f ":" start ": negated grep over a command"
 			  if (l ~ /fAssert(Fail)?[ \t]/ && l ~ /(gitsby|goBin)\}[^|;&]*\|[^|]/ && l !~ /pipefail/) print f ":" start ": gitsby piped without pipefail"
-			  if (l ~ /![ \t]+[^ \t|;&]*\$\{(gitsby|goBin)\}/) print f ":" start ": gitsby run negated, so a panic reads as a refusal"
+			  r = l; gsub(/\$\([^()]*\)/, "", r); gsub(/\$\([^()]*\)/, "", r)
+			  if (r ~ /![ \t]+([^ \t|;&]*|[A-Za-z_][^|;&]*|[({][^)}]*)\$\{(gitsby|goBin)\}/ || r ~ /(gitsby|goBin)\}[^|;&]*&&[ \t]*(exit|return)[ \t]+[1-9]/ || r ~ /(^|[^A-Za-z0-9_])if[ \t]+[^;]*\$\{(gitsby|goBin)\}[^;]*;[ \t]*then[ \t]+(exit|return)[ \t]+[1-9]/) print f ":" start ": gitsby run negated, so a panic reads as a refusal"
 			  if (l ~ /fAssertFail[ \t]/ && l ~ /(gitsby|goBin)\}[^;&]*(;|&&) /) { t = l; while (match(t, /(;|&&) /)) t = substr(t, RSTART + RLENGTH); if (t !~ /gitsby|goBin|exit/) print f ":" start ": fAssertFail ends on a probe" }
 			  line = ""; len = 0 }' "${root}/${f}"
 	done
@@ -9253,7 +9257,7 @@ LGEOF
 	## A block behind a probe of the box, with no else, dropped its tests from the count with no
 	## SKIP where the probe failed. The line of each such block that skips nothing. An else arm
 	## with tests of its own is that box's form of the check, so it counts.
-	fUnskippedBlocks(){ awk -v probe='hasPty|command -v |isWindows|isMac|canNoTty|shNoTty|-w /usr/local/bin|ln -s |/proc/self/mem|date -u -d|OSTYPE|id -u' '
+	fUnskippedBlocks(){ awk -v probe='hasPty|command -v |isWindows|isMac|canNoTty|shNoTty|-w /usr/local/bin|ln -s |/proc/self/mem|date -u -d|OSTYPE|id -u|fHasMergeBase' '
 		{ line[NR] = $0; match($0, /^\t*/); tabs[NR] = RLENGTH }
 		END {
 			for (s = 1; s <= NR; s++) {
@@ -9460,6 +9464,12 @@ LGEOF
 		#fAssertFail "[x16]" bash -c "cd x && '${goBin}' -q push; git rev-parse -q --verify refs/x"
 		#fAssertFail "[x17]" bash -c "cd x && '${gitsby}' -q push && git rev-parse -q --verify refs/x"
 		#fAssertFail "[x18]" bash -c "cd x && \"${gitsby}\" -q push; test -f y"
+		#fAssert "[x19]" bash -c "cd x && ! PATH='${p}' '${gitsby}' -q st"
+		#fAssert "[x20]" bash -c "! env A=b '${goBin}' -q st"
+		#fAssert "[x21]" bash -c "! ( cd x && '${gitsby}' -q st )"
+		#fAssert "[x22]" bash -c "! { '${gitsby}' -q st; }"
+		#fAssert "[x23]" bash -c "'${gitsby}' -q st && exit 1 || exit 0"
+		#fAssert "[x24]" bash -c "if '${goBin}' -q st; then exit 1; fi"
 	EOF
 	sed 's/^#//' > "${blindDir}/cicd/good.bash" <<-'EOF'
 		#fAssert "[y1]" bash -c "git ls-remote --exit-code origin f > /dev/null; [[ \$? == 2 ]]"
@@ -9467,10 +9477,14 @@ LGEOF
 		#fAssert "[y3]" bash -c "set -o pipefail; cd x && '${goBin}' -q st | grep -c y"
 		#fAssertFail "[y4]" bash -c "cd x && '${gitsby}' -q a && '${gitsby}' -q b"
 		#fAssert "[y5]" bash -c '! grep -c x "${f}"'
+		#fAssert "[y6]" bash -c "cd x && fRefuses env PATH='${p}' '${gitsby}' -q st"
+		#fAssert "[y7]" bash -c "[[ ! -x '${goBin}' ]] || '${goBin}' -q st"
+		#fAssert "[y8]" bash -c "! out=\"\$('${gitsby}' -q st 2>&1)\" && grep -qxF no <<< \"\${out}\""
+		#fAssert "[y9]" bash -c "'${gitsby}' -q st && exit 0 || exit 1"
 	EOF
 	# shellcheck disable=SC2016  ## the inner shell does the expanding.
-	fAssert "[dgc2q] and that walk flags each of 18 blind forms, by either run's name, and none of 5 sound ones" \
-		bash -c '[[ "$1" == 18 && -z "$2" ]]' _ "$(root="${blindDir}" fBlindChecks cicd/bad.bash | cut -d: -f2 | sort -u | grep -c .)" "$(root="${blindDir}" fBlindChecks cicd/good.bash)"
+	fAssert "[dgc2q] and that walk flags each of 24 blind forms, by either run's name, and none of 9 sound ones" \
+		bash -c '[[ "$1" == 24 && -z "$2" ]]' _ "$(root="${blindDir}" fBlindChecks cicd/bad.bash | cut -d: -f2 | sort -u | grep -c .)" "$(root="${blindDir}" fBlindChecks cicd/good.bash)"
 	## A run that panicked, or a log that isn't there, has no plan, so a step it leaves out proves nothing.
 	fNotPlanJudges(){ local plan='Going to do:\n    git push origin dev\n[ git push origin dev ... ]\n'; [[ "$(bash -c "$(declare -f fPlanOf fAssertNotPlan); fOk(){ printf 'ok '; }; fFail(){ printf 'fail '; }; fAssertNotPlan d 'git fetch' printf 'panic: boom\n'; fAssertNotPlan d 'git fetch' cat '${work}/no-such.log'; fAssertNotPlan d 'git fetch' printf 'Going to do:\n[ git push ... ]\n'; fAssertNotPlan d 'git fetch' printf '${plan}'; fAssertNotPlan d 'git push' printf '${plan}'")" == 'fail fail fail ok fail ' ]] ;}
 	## A run that panicked exits non-zero like a refusal, so a refusal check that reads only the status passes on a crash.
@@ -10076,9 +10090,14 @@ sys.exit(0 if 0 < ms < 120000 else 1)' "${root}/assets/demo.gif"
 		git -C "${pubDir}/other" pull --quiet --ff-only 2>/dev/null
 		sed -i 's/^16$/theirs/' "${pubDir}/other/n.txt" && git -C "${pubDir}/other" commit --quiet -m near -- n.txt && git -C "${pubDir}/other" push --quiet 2>/dev/null
 		echo a7 >> "${pubDir}/repo/a.txt"
-		GIT_BACKUP_AND_PUBLISH_PATHS=a.txt fPubRun -q -m pub
-		fAssert "[dg5nz] and one 2 lines from it does too, rather than stopping the run as a clash" \
-			bash -c "[[ '${pubRc}' == 0 && \"\$(git -C '${pubDir}/repo' show --name-only --format= HEAD)\" == a.txt && \"\$(git -C '${pubDir}/repo' show :n.txt | sed -n '16p;18p' | paste -sd ' ' -)\" == 'theirs mine' && \"\$(tail -n 1 '${pubDir}/repo/n.txt')\" == later && \"\$(git -C '${pubDir}/repo' rev-parse HEAD)\" == \"\$(git -C '${pubDir}/origin.git' rev-parse main)\" && -z \"\$(git -C '${pubDir}/repo' stash list)\" ]] && ! grep -qF 'staged edits clash' '${pubDir}/out'"
+		## Only git 2.40 or later merges it. An older one stops, and the next run's pull takes this one's change too.
+		if fHasMergeBase "${pubDir}/repo"; then
+			GIT_BACKUP_AND_PUBLISH_PATHS=a.txt fPubRun -q -m pub
+			fAssert "[dg5nz] and one 2 lines from it does too, rather than stopping the run as a clash" \
+				bash -c "[[ '${pubRc}' == 0 && \"\$(git -C '${pubDir}/repo' show --name-only --format= HEAD)\" == a.txt && \"\$(git -C '${pubDir}/repo' show :n.txt | sed -n '16p;18p' | paste -sd ' ' -)\" == 'theirs mine' && \"\$(tail -n 1 '${pubDir}/repo/n.txt')\" == later && \"\$(git -C '${pubDir}/repo' rev-parse HEAD)\" == \"\$(git -C '${pubDir}/origin.git' rev-parse main)\" && -z \"\$(git -C '${pubDir}/repo' stash list)\" ]] && ! grep -qF 'staged edits clash' '${pubDir}/out'"
+		else
+			fSkipBlock "git before 2.40, which stops there as [dg5p0] checks"
+		fi
 		## A git before 2.40 can't merge it, and stops there as before, with the stash kept.
 		fOldGit
 		git -C "${pubDir}/other" pull --quiet --ff-only 2>/dev/null
@@ -10088,18 +10107,22 @@ sys.exit(0 if 0 < ms < 120000 else 1)' "${root}/assets/demo.gif"
 			bash -c "[[ '${pubRc}' != 0 && \"\$(git -C '${pubDir}/repo' rev-parse HEAD)\" == \"\$(git -C '${pubDir}/origin.git' rev-parse main)\" && \"\$(git -C '${pubDir}/repo' show 'stash@{0}^2:n.txt' | sed -n 18p)\" == mine && \"\$(git -C '${pubDir}/repo' stash list --format=%s)\" == 'On main: auto-stash' ]] && grep -qF 'staged edits clash with what the pull brought in' '${pubDir}/out'"
 		git -C "${pubDir}/repo" stash drop --quiet
 		## In a sparse checkout, a file outside it keeps its skip-worktree bit through the restore. A plain read-tree cleared every bit, so it showed as deleted.
-		local spDir="${work}/stashpop-sparse" spRc=0
-		git init --quiet --bare -b main "${spDir}/origin.git"
-		git init --quiet -b main "${spDir}/repo"
-		mkdir "${spDir}/repo/in" "${spDir}/repo/out"; seq 1 20 > "${spDir}/repo/in/n.txt"; echo o > "${spDir}/repo/out/o.txt"
-		git -C "${spDir}/repo" add in out && git -C "${spDir}/repo" commit --quiet -m init && git -C "${spDir}/repo" remote add origin "${spDir}/origin.git" && git -C "${spDir}/repo" push --quiet -u origin main 2>/dev/null
-		git clone --quiet "${spDir}/origin.git" "${spDir}/other" 2>/dev/null
-		git -C "${spDir}/repo" sparse-checkout set --cone in
-		sed -i 's/^10$/theirs/' "${spDir}/other/in/n.txt" && git -C "${spDir}/other" commit --quiet -m theirs -- in/n.txt && git -C "${spDir}/other" push --quiet 2>/dev/null
-		sed -i 's/^12$/mine/' "${spDir}/repo/in/n.txt" && git -C "${spDir}/repo" add in/n.txt && echo later >> "${spDir}/repo/in/n.txt"
-		( cd "${spDir}/repo" || exit 1; git stash push --quiet && git pull --quiet --ff-only && source "${root}/cicd/utility/include/stash-pop.bash" && fStashPopIndex -q ) >/dev/null 2>&1 || spRc=$?
-		fAssert "[dg81j] the stash restore leaves a sparse checkout's file outside it skipped, not deleted, with the staged edit staged" \
-			bash -c "[[ '${spRc}' == 0 && \"\$(git -C '${spDir}/repo' ls-files -t out/o.txt)\" == 'S out/o.txt' && \"\$(git -C '${spDir}/repo' status --porcelain)\" == 'MM in/n.txt' && \"\$(git -C '${spDir}/repo' show :in/n.txt | sed -n '10p;12p' | paste -sd ' ' -)\" == 'theirs mine' && \"\$(tail -n 1 '${spDir}/repo/in/n.txt')\" == later && -z \"\$(git -C '${spDir}/repo' stash list)\" ]]"
+		if fHasMergeBase "${pubDir}/repo"; then
+			local spDir="${work}/stashpop-sparse" spRc=0
+			git init --quiet --bare -b main "${spDir}/origin.git"
+			git init --quiet -b main "${spDir}/repo"
+			mkdir "${spDir}/repo/in" "${spDir}/repo/out"; seq 1 20 > "${spDir}/repo/in/n.txt"; echo o > "${spDir}/repo/out/o.txt"
+			git -C "${spDir}/repo" add in out && git -C "${spDir}/repo" commit --quiet -m init && git -C "${spDir}/repo" remote add origin "${spDir}/origin.git" && git -C "${spDir}/repo" push --quiet -u origin main 2>/dev/null
+			git clone --quiet "${spDir}/origin.git" "${spDir}/other" 2>/dev/null
+			git -C "${spDir}/repo" sparse-checkout set --cone in
+			sed -i 's/^10$/theirs/' "${spDir}/other/in/n.txt" && git -C "${spDir}/other" commit --quiet -m theirs -- in/n.txt && git -C "${spDir}/other" push --quiet 2>/dev/null
+			sed -i 's/^12$/mine/' "${spDir}/repo/in/n.txt" && git -C "${spDir}/repo" add in/n.txt && echo later >> "${spDir}/repo/in/n.txt"
+			( cd "${spDir}/repo" || exit 1; git stash push --quiet && git pull --quiet --ff-only && source "${root}/cicd/utility/include/stash-pop.bash" && fStashPopIndex -q ) >/dev/null 2>&1 || spRc=$?
+			fAssert "[dg81j] the stash restore leaves a sparse checkout's file outside it skipped, not deleted, with the staged edit staged" \
+				bash -c "[[ '${spRc}' == 0 && \"\$(git -C '${spDir}/repo' ls-files -t out/o.txt)\" == 'S out/o.txt' && \"\$(git -C '${spDir}/repo' status --porcelain)\" == 'MM in/n.txt' && \"\$(git -C '${spDir}/repo' show :in/n.txt | sed -n '10p;12p' | paste -sd ' ' -)\" == 'theirs mine' && \"\$(tail -n 1 '${spDir}/repo/in/n.txt')\" == later && -z \"\$(git -C '${spDir}/repo' stash list)\" ]]"
+		else
+			fSkipBlock "git before 2.40, which patches the edit in and stops within 3 lines"
+		fi
 		## An untracked file in the way of a pulled one also fails the pop with the tracked files
 		## untouched. With nothing staged, that's not the clash above.
 		echo mine > "${pubDir}/repo/u.txt"
@@ -10109,12 +10132,24 @@ sys.exit(0 if 0 < ms < 120000 else 1)' "${root}/assets/demo.gif"
 			bash -c "[[ '${pubRc}' != 0 && \"\$(git -C '${pubDir}/repo' show 'stash@{0}^3:u.txt')\" == mine ]] && grep -qF \"these untracked files weren't put back\" '${pubDir}/out' && ! grep -qF 'staged edits clash' '${pubDir}/out'"
 		git -C "${pubDir}/repo" stash drop --quiet
 		## With a staged edit too, the tree comes back but the index doesn't, so that edit is unstaged and only the kept stash has it staged (2026120313535991's Decisions).
-		sed -i 's/^5$/mine/' "${pubDir}/repo/n.txt" && git -C "${pubDir}/repo" add n.txt && echo mine > "${pubDir}/repo/w.txt"
-		echo theirs > "${pubDir}/other/w.txt" && git -C "${pubDir}/other" pull --quiet --ff-only 2>/dev/null && git -C "${pubDir}/other" add w.txt && git -C "${pubDir}/other" commit --quiet -m w && git -C "${pubDir}/other" push --quiet 2>/dev/null
-		GIT_BACKUP_AND_PUBLISH_PATHS=a.txt fPubRun -q -m pub
-		fAssert "[dgc37] and with a staged edit as well, that edit comes back unstaged, staged only in the kept stash, and the file is named" \
-			bash -c "[[ '${pubRc}' != 0 && \"\$(sed -n 5p '${pubDir}/repo/n.txt')\" == mine && \"\$(git -C '${pubDir}/repo' diff --cached --name-only)\" == '' && \"\$(git -C '${pubDir}/repo' show 'stash@{0}^2:n.txt' | sed -n 5p)\" == mine && \"\$(git -C '${pubDir}/repo' show 'stash@{0}^3:w.txt')\" == mine && \"\$(git -C '${pubDir}/repo' stash list --format=%s)\" == 'On main: auto-stash' ]] && grep -qF \"these untracked files weren't put back\" '${pubDir}/out' && grep -qF 'w.txt' '${pubDir}/out' && ! grep -qF 'staged edits clash' '${pubDir}/out'"
-		git -C "${pubDir}/repo" checkout --quiet -- n.txt && git -C "${pubDir}/repo" stash drop --quiet
+		if fHasMergeBase "${pubDir}/repo"; then
+			sed -i 's/^5$/mine/' "${pubDir}/repo/n.txt" && git -C "${pubDir}/repo" add n.txt && echo mine > "${pubDir}/repo/w.txt"
+			echo theirs > "${pubDir}/other/w.txt" && git -C "${pubDir}/other" pull --quiet --ff-only 2>/dev/null && git -C "${pubDir}/other" add w.txt && git -C "${pubDir}/other" commit --quiet -m w && git -C "${pubDir}/other" push --quiet 2>/dev/null
+			GIT_BACKUP_AND_PUBLISH_PATHS=a.txt fPubRun -q -m pub
+			fAssert "[dgc37] and with a staged edit as well, that edit comes back unstaged, staged only in the kept stash, and the file is named" \
+				bash -c "[[ '${pubRc}' != 0 && \"\$(sed -n 5p '${pubDir}/repo/n.txt')\" == mine && \"\$(git -C '${pubDir}/repo' diff --cached --name-only)\" == '' && \"\$(git -C '${pubDir}/repo' show 'stash@{0}^2:n.txt' | sed -n 5p)\" == mine && \"\$(git -C '${pubDir}/repo' show 'stash@{0}^3:w.txt')\" == mine && \"\$(git -C '${pubDir}/repo' stash list --format=%s)\" == 'On main: auto-stash' ]] && grep -qF \"these untracked files weren't put back\" '${pubDir}/out' && grep -qF 'w.txt' '${pubDir}/out' && ! grep -qF 'staged edits clash' '${pubDir}/out'"
+			git -C "${pubDir}/repo" checkout --quiet -- n.txt && git -C "${pubDir}/repo" stash drop --quiet
+		else
+			fSkipBlock "git before 2.40, whose answer [dgc8v] checks"
+		fi
+		## An older git's own pop --index puts that edit back staged, as design.md's row says.
+		[[ -x "${work}/oldgit/git" ]] || fOldGit
+		sed -i 's/^7$/mine/' "${pubDir}/repo/n.txt" && git -C "${pubDir}/repo" add n.txt && echo mine > "${pubDir}/repo/x.txt"
+		echo theirs > "${pubDir}/other/x.txt" && git -C "${pubDir}/other" pull --quiet --ff-only 2>/dev/null && git -C "${pubDir}/other" add x.txt && git -C "${pubDir}/other" commit --quiet -m x && git -C "${pubDir}/other" push --quiet 2>/dev/null
+		PATH="${work}/oldgit:${PATH}" GIT_BACKUP_AND_PUBLISH_PATHS=a.txt fPubRun -q -m pub
+		fAssert "[dgc8v] and on a git before 2.40, that edit comes back staged, with the stash kept and the file named" \
+			bash -c "[[ '${pubRc}' != 0 && \"\$(git -C '${pubDir}/repo' show :n.txt | sed -n 7p)\" == mine && \"\$(git -C '${pubDir}/repo' diff --cached --name-only)\" == n.txt && \"\$(git -C '${pubDir}/repo' show 'stash@{0}^3:x.txt')\" == mine && \"\$(git -C '${pubDir}/repo' stash list --format=%s)\" == 'On main: auto-stash' ]] && grep -qF \"these untracked files weren't put back\" '${pubDir}/out' && grep -qF 'x.txt' '${pubDir}/out' && ! grep -qF 'staged edits clash' '${pubDir}/out'"
+		git -C "${pubDir}/repo" reset --quiet -- n.txt && git -C "${pubDir}/repo" checkout --quiet -- n.txt && git -C "${pubDir}/repo" stash drop --quiet
 		## cicd.bash runs it with --quiet and, after a blank answer at its prompt, no -m. It writes
 		## the message itself, and never opens the editor.
 		echo a5 >> "${pubDir}/repo/a.txt"
@@ -10399,17 +10434,25 @@ sys.exit(0 if 0 < ms < 120000 else 1)' "${root}/assets/demo.gif"
 		git -C "${gateDir}" fetch --quiet && git -C "${gateDir}" merge --quiet --ff-only '@{u}'
 		sed -i 's/^10$/theirs/' "${gateOther}/near.txt" && git -C "${gateOther}" commit --quiet -m theirs -- near.txt && git -C "${gateOther}" push --quiet 2>/dev/null
 		sed -i 's/^12$/mine/' "${gateDir}/near.txt" && git -C "${gateDir}" add near.txt && echo later >> "${gateDir}/near.txt"
-		fGateOnly sync
-		fAssert "[dg5p2] stage 0 puts back a staged edit near what it fast-forwarded over, still staged" \
-			bash -c "[[ '${gateRc}' == 0 && \"\$(git -C '${gateDir}' rev-parse HEAD)\" == \"\$(git -C '${gateOther}' rev-parse HEAD)\" && \"\$(git -C '${gateDir}' show :near.txt | sed -n '10p;12p' | paste -sd ' ' -)\" == 'theirs mine' && \"\$(tail -n 1 '${gateDir}/near.txt')\" == later && \"\$(git -C '${gateDir}' stash list --format=%s)\" == 'On main: older' ]]"
+		if fHasMergeBase "${gateDir}"; then
+			fGateOnly sync
+			fAssert "[dg5p2] stage 0 puts back a staged edit near what it fast-forwarded over, still staged" \
+				bash -c "[[ '${gateRc}' == 0 && \"\$(git -C '${gateDir}' rev-parse HEAD)\" == \"\$(git -C '${gateOther}' rev-parse HEAD)\" && \"\$(git -C '${gateDir}' show :near.txt | sed -n '10p;12p' | paste -sd ' ' -)\" == 'theirs mine' && \"\$(tail -n 1 '${gateDir}/near.txt')\" == later && \"\$(git -C '${gateDir}' stash list --format=%s)\" == 'On main: older' ]]"
+		else
+			fSkipBlock "git before 2.40, which stops there as [dg5p4] checks"
+		fi
 		git -C "${gateDir}" reset --quiet --hard '@{u}'
 		echo mine > "${gateDir}/mine2.txt" && git -C "${gateDir}" add mine2.txt && git -C "${gateDir}" commit --quiet -m mine2 -- mine2.txt
 		sed -i 's/^14$/theirs/' "${gateOther}/near.txt" && git -C "${gateOther}" commit --quiet -m theirs2 -- near.txt && git -C "${gateOther}" push --quiet 2>/dev/null
 		sed -i 's/^12$/mine/' "${gateDir}/near.txt" && git -C "${gateDir}" add near.txt && echo later >> "${gateDir}/near.txt"
 		syncHead="$(git -C "${gateDir}" rev-parse HEAD)"
-		fGateOnly sync
-		fAssert "[dg5p3] and over a merge" \
-			bash -c "[[ '${gateRc}' == 0 && \"\$(git -C '${gateDir}' rev-parse HEAD^2)\" == \"\$(git -C '${gateOther}' rev-parse HEAD)\" && \"\$(git -C '${gateDir}' show :near.txt | sed -n '12p;14p' | paste -sd ' ' -)\" == 'mine theirs' && \"\$(tail -n 1 '${gateDir}/near.txt')\" == later && \"\$(git -C '${gateDir}' stash list --format=%s)\" == 'On main: older' ]]"
+		if fHasMergeBase "${gateDir}"; then
+			fGateOnly sync
+			fAssert "[dg5p3] and over a merge" \
+				bash -c "[[ '${gateRc}' == 0 && \"\$(git -C '${gateDir}' rev-parse HEAD^2)\" == \"\$(git -C '${gateOther}' rev-parse HEAD)\" && \"\$(git -C '${gateDir}' show :near.txt | sed -n '12p;14p' | paste -sd ' ' -)\" == 'mine theirs' && \"\$(tail -n 1 '${gateDir}/near.txt')\" == later && \"\$(git -C '${gateDir}' stash list --format=%s)\" == 'On main: older' ]]"
+		else
+			fSkipBlock "git before 2.40, which stops there as [dg5p4] checks"
+		fi
 		## A git before 2.40 can't merge it, so stage 0 stops there as before, with the edit still staged.
 		git -C "${gateDir}" reset --quiet --hard '@{u}'
 		sed -i 's/^16$/theirs/' "${gateOther}/near.txt" && git -C "${gateOther}" commit --quiet -m theirs3 -- near.txt && git -C "${gateOther}" push --quiet 2>/dev/null
@@ -11938,7 +11981,7 @@ FSEOF
 		bash -c "cd '${fgRepo}' && PATH='${fgPath}' FAKE_TEA_USER=someoneelse FAKE_TEA_VERSION=0.11.0 '${gitsby}' -NoFetch --config '${fg}/tea-acct.shcl' raw tea whoami 2>&1"
 	: > "${fg}/refused.log"
 	fAssert "[ddk6c] and -q refuses the older one, before tea runs" \
-		bash -c "cd '${fgRepo}' && ! PATH='${fgPath}' FAKE_TEA_USER=someoneelse FAKE_TEA_LOG='${fg}/refused.log' '${gitsby}' -q -NoFetch --config '${fg}/tea-acct.shcl' raw tea whoami 2>/dev/null && ! grep -q '^whoami' '${fg}/refused.log'"
+		bash -c "cd '${fgRepo}' && fRefuses env PATH='${fgPath}' FAKE_TEA_USER=someoneelse FAKE_TEA_LOG='${fg}/refused.log' '${gitsby}' -q -NoFetch --config '${fg}/tea-acct.shcl' raw tea whoami && ! grep -q '^whoami' '${fg}/refused.log'"
 	fAssertOut "[ddk6d] saying which login it would have used"  "its own login for git\.example\.test, not as 'giteauser'" \
 		bash -c "cd '${fgRepo}' && PATH='${fgPath}' FAKE_TEA_USER=someoneelse '${gitsby}' -q -NoFetch --config '${fg}/tea-acct.shcl' raw tea whoami 2>&1"
 	fAssertOut "[df047] with the reason and the fix as notes under it"  "^  Fix:  Update tea, or run it anyway with --any-identity\.$" \
@@ -12640,3 +12683,4 @@ fEcho_Clean "passed: ${pass}, failed: ${fail}, skipped: ${skips}"
 ##		- 20261208 JC: The backlog gate fails a closed item with no Closed reason row, [dgc2a] and [dgc2b].
 ##		- 20261208 JC: The stop check counts a step behind git -c or -C, [dgc2s]. [dg87g] reads past any git option and show --format=, and walks n8git, [dgc2r]. [dg5jg] reads goBin as a run, an fAssertFail on ls-remote, and 4 more forms, [dgc2q].
 ##		- 20261208 JC: The publisher with a staged edit and an untracked file in the way leaves that edit unstaged, staged only in the kept stash, [dgc37].
+##		- 20261208 JC: Checks of the merged stash restore skip on a git before 2.40, and [dgc8v] pins that git's answer with a staged edit and an untracked file in the way. [ddk6c] goes through fRefuses, and [dg5jg] reads a negated run behind env, PATH= or a group, and one turned around by exit 1, [dgc2q].
