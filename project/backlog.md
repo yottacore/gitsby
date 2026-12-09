@@ -177,6 +177,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Branch: dec08b-2026120718074731
 	- Acceptance signoff: Self-closed: a doc row for decided behavior, pinned by a passing check.
 	- Closed: 20261208-161401
+	- Commit: 733473b
 
 - Code Review 20261207 enhancement 5: backlog-check should want a Closed reason row on every closed item
 	- ID: 2026120718074711
