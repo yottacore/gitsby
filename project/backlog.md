@@ -58,6 +58,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Branch: dec09-2026120819491081
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
 	- Closed: 20261208-200850
+	- Commit: 718db97
 
 - Code Review 20261208 item 1: raw gh gives the account's token to a host named outside 'repo' commands, after a colon, without a dot, or through an alias
 	- ID: 2026120818224971
