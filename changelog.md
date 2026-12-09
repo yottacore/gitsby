@@ -75,7 +75,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - The Bash installer no longer says its folder isn't on PATH when PATH names it with a trailing slash.
 
-- `raw glab` and `pr` no longer send the account's GitLab token to some other host. glab sends its token to whatever host it's pointed at, so `raw glab api --hostname gitlab.com user` in a gitlab.gnome.org folder sent the GNOME token to gitlab.com. A run that names another host, with `--hostname`, `-R` or a URL, now gets no token and runs as plain glab would, and says so.
+- `raw glab` and `pr` no longer send the account's GitLab token to some other host. glab sends its token to whatever host it's pointed at, so `raw glab api --hostname gitlab.com user` in a gitlab.gnome.org folder sent the GNOME token to gitlab.com. A run that names another host, with `--hostname`, `-R` or a URL, now gets no token and runs as plain glab would, and says so. So does a URL on the account's own host that names another port, or plain http, since a URL takes glab past the pinned host.
 
 - On a GitHub Enterprise host, `gh` acts as the folder's account. Its token went into `GH_TOKEN`, which `gh` reads only for github.com, so `pr`, `repo create` and `raw gh` acted as `gh`'s own login there while git pushed as the account. The token now goes into `GH_ENTERPRISE_TOKEN` for a host `GH_HOST` names.
 
@@ -105,7 +105,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `raw tea` in a GitHub account's folder no longer gets the GitHub token in `GH_TOKEN`. tea 0.11 and later use that one when `GITEA_INSTANCE_URL` is set and `GITEA_TOKEN` isn't.
 
-- `raw gh` and `pr` no longer hand the account's token to some other host. gh reads `GH_ENTERPRISE_TOKEN` for every Enterprise host and `GH_TOKEN` for github.com and every `*.ghe.com` host, so `raw gh auth token --hostname evil.example` printed the Enterprise token. A run that names another host, with `--hostname`, `-R`, a URL, `GH_HOST` or `GH_REPO`, now gets no token in gh's variables, and `raw gh` says so. git still gets the token for the account's own host.
+- `raw gh` and `pr` no longer hand the account's token to some other host. gh reads `GH_ENTERPRISE_TOKEN` for every Enterprise host and `GH_TOKEN` for github.com and every `*.ghe.com` host, so `raw gh auth token --hostname evil.example` printed the Enterprise token. A run that names another host, with `--hostname`, `-R`, a URL, `GH_HOST` or `GH_REPO`, now gets no token in gh's variables, and `raw gh` says so. git still gets the token for the account's own host. A repo counts wherever gh takes one, with or without a dot, as in `raw gh repo view intranet/acme/proj`, `raw gh label clone evil.example/a/b`, `raw gh repo clone evil.example:acme/proj` or `--template=`, and so does the command a gh alias stands for. A URL on the account's own host counts as another host when it names another port, or plain http.
 
 - `raw git -C <folder>` acts as the account of the repo git works in. It acted as the account of the folder it was started in, so a commit or push into another account's repo went out with the wrong name, email and token. The same goes for `--git-dir` and `GIT_DIR`, `raw tig -C`, and `raw lazygit -p`, `-w` and `-g`. With `GIT_DIR` set, every other command now takes its account from that repo too. `whoami`, `status` and the rest went by the folder they were run in.
 
@@ -271,7 +271,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - The `git merge` lines Gitsby prints for a merge by hand say `--no-ff`: after a conflict in `br merge`, `release` or a hotfix's merge back into `dev`, and for joining unrelated histories. Under `merge.ff=only` git refused them as printed.
 
-- `br create` and `br hotfix` of a branch that's here but not on origin yet, as after a run stopped before its push, say so and name `gitsby sync` to publish it. They said to switch to it, which doesn't publish it.
+- `br create` and `br hotfix` of a branch that's here but not on origin yet, as after a run stopped before its push, say so and name `gitsby sync` to publish it. They said to switch to it, which doesn't publish it. A branch that tracks `dev`, as `branch.autoSetupMerge=always` or `inherit` sets up, gets the same answer, with `git branch --unset-upstream` first.
 
 - `raw` says it isn't acting as the folder's account when no token of the account's was used, because the account is for another host than the repo's or has no token, and names what of the account still applied. It used to say it was acting as that account.
 

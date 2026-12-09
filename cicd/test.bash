@@ -1602,6 +1602,8 @@ fOldGit(){
 		exec '$(command -v git)' "\$@"
 	EOF
 }
+## Whether the git on PATH has 'merge-tree --merge-base', from 2.40, asked in the repo $1 as fStashPopIndex asks it. A check of that git's answer skips without it, and the fOldGit checks pin the older answer on every box.
+fHasMergeBase(){ ( cd "$1" && git merge-tree --write-tree --merge-base=HEAD HEAD HEAD ) >/dev/null 2>&1 ;}
 ## A commit pushed to the pipeline fixture's origin from a second clone, adding the line $1 to the
 ## file $2, upstream.txt when left out.
 fGateUpstream(){
@@ -1800,6 +1802,7 @@ fBsdText(){
 ## but prints the text passes (2026120313540356). fAssertFail on a probe after the run passes when
 ## the probe can't run. The brackets keep this file from matching itself.
 ## A gitsby run is "${gitsby}" or "${goBin}", and an fAssertFail on ls-remote passes on an origin it can't reach. Files given, relative to root, take the place of the 3 suites (2026120718074654).
+## A negated run counts with words before it, such as env or PATH=, inside a negated ( ) or { }, or turned around by && exit 1 or if ...; then exit 1. One inside a $( ) capture doesn't, since its output gets read (2026120818224914).
 fBlindChecks(){
 	local f=""
 	local -a files=("$@")
@@ -1814,7 +1817,8 @@ fBlindChecks(){
 			  if (l ~ /![ \t]+git[^|;&]*[ \t]l[s]-remote/ || l ~ /-z[ \t]+\\?"\\?\$\(git[^)]*l[s]-remote/ || l ~ /l[s]-remote[^]]*\)\\?"[ \t]*==?[ \t]*\\?"\\?"/ || l ~ /l[s]-remote[^]]*\)\\?"[ \t]*!=/ || (l ~ /fAssertFail[ \t]/ && l ~ /git[ \t]+([^|;&]*[ \t])?l[s]-remote/)) print f ":" start ": ls-remote read as absent"
 			  if (l ~ /![ \t]+([^g|;&!=]|g[^r])[^|;&]*\|[^|;&]*g[r]ep/ || l ~ /![ \t]+g[r]ep[^|;&]*<<<[ \t]*\\?"\\?\$\(([^g]|g[^r])/ || l ~ /![ \t]+g[r]ep[^|;&]*<[ \t]*<\(/ || l ~ /\[\[[ \t]+\\?"\\?\$\([^)]*\)\\?"[ \t]*!=[ \t]*\*/) print f ":" start ": negated grep over a command"
 			  if (l ~ /fAssert(Fail)?[ \t]/ && l ~ /(gitsby|goBin)\}[^|;&]*\|[^|]/ && l !~ /pipefail/) print f ":" start ": gitsby piped without pipefail"
-			  if (l ~ /![ \t]+[^ \t|;&]*\$\{(gitsby|goBin)\}/) print f ":" start ": gitsby run negated, so a panic reads as a refusal"
+			  r = l; gsub(/\$\([^()]*\)/, "", r); gsub(/\$\([^()]*\)/, "", r)
+			  if (r ~ /![ \t]+([^ \t|;&]*|[A-Za-z_][^|;&]*|[({][^)}]*)\$\{(gitsby|goBin)\}/ || r ~ /(gitsby|goBin)\}[^|;&]*&&[ \t]*(exit|return)[ \t]+[1-9]/ || r ~ /(^|[^A-Za-z0-9_])if[ \t]+[^;]*\$\{(gitsby|goBin)\}[^;]*;[ \t]*then[ \t]+(exit|return)[ \t]+[1-9]/) print f ":" start ": gitsby run negated, so a panic reads as a refusal"
 			  if (l ~ /fAssertFail[ \t]/ && l ~ /(gitsby|goBin)\}[^;&]*(;|&&) /) { t = l; while (match(t, /(;|&&) /)) t = substr(t, RSTART + RLENGTH); if (t !~ /gitsby|goBin|exit/) print f ":" start ": fAssertFail ends on a probe" }
 			  line = ""; len = 0 }' "${root}/${f}"
 	done
@@ -4745,6 +4749,8 @@ GHEOF
 	( cd "${rsd}/c" || exit 1; git checkout --quiet main && git merge --quiet --no-ff dev -m "Release v1.1.0" && git tag -a v1.1.0 -m v1.1.0 && git push --quiet origin main v1.1.0 && git checkout --quiet dev && echo edit > a.txt )
 	fAssertOut "[dgay1] from dev with an edit, a bare release that would bring dev up refuses"  "^gitsby: 'dev' is behind release v1\.1\.0, and 'dev' has uncommitted changes\. Nothing was done\.$" \
 		bash -c "cd '${rsd}/c' && '${gitsby}' -q release 2>&1"
+	fAssertOut "[dgccg] and says to set the changes aside with git stash, and put them back with git stash pop"  "Fix: +Set them aside with 'git stash --include-untracked', .*'git stash pop' on the branch they belong on\." \
+		bash -c "cd '${rsd}/c' && '${gitsby}' -q release 2>&1 | tr -s ' \n' '  '"
 	fAssert    "[dgay2] and commits and pushes nothing" \
 		bash -c "cd '${rsd}/c' && [[ \"\$(git rev-parse dev)\" == \"\$(git rev-parse origin/dev)\" && \"\$(git rev-parse dev)\" == \"\$(git -C '${rsd}/origin.git' rev-parse refs/heads/dev)\" && \"\$(cat a.txt)\" == edit ]] && git merge-base --is-ancestor dev main && [[ -z \"\$(git tag --list 'v1.1.1')\$(git -C '${rsd}/origin.git' tag --list 'v1.1.1')\" ]]"
 	## The same from a release whose main push never went. The release went out, but dev stayed behind it, with a warning that it gained commits.
@@ -4753,6 +4759,8 @@ GHEOF
 	( cd "${rsm}/c" || exit 1; git checkout --quiet main && git merge --quiet --no-ff dev -m "Release v1.1.0" && git tag -a v1.1.0 -m v1.1.0 && git checkout --quiet dev && echo edit > a.txt )
 	fAssertOut "[dgay9] from dev with an edit, finishing a release whose main push never went refuses"  "^gitsby: Release v1\.1\.0 is tagged here but never reached origin, and 'dev' has uncommitted changes\. Nothing was done\.$" \
 		bash -c "cd '${rsm}/c' && '${gitsby}' -q release 2>&1"
+	fAssertOut "[dgcch] and says to set the changes aside with git stash, and put them back with git stash pop"  "Fix: +Set them aside with 'git stash --include-untracked', .*'git stash pop' on the branch they belong on\." \
+		bash -c "cd '${rsm}/c' && '${gitsby}' -q release 2>&1 | tr -s ' \n' '  '"
 	fAssert    "[dgaya] and commits and pushes nothing" \
 		bash -c "cd '${rsm}/c' && [[ \"\$(git rev-parse dev)\" == \"\$(git -C '${rsm}/origin.git' rev-parse refs/heads/dev)\" && \"\$(cat a.txt)\" == edit ]] && git merge-base --is-ancestor dev main && ! git -C '${rsm}/origin.git' rev-parse -q --verify refs/tags/v1.1.0 && ! git -C '${rsm}/origin.git' merge-base --is-ancestor \"\$(git rev-parse main)\" refs/heads/main 2>/dev/null"
 	## merge.ff=only refused the back-merge, which then read as a conflict and a merge left open.
@@ -4806,6 +4814,28 @@ GHEOF
 	fPasteRun "${bcs}/c" "${bcs}/out" 'To publish it:'
 	fAssert    "[dgb1n] and its lines, pasted, publish it with what it had" \
 		bash -c "cd '${bcs}/c' && [[ \"\$(git rev-parse --symbolic-full-name '@{u}')\" == refs/remotes/origin/newb ]] && [[ \"\$(git -C '${bcs}/origin.git' show refs/heads/newb:d.txt)\" == wip ]]"
+	## br hotfix's name goes through the same refusal, with its hotfix/ prefix.
+	( cd "${bcs}/c" || exit 1; git checkout --quiet main && git checkout --quiet -b hotfix/newh && git checkout --quiet dev )
+	fAssertOut "[dgccj] br hotfix run again on its unpublished branch says origin doesn't have it"  "^${APP_NAME}: Branch 'hotfix/newh' already exists here, but origin doesn't have it yet\. To publish it:$" \
+		bash -c "cd '${bcs}/c' && '${gitsby}' -q br hotfix newh 2>&1"
+	fAssertOut "[dgcck] and names the switch to it"  "^  ${APP_NAME} br switch hotfix/newh$" \
+		bash -c "cd '${bcs}/c' && '${gitsby}' -q br hotfix newh 2>&1"
+	## Under branch.autoSetupMerge=always or inherit, the stopped checkout -b leaves the branch tracking dev, here or origin's, and that upstream read as published.
+	local bct="${work}/$1-createtrack"
+	fStopRepo "${bct}"
+	( cd "${bct}/c" || exit 1; git config branch.autoSetupMerge always && echo wip > d.txt && git checkout --quiet -b newb && { "${gitsby}" -q br create newb > "${bct}/out" 2>&1 || true; } )
+	fAssertOut "[dgcb2] br create run again on its branch that tracks dev says origin doesn't have it"  "^${APP_NAME}: Branch 'newb' already exists here, but origin doesn't have it yet\. To publish it:$"  cat "${bct}/out"
+	fAssertOut "[dgcb3] and names the unset of that upstream"  '^  git branch --unset-upstream newb$'  cat "${bct}/out"
+	( cd "${bct}/c" || exit 1; git commit --quiet -am wip )
+	fPasteRun "${bct}/c" "${bct}/out" 'To publish it:'
+	fAssert    "[dgcb4] and its lines, pasted, publish it with what it had" \
+		bash -c "cd '${bct}/c' && [[ \"\$(git rev-parse --symbolic-full-name '@{u}')\" == refs/remotes/origin/newb ]] && [[ \"\$(git -C '${bct}/origin.git' show refs/heads/newb:d.txt)\" == wip ]]"
+	( cd "${bct}/c" || exit 1; git checkout --quiet dev && git -c branch.autoSetupMerge=inherit checkout --quiet -b newi && git checkout --quiet dev )
+	fAssertOut "[dgcb5] one that tracks origin's dev, run from dev, says so too"  "^${APP_NAME}: Branch 'newi' already exists here, but origin doesn't have it yet\. To publish it:$" \
+		bash -c "cd '${bct}/c' && '${gitsby}' -q br create newi 2>&1"
+	( cd "${bct}/c" || exit 1; git init --quiet --bare "${bct}/fork.git" && git remote add fork "${bct}/fork.git" && git checkout --quiet -b newf && git push --quiet -u fork newf && git checkout --quiet dev )
+	fAssertOut "[dgcb6] one that tracks its own name on another remote keeps the br switch line"  "^${APP_NAME}: Branch 'newf' already exists; use: ${APP_NAME} br switch newf$" \
+		bash -c "cd '${bct}/c' && '${gitsby}' -q br create newf 2>&1"
 	## The forward merge left the tree in conflict and the merge open, on a bare step failure.
 	local fm="${work}/$1-mergeclash"
 	git init --quiet --bare -b main "${fm}/origin.git"
@@ -9253,7 +9283,7 @@ LGEOF
 	## A block behind a probe of the box, with no else, dropped its tests from the count with no
 	## SKIP where the probe failed. The line of each such block that skips nothing. An else arm
 	## with tests of its own is that box's form of the check, so it counts.
-	fUnskippedBlocks(){ awk -v probe='hasPty|command -v |isWindows|isMac|canNoTty|shNoTty|-w /usr/local/bin|ln -s |/proc/self/mem|date -u -d|OSTYPE|id -u' '
+	fUnskippedBlocks(){ awk -v probe='hasPty|command -v |isWindows|isMac|canNoTty|shNoTty|-w /usr/local/bin|ln -s |/proc/self/mem|date -u -d|OSTYPE|id -u|fHasMergeBase' '
 		{ line[NR] = $0; match($0, /^\t*/); tabs[NR] = RLENGTH }
 		END {
 			for (s = 1; s <= NR; s++) {
@@ -9335,6 +9365,17 @@ LGEOF
 		bash -c "out=\$('${bl}/cicd/utility/backlog-check.bash' -q --backlog '${bl}/project/no-reason.md' 2>&1); [[ \$? == 1 ]] && [[ \$(grep -c '^  ' <<< \"\$out\") == 3 ]] && grep -qxF '  2026010100000001 Bug one' <<< \"\$out\" && grep -qxF '  Bug three' <<< \"\$out\" && grep -qxF '  Bug four' <<< \"\$out\""
 	fAssertOut "[dgc2b] and passes once each says which, counting the closed items" 'Closed reason: present on every closed item \(4 listed\)' \
 		bash -c "awk '/^\t- Closed reason/ { next } { print } /^\t- Status: Closed\$/ { print \"\t- Closed reason: Done\" }' '${bl}/project/no-reason.md' > '${bl}/project/no-reason-ok.md' && '${bl}/cicd/utility/backlog-check.bash' --backlog '${bl}/project/no-reason-ok.md'"
+	## A closed item whose Closed reason is free text. 'Fixed it, I think' passed with the row-present rule alone. Only the 6 values the standing decision allows count, case and all, with trailing blanks let be.
+	printf '%s\n' '# Backlog' '' '## Issues' '' '- Bug one' $'\t- ID: 2026010100000001' $'\t- Status: Closed' $'\t- Closed reason: Fixed it, I think' $'\t- Acceptance signoff: Self-closed: x' $'\t- Closed: 20260101-120000' '' \
+		'- Bug two' $'\t- Status: Closed' $'\t- Closed reason: done' $'\t- Acceptance signoff: Self-closed: x' $'\t- Closed: 20260101-120000' '' \
+		'- Bug three' $'\t- Status: Closed' $'\t- Closed reason: Won\'t fix  ' $'\t- Acceptance signoff: Self-closed: x' $'\t- Closed: 20260101-120000' '' \
+		'- Bug four' $'\t- Status: Closed' $'\t- Closed reason: Could not reproduce' $'\t- Acceptance signoff: Self-closed: x' $'\t- Closed: 20260101-120000' '' \
+		'- Bug five' $'\t- Status: Closed' $'\t- Closed reason: Done, mostly' $'\t- Acceptance signoff: Self-closed: x' $'\t- Closed: 20260101-120000' '' \
+		'- Bug six' $'\t- Status: Queued' '' > "${bl}/project/bad-reason.md"
+	fAssert "[dgcc2] and fails a closed item whose Closed reason is none of the 6 values, by ID where it has one, leaving the valid ones be" \
+		bash -c "out=\$('${bl}/cicd/utility/backlog-check.bash' -q --backlog '${bl}/project/bad-reason.md' 2>&1); [[ \$? == 1 ]] && [[ \$(grep -c '^  ' <<< \"\$out\") == 3 ]] && grep -qF '  2026010100000001 Bug one' <<< \"\$out\" && grep -qF '  Bug two' <<< \"\$out\" && grep -qF '  Bug five' <<< \"\$out\""
+	fAssertOut "[dgcc3] and passes once each is one of the 6, counting the closed items" 'Closed reason: one of the 6 values on every closed item \(5 listed\)' \
+		bash -c "awk '/^\t- Closed reason/ { next } { print } /^\t- Status: Closed\$/ { print \"\t- Closed reason: Works as intended\" }' '${bl}/project/bad-reason.md' > '${bl}/project/bad-reason-ok.md' && '${bl}/cicd/utility/backlog-check.bash' --backlog '${bl}/project/bad-reason-ok.md'"
 	## A Commit: row naming a commit that isn't on the branch. A round's squash left 109 rows naming commits that never reached dev. One commit here is on a side branch, and one hash is in no repo.
 	local bc="${work}/bl-commit" cA cB cC
 	mkdir -p "${bc}/cicd/utility" "${bc}/project"
@@ -9460,6 +9501,12 @@ LGEOF
 		#fAssertFail "[x16]" bash -c "cd x && '${goBin}' -q push; git rev-parse -q --verify refs/x"
 		#fAssertFail "[x17]" bash -c "cd x && '${gitsby}' -q push && git rev-parse -q --verify refs/x"
 		#fAssertFail "[x18]" bash -c "cd x && \"${gitsby}\" -q push; test -f y"
+		#fAssert "[x19]" bash -c "cd x && ! PATH='${p}' '${gitsby}' -q st"
+		#fAssert "[x20]" bash -c "! env A=b '${goBin}' -q st"
+		#fAssert "[x21]" bash -c "! ( cd x && '${gitsby}' -q st )"
+		#fAssert "[x22]" bash -c "! { '${gitsby}' -q st; }"
+		#fAssert "[x23]" bash -c "'${gitsby}' -q st && exit 1 || exit 0"
+		#fAssert "[x24]" bash -c "if '${goBin}' -q st; then exit 1; fi"
 	EOF
 	sed 's/^#//' > "${blindDir}/cicd/good.bash" <<-'EOF'
 		#fAssert "[y1]" bash -c "git ls-remote --exit-code origin f > /dev/null; [[ \$? == 2 ]]"
@@ -9467,10 +9514,14 @@ LGEOF
 		#fAssert "[y3]" bash -c "set -o pipefail; cd x && '${goBin}' -q st | grep -c y"
 		#fAssertFail "[y4]" bash -c "cd x && '${gitsby}' -q a && '${gitsby}' -q b"
 		#fAssert "[y5]" bash -c '! grep -c x "${f}"'
+		#fAssert "[y6]" bash -c "cd x && fRefuses env PATH='${p}' '${gitsby}' -q st"
+		#fAssert "[y7]" bash -c "[[ ! -x '${goBin}' ]] || '${goBin}' -q st"
+		#fAssert "[y8]" bash -c "! out=\"\$('${gitsby}' -q st 2>&1)\" && grep -qxF no <<< \"\${out}\""
+		#fAssert "[y9]" bash -c "'${gitsby}' -q st && exit 0 || exit 1"
 	EOF
 	# shellcheck disable=SC2016  ## the inner shell does the expanding.
-	fAssert "[dgc2q] and that walk flags each of 18 blind forms, by either run's name, and none of 5 sound ones" \
-		bash -c '[[ "$1" == 18 && -z "$2" ]]' _ "$(root="${blindDir}" fBlindChecks cicd/bad.bash | cut -d: -f2 | sort -u | grep -c .)" "$(root="${blindDir}" fBlindChecks cicd/good.bash)"
+	fAssert "[dgc2q] and that walk flags each of 24 blind forms, by either run's name, and none of 9 sound ones" \
+		bash -c '[[ "$1" == 24 && -z "$2" ]]' _ "$(root="${blindDir}" fBlindChecks cicd/bad.bash | cut -d: -f2 | sort -u | grep -c .)" "$(root="${blindDir}" fBlindChecks cicd/good.bash)"
 	## A run that panicked, or a log that isn't there, has no plan, so a step it leaves out proves nothing.
 	fNotPlanJudges(){ local plan='Going to do:\n    git push origin dev\n[ git push origin dev ... ]\n'; [[ "$(bash -c "$(declare -f fPlanOf fAssertNotPlan); fOk(){ printf 'ok '; }; fFail(){ printf 'fail '; }; fAssertNotPlan d 'git fetch' printf 'panic: boom\n'; fAssertNotPlan d 'git fetch' cat '${work}/no-such.log'; fAssertNotPlan d 'git fetch' printf 'Going to do:\n[ git push ... ]\n'; fAssertNotPlan d 'git fetch' printf '${plan}'; fAssertNotPlan d 'git push' printf '${plan}'")" == 'fail fail fail ok fail ' ]] ;}
 	## A run that panicked exits non-zero like a refusal, so a refusal check that reads only the status passes on a crash.
@@ -9828,7 +9879,7 @@ sys.exit(0 if 0 < ms < 120000 else 1)' "${root}/assets/demo.gif"
 		fAssert "[dedm3] --ci says in one line that it's another name for --merge-gate" \
 			fGateAliasSays '--ci is another name for --merge-gate' --ci --no-container --no-remote --no-fuzz --no-demogif
 		fAssert "[dedm4] --merge-gate refuses -m, --quick and another run"  fGateHandsOffRefuses
-		fAssert "[dedm5] --long and --slow are a plain run, opposite --quick, and --backlog-run-quick refuses them"  fGateLong
+		fAssert "[dedm5] --long and --slow are opposite --quick and add the arm64 builds to a plain run, and --backlog-run-quick refuses them"  fGateLong
 		fAssert "[dcmat] the full run still lints, builds and runs the suites"  fGateFullRun
 		fAssert "[dd5mm] a -q run still prints every regression, fuzz, parity and spawn check"  fGateQuietSuites
 		fAssert "[dcmav] cicd.bash --help lists --gate and --install-hook" \
@@ -10076,9 +10127,14 @@ sys.exit(0 if 0 < ms < 120000 else 1)' "${root}/assets/demo.gif"
 		git -C "${pubDir}/other" pull --quiet --ff-only 2>/dev/null
 		sed -i 's/^16$/theirs/' "${pubDir}/other/n.txt" && git -C "${pubDir}/other" commit --quiet -m near -- n.txt && git -C "${pubDir}/other" push --quiet 2>/dev/null
 		echo a7 >> "${pubDir}/repo/a.txt"
-		GIT_BACKUP_AND_PUBLISH_PATHS=a.txt fPubRun -q -m pub
-		fAssert "[dg5nz] and one 2 lines from it does too, rather than stopping the run as a clash" \
-			bash -c "[[ '${pubRc}' == 0 && \"\$(git -C '${pubDir}/repo' show --name-only --format= HEAD)\" == a.txt && \"\$(git -C '${pubDir}/repo' show :n.txt | sed -n '16p;18p' | paste -sd ' ' -)\" == 'theirs mine' && \"\$(tail -n 1 '${pubDir}/repo/n.txt')\" == later && \"\$(git -C '${pubDir}/repo' rev-parse HEAD)\" == \"\$(git -C '${pubDir}/origin.git' rev-parse main)\" && -z \"\$(git -C '${pubDir}/repo' stash list)\" ]] && ! grep -qF 'staged edits clash' '${pubDir}/out'"
+		## Only git 2.40 or later merges it. An older one stops, and the next run's pull takes this one's change too.
+		if fHasMergeBase "${pubDir}/repo"; then
+			GIT_BACKUP_AND_PUBLISH_PATHS=a.txt fPubRun -q -m pub
+			fAssert "[dg5nz] and one 2 lines from it does too, rather than stopping the run as a clash" \
+				bash -c "[[ '${pubRc}' == 0 && \"\$(git -C '${pubDir}/repo' show --name-only --format= HEAD)\" == a.txt && \"\$(git -C '${pubDir}/repo' show :n.txt | sed -n '16p;18p' | paste -sd ' ' -)\" == 'theirs mine' && \"\$(tail -n 1 '${pubDir}/repo/n.txt')\" == later && \"\$(git -C '${pubDir}/repo' rev-parse HEAD)\" == \"\$(git -C '${pubDir}/origin.git' rev-parse main)\" && -z \"\$(git -C '${pubDir}/repo' stash list)\" ]] && ! grep -qF 'staged edits clash' '${pubDir}/out'"
+		else
+			fSkipBlock "git before 2.40, which stops there as [dg5p0] checks"
+		fi
 		## A git before 2.40 can't merge it, and stops there as before, with the stash kept.
 		fOldGit
 		git -C "${pubDir}/other" pull --quiet --ff-only 2>/dev/null
@@ -10088,18 +10144,22 @@ sys.exit(0 if 0 < ms < 120000 else 1)' "${root}/assets/demo.gif"
 			bash -c "[[ '${pubRc}' != 0 && \"\$(git -C '${pubDir}/repo' rev-parse HEAD)\" == \"\$(git -C '${pubDir}/origin.git' rev-parse main)\" && \"\$(git -C '${pubDir}/repo' show 'stash@{0}^2:n.txt' | sed -n 18p)\" == mine && \"\$(git -C '${pubDir}/repo' stash list --format=%s)\" == 'On main: auto-stash' ]] && grep -qF 'staged edits clash with what the pull brought in' '${pubDir}/out'"
 		git -C "${pubDir}/repo" stash drop --quiet
 		## In a sparse checkout, a file outside it keeps its skip-worktree bit through the restore. A plain read-tree cleared every bit, so it showed as deleted.
-		local spDir="${work}/stashpop-sparse" spRc=0
-		git init --quiet --bare -b main "${spDir}/origin.git"
-		git init --quiet -b main "${spDir}/repo"
-		mkdir "${spDir}/repo/in" "${spDir}/repo/out"; seq 1 20 > "${spDir}/repo/in/n.txt"; echo o > "${spDir}/repo/out/o.txt"
-		git -C "${spDir}/repo" add in out && git -C "${spDir}/repo" commit --quiet -m init && git -C "${spDir}/repo" remote add origin "${spDir}/origin.git" && git -C "${spDir}/repo" push --quiet -u origin main 2>/dev/null
-		git clone --quiet "${spDir}/origin.git" "${spDir}/other" 2>/dev/null
-		git -C "${spDir}/repo" sparse-checkout set --cone in
-		sed -i 's/^10$/theirs/' "${spDir}/other/in/n.txt" && git -C "${spDir}/other" commit --quiet -m theirs -- in/n.txt && git -C "${spDir}/other" push --quiet 2>/dev/null
-		sed -i 's/^12$/mine/' "${spDir}/repo/in/n.txt" && git -C "${spDir}/repo" add in/n.txt && echo later >> "${spDir}/repo/in/n.txt"
-		( cd "${spDir}/repo" || exit 1; git stash push --quiet && git pull --quiet --ff-only && source "${root}/cicd/utility/include/stash-pop.bash" && fStashPopIndex -q ) >/dev/null 2>&1 || spRc=$?
-		fAssert "[dg81j] the stash restore leaves a sparse checkout's file outside it skipped, not deleted, with the staged edit staged" \
-			bash -c "[[ '${spRc}' == 0 && \"\$(git -C '${spDir}/repo' ls-files -t out/o.txt)\" == 'S out/o.txt' && \"\$(git -C '${spDir}/repo' status --porcelain)\" == 'MM in/n.txt' && \"\$(git -C '${spDir}/repo' show :in/n.txt | sed -n '10p;12p' | paste -sd ' ' -)\" == 'theirs mine' && \"\$(tail -n 1 '${spDir}/repo/in/n.txt')\" == later && -z \"\$(git -C '${spDir}/repo' stash list)\" ]]"
+		if fHasMergeBase "${pubDir}/repo"; then
+			local spDir="${work}/stashpop-sparse" spRc=0
+			git init --quiet --bare -b main "${spDir}/origin.git"
+			git init --quiet -b main "${spDir}/repo"
+			mkdir "${spDir}/repo/in" "${spDir}/repo/out"; seq 1 20 > "${spDir}/repo/in/n.txt"; echo o > "${spDir}/repo/out/o.txt"
+			git -C "${spDir}/repo" add in out && git -C "${spDir}/repo" commit --quiet -m init && git -C "${spDir}/repo" remote add origin "${spDir}/origin.git" && git -C "${spDir}/repo" push --quiet -u origin main 2>/dev/null
+			git clone --quiet "${spDir}/origin.git" "${spDir}/other" 2>/dev/null
+			git -C "${spDir}/repo" sparse-checkout set --cone in
+			sed -i 's/^10$/theirs/' "${spDir}/other/in/n.txt" && git -C "${spDir}/other" commit --quiet -m theirs -- in/n.txt && git -C "${spDir}/other" push --quiet 2>/dev/null
+			sed -i 's/^12$/mine/' "${spDir}/repo/in/n.txt" && git -C "${spDir}/repo" add in/n.txt && echo later >> "${spDir}/repo/in/n.txt"
+			( cd "${spDir}/repo" || exit 1; git stash push --quiet && git pull --quiet --ff-only && source "${root}/cicd/utility/include/stash-pop.bash" && fStashPopIndex -q ) >/dev/null 2>&1 || spRc=$?
+			fAssert "[dg81j] the stash restore leaves a sparse checkout's file outside it skipped, not deleted, with the staged edit staged" \
+				bash -c "[[ '${spRc}' == 0 && \"\$(git -C '${spDir}/repo' ls-files -t out/o.txt)\" == 'S out/o.txt' && \"\$(git -C '${spDir}/repo' status --porcelain)\" == 'MM in/n.txt' && \"\$(git -C '${spDir}/repo' show :in/n.txt | sed -n '10p;12p' | paste -sd ' ' -)\" == 'theirs mine' && \"\$(tail -n 1 '${spDir}/repo/in/n.txt')\" == later && -z \"\$(git -C '${spDir}/repo' stash list)\" ]]"
+		else
+			fSkipBlock "git before 2.40, which patches the edit in and stops within 3 lines"
+		fi
 		## An untracked file in the way of a pulled one also fails the pop with the tracked files
 		## untouched. With nothing staged, that's not the clash above.
 		echo mine > "${pubDir}/repo/u.txt"
@@ -10109,12 +10169,24 @@ sys.exit(0 if 0 < ms < 120000 else 1)' "${root}/assets/demo.gif"
 			bash -c "[[ '${pubRc}' != 0 && \"\$(git -C '${pubDir}/repo' show 'stash@{0}^3:u.txt')\" == mine ]] && grep -qF \"these untracked files weren't put back\" '${pubDir}/out' && ! grep -qF 'staged edits clash' '${pubDir}/out'"
 		git -C "${pubDir}/repo" stash drop --quiet
 		## With a staged edit too, the tree comes back but the index doesn't, so that edit is unstaged and only the kept stash has it staged (2026120313535991's Decisions).
-		sed -i 's/^5$/mine/' "${pubDir}/repo/n.txt" && git -C "${pubDir}/repo" add n.txt && echo mine > "${pubDir}/repo/w.txt"
-		echo theirs > "${pubDir}/other/w.txt" && git -C "${pubDir}/other" pull --quiet --ff-only 2>/dev/null && git -C "${pubDir}/other" add w.txt && git -C "${pubDir}/other" commit --quiet -m w && git -C "${pubDir}/other" push --quiet 2>/dev/null
-		GIT_BACKUP_AND_PUBLISH_PATHS=a.txt fPubRun -q -m pub
-		fAssert "[dgc37] and with a staged edit as well, that edit comes back unstaged, staged only in the kept stash, and the file is named" \
-			bash -c "[[ '${pubRc}' != 0 && \"\$(sed -n 5p '${pubDir}/repo/n.txt')\" == mine && \"\$(git -C '${pubDir}/repo' diff --cached --name-only)\" == '' && \"\$(git -C '${pubDir}/repo' show 'stash@{0}^2:n.txt' | sed -n 5p)\" == mine && \"\$(git -C '${pubDir}/repo' show 'stash@{0}^3:w.txt')\" == mine && \"\$(git -C '${pubDir}/repo' stash list --format=%s)\" == 'On main: auto-stash' ]] && grep -qF \"these untracked files weren't put back\" '${pubDir}/out' && grep -qF 'w.txt' '${pubDir}/out' && ! grep -qF 'staged edits clash' '${pubDir}/out'"
-		git -C "${pubDir}/repo" checkout --quiet -- n.txt && git -C "${pubDir}/repo" stash drop --quiet
+		if fHasMergeBase "${pubDir}/repo"; then
+			sed -i 's/^5$/mine/' "${pubDir}/repo/n.txt" && git -C "${pubDir}/repo" add n.txt && echo mine > "${pubDir}/repo/w.txt"
+			echo theirs > "${pubDir}/other/w.txt" && git -C "${pubDir}/other" pull --quiet --ff-only 2>/dev/null && git -C "${pubDir}/other" add w.txt && git -C "${pubDir}/other" commit --quiet -m w && git -C "${pubDir}/other" push --quiet 2>/dev/null
+			GIT_BACKUP_AND_PUBLISH_PATHS=a.txt fPubRun -q -m pub
+			fAssert "[dgc37] and with a staged edit as well, that edit comes back unstaged, staged only in the kept stash, and the file is named" \
+				bash -c "[[ '${pubRc}' != 0 && \"\$(sed -n 5p '${pubDir}/repo/n.txt')\" == mine && \"\$(git -C '${pubDir}/repo' diff --cached --name-only)\" == '' && \"\$(git -C '${pubDir}/repo' show 'stash@{0}^2:n.txt' | sed -n 5p)\" == mine && \"\$(git -C '${pubDir}/repo' show 'stash@{0}^3:w.txt')\" == mine && \"\$(git -C '${pubDir}/repo' stash list --format=%s)\" == 'On main: auto-stash' ]] && grep -qF \"these untracked files weren't put back\" '${pubDir}/out' && grep -qF 'w.txt' '${pubDir}/out' && ! grep -qF 'staged edits clash' '${pubDir}/out'"
+			git -C "${pubDir}/repo" checkout --quiet -- n.txt && git -C "${pubDir}/repo" stash drop --quiet
+		else
+			fSkipBlock "git before 2.40, whose answer [dgc8v] checks"
+		fi
+		## An older git's own pop --index puts that edit back staged, as design.md's row says.
+		[[ -x "${work}/oldgit/git" ]] || fOldGit
+		sed -i 's/^7$/mine/' "${pubDir}/repo/n.txt" && git -C "${pubDir}/repo" add n.txt && echo mine > "${pubDir}/repo/x.txt"
+		echo theirs > "${pubDir}/other/x.txt" && git -C "${pubDir}/other" pull --quiet --ff-only 2>/dev/null && git -C "${pubDir}/other" add x.txt && git -C "${pubDir}/other" commit --quiet -m x && git -C "${pubDir}/other" push --quiet 2>/dev/null
+		PATH="${work}/oldgit:${PATH}" GIT_BACKUP_AND_PUBLISH_PATHS=a.txt fPubRun -q -m pub
+		fAssert "[dgc8v] and on a git before 2.40, that edit comes back staged, with the stash kept and the file named" \
+			bash -c "[[ '${pubRc}' != 0 && \"\$(git -C '${pubDir}/repo' show :n.txt | sed -n 7p)\" == mine && \"\$(git -C '${pubDir}/repo' diff --cached --name-only)\" == n.txt && \"\$(git -C '${pubDir}/repo' show 'stash@{0}^3:x.txt')\" == mine && \"\$(git -C '${pubDir}/repo' stash list --format=%s)\" == 'On main: auto-stash' ]] && grep -qF \"these untracked files weren't put back\" '${pubDir}/out' && grep -qF 'x.txt' '${pubDir}/out' && ! grep -qF 'staged edits clash' '${pubDir}/out'"
+		git -C "${pubDir}/repo" reset --quiet -- n.txt && git -C "${pubDir}/repo" checkout --quiet -- n.txt && git -C "${pubDir}/repo" stash drop --quiet
 		## cicd.bash runs it with --quiet and, after a blank answer at its prompt, no -m. It writes
 		## the message itself, and never opens the editor.
 		echo a5 >> "${pubDir}/repo/a.txt"
@@ -10267,7 +10339,7 @@ sys.exit(0 if 0 < ms < 120000 else 1)' "${root}/assets/demo.gif"
 		fRemoteBoxes "${gateDir}/cicd/config.bash"
 		fGateOnly remote
 		fAssert "[dgbze] a plain run's stage 7 builds no arm64, and hands the harness every box but the arm64 one, saying so" \
-			bash -c "[[ '${gateRc}' == 0 && ! -e '${gateDir}/src-go/gitsby-darwin-universal' ]] && ! grep -qE '^macho-universal|^go build .*(-arm64|linux-arm64)' '${gateCalls}' && grep -qxF 'remote-tests.bash --mac-bin ${gateDir}/src-go/gitsby-darwin-universal --bin freebsd/amd64 ${gateDir}/src-go/gitsby-freebsd-amd64 --host b26 --host vmFreeBSD --host b29w --host vm925w' '${gateCalls}' && grep -qxF 'Remote tests ........: cicd/remote-tests.bash (b26 vmFreeBSD b29w vm925w; not vmDebARM64, which runs with --long or --remote-host)' '${gateOut}'"
+			bash -c "[[ '${gateRc}' == 0 && ! -e '${gateDir}/src-go/gitsby-darwin-universal' ]] && ! grep -qE '^macho-universal|^go build .*(-arm64|linux-arm64)' '${gateCalls}' && grep -qxF 'remote-tests.bash --mac-bin ${gateDir}/src-go/gitsby-darwin-universal --bin freebsd/amd64 ${gateDir}/src-go/gitsby-freebsd-amd64 --host b26 --host vmFreeBSD --host b29w --host vm925w' '${gateCalls}' && grep -qxF 'Remote tests ........: cicd/remote-tests.bash (b26 vmFreeBSD; first free of b29w vm925w; not vmDebARM64, which runs with --long or --remote-host)' '${gateOut}'"
 		fGateOnly remote --long
 		fAssert "[ddg83] stage 7 with --long builds the universal Mac binary and the Unix ones, hands them to the remote harness and removes them" \
 			bash -c "[[ '${gateRc}' == 0 && ! -e '${gateDir}/src-go/gitsby-darwin-universal' && ! -e '${gateDir}/src-go/gitsby-freebsd-amd64' && ! -e '${gateDir}/src-go/gitsby-linux-arm64' ]] && grep -qE '^\\[ [0-9]{8}-[0-9]{6}\\.[0-9]{2}: Step 1 of 1; Starting Remote tests \\]\$' '${gateOut}' && grep -qF 'macho-universal.bash ${gateDir}/src-go/gitsby-darwin-universal ' '${gateCalls}' && grep -qxF 'remote-tests.bash --mac-bin ${gateDir}/src-go/gitsby-darwin-universal --bin freebsd/amd64 ${gateDir}/src-go/gitsby-freebsd-amd64 --bin linux/arm64 ${gateDir}/src-go/gitsby-linux-arm64' '${gateCalls}'"
@@ -10289,9 +10361,17 @@ sys.exit(0 if 0 < ms < 120000 else 1)' "${root}/assets/demo.gif"
 		fAssert "[dg866] --remote-host hands the harness the box it names, as config.bash spells it, with only the build that box uses" \
 			bash -c "[[ '${gateRc}' == 0 && ! -e '${gateDir}/src-go/gitsby-linux-arm64' ]] && grep -qxF 'remote-tests.bash --bin linux/arm64 ${gateDir}/src-go/gitsby-linux-arm64 --host vmDebARM64' '${gateCalls}' && ! grep -q '^macho-universal' '${gateCalls}' && ! grep -qE '^go build .*gitsby-(darwin|freebsd)' '${gateCalls}' && grep -qxF 'Remote tests ........: cicd/remote-tests.bash (only vmDebARM64, from --remote-host)' '${gateOut}'"
 		fAssert "[dg867] and refuses a box config.bash lacks, or a run with no remote tests, before any step"  fGateRemoteHostRefuses
+		fGateOnly remote --remote-host b26 --remote-host vm925w --remote-host b29w
+		fAssert "[dgcbm] --remote-host naming both Windows boxes says only the first free one runs" \
+			bash -c "[[ '${gateRc}' == 0 ]] && grep -qE '^remote-tests\.bash .*--host b26 --host vm925w --host b29w\$' '${gateCalls}' && grep -qxF 'Remote tests ........: cicd/remote-tests.bash (only b26; first free of vm925w b29w, from --remote-host)' '${gateOut}'"
+		fAssert "[dgcbn] cicd.bash --help gives --remote-host as the arm64 way in for a plain run only, since --quick refuses it" \
+			bash -c "out=\$('${gateDir}/cicd/cicd.bash' --help) && grep -qF 'A plain or --quick run builds no arm64, except a plain run whose --remote-host names that box.' <<< \"\$out\" && ! grep -qF -- '--quick included' <<< \"\$out\""
 		fGateOnly remote --backlog-run-full
 		fAssert "[dgbzf] --backlog-run-full builds arm64 too, and hands the harness every box" \
 			bash -c "[[ '${gateRc}' == 0 ]] && grep -qF 'macho-universal.bash ${gateDir}/src-go/gitsby-darwin-universal ' '${gateCalls}' && grep -qxF 'remote-tests.bash --mac-bin ${gateDir}/src-go/gitsby-darwin-universal --bin freebsd/amd64 ${gateDir}/src-go/gitsby-freebsd-amd64 --bin linux/arm64 ${gateDir}/src-go/gitsby-linux-arm64' '${gateCalls}'"
+		fGateOnly remote --slow
+		fAssert "[dgccm] and so does --slow, the other name for --long" \
+			bash -c "[[ '${gateRc}' == 0 ]] && grep -qF 'macho-universal.bash ${gateDir}/src-go/gitsby-darwin-universal ' '${gateCalls}' && grep -qE '^remote-tests\.bash .*--bin linux/arm64 ' '${gateCalls}'"
 		fGateOnly remote --merge-gate
 		fAssert "[dgbzg] and so does --merge-gate" \
 			bash -c "[[ '${gateRc}' == 0 ]] && grep -qF 'macho-universal.bash ${gateDir}/src-go/gitsby-darwin-universal ' '${gateCalls}' && grep -qE '^remote-tests\.bash .*--bin linux/arm64 ' '${gateCalls}'"
@@ -10399,17 +10479,25 @@ sys.exit(0 if 0 < ms < 120000 else 1)' "${root}/assets/demo.gif"
 		git -C "${gateDir}" fetch --quiet && git -C "${gateDir}" merge --quiet --ff-only '@{u}'
 		sed -i 's/^10$/theirs/' "${gateOther}/near.txt" && git -C "${gateOther}" commit --quiet -m theirs -- near.txt && git -C "${gateOther}" push --quiet 2>/dev/null
 		sed -i 's/^12$/mine/' "${gateDir}/near.txt" && git -C "${gateDir}" add near.txt && echo later >> "${gateDir}/near.txt"
-		fGateOnly sync
-		fAssert "[dg5p2] stage 0 puts back a staged edit near what it fast-forwarded over, still staged" \
-			bash -c "[[ '${gateRc}' == 0 && \"\$(git -C '${gateDir}' rev-parse HEAD)\" == \"\$(git -C '${gateOther}' rev-parse HEAD)\" && \"\$(git -C '${gateDir}' show :near.txt | sed -n '10p;12p' | paste -sd ' ' -)\" == 'theirs mine' && \"\$(tail -n 1 '${gateDir}/near.txt')\" == later && \"\$(git -C '${gateDir}' stash list --format=%s)\" == 'On main: older' ]]"
+		if fHasMergeBase "${gateDir}"; then
+			fGateOnly sync
+			fAssert "[dg5p2] stage 0 puts back a staged edit near what it fast-forwarded over, still staged" \
+				bash -c "[[ '${gateRc}' == 0 && \"\$(git -C '${gateDir}' rev-parse HEAD)\" == \"\$(git -C '${gateOther}' rev-parse HEAD)\" && \"\$(git -C '${gateDir}' show :near.txt | sed -n '10p;12p' | paste -sd ' ' -)\" == 'theirs mine' && \"\$(tail -n 1 '${gateDir}/near.txt')\" == later && \"\$(git -C '${gateDir}' stash list --format=%s)\" == 'On main: older' ]]"
+		else
+			fSkipBlock "git before 2.40, which stops there as [dg5p4] checks"
+		fi
 		git -C "${gateDir}" reset --quiet --hard '@{u}'
 		echo mine > "${gateDir}/mine2.txt" && git -C "${gateDir}" add mine2.txt && git -C "${gateDir}" commit --quiet -m mine2 -- mine2.txt
 		sed -i 's/^14$/theirs/' "${gateOther}/near.txt" && git -C "${gateOther}" commit --quiet -m theirs2 -- near.txt && git -C "${gateOther}" push --quiet 2>/dev/null
 		sed -i 's/^12$/mine/' "${gateDir}/near.txt" && git -C "${gateDir}" add near.txt && echo later >> "${gateDir}/near.txt"
 		syncHead="$(git -C "${gateDir}" rev-parse HEAD)"
-		fGateOnly sync
-		fAssert "[dg5p3] and over a merge" \
-			bash -c "[[ '${gateRc}' == 0 && \"\$(git -C '${gateDir}' rev-parse HEAD^2)\" == \"\$(git -C '${gateOther}' rev-parse HEAD)\" && \"\$(git -C '${gateDir}' show :near.txt | sed -n '12p;14p' | paste -sd ' ' -)\" == 'mine theirs' && \"\$(tail -n 1 '${gateDir}/near.txt')\" == later && \"\$(git -C '${gateDir}' stash list --format=%s)\" == 'On main: older' ]]"
+		if fHasMergeBase "${gateDir}"; then
+			fGateOnly sync
+			fAssert "[dg5p3] and over a merge" \
+				bash -c "[[ '${gateRc}' == 0 && \"\$(git -C '${gateDir}' rev-parse HEAD^2)\" == \"\$(git -C '${gateOther}' rev-parse HEAD)\" && \"\$(git -C '${gateDir}' show :near.txt | sed -n '12p;14p' | paste -sd ' ' -)\" == 'mine theirs' && \"\$(tail -n 1 '${gateDir}/near.txt')\" == later && \"\$(git -C '${gateDir}' stash list --format=%s)\" == 'On main: older' ]]"
+		else
+			fSkipBlock "git before 2.40, which stops there as [dg5p4] checks"
+		fi
 		## A git before 2.40 can't merge it, so stage 0 stops there as before, with the edit still staged.
 		git -C "${gateDir}" reset --quiet --hard '@{u}'
 		sed -i 's/^16$/theirs/' "${gateOther}/near.txt" && git -C "${gateOther}" commit --quiet -m theirs3 -- near.txt && git -C "${gateOther}" push --quiet 2>/dev/null
@@ -11622,7 +11710,7 @@ GHEOF
 	## walkstore on the Enterprise host alone, and answers for GH_HOST's host when none is named.
 	local tw="${fg}/tokwalk"
 	mkdir -p "${tw}/home" "${tw}/bin" "${tw}/ghcfg"
-	## The fakes' helpers answer any host as gh 2.96 and glab 1.53 do: gh with GH_TOKEN for github.com and GH_ENTERPRISE_TOKEN for any other host, glab with GITLAB_TOKEN for every host. Each 'repo clone' starts a git that asks for TW_ASK's host, gh's with its own helper for the clone's host passed with -c, as gh does, and glab's and tea's with none (2026120313535843). gh's 'repo sync' passes its helper with no host, through GH_PATH, as gh 2.96's fetch, pull and push do (2026120317325583), and so does 'pr checkout' through gh's default alias 'co', which 'alias list' names (2026120419332699). 'repo clone' names GH_PATH too, as gh 2.96 does, scoped to the URL's host. With no token for a host, the helper answers from gh's own login there, which TW_GHSTORE names (2026120718074366).
+	## The fakes' helpers answer any host as gh 2.96 and glab 1.53 do: gh with GH_TOKEN for github.com and GH_ENTERPRISE_TOKEN for any other host, glab with GITLAB_TOKEN for every host. Each 'repo clone' starts a git that asks for TW_ASK's host, gh's with its own helper for the clone's host passed with -c, as gh does, and glab's and tea's with none (2026120313535843). gh's 'repo sync' passes its helper with no host, through GH_PATH, as gh 2.96's fetch, pull and push do (2026120317325583), and so does 'pr checkout' through gh's default alias 'co', which 'alias list' names (2026120419332699), with 'rc' for 'repo clone', whose host gitsby reads after the expansion (2026120818224971). 'repo clone' names GH_PATH too, as gh 2.96 does, scoped to the URL's host. With no token for a host, the helper answers from gh's own login there, which TW_GHSTORE names (2026120718074366).
 	fStub "${tw}/bin/gh" <<'GHEOF'
 #!/usr/bin/env bash
 if [[ " $* " == *" --user "* ]]; then
@@ -11633,7 +11721,7 @@ if [[ " $* " == *" --user "* ]]; then
 fi
 line="$* gh=${GH_TOKEN:-} ghe=${GH_ENTERPRISE_TOKEN:-}"
 [[ -n "${TW_LOG:-}" ]] && echo "${line}" >> "${TW_LOG}"
-[[ "$1 $2" == "alias list" ]] && { echo 'co: pr checkout'; exit 0; }
+[[ "$1 $2" == "alias list" ]] && { printf 'co: pr checkout\nrc: repo clone\n'; exit 0; }
 [[ "$1" == co ]] && set -- pr checkout "${@:2}"
 [[ "$1 $2" == "pr -b" ]] && set -- pr "${@:4}"
 if [[ "$1 $2 $3" == "auth git-credential get" ]]; then
@@ -11769,10 +11857,22 @@ FSEOF
 		"plain git, the same"
 		"raw git asked for the Gitea host on port 3000, in a folder whose origin names that port"
 		"plain git, the same"
+		"raw gh label clone naming another host, on Enterprise"
+		"raw gh extension install naming another host, on Enterprise"
+		"raw gh repo create with a --template= naming another host, on Enterprise"
+		"raw gh repo clone naming another host before a colon, on Enterprise"
+		"raw gh repo view naming a host with no dot, on Enterprise"
+		"raw gh through an alias for repo clone, naming another host, on Enterprise"
+		"raw gh label clone naming a ghe.com tenant, in a github.com account's folder"
+		"raw gh api over plain http to the account's own host, on Enterprise"
+		"raw gh api to the account's own host on another port, on Enterprise"
+		"raw glab api over plain http to the account's own host"
+		"raw glab api to the account's own host on another port"
 	)
 	local -a twWhere=( gh/gt/proj gh/gt/proj gh/gt/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/proj gh/proj gl/proj
 		ghe/proj ghe/proj gl/feat ghe/proj ghe/proj gl/proj bad/proj bad/proj bad/proj gh/proj loose/gt loose/gh loose/gh
-		ghe/proj gl/proj gh/gt/proj gh/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/gt/p443 gh/gt/p443 gh/gt/p3000 gh/gt/p3000 )
+		ghe/proj gl/proj gh/gt/proj gh/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/gt/p443 gh/gt/p443 gh/gt/p3000 gh/gt/p3000
+		ghe/proj ghe/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/proj ghe/proj ghe/proj gl/proj gl/proj )
 	local -a twRun=(
 		"printf 'protocol=https\nhost=github.com\n\n' | env ${twEnv} git credential fill"
 		"printf 'protocol=https\nhost=github.com\n\n' | ${twG} raw git credential fill"
@@ -11809,6 +11909,17 @@ FSEOF
 		"printf 'url=https://gitea.walk.test:8443/acme/proj.git\n\n' | env ${twEnv} git credential fill"
 		"printf 'url=https://gitea.walk.test:3000/acme/proj.git\n\n' | ${twG} raw git credential fill"
 		"printf 'url=https://gitea.walk.test:3000/acme/proj.git\n\n' | env ${twEnv} git credential fill"
+		"${twGhe} ${twG} raw gh label clone evil.walk.test/acme/proj"
+		"${twGhe} ${twG} raw gh extension install evil.walk.test/acme/gh-x"
+		"${twGhe} ${twG} raw gh repo create acme/new --template=evil.walk.test/acme/proj"
+		": > '${tw}/gh.log'; ${twGhe} ${twG} raw gh repo clone evil.walk.test:acme/proj; cat '${tw}/gh.log'"
+		"${twGhe} ${twG} raw gh repo view intranet/acme/proj"
+		"${twGhe} ${twG} raw gh rc evil.walk.test/acme/proj"
+		"${twG} raw gh label clone acme.ghe.com/acme/proj"
+		"${twGhe} ${twG} raw gh api http://ghe.walk.test/api/v3/user"
+		"${twGhe} ${twG} raw gh api https://ghe.walk.test:8443/api/v3/user"
+		"${twG} raw glab api http://gitlab.walk.test/api/v4/user"
+		"${twG} raw glab api https://gitlab.walk.test:8080/api/v4/user"
 	)
 	for twItem in "${!twRun[@]}"; do
 		fAssertNotOut "[dfh5s] no token for a host it isn't for: ${twWhat[twItem]}"  'tok_walk_' \
@@ -11836,9 +11947,12 @@ FSEOF
 		"a git raw gh pr -b xx checkout starts, asking for the Enterprise host through gh's fetch helper"
 		"raw git asked for the Gitea host on port 443, in a folder whose origin names that port"
 		"plain git, the same"
+		"raw gh repo clone with a dotted 3-part folder after the repo, on Enterprise"
+		"raw gh api to the account's own host on port 443, on Enterprise"
+		"raw glab api to the account's own host's URL"
 	)
-	twWhere=( gh/gt/proj gh/proj gh/gt/proj ghe/proj ghe/proj ghe/proj gh/proj gl/proj gl/proj gh/gt/proj loose/gh ghe/proj gl/proj gh/gt/proj gh/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/gt/p443 gh/gt/p443 )
-	local -a twWant=( gt gh gt ghe ghe ghe gh gl gl gt hand ghe gl gt gt ghe ghe ghe ghe gt gt )
+	twWhere=( gh/gt/proj gh/proj gh/gt/proj ghe/proj ghe/proj ghe/proj gh/proj gl/proj gl/proj gh/gt/proj loose/gh ghe/proj gl/proj gh/gt/proj gh/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/gt/p443 gh/gt/p443 ghe/proj ghe/proj gl/proj )
+	local -a twWant=( gt gh gt ghe ghe ghe gh gl gl gt hand ghe gl gt gt ghe ghe ghe ghe gt gt ghe ghe gl )
 	twRun=(
 		"printf 'protocol=https\nhost=gitea.walk.test\n\n' | env ${twEnv} git credential fill"
 		"printf 'protocol=https\nhost=github.com\n\n' | env ${twEnv} git credential fill"
@@ -11861,6 +11975,9 @@ FSEOF
 		"${twGhe} TW_ASK=ghe.walk.test ${twG} raw gh pr -b xx checkout 1"
 		"printf 'url=https://gitea.walk.test:443/acme/proj.git\n\n' | ${twG} raw git credential fill"
 		"printf 'url=https://gitea.walk.test:443/acme/proj.git\n\n' | env ${twEnv} git credential fill"
+		": > '${tw}/gh.log'; ${twGhe} TW_ASK=ghe.walk.test ${twG} raw gh repo clone acme/proj some.dir/x/y; cat '${tw}/gh.log'"
+		"${twGhe} ${twG} raw gh api https://ghe.walk.test:443/api/v3/user"
+		"${twG} raw glab api https://gitlab.walk.test/api/v4/user"
 	)
 	for twItem in "${!twRun[@]}"; do
 		fAssertOut "[dfh5t] and the token still goes to its own host: ${twWhat[twItem]}"  "tok_walk_${twWant[twItem]}" \
@@ -11909,7 +12026,7 @@ FSEOF
 		bash -c "cd '${fgRepo}' && PATH='${fgPath}' FAKE_TEA_USER=someoneelse FAKE_TEA_VERSION=0.11.0 '${gitsby}' -NoFetch --config '${fg}/tea-acct.shcl' raw tea whoami 2>&1"
 	: > "${fg}/refused.log"
 	fAssert "[ddk6c] and -q refuses the older one, before tea runs" \
-		bash -c "cd '${fgRepo}' && ! PATH='${fgPath}' FAKE_TEA_USER=someoneelse FAKE_TEA_LOG='${fg}/refused.log' '${gitsby}' -q -NoFetch --config '${fg}/tea-acct.shcl' raw tea whoami 2>/dev/null && ! grep -q '^whoami' '${fg}/refused.log'"
+		bash -c "cd '${fgRepo}' && fRefuses env PATH='${fgPath}' FAKE_TEA_USER=someoneelse FAKE_TEA_LOG='${fg}/refused.log' '${gitsby}' -q -NoFetch --config '${fg}/tea-acct.shcl' raw tea whoami && ! grep -q '^whoami' '${fg}/refused.log'"
 	fAssertOut "[ddk6d] saying which login it would have used"  "its own login for git\.example\.test, not as 'giteauser'" \
 		bash -c "cd '${fgRepo}' && PATH='${fgPath}' FAKE_TEA_USER=someoneelse '${gitsby}' -q -NoFetch --config '${fg}/tea-acct.shcl' raw tea whoami 2>&1"
 	fAssertOut "[df047] with the reason and the fix as notes under it"  "^  Fix:  Update tea, or run it anyway with --any-identity\.$" \
@@ -12099,6 +12216,15 @@ FSEOF
 	cp "${fg}/old2xname/config.shcl" "${fg}/old2xname.shcl"
 	fAssertOut "[dgb3k] a 2.x file kept for a quoted name or for items under email gets a Fix for that, from account list and account set"  '^ok$' \
 		bash -c "cd '${fgRepo}' && a=\$(PATH='${fgPath}' '${gitsby}' -NoFetch --config '${fg}/old2xname/config.shcl' account list 2>&1); b=\$(PATH='${fgPath}' '${gitsby}' -q -NoFetch --config '${fg}/old2xname/config.shcl' account set work user u 2>&1); c=\$(PATH='${fgPath}' '${gitsby}' -NoFetch --config '${fg}/old2xitems/config.shcl' account list 2>&1); [[ \$a == *'Take the quotes off the name on line 2'* && \$b == *'Take the quotes off the name on line 2'* && \$c == *'Replace the * items under line 2'* && \$a\$b\$c != *'in quotes'* ]] && cmp -s '${fg}/old2xname/config.shcl' '${fg}/old2xname.shcl' && echo ok"
+	## A line the conversion can't follow, after the one the file is kept for, leaves that line's
+	## Fix as it is. A '#' on a line 2.x skipped says when that line ended a block, since a later
+	## line then reads differently.
+	mkdir -p "${fg}/old2xlater" "${fg}/old2xparen"
+	printf 'account: work\n\tname: it'"'"'s a"b#c \\x\n\t"user": u\n\n#\n# This config file format is SHCL.\n# "Simple Hierarchical Config Language"\n#\n' > "${fg}/old2xlater/config.shcl"
+	printf 'account: work\n\tname: n\n(\n\temail: e@x\n\n#\n# This config file format is SHCL.\n# "Simple Hierarchical Config Language"\n#\n' > "${fg}/old2xparen/config.shcl"
+	cp "${fg}/old2xparen/config.shcl" "${fg}/old2xparen.shcl"
+	fAssertOut "[dgc9v] a 2.x file kept for a value no quote fits keeps the quote Fix with a quoted name after it, and a '#' Fix names the line it changes, from account list and account set"  '^ok$' \
+		bash -c "cd '${fgRepo}' && a=\$(PATH='${fgPath}' '${gitsby}' -NoFetch --config '${fg}/old2xlater/config.shcl' account list 2>&1 | tr '\\n' ' ' | tr -s ' '); b=\$(PATH='${fgPath}' '${gitsby}' -NoFetch --config '${fg}/old2xparen/config.shcl' account list 2>&1 | tr '\\n' ' ' | tr -s ' '); c=\$(PATH='${fgPath}' '${gitsby}' -q -NoFetch --config '${fg}/old2xparen/config.shcl' account set work user u 2>&1 | tr '\\n' ' ' | tr -s ' '); w='Put a # at the start of line 3, then run this again. Line 4 then reads differently, since the old format ended a block at line 3.'; [[ \$a == *'Put the value on line 2 in quotes'* && \$a != *'indent'* && \$b == *\"\$w\"* && \$c == *\"\$w\"* ]] && cmp -s '${fg}/old2xparen/config.shcl' '${fg}/old2xparen.shcl' && echo ok"
 	## The same on a file the last build on shcl 2.x wrote itself, compiled here from its commit.
 	## Nothing may be downloaded in this suite, so its shcl module has to be in the module cache
 	## already. go.mod lists it for the Go tests, so the lint and unit test stages fetch it.
@@ -12611,3 +12737,6 @@ fEcho_Clean "passed: ${pass}, failed: ${fail}, skipped: ${skips}"
 ##		- 20261208 JC: The backlog gate fails a closed item with no Closed reason row, [dgc2a] and [dgc2b].
 ##		- 20261208 JC: The stop check counts a step behind git -c or -C, [dgc2s]. [dg87g] reads past any git option and show --format=, and walks n8git, [dgc2r]. [dg5jg] reads goBin as a run, an fAssertFail on ls-remote, and 4 more forms, [dgc2q].
 ##		- 20261208 JC: The publisher with a staged edit and an untracked file in the way leaves that edit unstaged, staged only in the kept stash, [dgc37].
+##		- 20261208 JC: Checks of the merged stash restore skip on a git before 2.40, and [dgc8v] pins that git's answer with a staged edit and an untracked file in the way. [ddk6c] goes through fRefuses, and [dg5jg] reads a negated run behind env, PATH= or a group, and one turned around by exit 1, [dgc2q].
+##		- 20261208 JC: A 2.x file kept for a value no quote fits keeps the quote Fix with a quoted name after it, and a '#' Fix names the line it changes, [dgc9v].
+##		- 20261208 JC: Stage 7's plan names the first free Windows box when it skips arm64 or --remote-host names both, [dgbze] changed, [dgcbm], [dgcbn].

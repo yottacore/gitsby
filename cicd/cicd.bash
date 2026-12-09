@@ -57,7 +57,7 @@
 ##	   --leakcheck         run every leak check even under --quick or --no-fuzz: a soak test of the everyday commands, and CodeQL over the Go code and its vendored dependencies for each release OS and over the pipeline's Python and the libraries it imports, with the heap profiles and CodeQL's reports kept in cicd/artifacts/leakcheck/
 ##	   --no-leakcheck      skip the leak checks
 ##	   --long              everything, with the arm64 builds: the universal Mac dogfood, and stage 7 on the arm64 box with its cross-builds.
-##	                       A plain run, --quick included, builds no arm64 unless --remote-host names that box.
+##	                       A plain or --quick run builds no arm64, except a plain run whose --remote-host names that box.
 ##	                       --backlog-run-full and --merge-gate build them too
 ##	       --slow          alias for --long
 ##	   --container         run stages 1-4 and the demo gif, or the quick run, in the pinned image from cicd/container/Dockerfile, and build dogfood and stage 7 with its Go (the default)
@@ -1099,10 +1099,18 @@ elif ((DO_DEMOGIF)); then
 else
 	fEcho_Clean "Demo gif ............: $(fOffWhy demogif)"
 fi
+## The harness runs every Mac and Unix box it's given, but only the first free Windows box of those.
+fRemotePlanBoxes(){
+	local name winList=" ${REMOTE_WINDOWS_HOSTS[*]%%:*} " others=() wins=()
+	for name in "${remoteHosts[@]}"; do if [[ "${winList}" == *" ${name} "* ]]; then wins+=("${name}"); else others+=("${name}"); fi; done
+	if ((${#wins[@]} < 2)); then echo "${remoteHosts[*]}"
+	elif ((${#others[@]})); then echo "${others[*]}; first free of ${wins[*]}"
+	else echo "first free of ${wins[*]}"; fi
+}
 if ((doRemote)) && [[ -f "${REMOTE_TEST_CMD[0]:-}" ]] && ((${#armSkipped[@]})); then
-	fEcho_Clean "Remote tests ........: ${REMOTE_TEST_CMD[*]} (${remoteHosts[*]}; not ${armSkipped[*]}, which runs with --long or --remote-host)"
+	fEcho_Clean "Remote tests ........: ${REMOTE_TEST_CMD[*]} ($(fRemotePlanBoxes); not ${armSkipped[*]}, which runs with --long or --remote-host)"
 elif ((doRemote)) && [[ -f "${REMOTE_TEST_CMD[0]:-}" ]] && ((${#remoteHosts[@]})); then
-	fEcho_Clean "Remote tests ........: ${REMOTE_TEST_CMD[*]} (only ${remoteHosts[*]}, from --remote-host)"
+	fEcho_Clean "Remote tests ........: ${REMOTE_TEST_CMD[*]} (only $(fRemotePlanBoxes), from --remote-host)"
 elif ((doRemote)) && [[ -f "${REMOTE_TEST_CMD[0]:-}" ]]; then
 	fEcho_Clean "Remote tests ........: ${REMOTE_TEST_CMD[*]} (${REMOTE_MAC_HOSTS[*]%%:*} ${REMOTE_UNIX_HOSTS[*]%%:*}; first free of ${REMOTE_WINDOWS_HOSTS[*]%%:*})"
 elif ((doRemote)); then
@@ -1644,3 +1652,4 @@ fEcho_Clean
 ##		- 2026-12-05 JC: The commit-time reads (build epoch, demo epoch) turn log.showSignature off, since its check printed ahead of the value.
 ##		- 2026-12-05 JC: --remote-host runs stage 7 on the boxes it names only, with only the builds they use.
 ##		- 2026-12-08 JC: arm64 builds only with --long, --slow, --backlog-run-full, --merge-gate, or a --remote-host naming the arm64 box. A plain or --quick run dogfoods an amd64 Mac build and leaves that box out.
+##		- 2026-12-08 JC: The plan says only the first free Windows box runs, and --help no longer offers --remote-host to --quick.

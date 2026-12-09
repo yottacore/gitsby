@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yottacore/gitsby/internal/kit/gittest"
 )
@@ -975,7 +976,7 @@ func TestGhTokenStaysHome(t *testing.T) { // [dfh5w]
 		t.Setenv("GH_HOST", c.ghHost)
 		t.Setenv("GH_REPO", c.ghRepo)
 		a := newApp(newPrinter())
-		a.acct.credHost, a.acct.toolHosts = c.cred, ghNamedHosts(strings.Fields(c.args))
+		a.acct.credHost, a.acct.ghArgs = c.cred, strings.Fields(c.args)
 		if got := a.tokenElsewhere(a.ghPointedAt()); got != c.elsewhere {
 			t.Errorf("%s: %q GH_HOST=%q GH_REPO=%q -> %q, want %q", c.cred, c.args, c.ghHost, c.ghRepo, got, c.elsewhere)
 		}
@@ -1839,6 +1840,8 @@ func TestGitTokenGapMatchesGit(t *testing.T) { // [dgc1y]
 		"git@ghe.example.test:acme/proj.git": "", "ssh://git@ghe.example.test:2222/acme/proj.git": "", "": "", "/srv/proj.git": "",
 		"https://[::1]:3000/acme/proj.git": "port 3000", "https://[::1]/acme/proj.git": "", "https://ghe.example.test:3000?x=@y:443": "port 3000",
 		"https://ghe.example.test:3000/acme/proj.git": "port 3000", "http://ghe.example.test/acme/proj.git": "plain http",
+		// Userinfo with a password and no port: dropping it would read 'pw@ghe.example.test' as a port. Not in the git loop above, since git never asks a helper when the URL carries the password.
+		"https://bob:pw@ghe.example.test/acme/proj.git": "", "https://bob:pw@ghe.example.test:3000/acme/proj.git": "port 3000",
 	} {
 		got := gitTokenGap(url)
 		if (want == "") != (got == "") || !strings.Contains(got, want) {
@@ -1976,11 +1979,12 @@ func TestSplitRemoteURLHostEnds(t *testing.T) { // [dfjxd]
 	a := newApp(newPrinter())
 	a.acct.credHost = "ghe.example.test"
 	for _, arg := range []string{"http://127.0.0.1:9?@ghe.example.test/x", "http://127.0.0.1:9#@ghe.example.test/x"} {
-		if x := a.tokenElsewhere(ghNamedHosts([]string{"api", arg})); x != "127.0.0.1" {
-			t.Errorf("gh api %q: elsewhere %q, want 127.0.0.1", arg, x)
+		// The server is named with its scheme and port since 2026120818224952, which marks plain http as never the token's host.
+		if x := a.tokenElsewhere(ghNamedHosts([]string{"api", arg})); x != "http://127.0.0.1:9" {
+			t.Errorf("gh api %q: elsewhere %q, want http://127.0.0.1:9", arg, x)
 		}
-		if x := a.tokenElsewhere(glabNamedHosts([]string{"api", arg})); x != "127.0.0.1" {
-			t.Errorf("glab api %q: elsewhere %q, want 127.0.0.1", arg, x)
+		if x := a.tokenElsewhere(glabNamedHosts([]string{"api", arg})); x != "http://127.0.0.1:9" {
+			t.Errorf("glab api %q: elsewhere %q, want http://127.0.0.1:9", arg, x)
 		}
 	}
 }
@@ -2023,5 +2027,205 @@ func TestGhTokenAskedForItsHost(t *testing.T) { // [dfjxf]
 	}
 	if !strings.Contains(fragmentHelper(true), `gh auth token --user "$u" --hostname "$h"`) {
 		t.Error("the fragment helper asks gh with no host")
+	}
+}
+
+// gh takes a repo where ghRepoPlaces says, and reads a host there whether or not it has a dot. Each row is walked: a bare repo, each repo flag in both spellings, a colon where repo clone reads one, and in a row that takes only the first word, every value flag ahead of the repo and a second word after it, which isn't read (2026120818224971).
+func TestGhReposWhereGhTakesThem(t *testing.T) { // [dgc83]
+	named := func(args ...string) bool { return slices.Contains(ghNamedHosts(args), "intranet") }
+	for key, place := range ghRepoPlaces {
+		cmd := strings.Fields(key)
+		with := func(more ...string) []string { return append(slices.Clone(cmd), more...) }
+		if !named(with("intranet/a/b")...) {
+			t.Errorf("%s intranet/a/b: no host", key)
+		}
+		for _, f := range place.repoFlags {
+			if !named(with(f, "intranet/a/b")...) || (strings.HasPrefix(f, "--") && !named(with(f+"=intranet/a/b")...)) {
+				t.Errorf("%s %s intranet/a/b: no host", key, f)
+			}
+		}
+		if place.colon && !named(with("intranet:a/b")...) {
+			t.Errorf("%s intranet:a/b: no host", key)
+		}
+		if !place.firstOnly {
+			continue
+		}
+		if named(with("a/b", "intranet/c/d")...) {
+			t.Errorf("%s a/b intranet/c/d: read the second word", key)
+		}
+		for _, v := range place.valueFlags {
+			if !named(with(v, "x", "intranet/a/b", "y.z/c/d")...) {
+				t.Errorf("%s %s x intranet/a/b: no host", key, v)
+			}
+		}
+	}
+	for in, want := range map[string]string{
+		"label clone evil.test/a/b":                     "evil.test",
+		"extension install evil.test/o/gh-x":            "evil.test",
+		"ext install intranet/o/gh-x":                   "intranet",
+		"repo create acme/new --template=evil.test/a/b": "evil.test",
+		"repo clone evil.test:acme/proj":                "evil.test",
+		"repo clone git@intranet:acme/proj":             "intranet",
+		"repo view intranet/a/b":                        "intranet",
+		"repo view --json name -q .name intranet/a/b":   "intranet",
+		"repo sync -b release/v1/x":                     "",
+		"repo clone a/b some.dir/x/y":                   "",
+		"repo clone -- intranet/a/b some.dir/x/y":       "intranet",
+		"repo clone --no-upstream intranet/a/b x.y/c/d": "intranet",
+		"--no-upstream intranet/a/b repo clone x.y/c/d": "intranet",
+		"-u up repo clone intranet/a/b":                 "intranet",
+		"repo clone  intranet/a/b":                      "intranet",
+		"--version repo clone evil.example/a/b":         "evil.example",
+		"repo list my.org/a/b":                          "my.org",
+		"repo list intranet/a/b":                        "",
+		"release upload v1 out.d/x/y.tgz":               "",
+		"api https://evil.test/x":                       "evil.test",
+		"api https://evil.test:8443/x":                  "evil.test:8443",
+		"my-ext evil.test/a/b":                          "evil.test",
+		"my-ext intranet/a/b":                           "",
+		"issue develop 1 --branch-repo=intranet/a/b":    "intranet",
+		"repo sync acme/proj --source intranet/a/b":     "intranet",
+		"skill install acme.ghe.com/a/b --agent x":      "acme.ghe.com",
+		"skill preview a/b acme.ghe.com/c/d":            "",
+	} {
+		args := strings.Split(in, " ")
+		if got := strings.Join(ghNamedHosts(args), " "); got != want {
+			t.Errorf("%q -> %q, want %q", in, got, want)
+		}
+	}
+}
+
+// A URL on the account's host names another server where it gives another https port, or plain http, which the token never goes over, for gh and glab alike. https's own 443, a bare ':', and an ssh URL's port, which isn't the API's, name the host itself (2026120818224952).
+func TestURLOnAnotherPortOrHTTPGetsNoToken(t *testing.T) { // [dgc84]
+	a := newApp(newPrinter())
+	for _, c := range []struct{ cred, url, elsewhere string }{
+		{"ghe.example.test", "https://ghe.example.test:8443/api/v3/user", "ghe.example.test:8443"},
+		{"ghe.example.test", "http://ghe.example.test/api/v3/user", "http://ghe.example.test"},
+		{"ghe.example.test", "http://ghe.example.test:443/api/v3/user", "http://ghe.example.test:443"},
+		{"ghe.example.test", "http://user@ghe.example.test:80/x", "http://ghe.example.test:80"},
+		{"ghe.example.test", "https://[::1]:8443/x", "[::1]:8443"},
+		{"ghe.example.test", "https://ghe.example.test/api/v3/user", ""},
+		{"ghe.example.test", "https://ghe.example.test:443/api/v3/user", ""},
+		{"ghe.example.test", "https://ghe.example.test:/api/v3/user", ""},
+		{"ghe.example.test", "git+https://ghe.example.test:8443/a/b", "ghe.example.test:8443"},
+		{"ghe.example.test", "ssh://git@ghe.example.test:2222/a/b", ""},
+		{"gitlab.example.test", "http://gitlab.example.test/api/v4/user", "http://gitlab.example.test"},
+		{"gitlab.example.test", "https://gitlab.example.test:8080/api/v4/user", "gitlab.example.test:8080"},
+	} {
+		a.acct.credHost = c.cred
+		if got := a.tokenElsewhere(ghNamedHosts([]string{"api", c.url})); got != c.elsewhere {
+			t.Errorf("gh api %s: elsewhere %q, want %q", c.url, got, c.elsewhere)
+		}
+		if got := a.tokenElsewhere(ghNamedHosts([]string{"repo", "view", "-R", c.url})); got != c.elsewhere {
+			t.Errorf("gh repo view -R %s: elsewhere %q, want %q", c.url, got, c.elsewhere)
+		}
+		if got := a.tokenElsewhere(glabNamedHosts([]string{"api", c.url})); got != c.elsewhere {
+			t.Errorf("glab api %s: elsewhere %q, want %q", c.url, got, c.elsewhere)
+		}
+	}
+}
+
+// raw gh's hosts are read from the command its alias stands for, with gh's aliases read once and only when a command word isn't one of gh's own. A shell alias has each word read as gh reads a repo (2026120818224971).
+func TestGhHostsReadAfterAliases(t *testing.T) { // [dgc85]
+	logFile := logCalls(t, "gh", `[ "$1 $2" = "alias list" ] && printf '%s\n' 'rc: repo clone' 'lc: label clone' "sc: '!gh repo clone \"\$1\"'"`)
+	for _, c := range []struct {
+		args  string
+		want  string
+		reads int
+	}{
+		{"rc intranet/a/b", "intranet", 1},
+		{"lc evil.test/a/b", "evil.test", 1},
+		{"sc intranet/a/b", "intranet", 1},
+		{"rc a/b some.dir/x/y", "", 1},
+		{"label clone intranet/a/b", "intranet", 0},
+		{"pr list", "", 0},
+	} {
+		if err := os.WriteFile(logFile, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		a := newApp(newPrinter())
+		a.acct.credHost, a.acct.ghArgs = "ghe.example.test", strings.Fields(c.args)
+		a.ghArgHosts()
+		if got := a.tokenElsewhere(a.ghArgHosts()); got != c.want {
+			t.Errorf("gh %s: elsewhere %q, want %q", c.args, got, c.want)
+		}
+		if n := callsTo(t, logFile, "alias list"); n != c.reads {
+			t.Errorf("gh %s read the aliases %d times, want %d", c.args, n, c.reads)
+		}
+	}
+}
+
+// Every row of ghRepoPlaces that gh 2.96 sends its first request for is run against real gh, with a dead proxy, and the host gh asks for has to be one ghNamedHosts names. The folder and skill-name places, and a dotless word in a command with no row, are run too, and gh mustn't ask that host. The other rows, whose first request goes to the repo gitsby's folder names, are pinned by [dgc83] and read from gh's source.
+func TestGhRowsMatchRealGh(t *testing.T) { // [dgc86]
+	if runtime.GOOS == "windows" {
+		t.Skip("the walk runs gh 2.96 on Linux and macOS")
+	}
+	gh, err := exec.LookPath("gh")
+	if err != nil {
+		t.Skip("no gh")
+	}
+	if out, _ := exec.Command(gh, "--version").Output(); !strings.HasPrefix(string(out), "gh version 2.96.") {
+		t.Skip("gh isn't 2.96")
+	}
+	dir := t.TempDir()
+	repo := filepath.Join(dir, "repo")
+	for _, args := range [][]string{{"init", "-q", repo}, {"-C", repo, "remote", "add", "origin", "https://ghe.walk.test/acme/proj.git"}} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %q: %v %s", args, err, out)
+		}
+	}
+	base := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "GH_CONFIG_DIR=" + filepath.Join(dir, "gh"), "DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent", "GH_DEBUG=api", "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "HTTPS_PROXY=http://127.0.0.1:1", "HTTP_PROXY=http://127.0.0.1:1", "NO_PROXY=", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + filepath.Join(dir, "gitconfig")}
+	ghe := []string{"GH_HOST=ghe.walk.test", "GH_ENTERPRISE_TOKEN=tok_fake"}
+	dotcom := []string{"GH_TOKEN=tok_fake"}
+	for _, c := range []struct {
+		args, asks, host string
+		env              []string
+	}{
+		{"repo clone intranet/a/b", "https://intranet/", "intranet", ghe},
+		{"repo clone -u up intranet/a/b", "https://intranet/", "intranet", ghe},
+		{"repo clone intranet:a/b", "https://intranet/", "intranet", ghe},
+		{"repo create intranet/a/b --public", "https://intranet/", "intranet", ghe},
+		{"repo create acme/new --public --template=intranet/a/b", "https://intranet/", "intranet", ghe},
+		{"repo new acme/new --public -p intranet/a/b", "https://intranet/", "intranet", ghe},
+		{"repo fork intranet/a/b", "https://intranet/", "intranet", ghe},
+		{"repo sync intranet/a/b", "https://intranet/", "intranet", ghe},
+		{"repo view intranet/a/b", "https://intranet/", "intranet", ghe},
+		{"repo edit intranet/a/b --description x", "https://intranet/", "intranet", ghe},
+		{"repo archive intranet/a/b --yes", "https://intranet/", "intranet", ghe},
+		{"repo unarchive intranet/a/b --yes", "https://intranet/", "intranet", ghe},
+		{"repo delete intranet/a/b --yes", "https://intranet/", "intranet", ghe},
+		{"repo credits intranet/a/b --static", "https://intranet/", "intranet", ghe},
+		{"issue develop 1 -i intranet/a/b", "https://intranet/", "intranet", ghe},
+		{"label clone intranet/a/b", "https://intranet/", "intranet", ghe},
+		{"extension install intranet/a/gh-b", "https://intranet/", "intranet", ghe},
+		{"skill install acme.ghe.com/a/b --agent claude-code", "https://api.acme.ghe.com/", "acme.ghe.com", dotcom},
+		{"skill add acme.ghe.com/a/b --agent claude-code", "https://api.acme.ghe.com/", "acme.ghe.com", dotcom},
+		{"skill preview acme.ghe.com/a/b", "https://api.acme.ghe.com/", "acme.ghe.com", dotcom},
+		{"skill show acme.ghe.com/a/b", "https://api.acme.ghe.com/", "acme.ghe.com", dotcom},
+		{"api https://ghe.walk.test:8443/x", "https://ghe.walk.test:8443/", "ghe.walk.test:8443", ghe},
+		{"api http://ghe.walk.test/x", "http://ghe.walk.test/", "http://ghe.walk.test", ghe},
+		{"repo clone a/b intranet/c/d", "-https://intranet/", "intranet", ghe},
+		{"skill preview a/b acme.ghe.com/c/d", "-https://api.acme.ghe.com/", "acme.ghe.com", dotcom},
+		{"release view intranet/a/b", "-https://intranet/", "intranet", ghe},
+	} {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		cmd := exec.CommandContext(ctx, gh, strings.Fields(c.args)...)
+		cmd.Dir, cmd.Env = repo, append(slices.Clone(base), c.env...)
+		out, _ := cmd.CombinedOutput()
+		cancel()
+		// An asks starting with '-' is a host gh mustn't ask.
+		never := strings.HasPrefix(c.asks, "-")
+		asked := strings.Contains(string(out), "Request to "+strings.TrimPrefix(c.asks, "-"))
+		named := slices.Contains(ghNamedHosts(strings.Fields(c.args)), c.host)
+		switch {
+		case !never && !asked:
+			t.Errorf("gh %s: gh didn't ask %s, so this row isn't walked:\n%s", c.args, c.asks, out)
+		case never && asked:
+			t.Errorf("gh %s: gh asked %s, where the walk has it read nothing", c.args, c.host)
+		case asked && !named:
+			t.Errorf("gh %s: gh asked %s, which ghNamedHosts doesn't name", c.args, c.host)
+		case !asked && named:
+			t.Errorf("gh %s: ghNamedHosts names %s, which gh never asks", c.args, c.host)
+		}
 	}
 }

@@ -12,6 +12,7 @@ package main
 
 import (
 	"bytes"
+	"net"
 	neturl "net/url"
 	"os"
 	"regexp"
@@ -232,12 +233,10 @@ func (a *app) glabTokenEnv(args []string) (gave bool, elsewhere string) {
 	return true, ""
 }
 
-// tokenElsewhere is the first of hosts that isn't the one this run's token is for,
-// or nothing. Every hand-over to a tool that sends its token wherever it's pointed
-// asks this first.
+// tokenElsewhere is the first of hosts that isn't the one this run's token is for, or nothing. A plain http URL's host, which glabURLHost marks, never is. Every hand-over to a tool that sends its token wherever it's pointed asks this first.
 func (a *app) tokenElsewhere(hosts []string) string {
 	for _, x := range hosts {
-		if !sameService(x, a.acct.credHost) {
+		if strings.HasPrefix(x, "http://") || !sameService(x, a.acct.credHost) {
 			return x
 		}
 	}
@@ -262,7 +261,7 @@ func glabNamedHosts(args []string) []string {
 	if at := glabCommandWords(args); len(at) > 0 {
 		cmd = []string{args[at[0]]}
 	}
-	return cliNamedHosts(args, cmd, glabRepoHost, glabRepoHost)
+	return cliNamedHosts(args, cmd)
 }
 
 // glabCommandWords is where the first 2 command words sit in glab args, past any flag before them, as glab 1.53's cobra finds them: its top level's bools are --help, --version and -v (2026120720544548).
@@ -270,23 +269,148 @@ func glabCommandWords(args []string) []int {
 	return cobraCommandWords(args, "--help", "--version", "-v")
 }
 
-// ghNamedHosts is the same for gh, which takes a host the same ways: --hostname,
-// -h in the auth commands, -R and a URL. gh reads the first of 3 parts in a -R
-// '[HOST/]OWNER/REPO' as a host whatever it looks like. A bare argument goes by
-// glab's dotted rule instead, since 'repo clone' takes a folder there too. 'issue
-// transfer' takes its target repo that way. The command words are where gh finds them, past any flag before them (2026120718074386).
+// ghNamedHosts is every host a gh command line names, as gh 2.96 reads one: --hostname, and -h in the auth commands; a 3-part -R '[HOST/]OWNER/REPO', whose first part is a host whatever it looks like; a URL anywhere; and a word where ghRepoPlaces says the command takes a repo, read as gh reads one there, dotted or not. A command with no row keeps the older rule: a bare word counts with a dot in its first of 3 parts, under 'repo' and in a command gh 2.96 doesn't have, such as an extension, and not in gh's other commands, which take no repo there. The command words are where gh finds them, past any flag before them (2026120718074386). args are the ones gh runs, an alias expanded (2026120818224971).
 func ghNamedHosts(args []string) []string {
-	var cmd []string
-	if at := ghCommandWords(args); len(at) > 0 {
-		cmd = []string{args[at[0]]}
-		if len(at) == 2 && cmd[0] == "issue" && args[at[1]] == "transfer" {
-			cmd = []string{"repo"}
+	at := ghCommandWords(args)
+	var words []string
+	for _, i := range at {
+		words = append(words, args[i])
+	}
+	place, hasRow := ghRepoPlaces[strings.Join(append([]string{ghGroup(firstOr(words))}, words[min(1, len(words)):]...), " ")]
+	bare := ghRepoHost
+	switch {
+	case hasRow && place.colon:
+		bare = ghCloneHost
+	case hasRow:
+	case !ghBuiltin(words) || firstOr(words) == "repo":
+		bare = glabRepoHost
+	default:
+		bare = nil
+	}
+	// The second word is a subcommand only under a group gh has. Elsewhere it's the command's first argument, such as api's endpoint or an extension's first word.
+	if _, isGroup := ghBuiltins[ghGroup(firstOr(words))]; len(at) == 2 && !hasRow && (!isGroup || !ghBuiltin(words)) {
+		at = at[:1]
+	}
+	var hosts []string
+	add := func(h string) {
+		if h != "" {
+			hosts = append(hosts, h)
 		}
 	}
-	return cliNamedHosts(args, cmd, ghRepoHost, glabRepoHost)
+	dash, pos := false, 0
+	for i := 0; i < len(args); i++ {
+		x := args[i]
+		if slices.Contains(at, i) {
+			continue
+		}
+		if !dash && x == "--" {
+			dash = true
+			continue
+		}
+		if dash || !strings.HasPrefix(x, "-") || x == "-" {
+			// An empty word isn't counted, so it can't move a repo after it out of the first place.
+			if x != "" {
+				pos++
+			}
+			h := glabURLHost(x)
+			if h == "" && bare != nil && (!place.firstOnly || pos == 1) {
+				h = bare(x)
+			}
+			add(h)
+			continue
+		}
+		name, val, hasVal := x, "", false
+		if strings.HasPrefix(x, "--") {
+			name, val, hasVal = cutFlag(x)
+		} else if len(x) > 2 {
+			name, val, hasVal = x[:2], strings.TrimPrefix(x[2:], "="), true
+		}
+		hostFlag := name == "--hostname" || name == "-h"
+		repoFlag := name == "--repo" || name == "-R" || slices.Contains(place.repoFlags, name)
+		if !hasVal && (hostFlag || repoFlag || slices.Contains(place.valueFlags, name)) {
+			if i+1 == len(args) {
+				break
+			}
+			i++
+			val, hasVal = args[i], true
+		}
+		switch {
+		case !hasVal:
+		case hostFlag:
+			add(val)
+		case repoFlag:
+			add(ghRepoHost(val))
+		default:
+			add(glabURLHost(val))
+		}
+	}
+	return hosts
 }
 
-// ghRepoHost is the host in a repo as gh takes it, or nothing for 'owner/repo'.
+// cutFlag splits '--name=value'.
+func cutFlag(x string) (name, val string, hasVal bool) {
+	if n, v, ok := strings.Cut(x, "="); ok {
+		return n, v, true
+	}
+	return x, "", false
+}
+
+// firstOr is the first of words, or nothing.
+func firstOr(words []string) string {
+	if len(words) == 0 {
+		return ""
+	}
+	return words[0]
+}
+
+// ghBuiltin is whether gh 2.96 has the command words name, as ghBuiltins lists them. A group ghBuiltins gives no subcommands for counts whatever follows it.
+func ghBuiltin(words []string) bool {
+	if len(words) == 0 || !slices.Contains(ghBuiltins[""], words[0]) {
+		return false
+	}
+	subs, isGroup := ghBuiltins[ghGroup(words[0])]
+	return !isGroup || len(words) < 2 || slices.Contains(subs, words[1])
+}
+
+// ghRepoPlace is where one of gh 2.96's commands takes a repo, read from gh's source: its callers of ghrepo.FromFullName, FromURL and git.ParseURL on what was typed. A word gh takes as a folder or a file isn't read. design.md's table of where raw gh reads a host has a row for each, and [dgc86] runs each against real gh where gh asks that host first.
+type ghRepoPlace struct {
+	firstOnly  bool     // only the first bare word is a repo: after it come repo clone's folder and git's flags, or a skill's name
+	colon      bool     // a word with a colon is a URL, so 'host:owner/repo' names a host, as repo clone reads it
+	repoFlags  []string // flags whose value gh takes as a repo
+	valueFlags []string // the command's other flags that take a value, so the value isn't counted as a bare word
+}
+
+// ghRepoPlaces are gh 2.96's commands that take a repo in a bare word or a flag of their own, keyed by group and subcommand, with cobra's other names for them. -R, --repo and --hostname count in every command. Only the rows with firstOnly need every flag that takes a value, since one left out there moves the repo past the first place; elsewhere it costs no more than a value read as a repo.
+var ghRepoPlaces = map[string]ghRepoPlace{
+	"repo clone":        {firstOnly: true, colon: true, valueFlags: []string{"-u", "--upstream-remote-name"}},
+	"repo create":       ghRepoCreate,
+	"repo new":          ghRepoCreate,
+	"repo fork":         {valueFlags: []string{"--remote-name", "--org", "--fork-name"}},
+	"repo sync":         {repoFlags: []string{"-s", "--source"}, valueFlags: []string{"-b", "--branch"}},
+	"repo view":         {valueFlags: []string{"-b", "--branch", "--json", "-q", "--jq", "-t", "--template"}},
+	"repo edit":         {valueFlags: []string{"-d", "--description", "--homepage", "--default-branch", "--visibility", "--squash-merge-commit-message", "--add-topic", "--remove-topic"}},
+	"repo set-default":  {},
+	"repo archive":      {},
+	"repo unarchive":    {},
+	"repo delete":       {},
+	"repo credits":      {},
+	"repo garden":       {},
+	"issue transfer":    {},
+	"issue develop":     {repoFlags: []string{"--branch-repo", "-i", "--issue-repo"}, valueFlags: []string{"-b", "--base", "-n", "--name"}},
+	"label clone":       {},
+	"extension install": {valueFlags: []string{"--pin"}},
+	"skill install":     ghSkillInstall,
+	"skill add":         ghSkillInstall,
+	"skill preview":     {firstOnly: true},
+	"skill show":        {firstOnly: true},
+}
+
+var (
+	ghRepoCreate   = ghRepoPlace{repoFlags: []string{"-p", "--template"}, valueFlags: []string{"-d", "--description", "--homepage", "-t", "--team", "-g", "--gitignore", "-l", "--license", "-s", "--source", "-r", "--remote"}}
+	ghSkillInstall = ghRepoPlace{firstOnly: true, valueFlags: []string{"--agent", "--scope", "--pin", "--dir"}}
+)
+
+// ghRepoHost is the host in a repo as gh's ghrepo.FromFullName takes it: a URL, or the first of exactly 3 parts, dotted or not. Nothing for 'owner/repo'.
 func ghRepoHost(repo string) string {
 	if h := glabURLHost(repo); h != "" {
 		return h
@@ -297,9 +421,24 @@ func ghRepoHost(repo string) string {
 	return ""
 }
 
-// cliNamedHosts reads gh's and glab's shared spellings. cmd is the command word,
+// ghCloneHost is the host in repo clone's repository. gh reads any word with a colon there as a URL, the scp-like 'host:owner/repo' included, dotted or not, so the drive in 'C:/x/y' is one too. Else as ghRepoHost.
+func ghCloneHost(repo string) string {
+	if h := glabURLHost(repo); h != "" {
+		return h
+	}
+	if strings.Contains(repo, ":") && !strings.Contains(repo, `\`) {
+		if host, _, _ := splitRemoteURL(repo); host != "" {
+			return host
+		}
+		host, _, _ := strings.Cut(repo, ":")
+		return host
+	}
+	return ghRepoHost(repo)
+}
+
+// cliNamedHosts reads glab's spellings. cmd is the command word,
 // "repo" for one whose bare arguments are repos.
-func cliNamedHosts(args, cmd []string, flagRepoHost, argRepoHost func(string) string) []string {
+func cliNamedHosts(args, cmd []string) []string {
 	var hosts []string
 	repoCmd := len(cmd) > 0 && cmd[0] == "repo"
 	for i := 0; i < len(args); i++ {
@@ -326,9 +465,9 @@ func cliNamedHosts(args, cmd []string, flagRepoHost, argRepoHost func(string) st
 		case hostFlag:
 			hosts = append(hosts, val)
 		case repoFlag:
-			h = flagRepoHost(val)
+			h = glabRepoHost(val)
 		case repoCmd && !strings.HasPrefix(x, "-"):
-			h = argRepoHost(val)
+			h = glabRepoHost(val)
 		default:
 			h = glabURLHost(val)
 		}
@@ -356,12 +495,42 @@ func glabRepoHost(repo string) string {
 // such as 'url=https://...', which is a value for the host to store.
 var glabURLRE = regexp.MustCompile(`^(?:[A-Za-z][A-Za-z0-9+.-]*://|[A-Za-z0-9._-]+@[^:/\s]+:)`)
 
+// glabURLHost is the server a URL names, for gh's and glab's host lists: the host, with the port where an https URL names one other than 443, since that can be another server, and with 'http://' ahead of it for plain http, which the token never goes over (2026120818224952).
 func glabURLHost(s string) string {
 	if !glabURLRE.MatchString(s) {
 		return ""
 	}
 	host, _, _ := splitRemoteURL(s)
+	scheme, rest, isURL := strings.Cut(s, "://")
+	if host == "" || !isURL {
+		return host
+	}
+	port := urlPort(rest)
+	switch strings.ToLower(scheme) {
+	case "https", "git+https":
+		if port != "" && port != "443" {
+			return net.JoinHostPort(host, port)
+		}
+	case "http":
+		if port != "" {
+			host = net.JoinHostPort(host, port)
+		}
+		return "http://" + host
+	}
 	return host
+}
+
+// urlPort is the port in what follows a URL's '://', cut where splitURLForm cuts the host, or nothing.
+func urlPort(rest string) string {
+	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
+		rest = rest[:end]
+	}
+	rest = rest[strings.LastIndex(rest, "@")+1:]
+	if bracket := strings.LastIndex(rest, "]"); bracket >= 0 {
+		rest = rest[bracket+1:]
+	}
+	_, port, _ := strings.Cut(rest, ":")
+	return port
 }
 
 // glabHostName is a host as glab compares them, so a URL, a trailing slash, 'www.'

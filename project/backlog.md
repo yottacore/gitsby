@@ -33,201 +33,6 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
-- Code Review 20261208 item 1: raw gh gives the account's token to a host named outside 'repo' commands, after a colon, without a dot, or through an alias
-	- ID: 2026120818224971
-	- Type: Bug
-	- Status: Queued
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: High
-	- Opened: 20261208-182249
-	- Opened by:
-	- Related IDs: 2026111910223233, 2026120718074386, 2026120720544548, 2026120419332699
-	- Target OS: All
-	- Steps to reproduce [Bug]: In an Enterprise account's folder with GH_HOST set, run 'gitsby raw gh label clone evil.test/a/b', 'raw gh extension install evil.test/o/gh-x', 'raw gh repo create acme/new --template=evil.test/a/b', 'raw gh repo clone evil.test:acme/proj', 'raw gh repo view intranet/a/b', or 'raw gh rc evil.test/a/b' with rc an alias for repo clone. From a github.com account, 'raw gh label clone acme.ghe.com/a/b'.
-	- Incorrect behavior [Bug]: gh sends the account's token to the other host for each one. Plain gh sends none.
-	- Expected behavior [Bug]: No token while the command line names another host, as design.md says for raw gh.
-	- Reproduced [Bug]: 2026-12-09 on b23, with real gh 2.96, GH_DEBUG=api and a dead proxy. Confirmed. The eab1f7e build does the same.
-	- Possible cause [Bug]: The host read takes bare words as repos only under 'repo', takes '--flag=value' only as a URL, wants 3 slash parts for a host, needs a dot for a bare word, and reads the words before gh's alias expansion.
-	- Origin: 5ad79da (nov19b) and 20e7cae. Older. No earlier round saw it. New ground in a class found 5 rounds in a row.
-	- Against: 2026111910223233's Decisions row reads a bare argument by glab's dotted rule, since repo clone takes a folder there. Only the second bare argument can be a folder, and only the dotless case touches that rule.
-	- Sweep: Every gh command that takes a repo as a bare word or a flag value, gh's alias expansion as 2026120419332699 does it, and glab's same spellings.
-	- Decisions (20261208): gh's command line is read by where gh takes a repo, and a dotless host counts.
-		- A word gh takes as a repo counts as a host wherever gh would read one there: a URL, `host:owner/repo` where that command takes it, or 3 slash parts, with or without a dot. That covers bare words such as `label clone`'s source and `extension install`'s repo, and flag values such as `--template=`.
-		- A word gh takes as a folder or file, such as `repo clone`'s second argument, isn't read. That was the dotted rule's only reason, so the rule goes for the commands in the table.
-		- A command with no row, an extension or one gh adds later included, keeps today's rule: any URL, or 3 slash parts with a dot. Too many hosts means no token, never a token sent astray.
-		- The words are read after gh's alias expansion, from the `gh alias list` read 2026120419332699 already does, so a built-in command costs no extra start of gh.
-		- One table in githost.go, one row per command and position, with a row in design.md's credentials table. The suite walks every row against real gh pointed at another host.
-		- Cost: a 3-part path in a command with no row gets no token, and gh acts as its own login there.
-		- Why: gh reads `intranet/a/b` as a host, so the dotted rule leaves a dotless Enterprise host open. This class has come back 5 rounds in a row, each fix adding one spelling. A table per position follows gh's own rules, and its rows can each be tested.
-
-- Code Review 20261208 item 2: A gh or glab URL naming the account's host on another port, or over http, gets the token
-	- ID: 2026120818224952
-	- Type: Bug
-	- Status: Queued
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
-	- Opened: 20261208-182249
-	- Opened by:
-	- Related IDs: 2026120718074406, 2026120721522000
-	- Target OS: All
-	- Steps to reproduce [Bug]: In an Enterprise account's folder, run 'gitsby raw gh api http://<host>/api/v3/user' or 'raw gh api https://<host>:8443/...'. In a GitLab account's folder, 'raw glab api http://<host>/api/v4/user' or one on port 8080.
-	- Incorrect behavior [Bug]: Each sends the account's token, the http ones in cleartext. A full URL also overrides glab's GITLAB_API_HOST pin.
-	- Expected behavior [Bug]: No token, as design.md says: any other port is another server, and a plain http remote gets none.
-	- Reproduced [Bug]: 2026-12-09 on b23, with real gh 2.96 and glab 1.53 and a local proxy logging each request's auth header. Confirmed.
-	- Possible cause [Bug]: The URL split drops the port and the scheme, so the host check sees the account's own host. A bare host:8443 is already read as another host.
-	- Origin: 20e7cae, with fc3448c in the delta. Older. Code Review 20261207 item 7's sweep named this function and missed it. Missed twin, and the fifth round in a row with a token to the wrong place.
-
-- Code Review 20261208 item 3: [dgc37] fails on git before 2.40, and vmDebARM64 runs it at the next long run
-	- ID: 2026120818224934
-	- Type: Bug
-	- Status: Queued
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
-	- Opened: 20261208-182249
-	- Opened by:
-	- Related IDs: 2026120718074731
-	- Target OS: Linux
-	- Steps to reproduce [Bug]: Run cicd/utility/include/stash-pop.bash on [dgc37]'s scene, a staged edit and an untracked file a pull then adds, under git 2.39.
-	- Incorrect behavior [Bug]: The edit comes back staged, and [dgc37] wants nothing staged. design.md's new row says an older git puts it back staged.
-	- Expected behavior [Bug]: The check passes on every git the pipeline runs on, as [dg5p0] and [dg5p4] do with the oldgit shim.
-	- Reproduced [Bug]: 2026-12-09 on b23, in a golang:1.26.11-bookworm container with git 2.39.5: staged n.txt. Host git 2.51: nothing staged. Confirmed. The 2026-12-08 full run shows the block that has it running on vmDebARM64, where [dgb2d] failed for old git. [dgc37] joined dev after that run.
-	- Origin: 733473b (Code Review 20261207 enhancement 6), in the delta. Regression. Its Verified row says the older git answer was not in the suite.
-
-- Code Review 20261208 item 4: [ddk6c] passes on a Go panic, and the [dg5jg] lint misses a negated run with a variable before it
-	- ID: 2026120818224914
-	- Type: Bug
-	- Status: Queued
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
-	- Opened: 20261208-182249
-	- Opened by:
-	- Related IDs: 2026120718074636
-	- Target OS: All
-	- Steps to reproduce [Bug]: Run [ddk6c]'s check with ${gitsby} set to a stub that prints a panic and a goroutine line and exits 2. Or feed fBlindChecks a line such as "! PATH=... '${gitsby}' ..." or "! env A=b '${gitsby}'".
-	- Incorrect behavior [Bug]: [ddk6c] passes. fBlindChecks flags none of 6 such forms, including '! ( ... )', '! { ...; }', '&& exit 1 || exit 0' and 'if ...; then exit 1; fi'.
-	- Expected behavior [Bug]: [ddk6c] fails on a panic, and the lint flags a negated gitsby run whatever comes before it.
-	- Reproduced [Bug]: 2026-12-09 on b23, with the real functions in a script file. Confirmed.
-	- Origin: The [dg5jg] rule from 2026120718074636, in the delta, stops at the first space. [ddk6c]'s line is older (483ebc5c). The item's sweep missed it for the variable before the run. Missed twin.
-	- Sweep: Every negated or inverted gitsby run in test.bash, fuzz.bash and parity.bash. [dgb2f] also checks the message, so it's sound.
-
-- Code Review 20261208 item 5: A kept 2.x file gets 'Check the indent of line N' in place of the quote Fix when a later line stops the copy
-	- ID: 2026120818224896
-	- Type: Bug
-	- Status: Queued
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261208-182248
-	- Opened by:
-	- Related IDs: 2026120718074541
-	- Target OS: All
-	- Steps to reproduce [Bug]: An accounts file with the 2.x footer whose block has a name line holding a quote, # and backslash, then a quoted key on the next line, such as "'user': u". Run 'gitsby account list'.
-	- Incorrect behavior [Bug]: The Fix says to check the indent of line 2 and the lines above it. Doing that changes nothing, so every run says it again. A later 'name[x]: y', '[a, b]' value or fence does the same.
-	- Expected behavior [Bug]: 'Put the value on line 2 in quotes', which it gives when line 3 is a plain 'user: u'.
-	- Reproduced [Bug]: 2026-12-09 on b23, with the built binary. Confirmed. A 150 s fuzz run adding a later line of each kind found no other Fix that changes.
-	- Possible cause [Bug]: When the copy stops at a later line it returns no values, and the last case of the Fix choice reads that as a moved path.
-	- Origin: c90cb52 (Code Review 20261207 item 14), in the delta. Missed twin. Breaks design.md's rule that the Fix fits why the file was kept.
-
-- Code Review 20261208 item 6: br create run again after a stop still says the branch exists when the new branch tracks dev
-	- ID: 2026120818224877
-	- Type: Bug
-	- Status: Queued
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261208-182248
-	- Opened by:
-	- Related IDs: 2026120718074502
-	- Target OS: All
-	- Steps to reproduce [Bug]: Set branch.autoSetupMerge=always. On dev, make newb with git checkout -b newb, as a stopped br create leaves it. Run 'gitsby br create newb' again.
-	- Incorrect behavior [Bug]: It prints 'already exists; use: gitsby br switch newb' with no publish step. With no tracking set, the same run gets the new unpublished-branch message.
-	- Expected behavior [Bug]: The unpublished-branch message, as for a branch with no upstream.
-	- Reproduced [Bug]: 2026-12-09 on b23, in a fixture with a bare origin. Confirmed. autoSetupMerge=inherit should do the same, not run. sync on that branch refuses with an --unset-upstream hint, so nothing is lost.
-	- Possible cause [Bug]: The check for an unpublished branch takes any upstream as published, and dev is an upstream.
-	- Origin: 72269d7 (Code Review 20261207 item 12), in the delta. A case the fix missed.
-
-- Code Review 20261208 item 7: README.md, contributing.md and config.bash still say every plain run builds and tests arm64
-	- ID: 2026120818224858
-	- Type: Bug
-	- Status: Queued
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261208-182248
-	- Opened by:
-	- Related IDs: 2026120814214302
-	- Target OS: All
-	- Steps to reproduce [Bug]: Read README.md's stage 5 and 7 lines, contributing.md's --long and --merge-gate lines, and the DOGFOOD_DESTS_DARWIN_UNIVERSAL comment in cicd/config.bash.
-	- Incorrect behavior [Bug]: README says a run cross-builds every target and tests a Linux arm64 box. contributing.md says --long is the same as a plain run and --merge-gate is every check a plain run does. config.bash says the Mac target is a universal binary. [dedm5]'s label says --long and --slow are a plain run.
-	- Expected behavior [Bug]: Each says what the standing decision says: a plain run builds no arm64, and --long, --slow, the full run and the merge gate add it.
-	- Reproduced [Bug]: From the docs as they read on dev at ea07307. Confirmed.
-	- Origin: README.md from 4388d960 and contributing.md older. b6b55e9 (2026120814214302) changed the behavior and left them. Missed twin.
-
-- Code Review 20261208 item 8: cicd.bash's plan line names both Windows boxes as if both run, and --long's help names a --quick run with --remote-host
-	- ID: 2026120818224840
-	- Type: Bug
-	- Status: Queued
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261208-182248
-	- Opened by:
-	- Related IDs: 2026120814214302
-	- Target OS: Linux
-	- Steps to reproduce [Bug]: Read a plain run's stage 7 plan line, or 'cicd.bash --help' under --long.
-	- Incorrect behavior [Bug]: The plan says '(b26 vmFreeBSD b29w vm925w; not vmDebARM64 ...)'. The help says a plain run, --quick included, builds no arm64 unless --remote-host names that box, but --quick refuses --remote-host.
-	- Expected behavior [Bug]: The plan says the first free of b29w and vm925w, as before, since remote-tests.bash runs one. The help doesn't name a run that's refused.
-	- Reproduced [Bug]: From the help text and [dgbze], which pins the plan text. Confirmed.
-	- Origin: b6b55e9 (2026120814214302), in the delta. Regression.
-
-- Code Review 20261208 item 9: Nothing pins whoami's port note dropping a user and password from the origin
-	- ID: 2026120818224823
-	- Type: Bug
-	- Status: Queued
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261208-182248
-	- Opened by:
-	- Related IDs: 2026120721522000
-	- Target OS: All
-	- Steps to reproduce [Bug]: Take out the line in gitTokenGap that drops userinfo, and run [dgc1y] and [dgc1z].
-	- Incorrect behavior [Bug]: Both stay green, though an origin of `https://bob:pw@host/...` would then say it names port `pw@host`. The only password case also has a port, which hides it.
-	- Expected behavior [Bug]: A case with a user and password and no port fails without that line.
-	- Reproduced [Bug]: 2026-12-09 on b23, by mutation. Confirmed.
-	- Origin: 957dbb5 (2026120721522000), in the delta. A fix with nothing pinning it, so it can come back.
-
-- Code Review 20261208 enhancement 1: The 'Put a # at the start of line N' Fix for a kept 2.x file can move the lines after it into the block above
-	- ID: 2026120818224805
-	- Type: Enhancement
-	- Status: Queued
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261208-182248
-	- Opened by:
-	- Related IDs: 2026120718074541
-	- Requirements [Feature]: Say so in the notice, or give a Fix that keeps the reading. In an accounts file with '(' on its own line between an account's name and email lines, 2.x closed the block there and read the email at the top level, where gitsby ignores it. With the # added the file converts, and the account now commits with that email. design.md says doing the Fix lets the next run convert, which still holds.
-	- Origin: c90cb52 (Code Review 20261207 item 14), in the delta. Confirmed with the binary, found by a fuzz property that adding the # leaves the 2.x reading as it was.
-
-- Code Review 20261208 enhancement 2: backlog-check takes any text as a Closed reason
-	- ID: 2026120818224788
-	- Type: Enhancement
-	- Status: Queued
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261208-182247
-	- Opened by:
-	- Related IDs: 2026120718074711
-	- Requirements [Feature]: The Closed reason rule wants one of the 6 values the standing decision allows. 'Closed reason: Fixed it, I think' passes today.
-	- Origin: Code Review 20261207 enhancement 5, in the delta. Confirmed in a fixture repo.
-
-- Code Review 20261208 enhancement 3: 3 new claims in the changelog and cicd.bash's help have no check
-	- ID: 2026120818224771
-	- Type: Enhancement
-	- Status: Queued
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261208-182247
-	- Opened by:
-	- Related IDs: 2026120720183799, 2026120718074502, 2026120814214302
-	- Requirements [Feature]: A check for each claim. That release from dev with changes says to set them aside with git stash: [dgay1] and [dgay9] match only the head line. That br hotfix gets the unpublished-branch message: only br create is tested, though both go through one function. That --slow turns on arm64: [dgbzd] uses only --long, so dropping --slow from the arm64 line passes.
-	- Origin: The delta, 2026120720183799, 2026120718074502 and 2026120814214302. Read only.
-
 - Code Review 20261203 enhancement 5: Drop net/url from the URL host read, which adds 98 KB to the release binary
 	- ID: 2026120313540504
 	- Type: Enhancement
@@ -310,6 +115,49 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: every `raw` tool shares `cmdPassthrough`, git included. 2026-10-22: `rawActive` has one reader, `cmdPassthrough`, and the variable is unset in all 4 hermetic suites. Other commands still run gh and tea by bare name, so a gh link to gitsby gives a confusing error there; logged as 2026102111572785. Not a loop, since only `raw` hands over.
 	- Acceptance signoff: Hand test on b28l, run in the 2026-10-23 round as asked.
 	- Closed: 20261023-195424
+
+- Code Review 20261208 item 1: raw gh gives the account's token to a host named outside 'repo' commands, after a colon, without a dot, or through an alias
+	- ID: 2026120818224971
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: High
+	- Opened: 20261208-182249
+	- Opened by:
+	- Related IDs: 2026111910223233, 2026120718074386, 2026120720544548, 2026120419332699
+	- Target OS: All
+	- Steps to reproduce [Bug]: In an Enterprise account's folder with GH_HOST set, run 'gitsby raw gh label clone evil.test/a/b', 'raw gh extension install evil.test/o/gh-x', 'raw gh repo create acme/new --template=evil.test/a/b', 'raw gh repo clone evil.test:acme/proj', 'raw gh repo view intranet/a/b', or 'raw gh rc evil.test/a/b' with rc an alias for repo clone. From a github.com account, 'raw gh label clone acme.ghe.com/a/b'.
+	- Incorrect behavior [Bug]: gh sends the account's token to the other host for each one. Plain gh sends none.
+	- Expected behavior [Bug]: No token while the command line names another host, as design.md says for raw gh.
+	- Reproduced [Bug]: 2026-12-09 on b23, with real gh 2.96, GH_DEBUG=api and a dead proxy. Confirmed. The eab1f7e build does the same.
+	- Possible cause [Bug]: The host read takes bare words as repos only under 'repo', takes '--flag=value' only as a URL, wants 3 slash parts for a host, needs a dot for a bare word, and reads the words before gh's alias expansion.
+	- Origin: 5ad79da (nov19b) and 20e7cae. Older. No earlier round saw it. New ground in a class found 5 rounds in a row.
+	- Against: 2026111910223233's Decisions row reads a bare argument by glab's dotted rule, since repo clone takes a folder there. Only the second bare argument can be a folder, and only the dotless case touches that rule.
+	- Sweep: Every gh command that takes a repo as a bare word or a flag value, gh's alias expansion as 2026120419332699 does it, and glab's same spellings.
+	- Decisions (20261208): gh's command line is read by where gh takes a repo, and a dotless host counts.
+		- A word gh takes as a repo counts as a host wherever gh would read one there: a URL, `host:owner/repo` where that command takes it, or 3 slash parts, with or without a dot. That covers bare words such as `label clone`'s source and `extension install`'s repo, and flag values such as `--template=`.
+		- A word gh takes as a folder or file, such as `repo clone`'s second argument, isn't read. That was the dotted rule's only reason, so the rule goes for the commands in the table.
+		- A command with no row, an extension or one gh adds later included, keeps today's rule: any URL, or 3 slash parts with a dot. Too many hosts means no token, never a token sent astray.
+		- The words are read after gh's alias expansion, from the `gh alias list` read 2026120419332699 already does, so a built-in command costs no extra start of gh.
+		- One table in githost.go, one row per command and position, with a row in design.md's credentials table. The suite walks every row against real gh pointed at another host.
+		- Cost: a 3-part path in a command with no row gets no token, and gh acts as its own login there.
+		- Why: gh reads `intranet/a/b` as a host, so the dotted rule leaves a dotless Enterprise host open. This class has come back 5 rounds in a row, each fix adding one spelling. A table per position follows gh's own rules, and its rows can each be tested.
+		- Departure (20261208): a command gh 2.96 has, outside 'repo', with no row, reads only URLs and its flags, as before, not the dotted rule. gh takes no repo in a bare word there, per its source, and [dfh5v]'s 'release upload v1 out.d/x/y.tgz' case keeps that. A command gh 2.96 doesn't have, such as an extension, and repo's other commands keep the dotted rule.
+		- Departure: the rows are their own table under design.md's credentials table, whose raw gh row points at it.
+		- The real-gh walk runs the rows whose first request goes to the repo's host. set-default, garden, issue transfer, develop's --branch-repo and sync's --source ask the folder's repo first, so [dgc83] and gh's source pin them.
+		- A shell alias, or one gh won't expand, has every word read as gh reads a repo, since what it runs may take any of them as one.
+		- An empty word isn't counted as a place, so it can't move a repo out of the first place.
+	- Closed reason: Done
+	- Actual cause [Bug]: ghNamedHosts read a bare word as a repo only under 'repo', and only with a dot in the first of its 3 parts. It read a '--flag=value' only as a URL, 'host:owner/repo' only after a 'user@', and the words as typed, before gh's alias expansion. gh 2.96 takes a repo in label clone, extension install, repo create's --template and other places, reads 3 parts as a host with or without a dot, and reads any word with a colon in repo clone as a URL.
+	- Actual fix [Bug]: ghRepoPlaces (githost.go) lists each gh 2.96 command and place that takes a repo, read from gh's source, with the flags that take a value. ghNamedHosts reads a word there as gh reads a repo, dotted or not, and skips repo clone's folder and a skill's name. raw gh's hosts are read after gh's alias expansion (ghArgHosts in account.go), from one read of 'gh alias list' before the token is given, kept for GH_PATH. design.md has the table, and the changelog line for 2026111910223233 says so.
+	- Test case: Go [dgc83] TestGhReposWhereGhTakesThem, [dgc85] TestGhHostsReadAfterAliases, [dgc86] TestGhRowsMatchRealGh (runs real gh 2.96, and skips without it). test.bash [dfh5s] 7 cases for the issue's steps, and [dfh5t] 'raw gh repo clone with a dotted 3-part folder after the repo'.
+		- 20261208: [dfh5w] TestGhTokenStaysHome sets a.acct.ghArgs in place of a.acct.toolHosts, which the fix replaced. What it checks is unchanged.
+	- Verified: [dgc83] and [dgc86] fail with the old ghNamedHosts put back (79 errors) and pass after. [dgc85] fails with the alias read taken out. On the unfixed build the walk's 7 new gh cases and its dotted-folder case fail (walk alone 64/12, with item 2's 4), and pass after (76/0). [dgc86] ran on b23 against real gh 2.96 with a dead proxy and GH_DEBUG=api: each walked row asked the host it names, and the folder, skill-name and 'release view' places didn't. It skips in the image, which has no gh. Quick gate passed, all areas: test.bash 2623/0, fuzz 310/0, parity 32/0. gosec on src-go: 32, dev has 34.
+	- Swept: every gh 2.96 call of ghrepo.FromFullName, FromFullNameWithHost, FromURL and git.ParseURL on a typed word, by grep of pkg/cmd and internal at v2.96.0. That is repo clone, create, fork, sync, view, edit, set-default, archive, unarchive, delete, credits and garden, issue transfer and develop, label clone, extension install, and skill install and preview. pr and issue URLs go through the URL rule. secret set's and variable set's --repos go to gh's own host, so they aren't read. glab's same spellings stay on its rule, since GITLAB_API_HOST pins its token except under a full URL, which is read anywhere. Both spawn sites that hand gh its environment read the same grant.
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed: 20261208-190049
+	- Branch: dec09-2026120818224971
+	- Commit: 5d42883
 
 - Code Review 20261207 item 1: A bare release from a dirty dev that's behind a tagged main pushes the edit to dev and cuts no release, at exit 0
 	- ID: 2026120718074289
@@ -2170,6 +2018,93 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept (2026-10-05, `pr create` and `release`): every step after their commit. In release.go the pulls of `dev` and the default branch, both checkouts, the merge and its back-out, the tag, both pushes, and the fast-forward of `dev`. Its nothing-new check read the whole tree as work to release, and now reads the index under the flag. In pr.go the push and the `gh` or `tea` call. `pr ok` reads the whole tree to refuse, and refuses the flag. The line above about pr.go and release.go held only while they refused the flag.
 	- Acceptance signoff: 2026-10-05, all 3 choices answered.
 	- Closed: 2026-10-05
+
+- Code Review 20261208 item 2: A gh or glab URL naming the account's host on another port, or over http, gets the token
+	- ID: 2026120818224952
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261208-182249
+	- Opened by:
+	- Related IDs: 2026120718074406, 2026120721522000
+	- Target OS: All
+	- Steps to reproduce [Bug]: In an Enterprise account's folder, run 'gitsby raw gh api http://<host>/api/v3/user' or 'raw gh api https://<host>:8443/...'. In a GitLab account's folder, 'raw glab api http://<host>/api/v4/user' or one on port 8080.
+	- Incorrect behavior [Bug]: Each sends the account's token, the http ones in cleartext. A full URL also overrides glab's GITLAB_API_HOST pin.
+	- Expected behavior [Bug]: No token, as design.md says: any other port is another server, and a plain http remote gets none.
+	- Reproduced [Bug]: 2026-12-09 on b23, with real gh 2.96 and glab 1.53 and a local proxy logging each request's auth header. Confirmed.
+	- Possible cause [Bug]: The URL split drops the port and the scheme, so the host check sees the account's own host. A bare host:8443 is already read as another host.
+	- Origin: 20e7cae, with fc3448c in the delta. Older. Code Review 20261207 item 7's sweep named this function and missed it. Missed twin, and the fifth round in a row with a token to the wrong place.
+	- Closed reason: Done
+	- Actual cause [Bug]: glabURLHost took a URL's host through splitRemoteURL, which drops the port and the scheme, so 'https://<host>:8443' and 'http://<host>' read as the account's own host.
+	- Actual fix [Bug]: glabURLHost names the server: the host, with the port where an https URL gives one other than 443, and 'http://<host>' for plain http, which tokenElsewhere never takes as the token's host. gh's and glab's host lists, -R included, read URLs through it. design.md and the changelog say so.
+	- Decisions: Keep https's own 443 and a bare ':' as the host, as noHTTPSPort does. An ssh, git or git+ssh URL's port names the host, since gh and glab reach the API over https there. git+https reads as https, as gh's ParseURL does. repo clone of a URL on another port gets no token too, though gh's API call drops the port there: too many hosts, never the wrong one.
+	- Test case: Go [dgc84] TestURLOnAnotherPortOrHTTPGetsNoToken, and [dgc86]'s api cases against real gh. test.bash [dfh5s] 4 cases, gh and glab api over plain http and on another port, and [dfh5t] 'raw gh api to the account's own host on port 443' and 'raw glab api to the account's own host's URL'.
+		- 20261208: [dfjxd] TestSplitRemoteURLHostEnds' tokenElsewhere asserts went from `127.0.0.1` to `http://127.0.0.1:9`, since a plain http URL is named with its scheme and port now. The host still ends at the '?' or '#'.
+	- Verified: [dgc84] fails with the port and scheme read taken out (31 errors) and passes after. The 4 new [dfh5s] cases fail on the unfixed build and pass after. [dgc86] saw real gh 2.96 ask 'https://<host>:8443/' and 'http://<host>/' for those URLs. Quick gate passed, all areas: test.bash 2623/0, fuzz 310/0, parity 32/0.
+	- Swept: every reader of a URL's host for a token check: glabURLHost, and through it ghRepoHost, ghCloneHost, glabRepoHost, cliNamedHosts, ghNamedHosts and ghPointedAt's GH_REPO. sameService and the helpers compare git's host=, which keeps its port, through noHTTPSPort (2026120718074406). A caller's GITLAB_API_HOST is read as typed.
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261208-190053
+	- Branch: dec09-2026120818224971
+	- Commit: 5d42883
+
+- Code Review 20261208 item 3: [dgc37] fails on git before 2.40, and vmDebARM64 runs it at the next long run
+	- ID: 2026120818224934
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261208-182249
+	- Opened by:
+	- Related IDs: 2026120718074731
+	- Target OS: Linux
+	- Steps to reproduce [Bug]: Run cicd/utility/include/stash-pop.bash on [dgc37]'s scene, a staged edit and an untracked file a pull then adds, under git 2.39.
+	- Incorrect behavior [Bug]: The edit comes back staged, and [dgc37] wants nothing staged. design.md's new row says an older git puts it back staged.
+	- Expected behavior [Bug]: The check passes on every git the pipeline runs on, as [dg5p0] and [dg5p4] do with the oldgit shim.
+	- Reproduced [Bug]: 2026-12-09 on b23, in a golang:1.26.11-bookworm container with git 2.39.5: staged n.txt. Host git 2.51: nothing staged. Confirmed. The 2026-12-08 full run shows the block that has it running on vmDebARM64, where [dgb2d] failed for old git. [dgc37] joined dev after that run.
+	- Origin: 733473b (Code Review 20261207 enhancement 6), in the delta. Regression. Its Verified row says the older git answer was not in the suite.
+	- Needs external testing: No. Passed on vmDebARM64 20261208.
+	- Actual cause [Bug]: [dgc37] wants the answer of fStashPopIndex's merge, which needs 'merge-tree --merge-base' from git 2.40. An older git takes the pop --index fallback, as designed, and puts the edit back staged. [dg5nz], [dg81j], [dg5p2] and [dg5p3] want the same merge and fail there too. On git 2.39.5, [dg5p0] failed as well, after [dg5nz]'s run.
+	- Actual fix [Bug]: fHasMergeBase in test.bash asks the git on PATH the merge-tree question fStashPopIndex asks. The 5 checks run only where it answers, and skip elsewhere. New [dgc8v] pins the older git's answer in [dgc37]'s scene with the fOldGit shim on every box, as [dg5p0] and [dg5p4] do: the edit comes back staged, the stash is kept and the file is named. fHasMergeBase is in [df4zw]'s list of box probes.
+	- Decisions: Skip rather than expect the older answer from the box's own git, since the fOldGit checks already pin it on every box, and a check whose answer turns on the box is harder to read. The scenes around a skipped run still run, and the stops [dg5p0] and [dg5p4] check take in the skipped run's pull too.
+	- Note: vmDebARM64 passed [dg5nz] in both 2026-12-08 full runs, and that check fails on git 2.39.5, so its git is most likely 2.40 or later and [dgc37] passes there. Inferred, not run.
+	- Test case: test.bash [dgc8v]. [dgc37], [dg5nz], [dg81j], [dg5p2] and [dg5p3] skip on a git before 2.40.
+	- Verified: The publisher block alone with real git 2.39.5 in golang:1.26.11-bookworm: [dg5nz], [dg5p0], [dg81j] and [dgc37] failed before the fix. After it, those 3 skip and [dg5p0] and [dgc8v] pass. With host git 2.51 all pass. [dgc8v] fails with the fallback's --index taken out. The whole test.bash with a git on PATH that refuses --merge-base: the 5 skip, [dg5p0], [dg5p4] and [dgc8v] pass, and only [de89w] and [de89y] fail, which pass without that git. Quick gate passed, all areas: test.bash 2624/0, fuzz 310/0, parity 32/0.
+	- Swept: The whole test.bash under that git found no other check that needs the merge. [dg5p1], [dfkw1] and [dfkw5] pass on git 2.39.5. Only stage 0, the publisher and [dg81j] use stash-pop.bash.
+	- Branch: dec09-2026120818224934
+	- Commit: 2a9caf0
+	- Closed reason: Done
+	- Closed: 20261208
+	- Acceptance signoff: CC, 20261208. All 6 checks passed on vmDebARM64 in a --remote-host vmDebARM64 run of the round branch.
+	- Verified: 20261208, cicd.bash --remote-host vmDebARM64 on dec09: [dg5nz], [dg5p0], [dg81j], [dgc37], [dgc8v], [dg5p2], [dg5p3] and [dg5p4] PASS, with no FAIL line. That box's git is 2.40 or later, so the merged restore ran.
+
+- Code Review 20261208 item 4: [ddk6c] passes on a Go panic, and the [dg5jg] lint misses a negated run with a variable before it
+	- ID: 2026120818224914
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261208-182249
+	- Opened by:
+	- Related IDs: 2026120718074636
+	- Target OS: All
+	- Steps to reproduce [Bug]: Run [ddk6c]'s check with ${gitsby} set to a stub that prints a panic and a goroutine line and exits 2. Or feed fBlindChecks a line such as "! PATH=... '${gitsby}' ..." or "! env A=b '${gitsby}'".
+	- Incorrect behavior [Bug]: [ddk6c] passes. fBlindChecks flags none of 6 such forms, including '! ( ... )', '! { ...; }', '&& exit 1 || exit 0' and 'if ...; then exit 1; fi'.
+	- Expected behavior [Bug]: [ddk6c] fails on a panic, and the lint flags a negated gitsby run whatever comes before it.
+	- Reproduced [Bug]: 2026-12-09 on b23, with the real functions in a script file. Confirmed.
+	- Origin: The [dg5jg] rule from 2026120718074636, in the delta, stops at the first space. [ddk6c]'s line is older (483ebc5c). The item's sweep missed it for the variable before the run. Missed twin.
+	- Sweep: Every negated or inverted gitsby run in test.bash, fuzz.bash and parity.bash. [dgb2f] also checks the message, so it's sound.
+	- Actual cause [Bug]: [ddk6c] wrote its refusal as '! PATH=... gitsby ...', so a panic's nonzero exit read as a refusal. The [dg5jg] rule saw a negated run only when nothing with a space came between the '!' and the run.
+	- Actual fix [Bug]: [ddk6c] runs gitsby through 'fRefuses env PATH=...'. fBlindChecks flags a negated run with words before it, such as env or an assignment, one inside a negated ( ) or { }, and one turned around by '&& exit 1' or 'if ...; then exit 1'. A run inside a $( ) capture doesn't count, since its output is read.
+	- Decisions: A captured run is left out, since [dgb2f] and 5 helpers that capture the run and then grep the refusal text already fail on a panic. The old rule flagged '! out="$(...)"' with no space before the run, a false hit that's gone now ([y8] in the fixture).
+	- Test case: test.bash [dgc2q], now 24 blind forms and 9 sound ones, and [dg5jg] over the 3 suites. [dgb4v] pins fRefuses.
+	- Verified: On [dgc2q]'s fixture the old rule flags 18 of the 24 blind forms and 1 sound one, the new rule 24 and none. The new rule on the unfixed suites names only [ddk6c]'s line, and nothing after the fix. [ddk6c]'s command with a stub that panics passes before the fix and fails after. With a stub that refuses it passes both ways. Quick gate passed, all areas: test.bash 2624/0, fuzz 310/0, parity 32/0.
+	- Swept: The new rule over test.bash, fuzz.bash and parity.bash. Before the capture rule it also named [dgb2f] and 5 helpers in test.bash (fGoneRefused, fTmCreateRefused and 3 more) that capture the run and check the refusal text, which are sound. fuzz.bash and parity.bash have none.
+	- Branch: dec09-2026120818224934
+	- Acceptance signoff: Self-closed: reproduced, its checks fail before the fix and pass after, and the sweep is answered.
+	- Closed: 20261208-192511
+	- Closed reason: Done
+	- Commit: 2a9caf0
 
 - Code Review 20261207 item 6: A gh flag with a value before the subcommand hides it, so gh's own helper gives the account's token to any host
 	- ID: 2026120718074386
@@ -5812,6 +5747,166 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: stage 7's harness on gover after round 4, 2026-10-04. b26: Go tests pass, and test.bash against the universal build 1255/0. vmFreeBSD, vmDebARM64 and vm925w: Go tests pass. The Unix boxes ran Go tests only this time, since no Unix builds were passed. Their full test.bash ran earlier the same day and failed only `[db712]`, fixed since.
 	- Acceptance signoff: Self-closed: tested on every box, and its one question is answered.
 	- Closed: 20261004-190953
+
+- A 2.x file whose line 1 is only a second byte-order mark converts, and loses the name on line 2
+	- ID: 2026120819491081
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261208-194910
+	- Opened by:
+	- Related IDs: 2026120818224896
+	- Target OS: All
+	- Steps to reproduce [Bug]: An accounts file with the 2.x footer whose text starts with 2 byte-order marks, then a newline, then ' A'. Run 'gitsby account list'.
+	- Incorrect behavior [Bug]: The file converts. 2.x read a name 'a' at the top level from line 2, and the converted file reads nothing there.
+	- Expected behavior [Bug]: The converted file reads what 2.x read, or the file is kept.
+	- Reproduced [Bug]: 2026-12-08 on b23, found by FuzzOld2xWholeFile [dg532] as the input 'U+FEFF U+FEFF newline space A'. It fails the same way on dec09 at 377f31e, so it predates 2026120818224896's change.
+	- Origin: Not looked at. The conversion's own whole-reading check passes the file, so the copy of 2.x's reader or the reading of the converted text treats the second mark differently from the real modules.
+	- Closed reason: Done
+	- Actual cause [Bug]: convert2x takes the mark off before its checks and puts it back after, and the whole-reading check and keptAt read the text without it. Each reader takes off one mark, so they read a second one as the first, while the written file has it on line 1. 2.x skipped that line, and the new format skips it too and drops the lines under it.
+	- Actual fix [Bug]: convert2x runs the whole-reading check and keptAt on the text with the mark back on, as it is written. Such a file is kept, with 'Put a # at the start of line 1'. design.md's mark row says a second mark is line 1's own text.
+	- Decisions: Kept with the # Fix, rather than taking the second mark off too, since 2.x read it as a line of its own and skipped it, and the Fix keeps that reading.
+	- Test case: Go [dgb3j] TestOld2xKeptFixFits, 2 cases with a second mark, each followed by its Fix. [dg532] FuzzOld2xWholeFile has the issue's input as a seed.
+	- Verified: [dgb3j]'s 2 new cases and [dg532]'s new seed fail on the old cfgformat.go and pass after. FuzzOld2xWholeFile ran 150 s, about 195,000 runs, and found nothing. Quick gate, every area, passed, and lint again after the doc edits. gosec 32, under dev's 34, none in the lines changed.
+	- Swept: convert2x is the one place the mark is taken off before a check. readings2xDiffer's line checks read line by line and need it off. The flat branch of the load and account set's flat rewrite check the same text they write, so a second mark reads alike in both.
+	- Branch: dec09-2026120819491081
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261208-200850
+	- Commit: 718db97
+
+- Code Review 20261208 item 5: A kept 2.x file gets 'Check the indent of line N' in place of the quote Fix when a later line stops the copy
+	- ID: 2026120818224896
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261208-182248
+	- Opened by:
+	- Related IDs: 2026120718074541
+	- Target OS: All
+	- Steps to reproduce [Bug]: An accounts file with the 2.x footer whose block has a name line holding a quote, # and backslash, then a quoted key on the next line, such as "'user': u". Run 'gitsby account list'.
+	- Incorrect behavior [Bug]: The Fix says to check the indent of line 2 and the lines above it. Doing that changes nothing, so every run says it again. A later 'name[x]: y', '[a, b]' value or fence does the same.
+	- Expected behavior [Bug]: 'Put the value on line 2 in quotes', which it gives when line 3 is a plain 'user: u'.
+	- Reproduced [Bug]: 2026-12-09 on b23, with the built binary. Confirmed. A 150 s fuzz run adding a later line of each kind found no other Fix that changes.
+	- Possible cause [Bug]: When the copy stops at a later line it returns no values, and the last case of the Fix choice reads that as a moved path.
+	- Origin: c90cb52 (Code Review 20261207 item 14), in the delta. Missed twin. Breaks design.md's rule that the Fix fits why the file was kept.
+	- Closed reason: Done
+	- Actual cause [Bug]: A later line the copy of 2.x's reader can't follow made it hand back no values, so keptAt found no path for the named line and gave the indent Fix. A later line the copy's walk can't follow, such as 2 blocks merged by their items or a list with a needless quote, did the same.
+	- Actual fix [Bug]: keptAt in oldreading.go reads the lines above the first later line the copy can't follow, so the named line gets the Fix it gets without that line. Under a line with no value of its own, such a line is the one named, and nothing past it is read as skipped.
+	- Decisions: Where the whole reading names a later line the copy can't follow, that line is still named first, with its own Fix. Only a line a line check names keeps its Fix.
+	- Test case: Go [dgc9k] TestOld2xKeptFixLaterLine. [dg532] FuzzOld2xWholeFile holds the Fix for a line it names to the one it gets with a line the copy can't follow added at the end. test.bash [dgc9v].
+	- Swept: keptAt is the one place a kept 2.x file's Why and Fix are worked out, and convert2x its only caller. Both kinds of stop, the parse's (a quoted name, a selector, brackets, a fence) and the walk's (merged blocks, items, a needless quote), go through readAbove2x, and so does moved2x. The named line's paths and the walk down a no-value line's block both read from it.
+	- Branch: dec09-2026120818224896
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261208-194033
+	- Verified: [dgc9k] fails on the old oldreading.go, in all 6 cases with a value no quote fits and in the call under a line with no value, and passes after. [dgc9v]'s commands fail on a binary built from the old oldreading.go and pass on one built after. [dg532]'s new check fails on an existing seed with the old code. After the last change, FuzzOld2xWholeFile ran 160 s, about 125,000 runs, and found nothing. Quick gate, every area: test.bash 2625/0, fuzz 310/0, parity 32/0. gosec 32, under dev's 34, none in oldreading.go.
+	- Commit: 4fc39f3
+
+- Code Review 20261208 item 6: br create run again after a stop still says the branch exists when the new branch tracks dev
+	- ID: 2026120818224877
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261208-182248
+	- Opened by:
+	- Related IDs: 2026120718074502
+	- Target OS: All
+	- Steps to reproduce [Bug]: Set branch.autoSetupMerge=always. On dev, make newb with git checkout -b newb, as a stopped br create leaves it. Run 'gitsby br create newb' again.
+	- Incorrect behavior [Bug]: It prints 'already exists; use: gitsby br switch newb' with no publish step. With no tracking set, the same run gets the new unpublished-branch message.
+	- Expected behavior [Bug]: The unpublished-branch message, as for a branch with no upstream.
+	- Reproduced [Bug]: 2026-12-09 on b23, in a fixture with a bare origin. Confirmed. autoSetupMerge=inherit should do the same, not run. sync on that branch refuses with an --unset-upstream hint, so nothing is lost.
+	- Possible cause [Bug]: The check for an unpublished branch takes any upstream as published, and dev is an upstream.
+	- Origin: 72269d7 (Code Review 20261207 item 12), in the delta. A case the fix missed.
+	- Closed reason: Done
+	- Actual cause [Bug]: The check took any upstream as published. A branch made with checkout -b under branch.autoSetupMerge=always tracks dev here, and under inherit tracks origin's dev, so it kept the br switch line, which publishes nothing.
+	- Actual fix [Bug]: A branch counts as published only when it tracks its own name on a remote. One that tracks another branch, here or on a remote, gets the unpublished-branch message, with 'git branch --unset-upstream <branch>' ahead of sync, since sync refuses a branch that tracks another name under push.default=simple. The changelog says so.
+	- Decisions: The unset line goes first, so the printed lines publish the branch as pasted. Without it sync would refuse, or under push.default=upstream push to dev. A branch that tracks its own name on another remote, such as a fork, keeps the br switch line, as before.
+	- Test case: test.bash [dgcb2] to [dgcb6].
+	- Swept: checkNewBranchName is the one place br create and br hotfix refuse a name that's taken. The other upstream checks (hasUpstream, upstreamOf) are about where sync and the park push go, which pushDest already refuses for an upstream of another name.
+	- Branch: dec09-2026120818224877
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed: 20261208-202353
+	- Verified: [dgcb2] to [dgcb5] fail on the build before the fix and pass with it. [dgcb6] passes on both, pinning the boundary. [dgcb4] pastes the printed lines and checks that origin has the branch with its commit, and that it tracks origin's. The quick gate passed with every area: test.bash 2630/0, fuzz 310/0, parity 32/0. gosec 32, none in the changed file.
+	- Commit: 6f05dd3
+
+- Code Review 20261208 item 7: README.md, contributing.md and config.bash still say every plain run builds and tests arm64
+	- ID: 2026120818224858
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261208-182248
+	- Opened by:
+	- Related IDs: 2026120814214302
+	- Target OS: All
+	- Steps to reproduce [Bug]: Read README.md's stage 5 and 7 lines, contributing.md's --long and --merge-gate lines, and the DOGFOOD_DESTS_DARWIN_UNIVERSAL comment in cicd/config.bash.
+	- Incorrect behavior [Bug]: README says a run cross-builds every target and tests a Linux arm64 box. contributing.md says --long is the same as a plain run and --merge-gate is every check a plain run does. config.bash says the Mac target is a universal binary. [dedm5]'s label says --long and --slow are a plain run.
+	- Expected behavior [Bug]: Each says what the standing decision says: a plain run builds no arm64, and --long, --slow, the full run and the merge gate add it.
+	- Reproduced [Bug]: From the docs as they read on dev at ea07307. Confirmed.
+	- Origin: README.md from 4388d960 and contributing.md older. b6b55e9 (2026120814214302) changed the behavior and left them. Missed twin.
+	- Closed reason: Done
+	- Closed: 20261208-203000
+	- Actual fix [Bug]: README stage 5 and 7 and its merge-gate line, contributing.md's full run, --merge-gate, --long and --mac-bin lines, config.bash's dogfood and Mac slot comments and [dedm5]'s label now say a plain run builds no arm64, and --long, --slow, --backlog-run-full and --merge-gate add it.
+	- Test case: none new. [dedm5]'s label is reworded, and it still pins that --long and --slow run as a stage run. The rest is prose, which no check reads.
+	- Acceptance signoff: Self-closed: mechanical doc fix to match the standing decision.
+	- Swept: README.md, contributing.md and cicd/config.bash for arm64, universal, every target and plain run. cicd.bash is item 2026120818224840's.
+	- Verified: markdownlint and mdcheck clean on README.md and contributing.md. The quick gate passed for lint and suite.
+	- Commit: 104226e
+
+- Code Review 20261208 item 8: cicd.bash's plan line names both Windows boxes as if both run, and --long's help names a --quick run with --remote-host
+	- ID: 2026120818224840
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261208-182248
+	- Opened by:
+	- Related IDs: 2026120814214302
+	- Target OS: Linux
+	- Steps to reproduce [Bug]: Read a plain run's stage 7 plan line, or 'cicd.bash --help' under --long.
+	- Incorrect behavior [Bug]: The plan says '(b26 vmFreeBSD b29w vm925w; not vmDebARM64 ...)'. The help says a plain run, --quick included, builds no arm64 unless --remote-host names that box, but --quick refuses --remote-host.
+	- Expected behavior [Bug]: The plan says the first free of b29w and vm925w, as before, since remote-tests.bash runs one. The help doesn't name a run that's refused.
+	- Reproduced [Bug]: From the help text and [dgbze], which pins the plan text. Confirmed.
+	- Origin: b6b55e9 (2026120814214302), in the delta. Regression.
+	- Closed reason: Done
+	- Actual cause [Bug]: The plan's arm64-skip line printed every box handed to the harness, both Windows ones included. The help line covered --quick in a sentence about --remote-host, which --quick refuses.
+	- Actual fix [Bug]: The plan says 'first free of' for the Windows boxes whenever it lists more than one, on the arm64-skip line and the --remote-host line. The help says a plain or --quick run builds no arm64, except a plain run whose --remote-host names that box.
+	- Decisions: The --remote-host plan line gets the same wording when it names both Windows boxes, since the harness runs one there too.
+	- Branch: dec09-2026120818224840
+	- Test case: test.bash [dgbze] changed to the new plan text, new [dgcbm] (--remote-host naming both Windows boxes) and [dgcbn] (the help line).
+	- Verified: [dgbze], [dgcbm] and [dgcbn] fail on cicd.bash before the fix (test.bash 2628/3) and pass after. --backlog-run-quick lint suite passed.
+	- Swept: every 'Remote tests' plan line in cicd.bash. The full-run line already said first free, and the --quick and --no-remote lines name no boxes. config.bash and remote-tests.bash already say the first free Windows box runs.
+	- Acceptance signoff: Self-closed: its checks fail before the fix and pass after.
+	- Closed: 20261208-204622
+	- Commit: 1fca0d2
+	- 2026-12-08: [dgbze]'s plan text changed from '(b26 vmFreeBSD b29w vm925w; not vmDebARM64 ...)' to '(b26 vmFreeBSD; first free of b29w vm925w; not vmDebARM64 ...)'. The rest of the check is unchanged.
+
+- Code Review 20261208 item 9: Nothing pins whoami's port note dropping a user and password from the origin
+	- ID: 2026120818224823
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261208-182248
+	- Opened by:
+	- Related IDs: 2026120721522000
+	- Target OS: All
+	- Steps to reproduce [Bug]: Take out the line in gitTokenGap that drops userinfo, and run [dgc1y] and [dgc1z].
+	- Incorrect behavior [Bug]: Both stay green, though an origin of `https://bob:pw@host/...` would then say it names port `pw@host`. The only password case also has a port, which hides it.
+	- Expected behavior [Bug]: A case with a user and password and no port fails without that line.
+	- Reproduced [Bug]: 2026-12-09 on b23, by mutation. Confirmed.
+	- Origin: 957dbb5 (2026120721522000), in the delta. A fix with nothing pinning it, so it can come back.
+	- Closed reason: Done
+	- Actual cause [Bug]: No test had a user and password with no port, so dropping the userinfo in gitTokenGap changed nothing any test saw.
+	- Actual fix [Bug]: Test only. [dgc1y]'s table has `https://bob:pw@ghe.example.test/acme/proj.git` (no note) and the same with port 3000 (names port 3000).
+	- Test case: Go [dgc1y] TestGitTokenGapMatchesGit, the 2 new rows. Not in its real-git loop, since git never asks a helper when the URL has the password.
+	- Verified: The new rows fail with the userinfo line taken out (the note names port `pw@ghe.example.test`) and pass with it. Quick gate lint unit passed.
+	- Swept: gitTokenGap is the only reader of an origin's userinfo for the port note.
+	- Acceptance signoff: Self-closed: reproduced by mutation, the new case fails before and passes after.
+	- Closed: 20261209-044900
+	- Commit: 248591b
 
 - A 2.x line of a name with no colon and a no-break space after it keeps the file, where writing it without the space would convert
 	- ID: 2026120723364446
@@ -11760,6 +11855,71 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Test case: [ddf4q] and [ddf4r] in test.bash.
 	- Acceptance signoff: Self-closed: the intent was clear, and its tests fail before and pass after.
 	- Closed: 20261003-145130
+
+- Code Review 20261208 enhancement 1: The 'Put a # at the start of line N' Fix for a kept 2.x file can move the lines after it into the block above
+	- ID: 2026120818224805
+	- Type: Enhancement
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261208-182248
+	- Opened by:
+	- Related IDs: 2026120718074541
+	- Requirements [Feature]: Say so in the notice, or give a Fix that keeps the reading. In an accounts file with '(' on its own line between an account's name and email lines, 2.x closed the block there and read the email at the top level, where gitsby ignores it. With the # added the file converts, and the account now commits with that email. design.md says doing the Fix lets the next run convert, which still holds.
+	- Origin: c90cb52 (Code Review 20261207 item 14), in the delta. Confirmed with the binary, found by a fuzz property that adding the # leaves the 2.x reading as it was.
+	- Closed reason: Done
+	- Actual fix [Feature]: When the # Fix's line ended a block in 2.x, the Fix adds 'Line N then reads differently, since the old format ended a block at line M.' moved2x in oldreading.go reads the file with and without the # through the copy of 2.x's reader, over the same lines. It adds the note only when the reading changes, and names a key line that moves, or else the first line bound differently. design.md's line on the Fix says so.
+	- Decisions: The notice says so, rather than giving another Fix. Keeping 2.x's reading without the line means re-indenting the lines under it, and the line the # moves may be meant to go where it then reads. A line further down that the copy can't follow ends the comparison there.
+	- Test case: Go [dgc9m] TestOld2xHashFixSaysWhatMoves. [dg532] FuzzOld2xWholeFile holds the note to whether the real 2.x module reads the file differently with the #. test.bash [dgc9v].
+	- Swept: A line 2.x skipped is the one kind whose Fix can change what 2.x read, since only it ends a block without binding a value. Every such Fix comes from keptAt, which adds the note.
+	- Branch: dec09-2026120818224896
+	- Acceptance signoff: Self-closed: its tests failed before the change and pass after, and the note is one of the 2 the item asked for.
+	- Closed: 20261208-194046
+	- Progress log: A fuzz find had a line bind, with or without the #, to a block 2.x merged it into, so nothing changed and the first version still named it. Only a changed reading counts now, and that find is kept under testdata/fuzz/FuzzOld2xWholeFile/.
+	- Verified: [dgc9m] fails on the old oldreading.go and passes after, and its call with a second mark fails with the mark dropped in readAbove2x. [dgc9v] fails on a binary built from the old oldreading.go and passes on one built after. [dg532]'s new check fails on the old code, with the find kept as fb3100438d93cdb8. After the last change, FuzzOld2xWholeFile ran 160 s, about 125,000 runs, and found nothing. Quick gate, every area: test.bash 2625/0, fuzz 310/0, parity 32/0.
+	- Commit: 4fc39f3
+
+- Code Review 20261208 enhancement 2: backlog-check takes any text as a Closed reason
+	- ID: 2026120818224788
+	- Type: Enhancement
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261208-182247
+	- Opened by:
+	- Related IDs: 2026120718074711
+	- Requirements [Feature]: The Closed reason rule wants one of the 6 values the standing decision allows. 'Closed reason: Fixed it, I think' passes today.
+	- Origin: Code Review 20261207 enhancement 5, in the delta. Confirmed in a fixture repo.
+	- Closed reason: Done
+	- Actual fix [Feature]: backlog-check.bash rule 6 also wants the Closed reason to be one of Done, Could not reproduce, Won't fix, Moot, Duplicate or Works as intended, matched exactly with trailing blanks let be. Any other text is a finding, naming the item by ID and showing the value. The real backlog passes it as it is.
+	- Decisions: Superseded is in the directives' list but not the standing decision's 6, so it isn't accepted. Matching is case-sensitive, as the helper reads it.
+	- Branch: dec09-2026120818224788
+	- Test case: test.bash [dgcc2] and [dgcc3].
+	- Verified: [dgcc2] fails with the backlog-check.bash from before this change (it exits 0 on 'Fixed it, I think') and passes with it. --backlog-run-quick passed with every area, in the image. backlog-check.bash passes on the real backlog (502 closed items). test-id.bash --check clean.
+	- Swept: rule 6's scan is the only reader of Closed reason rows. The test.bash fixtures that close items use Done or Moot, so none needed a change.
+	- Closed: 20261208-210000
+	- Acceptance signoff: Self-closed: the item's intent was clear and its tests pass.
+	- Commit: 2443ddd
+
+- Code Review 20261208 enhancement 3: 3 new claims in the changelog and cicd.bash's help have no check
+	- ID: 2026120818224771
+	- Type: Enhancement
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261208-182247
+	- Opened by:
+	- Related IDs: 2026120720183799, 2026120718074502, 2026120814214302
+	- Requirements [Feature]: A check for each claim. That release from dev with changes says to set them aside with git stash: [dgay1] and [dgay9] match only the head line. That br hotfix gets the unpublished-branch message: only br create is tested, though both go through one function. That --slow turns on arm64: [dgbzd] uses only --long, so dropping --slow from the arm64 line passes.
+	- Origin: The delta, 2026120720183799, 2026120718074502 and 2026120814214302. Read only.
+	- Closed reason: Done
+	- Test case: test.bash [dgccg] and [dgcch] (the release refusals' Fix line names git stash --include-untracked and git stash pop), [dgccj] and [dgcck] (br hotfix on its unpublished branch), [dgccm] (--slow builds arm64).
+	- Verified: Each check fails with its code taken out and passes with it: the Fix line's git stash text out of release.go (dgccg, dgcch), br hotfix's name check out of preflightBranch (dgccj, dgcck), --slow out of cicd.bash's arm64 line (dgccm). --backlog-run-quick lint suite passed. test-id.bash --check clean.
+	- Swept: The third claim in 2026120814214302 was already pinned by [dgcbn] for the help text, which names --remote-host and not --slow, so [dgccm] checks the behavior. The other plain-run claims have their own checks ([dgbzd], [dgbze], [dgbzf], [dgbzg]).
+	- Branch: dec09-2026120818224771
+	- Acceptance signoff: Self-closed: checks only, and each fails before and passes after.
+	- Closed: 20261208-211911
+	- Commit: b2eeff6
 
 - Code Review 20261207 enhancement 6: design.md's table of edits kept over the pipeline's pull has no row for an untracked file in the way
 	- ID: 2026120718074731

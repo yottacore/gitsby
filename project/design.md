@@ -178,7 +178,7 @@ The rule for every path that hands out a token. The token goes only to the host 
 | :-- | :-- | :--
 | Plain git after `account apply` | the fragment's helper | the host the innermost fragment's `gitsby.host` names, read from your global config
 | gitsby's own runs, `raw git`, `raw tig`, `raw lazygit` | git, through the helper gitsby sets | the host the run works with, `origin`'s or a clone's, and only when the account's `host` is that one
-| `raw gh`, and gitsby's own `gh` calls | gh, from `GH_TOKEN` or `GH_ENTERPRISE_TOKEN` in its own environment | that same host, and only while no `--hostname`, `-R`, URL, `GH_HOST` or `GH_REPO` names another
+| `raw gh`, and gitsby's own `gh` calls | gh, from `GH_TOKEN` or `GH_ENTERPRISE_TOKEN` in its own environment | that same host, and only while no `--hostname`, `-R`, URL, repo where gh takes one (the table below), `GH_HOST` or `GH_REPO` names another
 | `raw glab`, and `pr` on GitLab | glab, from `GITLAB_TOKEN` in its own environment | that same host, with `GITLAB_API_HOST` pinned to it, and only while nothing names another
 | `raw tea` | tea, from `GITEA_TOKEN` in its own environment | the host `GITEA_INSTANCE_URL` names, which is that same host
 | A `gh` or `glab` helper git starts, from `gh auth setup-git` or glab | nothing from gitsby, since no `gh` or `glab` variable is in git's environment | only what plain git would send
@@ -186,6 +186,25 @@ The rule for every path that hands out a token. The token goes only to the host 
 | A helper line an outer gitsby run left in `GIT_CONFIG_*`, under a git alias, hook or `submodule foreach` | that helper, from whatever token the inner run holds | the host in `GITSBY_TOKEN_HOST`, which comes with the token, so the outer host gets nothing from an inner run on another host. The token is in `GITSBY_GRANT_TOKEN`, which builds without that check never set. Not covered: a build up to v3.0.0-beta.1 run inside this one under a `git -c` caller gets the outer run's token for the same host, since git reads the caller's pairs, and the outer helper with them, after its helper. Update the nested copy (2026120415311022, Won't fix)
 | A helper a git above gitsby was given with `-c`, in `GIT_CONFIG_PARAMETERS` | that helper, asked last | nothing for the run's host, since gitsby clears it again after the caller's pairs, and under `gh`, `glab` and `tea` nothing for any host
 | `gitsby.ghTokenFile` set by hand or by `account apply` | gitsby's own runs | the host `gitsby.host` names, or a GitHub host where it's unset
+
+The rule for where `raw gh` reads a host, after gh's alias expansion. One row per gh 2.96 command and place, read from gh's source, kept as `ghRepoPlaces` in githost.go. A word there counts as a host as gh reads a repo: a URL, or the first of exactly 3 slash parts, with or without a dot. A URL anywhere counts, and `--hostname`, `-h` and `-R` count in every command. A new place gh takes a repo gets a row here and in `ghRepoPlaces`, and the Go walk runs it against real gh where gh's first request goes to that repo's host (2026120818224971).
+
+| Command | Where it takes a repo | Not read
+| :-- | :-- | :--
+| `repo clone` | the first bare word, where a colon also makes it a URL, so `host:owner/repo` names a host | the folder and git's flags after it
+| `repo create`, `repo new` | the bare name, `--template`, `-p` | `--source` and the other values
+| `repo sync` | the bare destination, `--source`, `-s` | `--branch`
+| `repo fork`, `view`, `edit`, `set-default`, `archive`, `unarchive`, `delete`, `credits`, `garden` | the bare word | flag values
+| `issue transfer` | the bare words, the target repo among them | -
+| `issue develop` | `--branch-repo`, `--issue-repo`, `-i` | `--base`, `--name`
+| `label clone` | the bare word | -
+| `extension install` | the bare word | `--pin`
+| `skill install`, `skill add`, `skill preview`, `skill show` | the first bare word | the skill's name after it
+| A command with no row that gh 2.96 doesn't have, such as an extension, and `repo`'s others | a bare word whose first of 3 parts has a dot | -
+| gh 2.96's other commands | nothing but the URLs, flags and variables above | bare words
+| A shell alias, or one gh won't expand | every word, as gh reads a repo | -
+
+A URL names the server it reaches: an https URL with a port other than 443 names that port, and a plain http URL is never the account's host, since the token would go in cleartext. An ssh URL's port isn't the API's, so it names the host (2026120818224952).
 
 - There is no bare `commit`, and no bare `pull` that skips the commit. Both were escape hatches around the workflow the tool exists to enforce.
 	- `commit` alone produces exactly the state gitsby was written to prevent: work committed locally that never reaches the remote, diverging quietly until the merge is painful.
@@ -599,13 +618,13 @@ This is the rule for converting an older accounts file, with one answer per kind
 
 - Where the copy can't follow a line, the file is kept. That is always safe, so a line kind no one has asked for doesn't need a converter.
 
-- The notice's Fix is for the kind of line that kept the file, so doing it lets the next run convert, or name the next line to fix. A value the new format cuts gets quotes, a quoted name loses them, `* items` under a key read as one value become that value, and a line 2.x skipped gets a `#` in front. `account set` refuses with the same Fix.
+- The notice's Fix is for the kind of line that kept the file, so doing it lets the next run convert, or name the next line to fix. A value the new format cuts gets quotes, a quoted name loses them, `* items` under a key read as one value become that value, and a line 2.x skipped gets a `#` in front. Where that line ended a block in 2.x, the `#` changes how a later line reads, and the Fix names that line. A line further down that the copy can't follow leaves the Fix as it is. `account set` refuses with the same Fix.
 
 | Layout | Line                                                                          | How the old reader read it                     | Answer
 | :---   | :---                                                                          | :---                                           | :---
 | 2.x    | Blank, or a comment                                                           | Nothing                                        | Converted as it is.
 | 2.x    | Only Unicode spaces, such as a no-break space or a form feed                  | A blank line                                   | Written blank, as 2.x read it, since the new format would read text there and end the block.
-| 2.x    | A byte-order mark before line 1                                               | Taken off                                      | Line 1 gets what every other line gets, and the mark stays.
+| 2.x    | A byte-order mark before line 1                                               | Taken off                                      | Line 1 gets what every other line gets, and the mark stays. Each reader takes off only one, so a second mark is line 1's own text, a line with no name.
 | 2.x    | `key: value`, with bare names, dotted or not                                  | The value, trimmed of every Unicode space      | Re-spelled where that keeps the value, then converted when it reads the same; otherwise kept.
 | 2.x    | A name with no colon, such as `name` alone, dotted or not                     | An empty value, the name trimmed of every Unicode space | Written without the spaces after the name, or with plain ones before a `#`, since the new format keeps a no-break space in the name. Then converted when it reads the same; otherwise kept.
 | 2.x    | A comma under a key gitsby reads as one value, such as `name: Doe, Jane`      | One string, in the list's own spelling         | Written in quotes as that string, since the new format reads a list. Kept where no quote fits, such as a string with a backslash or both quotes.

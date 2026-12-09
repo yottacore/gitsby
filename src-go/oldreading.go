@@ -127,8 +127,9 @@ const (
 
 // kept2x is the first line that keeps a 2.x file, and why. A zero line converts.
 type kept2x struct {
-	line int
-	why  keep2x
+	line  int
+	why   keep2x
+	moves int // for keepSkipped, the first later line a # would read differently, since 2.x ended a block there
 }
 
 // notes is the Why and Fix the load gives a kept file.
@@ -163,7 +164,11 @@ func (k kept2x) notes() (why, fix string) {
 	default:
 		fix = "Put the value on line %d in quotes, then run this again."
 	}
-	return why, fmt.Sprintf(fix, n)
+	fix = fmt.Sprintf(fix, n)
+	if k.why == keepSkipped && k.moves > 0 {
+		fix += fmt.Sprintf(" Line %d then reads differently, since the old format ended a block at line %d.", k.moves, n)
+	}
+	return why, fix
 }
 
 // reading2x is every value shcl 2.x read from text, or the first line this copy of its reader can't follow, such as a fence, a selector or a quoted name, which keeps the file as it is. 2.x is frozen, so the copy can't drift, and FuzzOld2xWholeFile checks it against the real module.
@@ -219,7 +224,7 @@ func read2x(text string) ([]heldValue, kept2x, map[int]bool) {
 		switch {
 		case rest == "" || rest[0] == '#':
 		case fence2x(rest):
-			return nil, kept2x{n, keepFence}, bound
+			return nil, kept2x{line: n, why: keepFence}, bound
 		case rest[0] == '*':
 			// '*' with no space after it is a malformed line 2.x kept as a comment.
 			if len(rest) < 2 || (rest[1] != ' ' && rest[1] != '\t') {
@@ -258,10 +263,10 @@ func read2x(text string) ([]heldValue, kept2x, map[int]bool) {
 				continue
 			}
 			if state != keyOK {
-				return nil, kept2x{n, keep2x(state)}, bound
+				return nil, kept2x{line: n, why: keep2x(state)}, bound
 			}
 			if fence2x(value) {
-				return nil, kept2x{n, keepFence}, bound
+				return nil, kept2x{line: n, why: keepFence}, bound
 			}
 			bound[n] = true
 			els := cell2x(value)
@@ -285,7 +290,7 @@ func read2x(text string) ([]heldValue, kept2x, map[int]bool) {
 			// 2.x merged 2 nodes a list made equal only at the end; not followed here.
 			for _, other := range nodes[node].kids[:k] {
 				if nodes[other].name == kid.name && sameEls2x(nodes[other].els, kid.els) {
-					return kept2x{kid.line, keepMerged}
+					return kept2x{line: kid.line, why: keepMerged}
 				}
 			}
 			path := prefix + kid.name + "(" + strconv.Itoa(count[kid.name]) + ")"
@@ -299,9 +304,9 @@ func read2x(text string) ([]heldValue, kept2x, map[int]bool) {
 			if !ok && oneValued(kid.name) {
 				// Items under the line leave it nothing to quote.
 				if kid.star {
-					return kept2x{kid.line, keepItems}
+					return kept2x{line: kid.line, why: keepItems}
 				}
-				return kept2x{kid.line, keepQuote}
+				return kept2x{line: kid.line, why: keepQuote}
 			}
 			out = append(out, heldValue{path, kid.line, heldText(kid.name, pieces, str)})
 			if bad := walk(c, path+"."); bad.line > 0 {
@@ -552,13 +557,28 @@ func wholeReading2xDiffers(text, converted string) int {
 	return readingsDiffer(was, readingNow(converted))
 }
 
-// keptAt is why line n keeps a 2.x file converted to migrated, whichever check named it. An earlier line is named in its place where that is the one to fix: a line the copy can't follow, one 2.x skipped where the module found an error, or for a line with no value of its own, one in its block 2.x skipped. migrated keeps the old line numbers.
+// keptAt is why line n keeps a 2.x file converted to migrated, whichever check named it. An earlier line is named in its place where that is the one to fix: a line the copy can't follow, one 2.x skipped where the module found an error, or for a line with no value of its own, one in its block 2.x skipped or can't follow. migrated keeps the old line numbers.
 func keptAt(text, migrated string, n int) kept2x {
+	k := keptLine(text, migrated, n)
+	if k.why == keepSkipped {
+		k.moves = moved2x(text, k.line)
+	}
+	return k
+}
+
+func keptLine(text, migrated string, n int) kept2x {
 	was, cant, bound := read2x(text)
 	if cant.line > 0 && cant.line <= n {
 		return cant
 	}
 	lines := strings.Split(strings.TrimPrefix(text, utf8BOM), "\n")
+	// A later line the copy can't follow leaves it no values, so line n is read as it would be with the file ending above that line.
+	if cant.line > n {
+		var above kept2x
+		if was, above, _, _ = readAbove2x(lines[:cant.line-1], n); above.line > 0 {
+			return above
+		}
+	}
 	skipped := func(l int) bool {
 		if l < 1 || l > len(lines) || bound[l] {
 			return false
@@ -589,11 +609,19 @@ func keptAt(text, migrated string, n int) kept2x {
 		// What reads differently is under it, up to the next line 2.x bound that is indented no deeper.
 		indent := len(line) - len(strings.TrimLeft(line, " \t"))
 		for l := n + 1; l <= len(lines); l++ {
-			if skipped(l) {
-				return kept2x{l, keepSkipped}
-			}
 			next := strings.TrimRight(lines[l-1], " \t\r")
-			if body := strings.TrimLeft(next, " \t"); bound[l] && len(next)-len(body) <= indent {
+			deeper := len(next)-len(strings.TrimLeft(next, " \t")) > indent
+			// Nothing past a line the copy can't follow is known, and under line n it is the one to fix.
+			if l == cant.line {
+				if deeper {
+					return cant
+				}
+				break
+			}
+			if skipped(l) {
+				return kept2x{line: l, why: keepSkipped}
+			}
+			if bound[l] && !deeper {
 				break
 			}
 		}
@@ -602,6 +630,54 @@ func keptAt(text, migrated string, n int) kept2x {
 		k.why = keepIndent
 	}
 	return k
+}
+
+// readAbove2x is read2x of lines, or of the lines above the first one past line n the copy can't follow, so the lines up to n have their values. end is how many lines were read. A line up to n it can't follow comes back as kept, with no values. lines have had the mark taken off, and read2x takes off one, so a second one stays on line 1.
+func readAbove2x(lines []string, n int) (was []heldValue, kept kept2x, bound map[int]bool, end int) {
+	for {
+		was, kept, bound = read2x(utf8BOM + strings.Join(lines, "\n"))
+		if kept.line <= n {
+			return was, kept, bound, len(lines)
+		}
+		lines = lines[:kept.line-1]
+	}
+}
+
+// moved2x is the first line after line s, one 2.x skipped, that 2.x would read differently with a # before line s, since s ended a block. 0 when none would, or when the copy can't tell.
+func moved2x(text string, s int) int {
+	lines := strings.Split(strings.TrimPrefix(text, utf8BOM), "\n")
+	if s < 1 || s > len(lines) {
+		return 0
+	}
+	hashed := slices.Clone(lines)
+	hashed[s-1] = "#" + hashed[s-1]
+	// Both are read over the same lines, up to where the copy can follow both.
+	var was, now []heldValue
+	var wasBound, nowBound map[int]bool
+	for e := len(lines); ; {
+		var cant, cantNow kept2x
+		var end, endNow int
+		was, cant, wasBound, end = readAbove2x(lines[:e], s)
+		now, cantNow, nowBound, endNow = readAbove2x(hashed[:e], s)
+		if cant.line > 0 || cantNow.line > 0 {
+			return 0
+		}
+		if end == endNow {
+			break
+		}
+		e = min(end, endNow)
+	}
+	// A line can bind to a block 2.x merged it into either way, so only a reading that changes counts. A key line that moves names itself; items name the first line bound differently.
+	first := readingsDiffer(was, now)
+	if first == 0 || first > s {
+		return first
+	}
+	for l := s + 1; l <= len(lines); l++ {
+		if wasBound[l] != nowBound[l] || !slices.Equal(pathsAt(was, l), pathsAt(now, l)) {
+			return l
+		}
+	}
+	return 0
 }
 
 // pathsAt is where a reading puts what line n binds.

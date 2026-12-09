@@ -232,6 +232,9 @@ func TestOld2xKeptFixFits(t *testing.T) { // [dgb3j]
 		{"account: w\n\temail:\u00a0\n\t\t* a@x\n\t\t* b@x\n", "line 2 " + differs, "Replace the * items under line 2 with one value on that line", "account: w\n\temail: a@x\n"},
 		{"account: w\n\tpath:\n\t\t* /p\n\t\tname: x\n", "line 4 " + differs, "Check the indent of line 4 and of the lines above it", "account: w\n\tpath:\n\t\t* /p\n\tname: x\n"},
 		{"account: w\n\t(\n\t\tname: x\n", "line 2 was skipped by the old format, and the new one reads it differently", "Put a # at the start of line 2", "account: w\n#\t(\n\tname: x\n"},
+		// A second mark is a line 1 of its own to both readers, which 2.x skipped and the new format drops the lines under. 2026120819491081.
+		{utf8BOM + utf8BOM + "\n A\n", "line 1 was skipped by the old format, and the new one reads it differently", "Put a # at the start of line 1", utf8BOM + "#" + utf8BOM + "\n A\n"},
+		{utf8BOM + utf8BOM + "account: w\n\tname: n\n", "line 1 was skipped by the old format, and the new one reads it differently", "Put a # at the start of line 1", utf8BOM + "#" + utf8BOM + "account: w\n\tname: n\n"},
 	} {
 		body := c.body + shcl2Footer
 		cfg := writeConfig(t, body)
@@ -245,6 +248,78 @@ func TestOld2xKeptFixFits(t *testing.T) { // [dgb3j]
 		if after := writeConfig(t, c.fixed+shcl2Footer); after.migration == nil || !after.migration.done {
 			t.Errorf("%q: still kept after the Fix: %+v", c.fixed, after.migration)
 		}
+	}
+}
+
+// A line the copy can't follow, after the line a 2.x file is kept for, leaves that line's Why and Fix as they are with a plain line there. Code Review 20261208 item 5.
+func TestOld2xKeptFixLaterLine(t *testing.T) { // [dgc9k]
+	heads := []struct{ body, fix string }{
+		{"account: w\n\tname: it's a\"b#c \\x\n", "Put the value on line 2 in quotes, then run this again."},
+		{"account: w\n\tna\u00e9me: x\n", "Put a # at the start of line 2, then run this again."},
+	}
+	laters := []string{"\t\"user\": u\n", "\tname[x]: y\n", "\tpath: [a, b]\n", "\temail: ```\n\tx\n\t```\n", "\tuser: \"1\", x\n", "\temail:\n\t\t* a@x\n\t\t* b@x\n", "\tpath:\n\t\t* a\n\tpath:\n\t\t* a\n"}
+	for _, h := range heads {
+		plain := writeConfig(t, h.body+"\tuser: u\n"+shcl2Footer)
+		if plain.migration == nil || plain.migration.done || plain.migration.fix != h.fix {
+			t.Errorf("%q with a plain line after it: %+v, want the Fix %q", h.body, plain.migration, h.fix)
+			continue
+		}
+		for _, later := range laters {
+			cfg := writeConfig(t, h.body+later+shcl2Footer)
+			if cfg.migration == nil || cfg.migration.done || cfg.migration.why != plain.migration.why || cfg.migration.fix != plain.migration.fix {
+				t.Errorf("%q then %q:\n%+v\nwant\nwhy %q\nfix %q", h.body, later, cfg.migration, plain.migration.why, plain.migration.fix)
+			}
+		}
+	}
+	// Under a line with no value of its own, a line the copy can't follow is the one to fix, not one to put a # on. The whole reading names that line first, so keptAt is called here with the line above.
+	text := "account: w\n\tname\n\t\t\"q\": x\n" + shcl2Footer
+	_, m, _ := convert2x(text)
+	if k := keptAt(text, m.Text, 2); k.line != 3 || k.why != keepName {
+		t.Errorf("under a line with no value, %+v", k)
+	}
+}
+
+// A # on a line 2.x skipped gets a Fix that says when it changes what 2.x read, as when the line ended a block, and not when it doesn't. Code Review 20261208 enhancement 1.
+func TestOld2xHashFixSaysWhatMoves(t *testing.T) { // [dgc9m]
+	for _, c := range []struct {
+		body, fix string
+		moves     bool
+	}{
+		{"account: w\n\tname: n\n(\n\temail: e@x\n", "Put a # at the start of line 3, then run this again. Line 4 then reads differently, since the old format ended a block at line 3.", true},
+		{"account: w\n\t(\n\t\tname: x\n", "Put a # at the start of line 2, then run this again.", false},
+		{"account: w\n\tna\u00e9me: x\n\temail: e@x\n", "Put a # at the start of line 2, then run this again.", false},
+	} {
+		body := c.body + shcl2Footer
+		cfg := writeConfig(t, body)
+		if cfg.migration == nil || cfg.migration.done || cfg.migration.fix != c.fix {
+			t.Errorf("%q:\n%+v\nwant the Fix %q", c.body, cfg.migration, c.fix)
+			continue
+		}
+		var n int
+		if _, err := fmt.Sscanf(c.fix, "Put a # at the start of line %d", &n); err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(body, "\n")
+		lines[n-1] = "#" + lines[n-1]
+		hashed := strings.Join(lines, "\n")
+		if moved := !sameReading(realReading2x(body), realReading2x(hashed)); moved != c.moves {
+			t.Errorf("%q: 2.x reads it differently with the # %v, want %v", c.body, moved, c.moves)
+		}
+		if after := writeConfig(t, hashed); after.migration == nil || !after.migration.done {
+			t.Errorf("%q: still kept after the Fix: %+v", c.body, after.migration)
+		}
+	}
+	// The whole reading names a later line the copy can't follow first, so a check that names the skipped line itself is called here.
+	text := "account: w\n\tname: n\n(\n\temail: e@x\n\t\"user\": u\n" + shcl2Footer
+	_, m, _ := convert2x(text)
+	if _, fix := keptAt(text, m.Text, 3).notes(); fix != "Put a # at the start of line 3, then run this again. Line 4 then reads differently, since the old format ended a block at line 3." {
+		t.Errorf("with a quoted name after it, the Fix is %q", fix)
+	}
+	// A second mark is text on line 1 to 2.x, with or without the # there, so nothing moves.
+	text = utf8BOM + utf8BOM + "account: w\n\tname: it's a\"b#c \\x\n\tq: x\n" + shcl2Footer
+	_, m, _ = convert2x(text)
+	if k := keptAt(text, m.Text, 2); k.line != 1 || k.why != keepSkipped || k.moves != 0 {
+		t.Errorf("with a second mark, %+v", k)
 	}
 }
 
@@ -347,6 +422,7 @@ func FuzzOld2xWholeFile(f *testing.F) { // [dg532]
 		"protocol: ssh\naccount: w\n  name: spaces\n  host: \"h\"#c\naccount: w\n  user: again\n",
 		"account: w\n\tpathcontains:\n\t\t*x\n\t\t* \n\t\t* \"a, b\"\n\tname: ,x\"00,0000\n",
 		"account: w\n\tna\u00e9me: x\n\temail:\n\t\t* a@x\n\t\t* b@x\n\t\"user\": \"u\"\n",
+		utf8BOM + utf8BOM + "\n A",
 	} {
 		f.Add(seed)
 	}
@@ -370,6 +446,23 @@ func FuzzOld2xWholeFile(f *testing.F) { // [dg532]
 				if _, _, own := onLine2x(text, n); own == "" {
 					t.Errorf("line %d of\n%q\nhas no value to put in quotes", n, text)
 				}
+			}
+			// A # says so when it changes what 2.x read. Code Review 20261208 enhancement 1.
+			if _, err := fmt.Sscanf(cfg.migration.fix, "Put a # at the start of line %d", &n); err == nil {
+				rest := strings.TrimPrefix(text, utf8BOM)
+				lines := strings.Split(rest, "\n")
+				lines[n-1] = "#" + lines[n-1]
+				hashed := text[:len(text)-len(rest)] + strings.Join(lines, "\n")
+				_, cant := reading2x(text)
+				_, cantHashed := reading2x(hashed)
+				if says, moved := strings.Contains(cfg.migration.fix, "reads differently"), !sameReading(was, realReading2x(hashed)); cant == 0 && cantHashed == 0 && says != moved {
+					t.Errorf("%q\nwith a # on line %d, 2.x reads it differently %v, and the Fix is %q", text, n, moved, cfg.migration.fix)
+				}
+			}
+			// A line the copy can't follow, after the file, leaves the Fix for a line it names as it was. Code Review 20261208 item 5.
+			tail := []string{"\"q\": x", "q[x]: y", "q: [a, b]"}[len(body)%3]
+			if later := writeConfig(t, body+"\n"+tail+"\n"+shcl2Footer); later.migration != nil && !later.migration.done && later.migration.why == cfg.migration.why && later.migration.fix != cfg.migration.fix {
+				t.Errorf("%q\nhas the Fix %q, and with %q after it %q", text, cfg.migration.fix, tail, later.migration.fix)
 			}
 			return
 		}
