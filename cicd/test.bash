@@ -11622,7 +11622,7 @@ GHEOF
 	## walkstore on the Enterprise host alone, and answers for GH_HOST's host when none is named.
 	local tw="${fg}/tokwalk"
 	mkdir -p "${tw}/home" "${tw}/bin" "${tw}/ghcfg"
-	## The fakes' helpers answer any host as gh 2.96 and glab 1.53 do: gh with GH_TOKEN for github.com and GH_ENTERPRISE_TOKEN for any other host, glab with GITLAB_TOKEN for every host. Each 'repo clone' starts a git that asks for TW_ASK's host, gh's with its own helper for the clone's host passed with -c, as gh does, and glab's and tea's with none (2026120313535843). gh's 'repo sync' passes its helper with no host, through GH_PATH, as gh 2.96's fetch, pull and push do (2026120317325583), and so does 'pr checkout' through gh's default alias 'co', which 'alias list' names (2026120419332699). 'repo clone' names GH_PATH too, as gh 2.96 does, scoped to the URL's host. With no token for a host, the helper answers from gh's own login there, which TW_GHSTORE names (2026120718074366).
+	## The fakes' helpers answer any host as gh 2.96 and glab 1.53 do: gh with GH_TOKEN for github.com and GH_ENTERPRISE_TOKEN for any other host, glab with GITLAB_TOKEN for every host. Each 'repo clone' starts a git that asks for TW_ASK's host, gh's with its own helper for the clone's host passed with -c, as gh does, and glab's and tea's with none (2026120313535843). gh's 'repo sync' passes its helper with no host, through GH_PATH, as gh 2.96's fetch, pull and push do (2026120317325583), and so does 'pr checkout' through gh's default alias 'co', which 'alias list' names (2026120419332699), with 'rc' for 'repo clone', whose host gitsby reads after the expansion (2026120818224971). 'repo clone' names GH_PATH too, as gh 2.96 does, scoped to the URL's host. With no token for a host, the helper answers from gh's own login there, which TW_GHSTORE names (2026120718074366).
 	fStub "${tw}/bin/gh" <<'GHEOF'
 #!/usr/bin/env bash
 if [[ " $* " == *" --user "* ]]; then
@@ -11633,7 +11633,7 @@ if [[ " $* " == *" --user "* ]]; then
 fi
 line="$* gh=${GH_TOKEN:-} ghe=${GH_ENTERPRISE_TOKEN:-}"
 [[ -n "${TW_LOG:-}" ]] && echo "${line}" >> "${TW_LOG}"
-[[ "$1 $2" == "alias list" ]] && { echo 'co: pr checkout'; exit 0; }
+[[ "$1 $2" == "alias list" ]] && { printf 'co: pr checkout\nrc: repo clone\n'; exit 0; }
 [[ "$1" == co ]] && set -- pr checkout "${@:2}"
 [[ "$1 $2" == "pr -b" ]] && set -- pr "${@:4}"
 if [[ "$1 $2 $3" == "auth git-credential get" ]]; then
@@ -11769,10 +11769,22 @@ FSEOF
 		"plain git, the same"
 		"raw git asked for the Gitea host on port 3000, in a folder whose origin names that port"
 		"plain git, the same"
+		"raw gh label clone naming another host, on Enterprise"
+		"raw gh extension install naming another host, on Enterprise"
+		"raw gh repo create with a --template= naming another host, on Enterprise"
+		"raw gh repo clone naming another host before a colon, on Enterprise"
+		"raw gh repo view naming a host with no dot, on Enterprise"
+		"raw gh through an alias for repo clone, naming another host, on Enterprise"
+		"raw gh label clone naming a ghe.com tenant, in a github.com account's folder"
+		"raw gh api over plain http to the account's own host, on Enterprise"
+		"raw gh api to the account's own host on another port, on Enterprise"
+		"raw glab api over plain http to the account's own host"
+		"raw glab api to the account's own host on another port"
 	)
 	local -a twWhere=( gh/gt/proj gh/gt/proj gh/gt/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/proj gh/proj gl/proj
 		ghe/proj ghe/proj gl/feat ghe/proj ghe/proj gl/proj bad/proj bad/proj bad/proj gh/proj loose/gt loose/gh loose/gh
-		ghe/proj gl/proj gh/gt/proj gh/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/gt/p443 gh/gt/p443 gh/gt/p3000 gh/gt/p3000 )
+		ghe/proj gl/proj gh/gt/proj gh/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/gt/p443 gh/gt/p443 gh/gt/p3000 gh/gt/p3000
+		ghe/proj ghe/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/proj ghe/proj ghe/proj gl/proj gl/proj )
 	local -a twRun=(
 		"printf 'protocol=https\nhost=github.com\n\n' | env ${twEnv} git credential fill"
 		"printf 'protocol=https\nhost=github.com\n\n' | ${twG} raw git credential fill"
@@ -11809,6 +11821,17 @@ FSEOF
 		"printf 'url=https://gitea.walk.test:8443/acme/proj.git\n\n' | env ${twEnv} git credential fill"
 		"printf 'url=https://gitea.walk.test:3000/acme/proj.git\n\n' | ${twG} raw git credential fill"
 		"printf 'url=https://gitea.walk.test:3000/acme/proj.git\n\n' | env ${twEnv} git credential fill"
+		"${twGhe} ${twG} raw gh label clone evil.walk.test/acme/proj"
+		"${twGhe} ${twG} raw gh extension install evil.walk.test/acme/gh-x"
+		"${twGhe} ${twG} raw gh repo create acme/new --template=evil.walk.test/acme/proj"
+		": > '${tw}/gh.log'; ${twGhe} ${twG} raw gh repo clone evil.walk.test:acme/proj; cat '${tw}/gh.log'"
+		"${twGhe} ${twG} raw gh repo view intranet/acme/proj"
+		"${twGhe} ${twG} raw gh rc evil.walk.test/acme/proj"
+		"${twG} raw gh label clone acme.ghe.com/acme/proj"
+		"${twGhe} ${twG} raw gh api http://ghe.walk.test/api/v3/user"
+		"${twGhe} ${twG} raw gh api https://ghe.walk.test:8443/api/v3/user"
+		"${twG} raw glab api http://gitlab.walk.test/api/v4/user"
+		"${twG} raw glab api https://gitlab.walk.test:8080/api/v4/user"
 	)
 	for twItem in "${!twRun[@]}"; do
 		fAssertNotOut "[dfh5s] no token for a host it isn't for: ${twWhat[twItem]}"  'tok_walk_' \
@@ -11836,9 +11859,12 @@ FSEOF
 		"a git raw gh pr -b xx checkout starts, asking for the Enterprise host through gh's fetch helper"
 		"raw git asked for the Gitea host on port 443, in a folder whose origin names that port"
 		"plain git, the same"
+		"raw gh repo clone with a dotted 3-part folder after the repo, on Enterprise"
+		"raw gh api to the account's own host on port 443, on Enterprise"
+		"raw glab api to the account's own host's URL"
 	)
-	twWhere=( gh/gt/proj gh/proj gh/gt/proj ghe/proj ghe/proj ghe/proj gh/proj gl/proj gl/proj gh/gt/proj loose/gh ghe/proj gl/proj gh/gt/proj gh/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/gt/p443 gh/gt/p443 )
-	local -a twWant=( gt gh gt ghe ghe ghe gh gl gl gt hand ghe gl gt gt ghe ghe ghe ghe gt gt )
+	twWhere=( gh/gt/proj gh/proj gh/gt/proj ghe/proj ghe/proj ghe/proj gh/proj gl/proj gl/proj gh/gt/proj loose/gh ghe/proj gl/proj gh/gt/proj gh/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/gt/p443 gh/gt/p443 ghe/proj ghe/proj gl/proj )
+	local -a twWant=( gt gh gt ghe ghe ghe gh gl gl gt hand ghe gl gt gt ghe ghe ghe ghe gt gt ghe ghe gl )
 	twRun=(
 		"printf 'protocol=https\nhost=gitea.walk.test\n\n' | env ${twEnv} git credential fill"
 		"printf 'protocol=https\nhost=github.com\n\n' | env ${twEnv} git credential fill"
@@ -11861,6 +11887,9 @@ FSEOF
 		"${twGhe} TW_ASK=ghe.walk.test ${twG} raw gh pr -b xx checkout 1"
 		"printf 'url=https://gitea.walk.test:443/acme/proj.git\n\n' | ${twG} raw git credential fill"
 		"printf 'url=https://gitea.walk.test:443/acme/proj.git\n\n' | env ${twEnv} git credential fill"
+		": > '${tw}/gh.log'; ${twGhe} TW_ASK=ghe.walk.test ${twG} raw gh repo clone acme/proj some.dir/x/y; cat '${tw}/gh.log'"
+		"${twGhe} ${twG} raw gh api https://ghe.walk.test:443/api/v3/user"
+		"${twG} raw glab api https://gitlab.walk.test/api/v4/user"
 	)
 	for twItem in "${!twRun[@]}"; do
 		fAssertOut "[dfh5t] and the token still goes to its own host: ${twWhat[twItem]}"  "tok_walk_${twWant[twItem]}" \

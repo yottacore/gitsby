@@ -991,7 +991,7 @@ func (a *app) cmdPassthrough(tool string, args []string) error {
 		return err
 	}
 	if name == "gh" {
-		a.acct.toolHosts = ghNamedHosts(args)
+		a.acct.ghArgs = args
 	}
 	if err := a.selectAccount(true); err != nil {
 		return err

@@ -36,7 +36,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261208 item 1: raw gh gives the account's token to a host named outside 'repo' commands, after a colon, without a dot, or through an alias
 	- ID: 2026120818224971
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: High
 	- Opened: 20261208-182249
@@ -59,11 +59,26 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 		- One table in githost.go, one row per command and position, with a row in design.md's credentials table. The suite walks every row against real gh pointed at another host.
 		- Cost: a 3-part path in a command with no row gets no token, and gh acts as its own login there.
 		- Why: gh reads `intranet/a/b` as a host, so the dotted rule leaves a dotless Enterprise host open. This class has come back 5 rounds in a row, each fix adding one spelling. A table per position follows gh's own rules, and its rows can each be tested.
+		- Departure (20261208): a command gh 2.96 has, outside 'repo', with no row, reads only URLs and its flags, as before, not the dotted rule. gh takes no repo in a bare word there, per its source, and [dfh5v]'s 'release upload v1 out.d/x/y.tgz' case keeps that. A command gh 2.96 doesn't have, such as an extension, and repo's other commands keep the dotted rule.
+		- Departure: the rows are their own table under design.md's credentials table, whose raw gh row points at it.
+		- The real-gh walk runs the rows whose first request goes to the repo's host. set-default, garden, issue transfer, develop's --branch-repo and sync's --source ask the folder's repo first, so [dgc83] and gh's source pin them.
+		- A shell alias, or one gh won't expand, has every word read as gh reads a repo, since what it runs may take any of them as one.
+		- An empty word isn't counted as a place, so it can't move a repo out of the first place.
+	- Closed reason: Done
+	- Actual cause [Bug]: ghNamedHosts read a bare word as a repo only under 'repo', and only with a dot in the first of its 3 parts. It read a '--flag=value' only as a URL, 'host:owner/repo' only after a 'user@', and the words as typed, before gh's alias expansion. gh 2.96 takes a repo in label clone, extension install, repo create's --template and other places, reads 3 parts as a host with or without a dot, and reads any word with a colon in repo clone as a URL.
+	- Actual fix [Bug]: ghRepoPlaces (githost.go) lists each gh 2.96 command and place that takes a repo, read from gh's source, with the flags that take a value. ghNamedHosts reads a word there as gh reads a repo, dotted or not, and skips repo clone's folder and a skill's name. raw gh's hosts are read after gh's alias expansion (ghArgHosts in account.go), from one read of 'gh alias list' before the token is given, kept for GH_PATH. design.md has the table, and the changelog line for 2026111910223233 says so.
+	- Test case: Go [dgc83] TestGhReposWhereGhTakesThem, [dgc85] TestGhHostsReadAfterAliases, [dgc86] TestGhRowsMatchRealGh (runs real gh 2.96, and skips without it). test.bash [dfh5s] 7 cases for the issue's steps, and [dfh5t] 'raw gh repo clone with a dotted 3-part folder after the repo'.
+		- 20261208: [dfh5w] TestGhTokenStaysHome sets a.acct.ghArgs in place of a.acct.toolHosts, which the fix replaced. What it checks is unchanged.
+	- Verified: [dgc83] and [dgc86] fail with the old ghNamedHosts put back (79 errors) and pass after. [dgc85] fails with the alias read taken out. On the unfixed build the walk's 7 new gh cases and its dotted-folder case fail (walk alone 64/12, with item 2's 4), and pass after (76/0). [dgc86] ran on b23 against real gh 2.96 with a dead proxy and GH_DEBUG=api: each walked row asked the host it names, and the folder, skill-name and 'release view' places didn't. It skips in the image, which has no gh. Quick gate passed, all areas: test.bash 2623/0, fuzz 310/0, parity 32/0. gosec on src-go: 32, dev has 34.
+	- Swept: every gh 2.96 call of ghrepo.FromFullName, FromFullNameWithHost, FromURL and git.ParseURL on a typed word, by grep of pkg/cmd and internal at v2.96.0. That is repo clone, create, fork, sync, view, edit, set-default, archive, unarchive, delete, credits and garden, issue transfer and develop, label clone, extension install, and skill install and preview. pr and issue URLs go through the URL rule. secret set's and variable set's --repos go to gh's own host, so they aren't read. glab's same spellings stay on its rule, since GITLAB_API_HOST pins its token except under a full URL, which is read anywhere. Both spawn sites that hand gh its environment read the same grant.
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed: 20261208-190049
+	- Branch: dec09-2026120818224971
 
 - Code Review 20261208 item 2: A gh or glab URL naming the account's host on another port, or over http, gets the token
 	- ID: 2026120818224952
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
 	- Opened: 20261208-182249
@@ -76,6 +91,17 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Reproduced [Bug]: 2026-12-09 on b23, with real gh 2.96 and glab 1.53 and a local proxy logging each request's auth header. Confirmed.
 	- Possible cause [Bug]: The URL split drops the port and the scheme, so the host check sees the account's own host. A bare host:8443 is already read as another host.
 	- Origin: 20e7cae, with fc3448c in the delta. Older. Code Review 20261207 item 7's sweep named this function and missed it. Missed twin, and the fifth round in a row with a token to the wrong place.
+	- Closed reason: Done
+	- Actual cause [Bug]: glabURLHost took a URL's host through splitRemoteURL, which drops the port and the scheme, so 'https://<host>:8443' and 'http://<host>' read as the account's own host.
+	- Actual fix [Bug]: glabURLHost names the server: the host, with the port where an https URL gives one other than 443, and 'http://<host>' for plain http, which tokenElsewhere never takes as the token's host. gh's and glab's host lists, -R included, read URLs through it. design.md and the changelog say so.
+	- Decisions: Keep https's own 443 and a bare ':' as the host, as noHTTPSPort does. An ssh, git or git+ssh URL's port names the host, since gh and glab reach the API over https there. git+https reads as https, as gh's ParseURL does. repo clone of a URL on another port gets no token too, though gh's API call drops the port there: too many hosts, never the wrong one.
+	- Test case: Go [dgc84] TestURLOnAnotherPortOrHTTPGetsNoToken, and [dgc86]'s api cases against real gh. test.bash [dfh5s] 4 cases, gh and glab api over plain http and on another port, and [dfh5t] 'raw gh api to the account's own host on port 443' and 'raw glab api to the account's own host's URL'.
+		- 20261208: [dfjxd] TestSplitRemoteURLHostEnds' tokenElsewhere asserts went from `127.0.0.1` to `http://127.0.0.1:9`, since a plain http URL is named with its scheme and port now. The host still ends at the '?' or '#'.
+	- Verified: [dgc84] fails with the port and scheme read taken out (31 errors) and passes after. The 4 new [dfh5s] cases fail on the unfixed build and pass after. [dgc86] saw real gh 2.96 ask 'https://<host>:8443/' and 'http://<host>/' for those URLs. Quick gate passed, all areas: test.bash 2623/0, fuzz 310/0, parity 32/0.
+	- Swept: every reader of a URL's host for a token check: glabURLHost, and through it ghRepoHost, ghCloneHost, glabRepoHost, cliNamedHosts, ghNamedHosts and ghPointedAt's GH_REPO. sameService and the helpers compare git's host=, which keeps its port, through noHTTPSPort (2026120718074406). A caller's GITLAB_API_HOST is read as typed.
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261208-190053
+	- Branch: dec09-2026120818224971
 
 - Code Review 20261208 item 3: [dgc37] fails on git before 2.40, and vmDebARM64 runs it at the next long run
 	- ID: 2026120818224934

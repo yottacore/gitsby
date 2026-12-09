@@ -197,9 +197,10 @@ type account struct {
 	// banks somewhere else entirely. The token itself is in the run's grant.
 	credHost  string
 	otherHost bool
-	// Hosts a raw tool's command line names, whether gh got the token in its own
+	// raw gh's args, gh's aliases once read for them, whether gh got the token in its own
 	// variable, and the host it's pointed at instead when it didn't.
-	toolHosts   []string
+	ghArgs      []string
+	ghAliases   map[string]string
 	ghToken     bool
 	ghElsewhere string
 }

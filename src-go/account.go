@@ -564,12 +564,12 @@ func grantGhAliases(aliases map[string]string) {
 	runGrant.g.ghAliases = aliases
 }
 
-// readGhAliases reads gh's aliases for raw gh args that may start with one, while gh holds the run's grant, so an alias such as gh's default 'co' gets GH_PATH as the command it stands for does (2026120419332699). Not otherwise, since it costs a start of gh.
+// readGhAliases reads gh's aliases for raw gh args that may start with one, while gh holds the run's grant, so an alias such as gh's default 'co' gets GH_PATH as the command it stands for does (2026120419332699). Not otherwise, since it costs a start of gh, nor again when ghArgHosts read them for the grant.
 func readGhAliases(args []string) {
 	runGrant.Lock()
-	holds := runGrant.g.ghHolds()
+	holds, read := runGrant.g.ghHolds(), runGrant.g.ghAliases != nil
 	runGrant.Unlock()
-	if !holds || ghStartsGit(args) || !ghMayBeAlias(args) {
+	if !holds || read || ghStartsGit(args) || !ghMayBeAlias(args) {
 		return
 	}
 	if out, ok := runOutOK("gh", "alias", "list"); ok {
@@ -1103,6 +1103,9 @@ func (a *app) selectAccount(skipGhProbe bool) error {
 		setGrant(credHost, token)
 		if a.acct.ghToken {
 			grantFor("gh", tokenEnvVar(credHost)+"="+token)
+			if a.acct.ghAliases != nil {
+				grantGhAliases(a.acct.ghAliases)
+			}
 		}
 		switch {
 		case !a.acct.ghToken:
@@ -1179,7 +1182,7 @@ func (a *app) selectAccount(skipGhProbe bool) error {
 // which GH_HOST already pins: the caller's GH_HOST and GH_REPO, and for raw gh, the
 // hosts its command line names.
 func (a *app) ghPointedAt() []string {
-	hosts := slices.Clone(a.acct.toolHosts)
+	hosts := a.ghArgHosts()
 	if h := os.Getenv("GH_HOST"); h != "" {
 		hosts = append(hosts, h)
 	}
@@ -1187,6 +1190,30 @@ func (a *app) ghPointedAt() []string {
 		hosts = append(hosts, h)
 	}
 	return hosts
+}
+
+// ghArgHosts is every host raw gh's args name, read after gh's alias expansion, as gh runs them (2026120818224971). gh's aliases are read once, and only when a command word isn't one of gh's own, so a built-in command costs no extra start of gh. A shell alias, or one gh won't expand, has each of its words read as gh reads a repo, dotted or not, since what it runs may take any of them as one.
+func (a *app) ghArgHosts() []string {
+	args := a.acct.ghArgs
+	if !ghMayBeAlias(args) {
+		return ghNamedHosts(args)
+	}
+	if a.acct.ghAliases == nil {
+		a.acct.ghAliases = map[string]string{}
+		if out, ok := runOutOK("gh", "alias", "list"); ok {
+			a.acct.ghAliases = parseGhAliases(out)
+		}
+	}
+	if run := ghExpandAliases(args, a.acct.ghAliases); run != nil {
+		return ghNamedHosts(run)
+	}
+	var hosts []string
+	for _, x := range args {
+		if h := ghRepoHost(x); h != "" && !strings.HasPrefix(x, "-") {
+			hosts = append(hosts, h)
+		}
+	}
+	return append(hosts, ghNamedHosts(args)...)
 }
 
 // localIdentityKeys names which of the two identity keys THIS repo sets for
