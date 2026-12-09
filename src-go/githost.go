@@ -566,6 +566,31 @@ func glabScopeAuth(args []string, host string) []string {
 	return append(append([]string{}, args...), "--hostname", host)
 }
 
+// ghScopeAuth pins 'gh auth status' to the account's host, as glabScopeAuth does for glab. gh 2.96's auth status ignores GH_HOST and checks every host in hosts.yml with the token gh holds (2026120915011314). An alias is read through its expansion, and handed over expanded, which is what gh runs, so the host can't fill one of its $N. A shell alias is left alone, since what it runs can't be read (2026120915174535).
+// The host goes before a '--', past which gh reads no flag, and otherwise last, so it wins over a host gh reads from a word ghNamedHosts doesn't, such as '-th evil.test'.
+func ghScopeAuth(args []string, aliases map[string]string, host string) []string {
+	run := ghExpandAliases(args, aliases)
+	at := ghCommandWords(run)
+	if len(at) < 2 || run[at[0]] != "auth" || run[at[1]] != "status" {
+		return args
+	}
+	end := len(run)
+	for i := 0; i < end; i++ {
+		x := run[i]
+		switch {
+		case slices.Contains(at, i):
+		case x == "--":
+			end = i
+		case x == "--hostname" || strings.HasPrefix(x, "--hostname=") || strings.HasPrefix(x, "-h"):
+			// ghNamedHosts read it, so it names the account's host, or gh got no token.
+			return args
+		case x == "--jq" || x == "--json" || x == "--template":
+			i++
+		}
+	}
+	return slices.Concat(run[:end], []string{"--hostname", host}, run[end:])
+}
+
 // glabRemoteHost points glab at origin when origin is on the account host's ssh
 // name (ssh.gitlab.gnome.org). glab takes a repo only from a remote whose host is
 // GITLAB_HOST, so GITLAB_HOST names origin's host and GITLAB_API_HOST sends the API

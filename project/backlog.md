@@ -33,6 +33,24 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- raw gh reads no host from gh's combined short flags, so '-dR host/a/b' gives gh the token for that host
+	- ID: 2026120915392201
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261209-153922
+	- Opened by:
+	- Related IDs: 2026120915011314, 2026111910223233
+	- Target OS: All
+	- Steps to reproduce [Bug]: In an Enterprise account's folder with GH_HOST set, run 'gitsby raw gh pr list -dR evil.test/a/b'.
+	- Incorrect behavior [Bug]: gh reads '-dR x' as '-d -R x' and asks evil.test with the account's token. ghNamedHosts reads '-dR' as '-d' with the value 'R', and finds no host.
+	- Expected behavior [Bug]: Refused as 'not acting as the account', as 'pr list -d -R evil.test/a/b' is.
+	- Reproduced [Bug]: 2026-12-09 on b23. Real gh 2.96 with a fake token and a dead proxy asked evil.walk.test for 'pr list -dR evil.walk.test/a/b'. ghNamedHosts returned no host for it, and for 'auth token -sh evil.walk.test' and 'api -ih evil.walk.test user'. Not yet run through the built gitsby.
+	- Possible cause [Bug]: ghNamedHosts takes a short flag's first letter as its name and the rest as its value, so a bool and a value flag joined in one word hide the value flag. glabNamedHosts may read glab's the same way.
+	- Origin: 5ad79da (round nov19b). Plausible through gitsby, confirmed for gh's parse and ghNamedHosts' read.
+	- Sweep: glabNamedHosts, and every other read of a short flag's value in raw gh's and raw glab's arguments.
+
 - Through a gh shell alias, raw gh auth status still checks every host gh is logged in to with the account's token
 	- ID: 2026120915174535
 	- Type: Bug
@@ -54,7 +72,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261209 item 1: raw gh auth status gives the account's token to every other host gh is logged in to
 	- ID: 2026120915011314
 	- Type: Bug
-	- Status: Queued
+	- Status: Testing
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: High
 	- Opened: 20261209-150113
@@ -69,11 +87,19 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Origin: 5ad79da (round nov19b), older than the delta. No round saw it for gh. Same class as Bug 2026102209210000, which was fixed for glab only.
 	- Sweep: any other gh command that walks every host in hosts.yml.
 	- Decisions: Point gh at the account's host whenever it gets the token, with GH_HOST, and --hostname on auth status, as glab gets GITLAB_API_HOST. The account is still picked by folder first, and the pin only names that account's host to gh. A host named another way is still refused. Checked with gh 2.96: with GH_HOST set, gh api user went to the account's host even with only a ghe.com tenant in hosts.yml (said 2026-12-09).
+		- --hostname goes in only where gitsby reads none already, as for glab. A combined short form such as '-th other.test' isn't read as one, and the added --hostname wins there, since gh takes the last one given (checked with gh 2.96). It goes before a '--', though gh refuses words after one for auth status anyway.
+		- An alias for auth status is handed over expanded, so --hostname can't fill one of its $N.
+	- Actual cause [Bug]: gh 2.96's auth status ignores GH_HOST and checks every host in hosts.yml with the token in its environment. raw gh gave it no --hostname, as glabScopeAuth does for glab.
+	- Actual fix [Bug]: raw gh runs auth status with --hostname and the account's host whenever gh holds the token (ghScopeAuth, githost.go). An alias is read as gh expands it, and handed over expanded. gh also gets GH_HOST on the account's host with the token, per 2026120915011296. design.md, accounts.md and the changelog say so.
+	- Branch: dec09b-2026120915011314
+	- Test case: Go [dgdes] TestGhScopeAuth, [dgdev] TestGhPinnedHostRealGh (real gh 2.96, skips in the gate's image). test.bash [dgdew] and [dgdex].
+	- Verified: [dgdes] and [dgdev]'s auth status cases fail with ghScopeAuth returning its args and the GH_HOST pin taken out, and pass after. test.bash [dgdew]'s 2 auth status cases fail on a build without the ghScopeAuth call and the pin (suite area, on the box), and pass after. Quick gate passed, all areas. gosec 32, under dev's 34.
+	- Swept: auth refresh, logout, switch and setup-git, with real gh 2.96 off a terminal, 2 hosts in hosts.yml and a token in the environment: none made a request. On a terminal the first 3 ask which host. A gh shell alias that runs auth status is 2026120915174535.
 
 - Code Review 20261209 item 2: A github.com account's token goes to a ghe.com tenant when that's the only host gh is logged in to
 	- ID: 2026120915011296
 	- Type: Bug
-	- Status: Queued
+	- Status: Testing
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
 	- Opened: 20261209-150112
@@ -88,6 +114,14 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Origin: 5ad79da (ghPointedAt) and 26c8a425 (whoami's gh api user), older than the delta. 2026111910223233 left alone only a second remote, and 2026111016332206 only a caller's GH_HOST. No round saw this case.
 	- Sweep: every gh call with no -R, gitsby's own whoami check included.
 	- Decisions: Point gh at the account's host whenever it gets the token, with GH_HOST, and --hostname on auth status, as glab gets GITLAB_API_HOST. The account is still picked by folder first, and the pin only names that account's host to gh. A host named another way is still refused. Checked with gh 2.96: with GH_HOST set, gh api user went to the account's host even with only a ghe.com tenant in hosts.yml (said 2026-12-09).
+		- With GH_HOST pinned, gh takes repo context only from a remote on the account's host. So a second remote on a ghe.com tenant, which 2026111910223233 left alone, is now ignored by gh.
+		- The pin is set only where gh gets the token. A caller's GH_HOST on another host still means no token and no pin, through tokenElsewhere.
+	- Actual cause [Bug]: With GH_HOST unset, gh 2.96 takes the only host in hosts.yml as its default. gh's grant gave it the token with no GH_HOST, so gh api user, repo view and whoami's token check went to a lone ghe.com tenant, which reads GH_TOKEN too.
+	- Actual fix [Bug]: grantGh (account.go) gives gh GH_HOST on the account's host, lowercased, beside the token, in gh's environment alone. selectAccount is the only place gh gets the token, so raw gh and gitsby's own gh calls all get the pin. design.md, accounts.md and the changelog say so.
+	- Branch: dec09b-2026120915011314
+	- Test case: Go [dgdet] TestGhGrantPinsHost, [dgdev] TestGhPinnedHostRealGh (real gh 2.96, skips in the gate's image). test.bash [dgdew] and [dgdex].
+	- Verified: [dgdet] and [dgdev]'s api user case fail with GH_HOST taken out of grantGh, and pass after. test.bash [dgdew]'s api user and whoami cases fail on that build (suite area, on the box), and pass after. Quick gate passed, all areas.
+	- Swept: every gh child starts through toolCmd's named(), which puts gh's grant after os.Environ(): raw gh, whoami's probeGhLogin and askGhLoginAhead, pr's gh calls, ghRepoState and ghTelemetry. gh alias list, gh config get and probeGhToken run before the grant or hold no account token, and probeGhToken names --hostname. ghLogin and showGhLine run gh as its own login with no grant, so they were left alone.
 
 - Code Review 20261209 item 3: raw gh extension upgrade gives the Enterprise token to the host the extension came from
 	- ID: 2026120915011280
