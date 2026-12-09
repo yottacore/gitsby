@@ -297,7 +297,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261208 item 9: Nothing pins whoami's port note dropping a user and password from the origin
 	- ID: 2026120818224823
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261208-182248
@@ -309,6 +309,14 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: A case with a user and password and no port fails without that line.
 	- Reproduced [Bug]: 2026-12-09 on b23, by mutation. Confirmed.
 	- Origin: 957dbb5 (2026120721522000), in the delta. A fix with nothing pinning it, so it can come back.
+	- Closed reason: Done
+	- Actual cause [Bug]: No test had a user and password with no port, so dropping the userinfo in gitTokenGap changed nothing any test saw.
+	- Actual fix [Bug]: Test only. [dgc1y]'s table has `https://bob:pw@ghe.example.test/acme/proj.git` (no note) and the same with port 3000 (names port 3000).
+	- Test case: Go [dgc1y] TestGitTokenGapMatchesGit, the 2 new rows. Not in its real-git loop, since git never asks a helper when the URL has the password.
+	- Verified: The new rows fail with the userinfo line taken out (the note names port `pw@ghe.example.test`) and pass with it. Quick gate lint unit passed.
+	- Swept: gitTokenGap is the only reader of an origin's userinfo for the port note.
+	- Acceptance signoff: Self-closed: reproduced by mutation, the new case fails before and passes after.
+	- Closed: 20261209-044900
 
 - Code Review 20261208 enhancement 1: The 'Put a # at the start of line N' Fix for a kept 2.x file can move the lines after it into the block above
 	- ID: 2026120818224805

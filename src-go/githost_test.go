@@ -1840,6 +1840,8 @@ func TestGitTokenGapMatchesGit(t *testing.T) { // [dgc1y]
 		"git@ghe.example.test:acme/proj.git": "", "ssh://git@ghe.example.test:2222/acme/proj.git": "", "": "", "/srv/proj.git": "",
 		"https://[::1]:3000/acme/proj.git": "port 3000", "https://[::1]/acme/proj.git": "", "https://ghe.example.test:3000?x=@y:443": "port 3000",
 		"https://ghe.example.test:3000/acme/proj.git": "port 3000", "http://ghe.example.test/acme/proj.git": "plain http",
+		// Userinfo with a password and no port: dropping it would read 'pw@ghe.example.test' as a port. Not in the git loop above, since git never asks a helper when the URL carries the password.
+		"https://bob:pw@ghe.example.test/acme/proj.git": "", "https://bob:pw@ghe.example.test:3000/acme/proj.git": "port 3000",
 	} {
 		got := gitTokenGap(url)
 		if (want == "") != (got == "") || !strings.Contains(got, want) {
