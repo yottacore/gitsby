@@ -291,6 +291,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: every 'Remote tests' plan line in cicd.bash. The full-run line already said first free, and the --quick and --no-remote lines name no boxes. config.bash and remote-tests.bash already say the first free Windows box runs.
 	- Acceptance signoff: Self-closed: its checks fail before the fix and pass after.
 	- Closed: 20261208-204622
+	- Commit: 1fca0d2
 	- 2026-12-08: [dgbze]'s plan text changed from '(b26 vmFreeBSD b29w vm925w; not vmDebARM64 ...)' to '(b26 vmFreeBSD; first free of b29w vm925w; not vmDebARM64 ...)'. The rest of the check is unchanged.
 
 - Code Review 20261208 item 9: Nothing pins whoami's port note dropping a user and password from the origin
