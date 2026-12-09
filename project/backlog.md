@@ -129,6 +129,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: The publisher block alone with real git 2.39.5 in golang:1.26.11-bookworm: [dg5nz], [dg5p0], [dg81j] and [dgc37] failed before the fix. After it, those 3 skip and [dg5p0] and [dgc8v] pass. With host git 2.51 all pass. [dgc8v] fails with the fallback's --index taken out. The whole test.bash with a git on PATH that refuses --merge-base: the 5 skip, [dg5p0], [dg5p4] and [dgc8v] pass, and only [de89w] and [de89y] fail, which pass without that git. Quick gate passed, all areas: test.bash 2624/0, fuzz 310/0, parity 32/0.
 	- Swept: The whole test.bash under that git found no other check that needs the merge. [dg5p1], [dfkw1] and [dfkw5] pass on git 2.39.5. Only stage 0, the publisher and [dg81j] use stash-pop.bash.
 	- Branch: dec09-2026120818224934
+	- Commit: 2a9caf0
 
 - Code Review 20261208 item 4: [ddk6c] passes on a Go panic, and the [dg5jg] lint misses a negated run with a variable before it
 	- ID: 2026120818224914
@@ -156,6 +157,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Acceptance signoff: Self-closed: reproduced, its checks fail before the fix and pass after, and the sweep is answered.
 	- Closed: 20261208-192511
 	- Closed reason: Done
+	- Commit: 2a9caf0
 
 - Code Review 20261208 item 5: A kept 2.x file gets 'Check the indent of line N' in place of the quote Fix when a later line stops the copy
 	- ID: 2026120818224896
