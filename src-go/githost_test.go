@@ -886,6 +886,109 @@ func TestGhGrantPinsHost(t *testing.T) { // [dgdet]
 	}
 }
 
+// ghAuthStatusHost is the host 'gh auth status' args make gh 2.96 check, as its pflag reads them: the last --hostname or -h wins, and an empty one is none, so gh checks every host in hosts.yml. walks is that case. fails is a command line gh refuses before it asks anything, such as an unknown flag or a word it takes as an argument.
+func ghAuthStatusHost(args []string) (host string, walks, fails bool) {
+	at := ghCommandWords(args)
+	if len(at) < 2 || args[at[0]] != "auth" || args[at[1]] != "status" {
+		return "", false, true
+	}
+	set := false
+	for i := 0; i < len(args); i++ {
+		x := args[i]
+		switch {
+		case slices.Contains(at, i):
+		case x == "--":
+			if i+1 < len(args) {
+				return "", false, true
+			}
+			i = len(args)
+		case x == "" || x == "-" || !strings.HasPrefix(x, "-"):
+			return "", false, true
+		case strings.HasPrefix(x, "--"):
+			name, val, hasVal := cutFlag(x)
+			switch name {
+			case "--hostname":
+				if !hasVal {
+					if i++; i == len(args) {
+						return "", false, true
+					}
+					val = args[i]
+				}
+				host, set = val, true
+			case "--show-token", "--active":
+				if hasVal {
+					return "", false, true
+				}
+			default:
+				return "", false, true
+			}
+		default:
+			for s := x[1:]; s != ""; {
+				switch s[0] {
+				case 'a', 't':
+					s = s[1:]
+				case 'h':
+					switch {
+					case len(s) > 2 && s[1] == '=':
+						host = s[2:]
+					case len(s) > 1:
+						host = s[1:]
+					case i+1 == len(args):
+						return "", false, true
+					default:
+						i++
+						host = args[i]
+					}
+					set, s = true, ""
+				default:
+					return "", false, true
+				}
+			}
+		}
+	}
+	return host, !set || host == "", false
+}
+
+// Every 'auth status' command line, built from words that spell a host flag, an empty host, the account's host, another host and a '--', that raw gh gives the token to has gh check the account's host alone after ghScopeAuth. gh takes an empty --hostname as none, and checks every host in hosts.yml with the token (2026120915011314). The joined short flags of 2026120915392201 are left out.
+func TestGhScopeAuthEmptyHost(t *testing.T) { // [dgdfg]
+	h := "ghe.example.test"
+	pool := []string{"--hostname", "--hostname=", "-h", "", h, "GHE.example.test", "other.test", "-t", "-a", "--"}
+	n, checked, bad := 0, 0, 0
+	var walk func(args []string)
+	walk = func(args []string) {
+		n++
+		gave := true
+		for _, x := range ghNamedHosts(args) {
+			if !sameService(x, h) {
+				gave = false
+			}
+		}
+		if gave {
+			out := ghScopeAuth(args, nil, h)
+			if got, walks, fails := ghAuthStatusHost(out); !fails {
+				checked++
+				if walks || !sameService(got, h) {
+					if bad++; bad <= 8 {
+						t.Errorf("%q -> %q: gh checks %q with the token (every host in hosts.yml when empty)", args, out, got)
+					}
+				}
+			}
+		}
+		if len(args) < 6 {
+			for _, w := range pool {
+				walk(append(slices.Clip(args), w))
+			}
+		}
+	}
+	walk([]string{"auth", "status"})
+	if bad > 0 {
+		t.Errorf("%d of %d command lines that reach gh with the token have it check another host", bad, checked)
+	}
+	if checked < 100 {
+		t.Fatalf("only %d of %d command lines reached gh, so the walk checks next to nothing", checked, n)
+	}
+}
+
 // Each spelling glab takes a host in, checked against glab 1.53.
 func TestGlabNamedHosts(t *testing.T) { // [df4w4]
 	for _, c := range []struct{ in, want string }{
@@ -2265,6 +2368,60 @@ func TestGhPinnedHostRealGh(t *testing.T) { // [dgdev]
 			}
 			if strings.Contains(string(out), "Request to "+c.never) {
 				t.Errorf("gh %s asked %s with the account's token:\n%s", strings.Join(args, " "), c.never, out)
+			}
+		})
+	}
+}
+
+// Real gh 2.96 takes an empty --hostname as none, and its auth status then checks every host in hosts.yml. So 'raw gh auth status --hostname ""', which a script with an empty variable types, must not have gh ask the other host with the token, whether raw gh refuses the token or pins the host (2026120915011314).
+func TestGhScopeAuthEmptyHostRealGh(t *testing.T) { // [dgdfj]
+	if runtime.GOOS == "windows" {
+		t.Skip("the walk runs gh 2.96 on Linux and macOS")
+	}
+	gh, err := exec.LookPath("gh")
+	if err != nil {
+		t.Skip("no gh")
+	}
+	if out, _ := exec.Command(gh, "--version").Output(); !strings.HasPrefix(string(out), "gh version 2.96.") {
+		t.Skip("gh isn't 2.96")
+	}
+	host, dir := "ghe.walk.test", t.TempDir()
+	for _, args := range [][]string{
+		{"auth", "status", "--hostname", ""},
+		{"auth", "status", "--hostname="},
+		{"auth", "status", "-h", ""},
+		{"auth", "status", "--hostname", host, "--hostname", ""},
+		{"auth", "status", "-t", "--hostname="},
+	} {
+		t.Run(fmt.Sprintf("%q", args), func(t *testing.T) {
+			for _, x := range ghNamedHosts(args) {
+				if !sameService(x, host) {
+					return
+				}
+			}
+			cfg := t.TempDir()
+			hosts := "other.walk.test:\n    users:\n        someone:\n            oauth_token: tok_stored\n    git_protocol: https\n    user: someone\n    oauth_token: tok_stored\n"
+			if err := os.WriteFile(filepath.Join(cfg, "config.yml"), []byte("version: \"1\"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(cfg, "hosts.yml"), []byte(hosts), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("GH_HOST", host)
+			testGrant(t, host, "tok_fake")
+			grantGh(host, "tok_fake")
+			run := ghScopeAuth(args, nil, host)
+			base := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "GH_CONFIG_DIR=" + cfg, "DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent", "GH_DEBUG=api", "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "HTTPS_PROXY=http://127.0.0.1:1", "HTTP_PROXY=http://127.0.0.1:1", "NO_PROXY=", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + filepath.Join(dir, "gitconfig")}
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, gh, run...)
+			cmd.Dir, cmd.Env = dir, append(base, grantEnv("gh", run...)...)
+			out, _ := cmd.CombinedOutput()
+			if !strings.Contains(string(out), "Request to https://"+host+"/") {
+				t.Errorf("gh %q didn't ask %s, so nothing was walked:\n%s", run, host, out)
+			}
+			if strings.Contains(string(out), "Request to https://other.walk.test/") {
+				t.Errorf("gh %q asked other.walk.test with the account's token:\n%s", run, out)
 			}
 		})
 	}

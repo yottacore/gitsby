@@ -11730,7 +11730,11 @@ if [[ -n "${TW_GHHOSTS:-}" && ( "$1" == api || "$1 $2" == "auth status" ) ]]; th
 	d="${GH_HOST:-}"; [[ -z "${d}" && ${#hl[@]} -eq 1 ]] && d="${hl[0]}"
 	asked=("${d:-github.com}")
 	[[ "$1" == auth ]] && asked=("${GH_HOST:-github.com}" "${hl[@]}")
-	[[ "$1" == auth && " $* " =~ \ --hostname\ ([^ ]+) ]] && asked=("${BASH_REMATCH[1]}")
+	## gh reads the last --hostname, and an empty one is none.
+	if [[ "$1" == auth ]]; then
+		hn=; for ((i = 1; i <= $#; i++)); do case "${!i}" in --hostname) j=$((i + 1)); hn="${!j:-}" ;; --hostname=*) hn="${!i#--hostname=}" ;; esac; done
+		[[ -n "${hn}" ]] && asked=("${hn}")
+	fi
 	for h in "${asked[@]}"; do
 		if [[ "${h}" == github.com || "${h}" == *.ghe.com ]]; then t="${GH_TOKEN:-}"; else t="${GH_ENTERPRISE_TOKEN:-}"; fi
 		echo "to=${h} tok=${t}"
@@ -12012,6 +12016,11 @@ FSEOF
 			bash -c "cd '${tw}/trees/${twWhere[twItem]}' && ${twRun[twItem]}"
 		fAssertOut "[dgdex] and asks the account's host with it: ${twWhat[twItem]}"  "to=(github\\.com|ghe\\.walk\\.test) tok=tok_walk_${twWant[twItem]}\$" \
 			bash -c "cd '${tw}/trees/${twWhere[twItem]}' && ${twRun[twItem]}"
+	done
+	## gh takes an empty --hostname as none, and checks every host in hosts.yml, so one typed empty, as by a script's unset variable, must not keep the token from going there (2026120915011314).
+	for twItem in "--hostname ''" "--hostname=" "--hostname ghe.walk.test --hostname ''"; do
+		fAssertNotOut "[dgdfh] raw gh auth status ${twItem} on Enterprise asks no other host with the token"  'to=ghe2\.walk\.test tok=tok_walk_' \
+			bash -c "cd '${tw}/trees/ghe/proj' && ${twGhe} TW_GHHOSTS=ghe2.walk.test ${twG} raw gh auth status ${twItem}"
 	done
 	fAssert "[dgc20] whoami says git gets no token where origin names port 3000, and says git goes over https where it names 443" \
 		bash -c "cd '${tw}/trees/gh/gt/p3000' && o=\$(${twG} whoami) && grep -q 'Note: Git gets no token from it here' <<< \"\${o}\" && grep -q 'port 3000' <<< \"\${o}\" \

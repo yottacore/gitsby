@@ -92,9 +92,11 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: gh 2.96's auth status ignores GH_HOST and checks every host in hosts.yml with the token in its environment. raw gh gave it no --hostname, as glabScopeAuth does for glab.
 	- Actual fix [Bug]: raw gh runs auth status with --hostname and the account's host whenever gh holds the token (ghScopeAuth, githost.go). An alias is read as gh expands it, and handed over expanded. gh also gets GH_HOST on the account's host with the token, per 2026120915011296. design.md, accounts.md and the changelog say so.
 	- Branch: dec09b-2026120915011314
-	- Test case: Go [dgdes] TestGhScopeAuth, [dgdev] TestGhPinnedHostRealGh (real gh 2.96, skips in the gate's image). test.bash [dgdew] and [dgdex].
+	- Test case: Go [dgdes] TestGhScopeAuth, [dgdfg] TestGhScopeAuthEmptyHost, [dgdev] TestGhPinnedHostRealGh and [dgdfj] TestGhScopeAuthEmptyHostRealGh (real gh 2.96, skip in the gate's image). test.bash [dgdew], [dgdex] and [dgdfh].
 	- Verified: [dgdes] and [dgdev]'s auth status cases fail with ghScopeAuth returning its args and the GH_HOST pin taken out, and pass after. test.bash [dgdew]'s 2 auth status cases fail on a build without the ghScopeAuth call and the pin (suite area, on the box), and pass after. Quick gate passed, all areas. gosec 32, under dev's 34.
 	- Swept: auth refresh, logout, switch and setup-git, with real gh 2.96 off a terminal, 2 hosts in hosts.yml and a token in the environment: none made a request. On a terminal the first 3 ask which host. A gh shell alias that runs auth status is 2026120915174535.
+	- Progress log:
+		- 2026-12-09: Verify failed on 25a030f. ghScopeAuth takes an empty --hostname, as in --hostname '' or --hostname=, as a host already named, so it adds none. gh 2.96 reads the last --hostname, takes an empty one as none, and checks every host in hosts.yml with the token. [dgdfg], [dgdfj] and [dgdfh] fail on it.
 
 - Code Review 20261209 item 2: A github.com account's token goes to a ghe.com tenant when that's the only host gh is logged in to
 	- ID: 2026120915011296
