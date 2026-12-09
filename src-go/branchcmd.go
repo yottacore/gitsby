@@ -228,14 +228,12 @@ func lockedWorktreeFix(goos, folder string) []string {
 	return []string{"That folder is gone, but its worktree is locked, so 'git worktree prune' keeps the branch. Mount or put back the folder, or unlock the worktree and prune it, then run this again:", "  " + pasteLine(goos, "git worktree unlock", folder), "  git worktree prune"}
 }
 
-// worktreeLocked: whether the linked worktree at folder is locked, from the
-// 'locked' file git keeps in its git dir. Only asked once its folder is gone, so
-// the gitdir files are read only on the way to a refusal.
+// worktreeLocked: whether the linked worktree at folder is locked, from the 'locked' file git keeps in its git dir. Only asked once its folder is gone, so the gitdir files are read only on the way to a refusal.
 func (a *app) worktreeLocked(folder string) bool {
 	if a.worktreesDir == "" {
 		return false
 	}
-	entries, _ := os.ReadDir(a.worktreesDir)
+	entries, _ := os.ReadDir(a.worktreesDir) // none until a worktree is added
 	for _, e := range entries {
 		gitDir := filepath.Join(a.worktreesDir, e.Name())
 		if !e.IsDir() || filepath.Clean(worktreeFolder(gitDir, false)) != filepath.Clean(folder) {

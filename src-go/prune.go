@@ -256,10 +256,13 @@ func typedArg(word, goos string) string {
 
 // pasteLine builds every command line someone will paste, so none can skip typedArg. cmd is gitsby's own text; each word goes through typedArg. Hand-built lines missed that 4 times (2026120313540462), and TestPasteLinesOneBuilder fails on one. Masked per word, since usagef masks a URL only when it's the whole argument.
 func pasteLine(goos, cmd string, words ...string) string {
+	var b strings.Builder
+	b.WriteString(cmd)
 	for _, word := range words {
-		cmd += " " + typedArg(maskURL(word), goos)
+		b.WriteByte(' ')
+		b.WriteString(typedArg(maskURL(word), goos))
 	}
-	return cmd
+	return b.String()
 }
 
 // pruneNothingToDo says WHY the plan is empty - "no branch is merged" would be a

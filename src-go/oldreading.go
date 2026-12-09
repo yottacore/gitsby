@@ -41,9 +41,10 @@ func oneValued(name string) bool {
 
 // readingNow is every value the current format reads from text, as the load reads it.
 func readingNow(text string) []heldValue {
-	doc, _ := shcl.ParseKeepLines(text, shcl.Standard)
-	var out []heldValue
-	for _, f := range doc.Fields() {
+	doc, _ := shcl.ParseKeepLines(text, shcl.Standard) // only Strict can fail
+	fields := doc.Fields()
+	out := make([]heldValue, 0, len(fields))
+	for _, f := range fields {
 		path, name := instancePath(f.Path)
 		out = append(out, heldValue{path, f.Line, heldText(name, doc.GetStringArrayOr(f.Path, nil), doc.GetStringOr(f.Path, ""))})
 	}
@@ -228,7 +229,7 @@ func read2x(text string) ([]heldValue, kept2x, map[int]bool) {
 			if !ok || parent == 0 || len(nodes[parent].kids) > 0 {
 				continue
 			}
-			body, _ := splitComment2x(rest[1:])
+			body := splitComment2x(rest[1:])
 			body = strings.TrimSpace(body)
 			if body == "" || len(splitCommas2x(body)) > 1 {
 				continue
@@ -243,7 +244,7 @@ func read2x(text string) ([]heldValue, kept2x, map[int]bool) {
 				bound[n] = true
 			}
 		default:
-			before, _ := splitComment2x(rest)
+			before := splitComment2x(rest)
 			content := strings.TrimRightFunc(before, unicode.IsSpace)
 			if content == "" {
 				continue
@@ -392,12 +393,12 @@ func fence2x(s string) bool {
 	return strings.HasPrefix(s, "```") || strings.HasPrefix(s, "~~~")
 }
 
-// splitComment2x is s cut at its first '#' outside a quoted run and not after a backslash.
-func splitComment2x(s string) (string, string) {
+// splitComment2x is s up to its first '#' outside a quoted run and not after a backslash.
+func splitComment2x(s string) string {
 	if at := scan2x(s, '#'); at >= 0 {
-		return s[:at], s[at:]
+		return s[:at]
 	}
-	return s, ""
+	return s
 }
 
 // splitCommas2x is s split at each ',' outside a quoted run and not after a backslash.
@@ -566,7 +567,7 @@ func keptAt(text, migrated string, n int) kept2x {
 		return body != "" && body[0] != '#'
 	}
 	// Such a line can still close a block, so a later line reads under another one, or the module drops what is under it.
-	doc, _ := shcl.ParseKeepLines(migrated, shcl.Standard)
+	doc, _ := shcl.ParseKeepLines(migrated, shcl.Standard) // only Strict can fail
 	for _, d := range doc.Diagnostics() {
 		if d.Line < n && skipped(d.Line) && strings.HasPrefix(d.Code, "E") {
 			n = d.Line
@@ -622,7 +623,7 @@ func onLine2x(text string, n int) (line string, names []string, value string) {
 		return "", nil, ""
 	}
 	line = strings.TrimRight(lines[n-1], " \t\r")
-	before, _ := splitComment2x(strings.TrimSpace(line))
+	before := splitComment2x(strings.TrimSpace(line))
 	if star2x(before) {
 		return line, nil, strings.TrimSpace(before[1:])
 	}
@@ -634,7 +635,7 @@ func onLine2x(text string, n int) (line string, names []string, value string) {
 func flatReadingDiffers(text, converted string) int {
 	was, now := &config{values: map[string]string{}}, &config{values: map[string]string{}}
 	was.loadFlat(text)
-	doc, _ := shcl.ParseKeepLines(converted, shcl.Standard)
+	doc, _ := shcl.ParseKeepLines(converted, shcl.Standard) // only Strict can fail
 	now.loadDoc(converted, doc)
 	rules := func(c *config, acct string) []string {
 		var out []string

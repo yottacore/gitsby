@@ -197,7 +197,7 @@ func allBindings(text string, found []binding, find func(*shcl.Document) []bindi
 			// The indent stays, so what sat under the line still does.
 			lines[b.line-1] = foldProbeLine(lines[b.line-1])
 		}
-		probe, _ := shcl.ParseKeepLines(strings.Join(lines, "\n"), shcl.Standard)
+		probe, _ := shcl.ParseKeepLines(strings.Join(lines, "\n"), shcl.Standard) // only Strict can fail
 		found = find(probe)
 		out = append(out, found...)
 	}
@@ -219,7 +219,7 @@ func valueEnd(lines []string, n int) int {
 		probe := slices.Clone(lines)
 		// Given a value, or the module folds it into a line swapped before with none.
 		probe[end] = foldProbeLine(probe[end]) + " end"
-		doc, _ := shcl.ParseKeepLines(strings.Join(probe, "\n"), shcl.Standard)
+		doc, _ := shcl.ParseKeepLines(strings.Join(probe, "\n"), shcl.Standard) // only Strict can fail
 		// By line, since the lines swapped before this one read as keys too.
 		if slices.ContainsFunc(doc.Paths(), func(p string) bool { return isProbePath(p) && slices.Contains(doc.Lines(p), end+1) }) {
 			break

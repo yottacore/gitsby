@@ -784,17 +784,21 @@ func configParamsAfter(kv ...string) string {
 	if strings.TrimSpace(params) == "" {
 		return ""
 	}
+	quote := strings.NewReplacer("'", `'\''`, "!", `'\!'`)
 	sq := func(s string) string {
-		return "'" + strings.NewReplacer("'", `'\''`, "!", `'\!'`).Replace(s) + "'"
+		return "'" + quote.Replace(s) + "'"
 	}
+	var b strings.Builder
+	b.WriteString(params)
 	for i := 0; i+1 < len(kv); i += 2 {
+		b.WriteByte(' ')
 		if strings.Contains(kv[i], "=") {
-			params += " " + sq(kv[i]) + "=" + sq(kv[i+1])
+			b.WriteString(sq(kv[i]) + "=" + sq(kv[i+1]))
 		} else {
-			params += " " + sq(kv[i]+"="+kv[i+1])
+			b.WriteString(sq(kv[i] + "=" + kv[i+1]))
 		}
 	}
-	return params
+	return b.String()
 }
 
 // helperKey is the config key gitsby's helper goes under, so git asks it about host alone.
@@ -977,7 +981,7 @@ func gitConfigEntries(keys ...string) []gitConfigEntry {
 		args = append(args, "--get-regexp", "^("+strings.Join(names, "|")+")$")
 	}
 	fields := strings.Split(runOut("git", args...), "\x00")
-	var entries []gitConfigEntry
+	entries := make([]gitConfigEntry, 0, len(fields)/3)
 	for i := 0; i+2 < len(fields); i += 3 {
 		key, value := strings.ToLower(keys[0]), fields[i+2]
 		if len(keys) > 1 {
@@ -991,9 +995,9 @@ func gitConfigEntries(keys ...string) []gitConfigEntry {
 
 // lastConfigValue is the value git settles on for a scalar key among entries: the last one, as 'git config --get' gives it.
 func lastConfigValue(entries []gitConfigEntry, key string) string {
-	value := ""
+	value, key := "", strings.ToLower(key)
 	for _, e := range entries {
-		if e.key == strings.ToLower(key) {
+		if e.key == key {
 			value = e.value
 		}
 	}
@@ -1002,12 +1006,12 @@ func lastConfigValue(entries []gitConfigEntry, key string) string {
 
 // entriesOutsideFragments is gitConfigOutsideFragments over entries already read.
 func entriesOutsideFragments(entries []gitConfigEntry, fragments, key string, scopes ...string) (scope, value string) {
-	canonDir := ""
+	canonDir, key := "", strings.ToLower(key)
 	if fragments != "" {
 		canonDir = canonPath(fragments)
 	}
 	for _, e := range entries {
-		if e.key != strings.ToLower(key) || len(scopes) > 0 && !slices.Contains(scopes, e.scope) {
+		if e.key != key || len(scopes) > 0 && !slices.Contains(scopes, e.scope) {
 			continue
 		}
 		if file, isFile := strings.CutPrefix(e.origin, "file:"); isFile && canonDir != "" && pathUnder(canonPath(file), canonDir) {

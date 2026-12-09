@@ -29,13 +29,9 @@
 ##		  the helper, the lock takes each box itself, and a VM that is asleep is skipped.
 ##		- The Windows box runs first, since vm925w can't start once another VM has its port.
 ##		- The Windows box runs its Go tests on half its cores, in the BelowNormal class.
-##		- Each box's Go test run stops at REMOTE_GO_TEST_TIMEOUT, or REMOTE_GO_TEST_TIMEOUT_WINE under
-##		  Wine, from config.bash, as a failure with every goroutine's stack, so a hung test can't
-##		  hold the stage.
-##		- The Go tests are built with the image's Go when cicd.bash runs this with the image, and
-##		  with this box's otherwise.
-##		- The boxes, the lock and the paths are in config.bash, under stage 7. --host runs only the
-##		  boxes it names, so one skipped as held can be run again alone.
+##		- Each box's Go test run stops at REMOTE_GO_TEST_TIMEOUT, or REMOTE_GO_TEST_TIMEOUT_WINE under Wine, from config.bash, as a failure with every goroutine's stack, so a hung test can't hold the stage.
+##		- The Go tests are built with the image's Go when cicd.bash runs this with the image, and with this box's otherwise.
+##		- The boxes, the lock and the paths are in config.bash, under stage 7. --host runs only the boxes it names, so one skipped as held can be run again alone.
 ##	Syntax:
 ##		cicd/remote-tests.bash [--mac-bin FILE] [--bin GOOS/GOARCH FILE]... [--host NAME]...
 ##		  --mac-bin FILE  the universal build test.bash runs against on each Mac. Without it the
