@@ -50,6 +50,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Possible cause [Bug]: The gh grant adds no --hostname to auth status. glabScopeAuth does that for glab.
 	- Origin: 5ad79da (round nov19b), older than the delta. No round saw it for gh. Same class as Bug 2026102209210000, which was fixed for glab only.
 	- Sweep: any other gh command that walks every host in hosts.yml.
+	- Decisions: Point gh at the account's host whenever it gets the token, with GH_HOST, and --hostname on auth status, as glab gets GITLAB_API_HOST. The account is still picked by folder first, and the pin only names that account's host to gh. A host named another way is still refused. Checked with gh 2.96: with GH_HOST set, gh api user went to the account's host even with only a ghe.com tenant in hosts.yml (said 2026-12-09).
 
 - Code Review 20261209 item 2: A github.com account's token goes to a ghe.com tenant when that's the only host gh is logged in to
 	- ID: 2026120915011296
@@ -68,6 +69,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Possible cause [Bug]: With GH_HOST unset, gh's default host comes from hosts.yml, and ghPointedAt doesn't read it. glab gets GITLAB_API_HOST, but gh gets no GH_HOST.
 	- Origin: 5ad79da (ghPointedAt) and 26c8a425 (whoami's gh api user), older than the delta. 2026111910223233 left alone only a second remote, and 2026111016332206 only a caller's GH_HOST. No round saw this case.
 	- Sweep: every gh call with no -R, gitsby's own whoami check included.
+	- Decisions: Point gh at the account's host whenever it gets the token, with GH_HOST, and --hostname on auth status, as glab gets GITLAB_API_HOST. The account is still picked by folder first, and the pin only names that account's host to gh. A host named another way is still refused. Checked with gh 2.96: with GH_HOST set, gh api user went to the account's host even with only a ghe.com tenant in hosts.yml (said 2026-12-09).
 
 - Code Review 20261209 item 3: raw gh extension upgrade gives the Enterprise token to the host the extension came from
 	- ID: 2026120915011280
