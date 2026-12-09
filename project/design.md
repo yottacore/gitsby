@@ -618,7 +618,7 @@ This is the rule for converting an older accounts file, with one answer per kind
 
 - Where the copy can't follow a line, the file is kept. That is always safe, so a line kind no one has asked for doesn't need a converter.
 
-- The notice's Fix is for the kind of line that kept the file, so doing it lets the next run convert, or name the next line to fix. A value the new format cuts gets quotes, a quoted name loses them, `* items` under a key read as one value become that value, and a line 2.x skipped gets a `#` in front. `account set` refuses with the same Fix.
+- The notice's Fix is for the kind of line that kept the file, so doing it lets the next run convert, or name the next line to fix. A value the new format cuts gets quotes, a quoted name loses them, `* items` under a key read as one value become that value, and a line 2.x skipped gets a `#` in front. Where that line ended a block in 2.x, the `#` changes how a later line reads, and the Fix names that line. A line further down that the copy can't follow leaves the Fix as it is. `account set` refuses with the same Fix.
 
 | Layout | Line                                                                          | How the old reader read it                     | Answer
 | :---   | :---                                                                          | :---                                           | :---

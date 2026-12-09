@@ -12171,6 +12171,15 @@ FSEOF
 	cp "${fg}/old2xname/config.shcl" "${fg}/old2xname.shcl"
 	fAssertOut "[dgb3k] a 2.x file kept for a quoted name or for items under email gets a Fix for that, from account list and account set"  '^ok$' \
 		bash -c "cd '${fgRepo}' && a=\$(PATH='${fgPath}' '${gitsby}' -NoFetch --config '${fg}/old2xname/config.shcl' account list 2>&1); b=\$(PATH='${fgPath}' '${gitsby}' -q -NoFetch --config '${fg}/old2xname/config.shcl' account set work user u 2>&1); c=\$(PATH='${fgPath}' '${gitsby}' -NoFetch --config '${fg}/old2xitems/config.shcl' account list 2>&1); [[ \$a == *'Take the quotes off the name on line 2'* && \$b == *'Take the quotes off the name on line 2'* && \$c == *'Replace the * items under line 2'* && \$a\$b\$c != *'in quotes'* ]] && cmp -s '${fg}/old2xname/config.shcl' '${fg}/old2xname.shcl' && echo ok"
+	## A line the conversion can't follow, after the one the file is kept for, leaves that line's
+	## Fix as it is. A '#' on a line 2.x skipped says when that line ended a block, since a later
+	## line then reads differently.
+	mkdir -p "${fg}/old2xlater" "${fg}/old2xparen"
+	printf 'account: work\n\tname: it'"'"'s a"b#c \\x\n\t"user": u\n\n#\n# This config file format is SHCL.\n# "Simple Hierarchical Config Language"\n#\n' > "${fg}/old2xlater/config.shcl"
+	printf 'account: work\n\tname: n\n(\n\temail: e@x\n\n#\n# This config file format is SHCL.\n# "Simple Hierarchical Config Language"\n#\n' > "${fg}/old2xparen/config.shcl"
+	cp "${fg}/old2xparen/config.shcl" "${fg}/old2xparen.shcl"
+	fAssertOut "[dgc9v] a 2.x file kept for a value no quote fits keeps the quote Fix with a quoted name after it, and a '#' Fix names the line it changes, from account list and account set"  '^ok$' \
+		bash -c "cd '${fgRepo}' && a=\$(PATH='${fgPath}' '${gitsby}' -NoFetch --config '${fg}/old2xlater/config.shcl' account list 2>&1 | tr '\\n' ' ' | tr -s ' '); b=\$(PATH='${fgPath}' '${gitsby}' -NoFetch --config '${fg}/old2xparen/config.shcl' account list 2>&1 | tr '\\n' ' ' | tr -s ' '); c=\$(PATH='${fgPath}' '${gitsby}' -q -NoFetch --config '${fg}/old2xparen/config.shcl' account set work user u 2>&1 | tr '\\n' ' ' | tr -s ' '); w='Put a # at the start of line 3, then run this again. Line 4 then reads differently, since the old format ended a block at line 3.'; [[ \$a == *'Put the value on line 2 in quotes'* && \$a != *'indent'* && \$b == *\"\$w\"* && \$c == *\"\$w\"* ]] && cmp -s '${fg}/old2xparen/config.shcl' '${fg}/old2xparen.shcl' && echo ok"
 	## The same on a file the last build on shcl 2.x wrote itself, compiled here from its commit.
 	## Nothing may be downloaded in this suite, so its shcl module has to be in the module cache
 	## already. go.mod lists it for the Go tests, so the lint and unit test stages fetch it.
@@ -12684,3 +12693,4 @@ fEcho_Clean "passed: ${pass}, failed: ${fail}, skipped: ${skips}"
 ##		- 20261208 JC: The stop check counts a step behind git -c or -C, [dgc2s]. [dg87g] reads past any git option and show --format=, and walks n8git, [dgc2r]. [dg5jg] reads goBin as a run, an fAssertFail on ls-remote, and 4 more forms, [dgc2q].
 ##		- 20261208 JC: The publisher with a staged edit and an untracked file in the way leaves that edit unstaged, staged only in the kept stash, [dgc37].
 ##		- 20261208 JC: Checks of the merged stash restore skip on a git before 2.40, and [dgc8v] pins that git's answer with a staged edit and an untracked file in the way. [ddk6c] goes through fRefuses, and [dg5jg] reads a negated run behind env, PATH= or a group, and one turned around by exit 1, [dgc2q].
+##		- 20261208 JC: A 2.x file kept for a value no quote fits keeps the quote Fix with a quoted name after it, and a '#' Fix names the line it changes, [dgc9v].

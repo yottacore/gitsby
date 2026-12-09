@@ -33,6 +33,22 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- A 2.x file whose line 1 is only a second byte-order mark converts, and loses the name on line 2
+	- ID: 2026120819491081
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261208-194910
+	- Opened by:
+	- Related IDs: 2026120818224896
+	- Target OS: All
+	- Steps to reproduce [Bug]: An accounts file with the 2.x footer whose text starts with 2 byte-order marks, then a newline, then ' A'. Run 'gitsby account list'.
+	- Incorrect behavior [Bug]: The file converts. 2.x read a name 'a' at the top level from line 2, and the converted file reads nothing there.
+	- Expected behavior [Bug]: The converted file reads what 2.x read, or the file is kept.
+	- Reproduced [Bug]: 2026-12-08 on b23, found by FuzzOld2xWholeFile [dg532] as the input 'U+FEFF U+FEFF newline space A'. It fails the same way on dec09 at 377f31e, so it predates 2026120818224896's change.
+	- Origin: Not looked at. The conversion's own whole-reading check passes the file, so the copy of 2.x's reader or the reading of the converted text treats the second mark differently from the real modules.
+
 - Code Review 20261208 item 1: raw gh gives the account's token to a host named outside 'repo' commands, after a colon, without a dot, or through an alias
 	- ID: 2026120818224971
 	- Type: Bug
@@ -162,7 +178,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261208 item 5: A kept 2.x file gets 'Check the indent of line N' in place of the quote Fix when a later line stops the copy
 	- ID: 2026120818224896
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261208-182248
@@ -175,6 +191,16 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Reproduced [Bug]: 2026-12-09 on b23, with the built binary. Confirmed. A 150 s fuzz run adding a later line of each kind found no other Fix that changes.
 	- Possible cause [Bug]: When the copy stops at a later line it returns no values, and the last case of the Fix choice reads that as a moved path.
 	- Origin: c90cb52 (Code Review 20261207 item 14), in the delta. Missed twin. Breaks design.md's rule that the Fix fits why the file was kept.
+	- Closed reason: Done
+	- Actual cause [Bug]: A later line the copy of 2.x's reader can't follow made it hand back no values, so keptAt found no path for the named line and gave the indent Fix. A later line the copy's walk can't follow, such as 2 blocks merged by their items or a list with a needless quote, did the same.
+	- Actual fix [Bug]: keptAt in oldreading.go reads the lines above the first later line the copy can't follow, so the named line gets the Fix it gets without that line. Under a line with no value of its own, such a line is the one named, and nothing past it is read as skipped.
+	- Decisions: Where the whole reading names a later line the copy can't follow, that line is still named first, with its own Fix. Only a line a line check names keeps its Fix.
+	- Test case: Go [dgc9k] TestOld2xKeptFixLaterLine. [dg532] FuzzOld2xWholeFile holds the Fix for a line it names to the one it gets with a line the copy can't follow added at the end. test.bash [dgc9v].
+	- Swept: keptAt is the one place a kept 2.x file's Why and Fix are worked out, and convert2x its only caller. Both kinds of stop, the parse's (a quoted name, a selector, brackets, a fence) and the walk's (merged blocks, items, a needless quote), go through readAbove2x, and so does moved2x. The named line's paths and the walk down a no-value line's block both read from it.
+	- Branch: dec09-2026120818224896
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261208-194033
+	- Verified: [dgc9k] fails on the old oldreading.go, in all 6 cases with a value no quote fits and in the call under a line with no value, and passes after. [dgc9v]'s commands fail on a binary built from the old oldreading.go and pass on one built after. [dg532]'s new check fails on an existing seed with the old code. After the last change, FuzzOld2xWholeFile ran 160 s, about 125,000 runs, and found nothing. Quick gate, every area: test.bash 2625/0, fuzz 310/0, parity 32/0. gosec 32, under dev's 34, none in oldreading.go.
 
 - Code Review 20261208 item 6: br create run again after a stop still says the branch exists when the new branch tracks dev
 	- ID: 2026120818224877
@@ -244,7 +270,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261208 enhancement 1: The 'Put a # at the start of line N' Fix for a kept 2.x file can move the lines after it into the block above
 	- ID: 2026120818224805
 	- Type: Enhancement
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261208-182248
@@ -252,6 +278,16 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Related IDs: 2026120718074541
 	- Requirements [Feature]: Say so in the notice, or give a Fix that keeps the reading. In an accounts file with '(' on its own line between an account's name and email lines, 2.x closed the block there and read the email at the top level, where gitsby ignores it. With the # added the file converts, and the account now commits with that email. design.md says doing the Fix lets the next run convert, which still holds.
 	- Origin: c90cb52 (Code Review 20261207 item 14), in the delta. Confirmed with the binary, found by a fuzz property that adding the # leaves the 2.x reading as it was.
+	- Closed reason: Done
+	- Actual fix [Feature]: When the # Fix's line ended a block in 2.x, the Fix adds 'Line N then reads differently, since the old format ended a block at line M.' moved2x in oldreading.go reads the file with and without the # through the copy of 2.x's reader, over the same lines. It adds the note only when the reading changes, and names a key line that moves, or else the first line bound differently. design.md's line on the Fix says so.
+	- Decisions: The notice says so, rather than giving another Fix. Keeping 2.x's reading without the line means re-indenting the lines under it, and the line the # moves may be meant to go where it then reads. A line further down that the copy can't follow ends the comparison there.
+	- Test case: Go [dgc9m] TestOld2xHashFixSaysWhatMoves. [dg532] FuzzOld2xWholeFile holds the note to whether the real 2.x module reads the file differently with the #. test.bash [dgc9v].
+	- Swept: A line 2.x skipped is the one kind whose Fix can change what 2.x read, since only it ends a block without binding a value. Every such Fix comes from keptAt, which adds the note.
+	- Branch: dec09-2026120818224896
+	- Acceptance signoff: Self-closed: its tests failed before the change and pass after, and the note is one of the 2 the item asked for.
+	- Closed: 20261208-194046
+	- Progress log: A fuzz find had a line bind, with or without the #, to a block 2.x merged it into, so nothing changed and the first version still named it. Only a changed reading counts now, and that find is kept under testdata/fuzz/FuzzOld2xWholeFile/.
+	- Verified: [dgc9m] fails on the old oldreading.go and passes after, and its call with a second mark fails with the mark dropped in readAbove2x. [dgc9v] fails on a binary built from the old oldreading.go and passes on one built after. [dg532]'s new check fails on the old code, with the find kept as fb3100438d93cdb8. After the last change, FuzzOld2xWholeFile ran 160 s, about 125,000 runs, and found nothing. Quick gate, every area: test.bash 2625/0, fuzz 310/0, parity 32/0.
 
 - Code Review 20261208 enhancement 2: backlog-check takes any text as a Closed reason
 	- ID: 2026120818224788
