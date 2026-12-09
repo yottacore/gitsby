@@ -33,196 +33,6 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
-- cicd.bash builds arm64 only with --long and the hands-off full runs
-	- ID: 2026120814214302
-	- Type: Enhancement
-	- Status: Closed
-	- Closed reason: Done
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
-	- Opened: 20261208-142143
-	- Opened by:
-	- Target OS: Linux
-	- Requirements [Feature]: A plain or --quick run builds no arm64. --long, --slow, --backlog-run-full and --merge-gate do, and so does --remote-host naming the arm64 box.
-	- Decisions: The Mac dogfood slot gets a thin amd64 build on a plain run, not a skip, so the Macs stay current. Apple silicon runs it under Rosetta. Check: entry filed.
-	- Actual fix [Feature]: Without those, dogfood builds the Mac slot as darwin/amd64 rather than universal, --quick cross-builds freebsd/amd64 only, and stage 7 runs every box but vmDebARM64. The plan says so on both lines.
-	- Branch: arm64-long
-	- Origin: Asked 2026-12-08: only build ARM64 versions with --long and equivalents, and as needed for backlog work, but not bare cicd.bash.
-	- Verified: each new or changed check fails with its part of the fix taken out and passes with it. The quick gate passed for lint and suite.
-	- Test case: test.bash [dgbzd] to [dgbzg], with [dedn8], [dedn9], [dedna], [de4bt] and [ddg83] changed to match.
-	- Acceptance signoff: Self-closed: asked for directly, and its tests failed before the fix and pass after.
-	- Closed: 20261208-142144
-	- Commit: b6b55e9
-
-- A 2.x line of a name with no colon and a no-break space after it keeps the file, where writing it without the space would convert
-	- ID: 2026120723364446
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261207-233644
-	- Opened by:
-	- Related IDs: 2026120718074541, 2026120313540205, 2026120306543200
-	- Target OS: All
-	- Steps to reproduce [Bug]: A 2.x file with an account block holding a line of 'name' and a no-break space. Run account list.
-	- Incorrect behavior [Bug]: The file is kept, with a Fix to take the spaces off the end of the line. 2.x trimmed the space, and the new format keeps it in the name.
-	- Expected behavior [Bug]: The line is written without the space, as 2.x read it, and the file converts.
-	- Reproduced [Bug]: 2026-12-07 on b23. Confirmed.
-	- Origin: FuzzOld2xWholeFile, dec08. Missed twin of 2026120313540205 and 2026120306543200, which trim Unicode spaces from a line of only them and from a value's edges.
-	- Closed reason: Done
-	- Actual cause [Bug]: 2.x trimmed every Unicode space from the end of a line, so a name with no colon and a no-break space after it bound the name with an empty value. trim2xEdges re-spelled only lines with a colon, so the line reached the new format as it was, which reads the space as part of the name. The kept file then got a Fix from keepTrailing, which also named lines where the spaces weren't the reason, such as a key with 2 star items under it.
-	- Actual fix [Bug]: bareTail2x in cfgformat.go writes such a line without the Unicode spaces after the name, or with plain ones before a '#', as 2.x read it. keepTrailing and its Fix are gone, since no file is kept for it now. design.md has a row for a name with no colon.
-	- Decisions: At the end of a line the spaces are dropped. Before a '#' they become plain spaces, so the gap before the comment stays. Spaces and tabs alone after the name are left as they were.
-		- 20261208: [dgb3j] TestOld2xKeptFixFits case for 'name' and a no-break space, which expected the Fix to take the spaces off, is commented out, since that file converts now.
-	- Test case: Go [dg5h9] TestOld2xLineKindsConvert, its case for a name with no colon. [dgb3j] TestOld2xKeptFixFits, its case for a key with a no-break space and star items.
-	- Verified: The new [dg5h9] case fails before the fix, with the file kept and the Fix to take the spaces off, and passes after. The new [dgb3j] case fails with keepTrailing in place, giving that Fix, and passes without it. FuzzOld2xWholeFile [dg532] 2.5 minutes after the fix, about 557,000 runs, found nothing. Quick gate, every area: test.bash 2600/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
-	- Swept: Every line trim2xEdges passes over: blank and comment lines stay as they are, a line with a colon or a star item goes through edges2x, and a line with none goes through bareTail2x now, a '#' before the colon included. keptAt's other kinds don't read trailing spaces.
-	- Branch: dec08b-2026120723364446
-	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
-	- Closed: 20261208-152229
-	- Commit: 44fb3ba
-
-- An https origin on a port other than 443 gets no token, while whoami says the account applies
-	- ID: 2026120721522000
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261207-215220
-	- Opened by:
-	- Related IDs: 2026120718074406, 2026111910223247
-	- Target OS: All
-	- Steps to reproduce [Bug]: In a Gitea account's folder, set origin to `https://gitea.walk.test:3000/acme/proj.git`, run account apply, then 'gitsby raw git credential fill' and plain 'git credential fill' for that URL.
-	- Incorrect behavior [Bug]: 'could not read Username' from both. whoami names the account.
-	- Expected behavior [Bug]: The account's token, or a whoami line that says the port keeps it from applying.
-	- Reproduced [Bug]: 2026-12-07 on b23, the same before and after 2026120718074406. Confirmed.
-	- Origin: The grant's host is origin's without its port, and the helper key names no port, so git never asks either helper about another port. 2026111910223247 decided that a remote on another port than the helper's gets nothing, which this would touch.
-	- Closed reason: Done
-	- Actual cause [Bug]: The helpers' keys name https and the host with no port, so git asks them nothing for an https origin on another port, or for a plain http one. The identity block still added 'git over https' beside the account, since it looked only at whether the run held a token.
-	- Actual fix [Bug]: The token stays withheld, per 2026111910223247. gitTokenGap (show.go) reads origin, or a clone's URL, and where git gets no token the Account line drops 'git over https' and a Note line says why: the port, or plain http. raw's one line is unchanged.
-	- Decisions: Keep 2026111910223247's call that another port gets no token, since it can be another server. Plain http is the same class and gets the same note. A ':0443' gets the note too, since the helpers don't fold it. No Fix line, since a server on another port has no https URL on 443 to switch to. raw keeps 'acting as', since gh and tea still use the token through their own APIs. A changelog line under Fixed, since beta.1 said 'git over https' there too.
-	- Test case: Go [dgc1y] TestGitTokenGapMatchesGit, which runs real git credential fill for each URL and checks gitTokenGap agrees, and [dgc1z] TestAccountLineSaysWhyGitGetsNoToken. test.bash [dgc20] (whoami in a folder whose origin names port 3000, and one naming 443), and 2 [dfh5s] cases for port 3000.
-	- Verified: [dgc1z] fails with the note taken out and passes after. [dgc1y] fails with ':0443' folded, or with the http case taken out. The unfixed build's whoami says 'git over https' on port 3000 and on plain http, and the fixed one prints the note, and 'git over https' on 443. Quick gate passed, all areas: test.bash 2603/0, fuzz 310/0, parity 32/0. gosec on src-go: 34, as on dev.
-	- Swept: every line that says the account's token reaches git: showAccountApplied's 'git over https' (the only one), raw's 'acting as' line (left, see Decisions), and the convertibleToHTTPS note, which is for ssh origins only.
-	- Branch: dec08b-2026120721522000
-	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
-	- Closed: 20261208-153724
-	- Commit: 957dbb5
-
-- Code Review 20261207 item 18: 3 new history footer lines have one tab where the rest have 2
-	- ID: 2026120718074617
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261207-180746
-	- Opened by:
-	- Target OS: All
-	- Steps to reproduce [Bug]: Read the history footers of cicd/cicd.bash, cicd/fuzz.bash and cicd/release.bash.
-	- Incorrect behavior [Bug]: Each new 20261205 line is indented with one tab, and cicd.bash's is the only YYYYMMDD date among YYYY-MM-DD ones.
-	- Expected behavior [Bug]: The same indent and date form as the rest of each file.
-	- Reproduced [Bug]: 2026-12-07, by reading. Confirmed. release.bash's footer reader still reads them.
-	- Origin: ff016b0. New ground.
-	- Closed reason: Done
-	- Closed: 20261208-151100
-	- Acceptance signoff: Self-closed: mechanical, comment indent and date form only.
-	- Test case: none of its own, a comment indent. The quick gate run covers it: test.bash 2600/0, fuzz 310/0, parity 32/0, which include the checks that grep script source ([db7gn], [db7gp], [dd5fg]).
-	- Swept: the 20261205 footer lines of cicd.bash, fuzz.bash and release.bash. Other footer lines already use two tabs.
-	- Commit: d9df059
-
-- Code Review 20261207 item 17: The spawn counts went up and the expected numbers weren't raised
-	- ID: 2026120718074598
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261207-180745
-	- Opened by:
-	- Related IDs: 2026120313540184
-	- Target OS: All
-	- Steps to reproduce [Bug]: Run cicd/utility/spawn-count.bash against builds of 56a5484 and eab1f7e.
-	- Incorrect behavior [Bug]: [df04v] repo url in a tea ssh folder goes from 8 to 9, and [df37t] and [df37v] (br merge) each go up by 1. The script calls them inside the headroom, so nothing records them.
-	- Expected behavior [Bug]: Each rise is either taken back or written into the expected numbers with its reason.
-	- Reproduced [Bug]: 2026-12-07 on b23. The [df04v] rise is a 'git config --get core.sshCommand' on every non-GitHub ssh remote, seen with strace. The br merge rise isn't traced. Confirmed.
-	- Origin: 552c025 (Code Review 20261203 item 19) for [df04v]. Regression of cost.
-	- Closed reason: Done
-	- Actual cause [Bug]: 552c025 runs the ssh -G read with the ssh command's words, so every run with an ssh remote off GitHub read core.sshCommand with a git config call of its own. a6fbfa3 (the hotfix back-merge that conflicts) asks git whether HEAD has the merged tip before every local delete in br merge, which only a hotfix can lack.
-	- Actual fix [Bug]: The account read asks git config for gitsby.ghAccount and core.sshCommand in one call, and keeps the second for the ssh command. br merge asks whether HEAD has the merged tip only for a hotfix. Both rises are taken back. The fold also takes 1 off 11 other measures and 2 off br merge with a fetch, so spawn-count.bash's expected numbers come down to match.
-	- Decisions: Take the rises back rather than raise the numbers. A read of 1 key still asks for it by name, so its git call is as before. Any merge but a hotfix ends on the target, which has the merged tip.
-	- Branch: dec08b-2026120718074598
-	- Test case: Go [dgc0v] TestConfigEntriesGiveCoreSSHCommand, [dgc0w] TestResolveAccountReadsCoreSSHCommand; spawn-count [df04v] at 8, [df37t] at 43 and [df37v] at 53, with no over or under line.
-	- Verified: Traced both builds with spawn-trace.bash: the rises are the core.sshCommand read and a merge-base --is-ancestor on HEAD. After the fix [df04v] is 8 and [df37t] 43. [dgc0w] fails with the cache left unset, and [dgc0v] fails when the first value wins. Quick gate passed, all areas: test.bash 2600/0, fuzz 310/0, parity 32/0, spawn counts with no over or under line. gosec 34, as on dev.
-	- Swept: coreSSHCommand is the only reader of core.sshCommand, and every caller goes through its cache. deleteMergedHere is the only delete that asks git about HEAD first. Every measure the fold lowered was lowered in spawn-count.bash.
-	- Acceptance signoff: Self-closed: the rises are traced to their cause and taken back, and the new tests fail before the fix and pass after.
-	- Closed: 20261208-150350
-	- Commit: 9aa861c
-
-- Code Review 20261207 enhancement 6: design.md's table of edits kept over the pipeline's pull has no row for an untracked file in the way
-	- ID: 2026120718074731
-	- Type: Enhancement
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261207-180747
-	- Opened by:
-	- Related IDs: 2026120313535991
-	- Requirements [Feature]: Add the row the table asks for. A staged edit with an untracked file the pull also adds comes back unstaged in the tree, and only the kept stash still has it staged. The behavior is decided in Code Review 20261203 item 10.
-	- Origin: The table's own 'A new case gets a row here' rule.
-	- Closed reason: Done
-	- Actual fix [Bug]: A row in design.md's table under Testing, for a staged edit with an untracked file the pull adds in the way. On git 2.40 or later the edit comes back unstaged in the tree, and only the kept stash has it staged. An older git, through git's own pop --index, puts it back staged, so the row says that too.
-	- Decisions: The row names the older git's answer as well, since the fallback differs there. No change to the code, since 2026120313535991's Decisions already took this behavior.
-	- Test case: test.bash [dgc37], the check the table's rule asks for. It pins the behavior as it is, so it passes before and after, as a guard. With fStashPopIndex made to leave the edit staged, [dgc37] fails, and it passes again once that's undone.
-	- Verified: The quick gate with every area passed: test.bash 2609/0, fuzz 310/0, parity 32/0. The older git's answer was seen with git's own pop --index on git 2.51, not in the suite.
-	- Swept: stage 0 stashes without untracked files, so the case is the publisher's only. The table's other rows were left as they are.
-	- Branch: dec08b-2026120718074731
-	- Acceptance signoff: Self-closed: a doc row for decided behavior, pinned by a passing check.
-	- Closed: 20261208-161401
-	- Commit: 733473b
-
-- Code Review 20261207 enhancement 5: backlog-check should want a Closed reason row on every closed item
-	- ID: 2026120718074711
-	- Type: Enhancement
-	- Status: Closed
-	- Closed reason: Done
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261207-180747
-	- Opened by:
-	- Requirements [Feature]: 3 items had the template's 'Closed reason [Closed]:' label, which the helper doesn't read as a Closed reason. Those were fixed with this review. The check fails on a closed item with no 'Closed reason:' row.
-	- Origin: bb50d37 and 9cacbe1. The rule is in memory.md's Backlog statuses decision, and nothing checks it.
-	- Actual fix [Feature]: backlog-check.bash has a sixth rule: a closed item in the new format with no `Closed reason:` row, or an empty one, is a finding, named by ID. The template's label, or a row a level down, doesn't count. The real backlog passes it as it is.
-	- Decisions:
-		- The rule wants a value, and doesn't check it against the list of reasons. The issue asks for the row, and the list has differed between the template and the directives.
-		- The older fixtures for the Closed and Acceptance signoff rules got a `Closed reason:` row on each closed item, so each still fails only on its own rule.
-	- Branch: dec08b-2026120718074711
-	- Test case: test.bash [dgc2a] and [dgc2b].
-	- Verified: [dgc2a] and [dgc2b] fail with the backlog-check.bash from before this fix and pass with it, as do [dfq27] to [dfq2m]. `--backlog-run-quick` passed with every area, in the image and on the box. shellcheck clean. backlog-check.bash passes on the real backlog.
-	- Swept: rules 3 and 4 read the same closed items in one scan, which now sets all three. config.bash's stage 1 comment points at the script's header, which lists the new rule. No other script in the repo reads a Closed reason row.
-	- Closed: 20261208-154623
-	- Acceptance signoff: Self-closed: the item's intent was clear and its test passes.
-	- Commit: 706fa8d
-
-- Code Review 20261207 enhancement 2: The suite's self-checks read a command by one spelling
-	- ID: 2026120718074654
-	- Type: Enhancement
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261207-180746
-	- Opened by:
-	- Related IDs: 2026120313540055, 2026120313540336, 2026120313540356, 2026120522014579, 2026120313535969
-	- Requirements [Feature]: [dg5jg] flagged 1 of 14 weak check forms, missing item 13's own 'fAssertFail ... ls-remote --exit-code' and item 27's ungated '${goBin}' pipe. [dg87g] misses 'git --no-pager log', 'git -P log', '--git-dir=', '-C"dir"' and '--format=' without -s, and skips n8git_backup-and-publish. fStopEach's git shim takes the value of -c or -C as the subcommand, so a commit step written 'git -c ... commit' is never a stop point. None of the missed forms is in the suites today.
-	- Origin: a55f9c3, e05e742 and the dec04 stop harness. Missed spellings, not a regression.
-	- Closed reason: Done
-	- Decisions: n8git_backup-and-publish is walked, and its one read, whether HEAD is ahead of its upstream, takes the pin too, though only its emptiness is read. The file is shared, so the other copies lack the line until the next sync. Each walk takes files as arguments, so its test feeds it planted lines. The forms a check flags grew past the item's list: an ls-remote compared with an empty string, a negated grep over a process substitution, a negated glob match over a command, and an fAssertFail whose probe follows '&&'.
-	- Test case: test.bash [dgc2q] (18 blind forms flagged, 5 sound ones not), [dgc2r] (10 unpinned reads behind git options or show --format= found, 3 pinned or plain ones not) and [dgc2s] (a commit, branch and tag behind -c, -C and --git-dir= count as stops, a log doesn't).
-	- Verified: run against HEAD's code, [dg5jg]'s walk flagged 9 of the 18 forms, [dg87g]'s regex matched 2 of the 10 reads, and the stop shim counted 1 of 3 steps. All three checks pass with the change, and [dg5md] and [dg5me] still pass now that gitsby's 'git -c ... commit' and 'git -C ...' steps are stops. The quick gate with every area passed: test.bash 2608/0, fuzz 310/0, parity 32/0.
-	- Swept: the 3 walks the item names, and the 6 git stubs in test.bash. fStopEach's is the only one that looks for the command past the options. [dae4e]'s reads $1 as the fetch, so a fetch behind an option would fail it rather than pass it. The option list matches gitArgOpts in main.go. Neither walk flags anything in the suites or the pipeline today, beyond the n8git read.
-	- Branch: dec08b-2026120718074654
-	- Acceptance signoff: Self-closed: each check fails on HEAD's walk and passes after.
-	- Closed: 20261208-155936
-	- Commit: 11f0867
-
 - Code Review 20261203 enhancement 5: Drop net/url from the URL host read, which adds 98 KB to the release binary
 	- ID: 2026120313540504
 	- Type: Enhancement
@@ -4688,6 +4498,27 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Acceptance signoff: Closed by hand, 2026-09-30, before the standing close rule was given.
 	- Closed: 2026-09-30
 
+- cicd.bash builds arm64 only with --long and the hands-off full runs
+	- ID: 2026120814214302
+	- Type: Enhancement
+	- Status: Closed
+	- Closed reason: Done
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261208-142143
+	- Opened by:
+	- Target OS: Linux
+	- Requirements [Feature]: A plain or --quick run builds no arm64. --long, --slow, --backlog-run-full and --merge-gate do, and so does --remote-host naming the arm64 box.
+	- Decisions: The Mac dogfood slot gets a thin amd64 build on a plain run, not a skip, so the Macs stay current. Apple silicon runs it under Rosetta. Check: entry filed.
+	- Actual fix [Feature]: Without those, dogfood builds the Mac slot as darwin/amd64 rather than universal, --quick cross-builds freebsd/amd64 only, and stage 7 runs every box but vmDebARM64. The plan says so on both lines.
+	- Branch: arm64-long
+	- Origin: Asked 2026-12-08: only build ARM64 versions with --long and equivalents, and as needed for backlog work, but not bare cicd.bash.
+	- Verified: each new or changed check fails with its part of the fix taken out and passes with it. The quick gate passed for lint and suite.
+	- Test case: test.bash [dgbzd] to [dgbzg], with [dedn8], [dedn9], [dedna], [de4bt] and [ddg83] changed to match.
+	- Acceptance signoff: Self-closed: asked for directly, and its tests failed before the fix and pass after.
+	- Closed: 20261208-142144
+	- Commit: b6b55e9
+
 - Code Review 20261203 enhancement 2: Pin the git config gitsby's own porcelain reads depend on, in one place
 	- ID: 2026120313540441
 	- Type: Enhancement
@@ -5785,6 +5616,109 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: stage 7's harness on gover after round 4, 2026-10-04. b26: Go tests pass, and test.bash against the universal build 1255/0. vmFreeBSD, vmDebARM64 and vm925w: Go tests pass. The Unix boxes ran Go tests only this time, since no Unix builds were passed. Their full test.bash ran earlier the same day and failed only `[db712]`, fixed since.
 	- Acceptance signoff: Self-closed: tested on every box, and its one question is answered.
 	- Closed: 20261004-190953
+
+- A 2.x line of a name with no colon and a no-break space after it keeps the file, where writing it without the space would convert
+	- ID: 2026120723364446
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261207-233644
+	- Opened by:
+	- Related IDs: 2026120718074541, 2026120313540205, 2026120306543200
+	- Target OS: All
+	- Steps to reproduce [Bug]: A 2.x file with an account block holding a line of 'name' and a no-break space. Run account list.
+	- Incorrect behavior [Bug]: The file is kept, with a Fix to take the spaces off the end of the line. 2.x trimmed the space, and the new format keeps it in the name.
+	- Expected behavior [Bug]: The line is written without the space, as 2.x read it, and the file converts.
+	- Reproduced [Bug]: 2026-12-07 on b23. Confirmed.
+	- Origin: FuzzOld2xWholeFile, dec08. Missed twin of 2026120313540205 and 2026120306543200, which trim Unicode spaces from a line of only them and from a value's edges.
+	- Closed reason: Done
+	- Actual cause [Bug]: 2.x trimmed every Unicode space from the end of a line, so a name with no colon and a no-break space after it bound the name with an empty value. trim2xEdges re-spelled only lines with a colon, so the line reached the new format as it was, which reads the space as part of the name. The kept file then got a Fix from keepTrailing, which also named lines where the spaces weren't the reason, such as a key with 2 star items under it.
+	- Actual fix [Bug]: bareTail2x in cfgformat.go writes such a line without the Unicode spaces after the name, or with plain ones before a '#', as 2.x read it. keepTrailing and its Fix are gone, since no file is kept for it now. design.md has a row for a name with no colon.
+	- Decisions: At the end of a line the spaces are dropped. Before a '#' they become plain spaces, so the gap before the comment stays. Spaces and tabs alone after the name are left as they were.
+		- 20261208: [dgb3j] TestOld2xKeptFixFits case for 'name' and a no-break space, which expected the Fix to take the spaces off, is commented out, since that file converts now.
+	- Test case: Go [dg5h9] TestOld2xLineKindsConvert, its case for a name with no colon. [dgb3j] TestOld2xKeptFixFits, its case for a key with a no-break space and star items.
+	- Verified: The new [dg5h9] case fails before the fix, with the file kept and the Fix to take the spaces off, and passes after. The new [dgb3j] case fails with keepTrailing in place, giving that Fix, and passes without it. FuzzOld2xWholeFile [dg532] 2.5 minutes after the fix, about 557,000 runs, found nothing. Quick gate, every area: test.bash 2600/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
+	- Swept: Every line trim2xEdges passes over: blank and comment lines stay as they are, a line with a colon or a star item goes through edges2x, and a line with none goes through bareTail2x now, a '#' before the colon included. keptAt's other kinds don't read trailing spaces.
+	- Branch: dec08b-2026120723364446
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261208-152229
+	- Commit: 44fb3ba
+
+- An https origin on a port other than 443 gets no token, while whoami says the account applies
+	- ID: 2026120721522000
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261207-215220
+	- Opened by:
+	- Related IDs: 2026120718074406, 2026111910223247
+	- Target OS: All
+	- Steps to reproduce [Bug]: In a Gitea account's folder, set origin to `https://gitea.walk.test:3000/acme/proj.git`, run account apply, then 'gitsby raw git credential fill' and plain 'git credential fill' for that URL.
+	- Incorrect behavior [Bug]: 'could not read Username' from both. whoami names the account.
+	- Expected behavior [Bug]: The account's token, or a whoami line that says the port keeps it from applying.
+	- Reproduced [Bug]: 2026-12-07 on b23, the same before and after 2026120718074406. Confirmed.
+	- Origin: The grant's host is origin's without its port, and the helper key names no port, so git never asks either helper about another port. 2026111910223247 decided that a remote on another port than the helper's gets nothing, which this would touch.
+	- Closed reason: Done
+	- Actual cause [Bug]: The helpers' keys name https and the host with no port, so git asks them nothing for an https origin on another port, or for a plain http one. The identity block still added 'git over https' beside the account, since it looked only at whether the run held a token.
+	- Actual fix [Bug]: The token stays withheld, per 2026111910223247. gitTokenGap (show.go) reads origin, or a clone's URL, and where git gets no token the Account line drops 'git over https' and a Note line says why: the port, or plain http. raw's one line is unchanged.
+	- Decisions: Keep 2026111910223247's call that another port gets no token, since it can be another server. Plain http is the same class and gets the same note. A ':0443' gets the note too, since the helpers don't fold it. No Fix line, since a server on another port has no https URL on 443 to switch to. raw keeps 'acting as', since gh and tea still use the token through their own APIs. A changelog line under Fixed, since beta.1 said 'git over https' there too.
+	- Test case: Go [dgc1y] TestGitTokenGapMatchesGit, which runs real git credential fill for each URL and checks gitTokenGap agrees, and [dgc1z] TestAccountLineSaysWhyGitGetsNoToken. test.bash [dgc20] (whoami in a folder whose origin names port 3000, and one naming 443), and 2 [dfh5s] cases for port 3000.
+	- Verified: [dgc1z] fails with the note taken out and passes after. [dgc1y] fails with ':0443' folded, or with the http case taken out. The unfixed build's whoami says 'git over https' on port 3000 and on plain http, and the fixed one prints the note, and 'git over https' on 443. Quick gate passed, all areas: test.bash 2603/0, fuzz 310/0, parity 32/0. gosec on src-go: 34, as on dev.
+	- Swept: every line that says the account's token reaches git: showAccountApplied's 'git over https' (the only one), raw's 'acting as' line (left, see Decisions), and the convertibleToHTTPS note, which is for ssh origins only.
+	- Branch: dec08b-2026120721522000
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261208-153724
+	- Commit: 957dbb5
+
+- Code Review 20261207 item 18: 3 new history footer lines have one tab where the rest have 2
+	- ID: 2026120718074617
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261207-180746
+	- Opened by:
+	- Target OS: All
+	- Steps to reproduce [Bug]: Read the history footers of cicd/cicd.bash, cicd/fuzz.bash and cicd/release.bash.
+	- Incorrect behavior [Bug]: Each new 20261205 line is indented with one tab, and cicd.bash's is the only YYYYMMDD date among YYYY-MM-DD ones.
+	- Expected behavior [Bug]: The same indent and date form as the rest of each file.
+	- Reproduced [Bug]: 2026-12-07, by reading. Confirmed. release.bash's footer reader still reads them.
+	- Origin: ff016b0. New ground.
+	- Closed reason: Done
+	- Closed: 20261208-151100
+	- Acceptance signoff: Self-closed: mechanical, comment indent and date form only.
+	- Test case: none of its own, a comment indent. The quick gate run covers it: test.bash 2600/0, fuzz 310/0, parity 32/0, which include the checks that grep script source ([db7gn], [db7gp], [dd5fg]).
+	- Swept: the 20261205 footer lines of cicd.bash, fuzz.bash and release.bash. Other footer lines already use two tabs.
+	- Commit: d9df059
+
+- Code Review 20261207 item 17: The spawn counts went up and the expected numbers weren't raised
+	- ID: 2026120718074598
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261207-180745
+	- Opened by:
+	- Related IDs: 2026120313540184
+	- Target OS: All
+	- Steps to reproduce [Bug]: Run cicd/utility/spawn-count.bash against builds of 56a5484 and eab1f7e.
+	- Incorrect behavior [Bug]: [df04v] repo url in a tea ssh folder goes from 8 to 9, and [df37t] and [df37v] (br merge) each go up by 1. The script calls them inside the headroom, so nothing records them.
+	- Expected behavior [Bug]: Each rise is either taken back or written into the expected numbers with its reason.
+	- Reproduced [Bug]: 2026-12-07 on b23. The [df04v] rise is a 'git config --get core.sshCommand' on every non-GitHub ssh remote, seen with strace. The br merge rise isn't traced. Confirmed.
+	- Origin: 552c025 (Code Review 20261203 item 19) for [df04v]. Regression of cost.
+	- Closed reason: Done
+	- Actual cause [Bug]: 552c025 runs the ssh -G read with the ssh command's words, so every run with an ssh remote off GitHub read core.sshCommand with a git config call of its own. a6fbfa3 (the hotfix back-merge that conflicts) asks git whether HEAD has the merged tip before every local delete in br merge, which only a hotfix can lack.
+	- Actual fix [Bug]: The account read asks git config for gitsby.ghAccount and core.sshCommand in one call, and keeps the second for the ssh command. br merge asks whether HEAD has the merged tip only for a hotfix. Both rises are taken back. The fold also takes 1 off 11 other measures and 2 off br merge with a fetch, so spawn-count.bash's expected numbers come down to match.
+	- Decisions: Take the rises back rather than raise the numbers. A read of 1 key still asks for it by name, so its git call is as before. Any merge but a hotfix ends on the target, which has the merged tip.
+	- Branch: dec08b-2026120718074598
+	- Test case: Go [dgc0v] TestConfigEntriesGiveCoreSSHCommand, [dgc0w] TestResolveAccountReadsCoreSSHCommand; spawn-count [df04v] at 8, [df37t] at 43 and [df37v] at 53, with no over or under line.
+	- Verified: Traced both builds with spawn-trace.bash: the rises are the core.sshCommand read and a merge-base --is-ancestor on HEAD. After the fix [df04v] is 8 and [df37t] 43. [dgc0w] fails with the cache left unset, and [dgc0v] fails when the first value wins. Quick gate passed, all areas: test.bash 2600/0, fuzz 310/0, parity 32/0, spawn counts with no over or under line. gosec 34, as on dev.
+	- Swept: coreSSHCommand is the only reader of core.sshCommand, and every caller goes through its cache. deleteMergedHere is the only delete that asks git about HEAD first. Every measure the fold lowered was lowered in spawn-count.bash.
+	- Acceptance signoff: Self-closed: the rises are traced to their cause and taken back, and the new tests fail before the fix and pass after.
+	- Closed: 20261208-150350
+	- Commit: 9aa861c
 
 - glabNamedHosts reads glab's command from args[0], so a flag with a value before the subcommand hides the other host's warning
 	- ID: 2026120720544548
@@ -11630,6 +11564,72 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Test case: [ddf4q] and [ddf4r] in test.bash.
 	- Acceptance signoff: Self-closed: the intent was clear, and its tests fail before and pass after.
 	- Closed: 20261003-145130
+
+- Code Review 20261207 enhancement 6: design.md's table of edits kept over the pipeline's pull has no row for an untracked file in the way
+	- ID: 2026120718074731
+	- Type: Enhancement
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261207-180747
+	- Opened by:
+	- Related IDs: 2026120313535991
+	- Requirements [Feature]: Add the row the table asks for. A staged edit with an untracked file the pull also adds comes back unstaged in the tree, and only the kept stash still has it staged. The behavior is decided in Code Review 20261203 item 10.
+	- Origin: The table's own 'A new case gets a row here' rule.
+	- Closed reason: Done
+	- Actual fix [Bug]: A row in design.md's table under Testing, for a staged edit with an untracked file the pull adds in the way. On git 2.40 or later the edit comes back unstaged in the tree, and only the kept stash has it staged. An older git, through git's own pop --index, puts it back staged, so the row says that too.
+	- Decisions: The row names the older git's answer as well, since the fallback differs there. No change to the code, since 2026120313535991's Decisions already took this behavior.
+	- Test case: test.bash [dgc37], the check the table's rule asks for. It pins the behavior as it is, so it passes before and after, as a guard. With fStashPopIndex made to leave the edit staged, [dgc37] fails, and it passes again once that's undone.
+	- Verified: The quick gate with every area passed: test.bash 2609/0, fuzz 310/0, parity 32/0. The older git's answer was seen with git's own pop --index on git 2.51, not in the suite.
+	- Swept: stage 0 stashes without untracked files, so the case is the publisher's only. The table's other rows were left as they are.
+	- Branch: dec08b-2026120718074731
+	- Acceptance signoff: Self-closed: a doc row for decided behavior, pinned by a passing check.
+	- Closed: 20261208-161401
+	- Commit: 733473b
+
+- Code Review 20261207 enhancement 5: backlog-check should want a Closed reason row on every closed item
+	- ID: 2026120718074711
+	- Type: Enhancement
+	- Status: Closed
+	- Closed reason: Done
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261207-180747
+	- Opened by:
+	- Requirements [Feature]: 3 items had the template's 'Closed reason [Closed]:' label, which the helper doesn't read as a Closed reason. Those were fixed with this review. The check fails on a closed item with no 'Closed reason:' row.
+	- Origin: bb50d37 and 9cacbe1. The rule is in memory.md's Backlog statuses decision, and nothing checks it.
+	- Actual fix [Feature]: backlog-check.bash has a sixth rule: a closed item in the new format with no `Closed reason:` row, or an empty one, is a finding, named by ID. The template's label, or a row a level down, doesn't count. The real backlog passes it as it is.
+	- Decisions:
+		- The rule wants a value, and doesn't check it against the list of reasons. The issue asks for the row, and the list has differed between the template and the directives.
+		- The older fixtures for the Closed and Acceptance signoff rules got a `Closed reason:` row on each closed item, so each still fails only on its own rule.
+	- Branch: dec08b-2026120718074711
+	- Test case: test.bash [dgc2a] and [dgc2b].
+	- Verified: [dgc2a] and [dgc2b] fail with the backlog-check.bash from before this fix and pass with it, as do [dfq27] to [dfq2m]. `--backlog-run-quick` passed with every area, in the image and on the box. shellcheck clean. backlog-check.bash passes on the real backlog.
+	- Swept: rules 3 and 4 read the same closed items in one scan, which now sets all three. config.bash's stage 1 comment points at the script's header, which lists the new rule. No other script in the repo reads a Closed reason row.
+	- Closed: 20261208-154623
+	- Acceptance signoff: Self-closed: the item's intent was clear and its test passes.
+	- Commit: 706fa8d
+
+- Code Review 20261207 enhancement 2: The suite's self-checks read a command by one spelling
+	- ID: 2026120718074654
+	- Type: Enhancement
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261207-180746
+	- Opened by:
+	- Related IDs: 2026120313540055, 2026120313540336, 2026120313540356, 2026120522014579, 2026120313535969
+	- Requirements [Feature]: [dg5jg] flagged 1 of 14 weak check forms, missing item 13's own 'fAssertFail ... ls-remote --exit-code' and item 27's ungated '${goBin}' pipe. [dg87g] misses 'git --no-pager log', 'git -P log', '--git-dir=', '-C"dir"' and '--format=' without -s, and skips n8git_backup-and-publish. fStopEach's git shim takes the value of -c or -C as the subcommand, so a commit step written 'git -c ... commit' is never a stop point. None of the missed forms is in the suites today.
+	- Origin: a55f9c3, e05e742 and the dec04 stop harness. Missed spellings, not a regression.
+	- Closed reason: Done
+	- Decisions: n8git_backup-and-publish is walked, and its one read, whether HEAD is ahead of its upstream, takes the pin too, though only its emptiness is read. The file is shared, so the other copies lack the line until the next sync. Each walk takes files as arguments, so its test feeds it planted lines. The forms a check flags grew past the item's list: an ls-remote compared with an empty string, a negated grep over a process substitution, a negated glob match over a command, and an fAssertFail whose probe follows '&&'.
+	- Test case: test.bash [dgc2q] (18 blind forms flagged, 5 sound ones not), [dgc2r] (10 unpinned reads behind git options or show --format= found, 3 pinned or plain ones not) and [dgc2s] (a commit, branch and tag behind -c, -C and --git-dir= count as stops, a log doesn't).
+	- Verified: run against HEAD's code, [dg5jg]'s walk flagged 9 of the 18 forms, [dg87g]'s regex matched 2 of the 10 reads, and the stop shim counted 1 of 3 steps. All three checks pass with the change, and [dg5md] and [dg5me] still pass now that gitsby's 'git -c ... commit' and 'git -C ...' steps are stops. The quick gate with every area passed: test.bash 2608/0, fuzz 310/0, parity 32/0.
+	- Swept: the 3 walks the item names, and the 6 git stubs in test.bash. fStopEach's is the only one that looks for the command past the options. [dae4e]'s reads $1 as the fetch, so a fetch behind an option would fail it rather than pass it. The option list matches gitArgOpts in main.go. Neither walk flags anything in the suites or the pipeline today, beyond the n8git read.
+	- Branch: dec08b-2026120718074654
+	- Acceptance signoff: Self-closed: each check fails on HEAD's walk and passes after.
+	- Closed: 20261208-155936
+	- Commit: 11f0867
 
 - Refuse finishing a release whose main push never went, when run from dev with uncommitted changes
 	- ID: 2026120720183799
