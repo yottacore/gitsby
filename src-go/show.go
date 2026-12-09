@@ -129,8 +129,7 @@ func (a *app) showIncoming() {
 	a.out.clean("")
 	a.out.cleanf("Incoming (%d commit(s) to pull):", behind)
 	var lines []string
-	// Three dots diff from the merge base, so commits of our own that the upstream
-	// lacks don't show up reversed, as if the pull would undo them.
+	// Three dots diff from the merge base, so commits of our own that the upstream lacks don't show up reversed, as if the pull would undo them. A diff that fails lists nothing.
 	if out, _ := toolCmd("git", diffArgs("--name-status", "HEAD...@{u}")...).Output(); len(out) > 0 {
 		lines = nameStatusColumns(string(out))
 	}

@@ -230,16 +230,14 @@ func globLiteral(s string) string {
 	return b.String()
 }
 
-// globalGitConfigs: every file git reads as the global config, in the order it reads
-// them, so a rule in the last one wins. 'git config --global' reads only the one it
-// writes, which hid our rules in the other from every apply after ~/.gitconfig came
-// along. Asked once per run, since apply needs it for its plan, its write and the
-// listing.
+// globalGitConfigs: every file git reads as the global config, in the order it reads them, so a rule in the last one wins. 'git config --global' reads only the one it writes, which hid our rules in the other from every apply after ~/.gitconfig came along. Asked once per run, since apply needs it for its plan, its write and the listing.
 func globalGitConfigs() []string {
-	key := ""
+	var b strings.Builder
 	for _, name := range globalConfigEnv {
-		key += os.Getenv(name) + "\x00"
+		b.WriteString(os.Getenv(name))
+		b.WriteByte(0)
 	}
+	key := b.String()
 	globalConfigCache.Lock()
 	defer globalConfigCache.Unlock()
 	files, ok := globalConfigCache.files[key]
@@ -1699,7 +1697,7 @@ func movedRefusal(t accountSetTarget, name, after string) error {
 		return nil
 	}
 	parse := func(text string) *shcl.Document {
-		doc, _ := shcl.ParseKeepLines(text, shcl.Standard)
+		doc, _ := shcl.ParseKeepLines(text, shcl.Standard) // only Strict can fail
 		return doc
 	}
 	doc := parse(t.src)
