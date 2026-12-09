@@ -10108,6 +10108,13 @@ sys.exit(0 if 0 < ms < 120000 else 1)' "${root}/assets/demo.gif"
 		fAssert "[dfkw5] and an untracked file in the way is named as that, not as a staged clash" \
 			bash -c "[[ '${pubRc}' != 0 && \"\$(git -C '${pubDir}/repo' show 'stash@{0}^3:u.txt')\" == mine ]] && grep -qF \"these untracked files weren't put back\" '${pubDir}/out' && ! grep -qF 'staged edits clash' '${pubDir}/out'"
 		git -C "${pubDir}/repo" stash drop --quiet
+		## With a staged edit too, the tree comes back but the index doesn't, so that edit is unstaged and only the kept stash has it staged (2026120313535991's Decisions).
+		sed -i 's/^5$/mine/' "${pubDir}/repo/n.txt" && git -C "${pubDir}/repo" add n.txt && echo mine > "${pubDir}/repo/w.txt"
+		echo theirs > "${pubDir}/other/w.txt" && git -C "${pubDir}/other" pull --quiet --ff-only 2>/dev/null && git -C "${pubDir}/other" add w.txt && git -C "${pubDir}/other" commit --quiet -m w && git -C "${pubDir}/other" push --quiet 2>/dev/null
+		GIT_BACKUP_AND_PUBLISH_PATHS=a.txt fPubRun -q -m pub
+		fAssert "[dgc37] and with a staged edit as well, that edit comes back unstaged, staged only in the kept stash, and the file is named" \
+			bash -c "[[ '${pubRc}' != 0 && \"\$(sed -n 5p '${pubDir}/repo/n.txt')\" == mine && \"\$(git -C '${pubDir}/repo' diff --cached --name-only)\" == '' && \"\$(git -C '${pubDir}/repo' show 'stash@{0}^2:n.txt' | sed -n 5p)\" == mine && \"\$(git -C '${pubDir}/repo' show 'stash@{0}^3:w.txt')\" == mine && \"\$(git -C '${pubDir}/repo' stash list --format=%s)\" == 'On main: auto-stash' ]] && grep -qF \"these untracked files weren't put back\" '${pubDir}/out' && grep -qF 'w.txt' '${pubDir}/out' && ! grep -qF 'staged edits clash' '${pubDir}/out'"
+		git -C "${pubDir}/repo" checkout --quiet -- n.txt && git -C "${pubDir}/repo" stash drop --quiet
 		## cicd.bash runs it with --quiet and, after a blank answer at its prompt, no -m. It writes
 		## the message itself, and never opens the editor.
 		echo a5 >> "${pubDir}/repo/a.txt"
@@ -12603,3 +12610,4 @@ fEcho_Clean "passed: ${pass}, failed: ${fail}, skipped: ${skips}"
 ##		- 20261208 JC: arm64 builds only with --long or a hands-off full run, [dgbzd] to [dgbzg]. [dedn8], [dedn9], [dedna], [de4bt] and [ddg83] follow.
 ##		- 20261208 JC: The backlog gate fails a closed item with no Closed reason row, [dgc2a] and [dgc2b].
 ##		- 20261208 JC: The stop check counts a step behind git -c or -C, [dgc2s]. [dg87g] reads past any git option and show --format=, and walks n8git, [dgc2r]. [dg5jg] reads goBin as a run, an fAssertFail on ls-remote, and 4 more forms, [dgc2q].
+##		- 20261208 JC: The publisher with a staged edit and an untracked file in the way leaves that edit unstaged, staged only in the kept stash, [dgc37].

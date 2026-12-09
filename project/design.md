@@ -773,6 +773,7 @@ The rule for putting uncommitted edits back after stage 0's merge from origin an
 | Staged, on the lines the pull changed | The run stops. Stage 0 backs its merge out and puts the edits back. The publisher keeps them in the stash. Nothing is committed.
 | Unstaged, clashing with the pull | The run stops. Stage 0 backs its merge out, puts the edits back and names the files. The publisher leaves the conflicts in the tree and keeps the stash.
 | Untracked, where the pull adds a file of that name | The publisher stops, naming the file, and keeps it in the stash.
+| Staged, with an untracked file the pull adds in the way | The publisher stops, as above. On git 2.40 or later the tree comes back but the index doesn't, so the staged edit is in the tree unstaged, and only the kept stash still has it staged. An older git puts it back staged.
 
 ### Demo
 

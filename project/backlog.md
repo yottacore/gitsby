@@ -160,7 +160,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261207 enhancement 6: design.md's table of edits kept over the pipeline's pull has no row for an untracked file in the way
 	- ID: 2026120718074731
 	- Type: Enhancement
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261207-180747
@@ -168,6 +168,15 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Related IDs: 2026120313535991
 	- Requirements [Feature]: Add the row the table asks for. A staged edit with an untracked file the pull also adds comes back unstaged in the tree, and only the kept stash still has it staged. The behavior is decided in Code Review 20261203 item 10.
 	- Origin: The table's own 'A new case gets a row here' rule.
+	- Closed reason: Done
+	- Actual fix [Bug]: A row in design.md's table under Testing, for a staged edit with an untracked file the pull adds in the way. On git 2.40 or later the edit comes back unstaged in the tree, and only the kept stash has it staged. An older git, through git's own pop --index, puts it back staged, so the row says that too.
+	- Decisions: The row names the older git's answer as well, since the fallback differs there. No change to the code, since 2026120313535991's Decisions already took this behavior.
+	- Test case: test.bash [dgc37], the check the table's rule asks for. It pins the behavior as it is, so it passes before and after, as a guard. With fStashPopIndex made to leave the edit staged, [dgc37] fails, and it passes again once that's undone.
+	- Verified: The quick gate with every area passed: test.bash 2609/0, fuzz 310/0, parity 32/0. The older git's answer was seen with git's own pop --index on git 2.51, not in the suite.
+	- Swept: stage 0 stashes without untracked files, so the case is the publisher's only. The table's other rows were left as they are.
+	- Branch: dec08b-2026120718074731
+	- Acceptance signoff: Self-closed: a doc row for decided behavior, pinned by a passing check.
+	- Closed: 20261208-161401
 
 - Code Review 20261207 enhancement 5: backlog-check should want a Closed reason row on every closed item
 	- ID: 2026120718074711
