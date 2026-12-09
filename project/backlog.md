@@ -74,6 +74,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
 	- Closed: 20261208-190049
 	- Branch: dec09-2026120818224971
+	- Commit: 5d42883
 
 - Code Review 20261208 item 2: A gh or glab URL naming the account's host on another port, or over http, gets the token
 	- ID: 2026120818224952
@@ -102,6 +103,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
 	- Closed: 20261208-190053
 	- Branch: dec09-2026120818224971
+	- Commit: 5d42883
 
 - Code Review 20261208 item 3: [dgc37] fails on git before 2.40, and vmDebARM64 runs it at the next long run
 	- ID: 2026120818224934
