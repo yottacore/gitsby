@@ -128,14 +128,14 @@ func convert2x(text string) (converted string, m shcl.Migration, kept kept2x) {
 	if bad == 0 {
 		bad = readings2xDiffer(text, m.Text)
 	}
-	// Last, the whole file: every value, list items and the first line included. The module's text keeps the old line numbers; only the banner's comment lines differ from what is written.
+	// Last, the whole file: every value, list items and the first line included. The module's text keeps the old line numbers; only the banner's comment lines differ from what is written. Both are read with the mark back on, as written, since each reader takes off one and a second one stays on line 1.
 	if bad == 0 {
-		bad = wholeReading2xDiffers(text, m.Text)
+		bad = wholeReading2xDiffers(bom+text, bom+m.Text)
 	}
 	if bad == 0 {
 		return converted, m, kept2x{}
 	}
-	return converted, m, keptAt(text, m.Text, bad)
+	return converted, m, keptAt(bom+text, bom+m.Text, bad)
 }
 
 // scan2x is where 2.x found stop in s: outside a quoted run and not after a

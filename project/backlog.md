@@ -36,7 +36,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - A 2.x file whose line 1 is only a second byte-order mark converts, and loses the name on line 2
 	- ID: 2026120819491081
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261208-194910
@@ -48,6 +48,16 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: The converted file reads what 2.x read, or the file is kept.
 	- Reproduced [Bug]: 2026-12-08 on b23, found by FuzzOld2xWholeFile [dg532] as the input 'U+FEFF U+FEFF newline space A'. It fails the same way on dec09 at 377f31e, so it predates 2026120818224896's change.
 	- Origin: Not looked at. The conversion's own whole-reading check passes the file, so the copy of 2.x's reader or the reading of the converted text treats the second mark differently from the real modules.
+	- Closed reason: Done
+	- Actual cause [Bug]: convert2x takes the mark off before its checks and puts it back after, and the whole-reading check and keptAt read the text without it. Each reader takes off one mark, so they read a second one as the first, while the written file has it on line 1. 2.x skipped that line, and the new format skips it too and drops the lines under it.
+	- Actual fix [Bug]: convert2x runs the whole-reading check and keptAt on the text with the mark back on, as it is written. Such a file is kept, with 'Put a # at the start of line 1'. design.md's mark row says a second mark is line 1's own text.
+	- Decisions: Kept with the # Fix, rather than taking the second mark off too, since 2.x read it as a line of its own and skipped it, and the Fix keeps that reading.
+	- Test case: Go [dgb3j] TestOld2xKeptFixFits, 2 cases with a second mark, each followed by its Fix. [dg532] FuzzOld2xWholeFile has the issue's input as a seed.
+	- Verified: [dgb3j]'s 2 new cases and [dg532]'s new seed fail on the old cfgformat.go and pass after. FuzzOld2xWholeFile ran 150 s, about 195,000 runs, and found nothing. Quick gate, every area, passed, and lint again after the doc edits. gosec 32, under dev's 34, none in the lines changed.
+	- Swept: convert2x is the one place the mark is taken off before a check. readings2xDiffer's line checks read line by line and need it off. The flat branch of the load and account set's flat rewrite check the same text they write, so a second mark reads alike in both.
+	- Branch: dec09-2026120819491081
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261208-200850
 
 - Code Review 20261208 item 1: raw gh gives the account's token to a host named outside 'repo' commands, after a colon, without a dot, or through an alias
 	- ID: 2026120818224971

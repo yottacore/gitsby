@@ -232,6 +232,9 @@ func TestOld2xKeptFixFits(t *testing.T) { // [dgb3j]
 		{"account: w\n\temail:\u00a0\n\t\t* a@x\n\t\t* b@x\n", "line 2 " + differs, "Replace the * items under line 2 with one value on that line", "account: w\n\temail: a@x\n"},
 		{"account: w\n\tpath:\n\t\t* /p\n\t\tname: x\n", "line 4 " + differs, "Check the indent of line 4 and of the lines above it", "account: w\n\tpath:\n\t\t* /p\n\tname: x\n"},
 		{"account: w\n\t(\n\t\tname: x\n", "line 2 was skipped by the old format, and the new one reads it differently", "Put a # at the start of line 2", "account: w\n#\t(\n\tname: x\n"},
+		// A second mark is a line 1 of its own to both readers, which 2.x skipped and the new format drops the lines under. 2026120819491081.
+		{utf8BOM + utf8BOM + "\n A\n", "line 1 was skipped by the old format, and the new one reads it differently", "Put a # at the start of line 1", utf8BOM + "#" + utf8BOM + "\n A\n"},
+		{utf8BOM + utf8BOM + "account: w\n\tname: n\n", "line 1 was skipped by the old format, and the new one reads it differently", "Put a # at the start of line 1", utf8BOM + "#" + utf8BOM + "account: w\n\tname: n\n"},
 	} {
 		body := c.body + shcl2Footer
 		cfg := writeConfig(t, body)
@@ -419,6 +422,7 @@ func FuzzOld2xWholeFile(f *testing.F) { // [dg532]
 		"protocol: ssh\naccount: w\n  name: spaces\n  host: \"h\"#c\naccount: w\n  user: again\n",
 		"account: w\n\tpathcontains:\n\t\t*x\n\t\t* \n\t\t* \"a, b\"\n\tname: ,x\"00,0000\n",
 		"account: w\n\tna\u00e9me: x\n\temail:\n\t\t* a@x\n\t\t* b@x\n\t\"user\": \"u\"\n",
+		utf8BOM + utf8BOM + "\n A",
 	} {
 		f.Add(seed)
 	}
