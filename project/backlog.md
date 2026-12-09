@@ -240,6 +240,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
 	- Closed: 20261208-202353
 	- Verified: [dgcb2] to [dgcb5] fail on the build before the fix and pass with it. [dgcb6] passes on both, pinning the boundary. [dgcb4] pastes the printed lines and checks that origin has the branch with its commit, and that it tracks origin's. The quick gate passed with every area: test.bash 2630/0, fuzz 310/0, parity 32/0. gosec 32, none in the changed file.
+	- Commit: 6f05dd3
 
 - Code Review 20261208 item 7: README.md, contributing.md and config.bash still say every plain run builds and tests arm64
 	- ID: 2026120818224858
