@@ -41,7 +41,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Priority [Feature|Enhancement] | Severity [Bug]: High
 	- Opened: 20261208-182249
 	- Opened by:
-	- Related IDs: 2026111910223247, 2026120718074386, 2026120720544548
+	- Related IDs: 2026111910223233, 2026120718074386, 2026120720544548, 2026120419332699
 	- Target OS: All
 	- Steps to reproduce [Bug]: In an Enterprise account's folder with GH_HOST set, run 'gitsby raw gh label clone evil.test/a/b', 'raw gh extension install evil.test/o/gh-x', 'raw gh repo create acme/new --template=evil.test/a/b', 'raw gh repo clone evil.test:acme/proj', 'raw gh repo view intranet/a/b', or 'raw gh rc evil.test/a/b' with rc an alias for repo clone. From a github.com account, 'raw gh label clone acme.ghe.com/a/b'.
 	- Incorrect behavior [Bug]: gh sends the account's token to the other host for each one. Plain gh sends none.
@@ -49,8 +49,16 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Reproduced [Bug]: 2026-12-09 on b23, with real gh 2.96, GH_DEBUG=api and a dead proxy. Confirmed. The eab1f7e build does the same.
 	- Possible cause [Bug]: The host read takes bare words as repos only under 'repo', takes '--flag=value' only as a URL, wants 3 slash parts for a host, needs a dot for a bare word, and reads the words before gh's alias expansion.
 	- Origin: 5ad79da (nov19b) and 20e7cae. Older. No earlier round saw it. New ground in a class found 5 rounds in a row.
-	- Against: 2026111910223247's Decisions row reads a bare argument by glab's dotted rule, since repo clone takes a folder there. Only the second bare argument can be a folder, and only the dotless case touches that rule.
+	- Against: 2026111910223233's Decisions row reads a bare argument by glab's dotted rule, since repo clone takes a folder there. Only the second bare argument can be a folder, and only the dotless case touches that rule.
 	- Sweep: Every gh command that takes a repo as a bare word or a flag value, gh's alias expansion as 2026120419332699 does it, and glab's same spellings.
+	- Decisions (20261208): gh's command line is read by where gh takes a repo, and a dotless host counts.
+		- A word gh takes as a repo counts as a host wherever gh would read one there: a URL, `host:owner/repo` where that command takes it, or 3 slash parts, with or without a dot. That covers bare words such as `label clone`'s source and `extension install`'s repo, and flag values such as `--template=`.
+		- A word gh takes as a folder or file, such as `repo clone`'s second argument, isn't read. That was the dotted rule's only reason, so the rule goes for the commands in the table.
+		- A command with no row, an extension or one gh adds later included, keeps today's rule: any URL, or 3 slash parts with a dot. Too many hosts means no token, never a token sent astray.
+		- The words are read after gh's alias expansion, from the `gh alias list` read 2026120419332699 already does, so a built-in command costs no extra start of gh.
+		- One table in githost.go, one row per command and position, with a row in design.md's credentials table. The suite walks every row against real gh pointed at another host.
+		- Cost: a 3-part path in a command with no row gets no token, and gh acts as its own login there.
+		- Why: gh reads `intranet/a/b` as a host, so the dotted rule leaves a dotless Enterprise host open. This class has come back 5 rounds in a row, each fix adding one spelling. A table per position follows gh's own rules, and its rows can each be tested.
 
 - Code Review 20261208 item 2: A gh or glab URL naming the account's host on another port, or over http, gets the token
 	- ID: 2026120818224952
@@ -784,6 +792,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 		- Refuse, with no pin. gh takes remotes only from the host GH_HOST names (checked with gh 2.96), and an Enterprise account's host is always that one. Left alone: a github.com account in a repo with a second remote on a *.ghe.com host gh is logged in to, which gh might pick with no host named.
 		- A caller's GH_HOST on another host counts as pointing gh there, for gitsby's own gh calls too. gh then finds no remote on the account's host anyway, so nothing that worked stops.
 		- The first of 3 parts in a -R is a host, as gh reads it. A bare argument counts only with a dot in it, as for glab, since repo clone takes a folder there.
+			- Replaced for the commands gh's position table names by 2026120818224971's Decisions row (20261208): a word gh takes as a repo counts with or without a dot, and one it takes as a folder isn't read. A command with no row keeps the dotted rule.
 		- Too many hosts means no token, never a token sent astray: -h counts as a host everywhere, though only gh's auth commands take it as one.
 	- Against: 2026111016332206's fix, where the helper read gh's variable so git and gh agree. They still get the same token whenever gh gets one. design.md says so.
 	- Branch: nov19b-2026111910223247
