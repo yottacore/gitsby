@@ -245,7 +245,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261208 item 7: README.md, contributing.md and config.bash still say every plain run builds and tests arm64
 	- ID: 2026120818224858
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261208-182248
@@ -257,6 +257,13 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: Each says what the standing decision says: a plain run builds no arm64, and --long, --slow, the full run and the merge gate add it.
 	- Reproduced [Bug]: From the docs as they read on dev at ea07307. Confirmed.
 	- Origin: README.md from 4388d960 and contributing.md older. b6b55e9 (2026120814214302) changed the behavior and left them. Missed twin.
+	- Closed reason: Done
+	- Closed: 20261208-203000
+	- Actual fix [Bug]: README stage 5 and 7 and its merge-gate line, contributing.md's full run, --merge-gate, --long and --mac-bin lines, config.bash's dogfood and Mac slot comments and [dedm5]'s label now say a plain run builds no arm64, and --long, --slow, --backlog-run-full and --merge-gate add it.
+	- Test case: none new. [dedm5]'s label is reworded, and it still pins that --long and --slow run as a stage run. The rest is prose, which no check reads.
+	- Acceptance signoff: Self-closed: mechanical doc fix to match the standing decision.
+	- Swept: README.md, contributing.md and cicd/config.bash for arm64, universal, every target and plain run. cicd.bash is item 2026120818224840's.
+	- Verified: markdownlint and mdcheck clean on README.md and contributing.md. The quick gate passed for lint and suite.
 
 - Code Review 20261208 item 8: cicd.bash's plan line names both Windows boxes as if both run, and --long's help names a --quick run with --remote-host
 	- ID: 2026120818224840

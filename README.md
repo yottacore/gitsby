@@ -310,9 +310,9 @@ cd gitsby/src-go && go build -o gitsby .
 2. Builds, runs the unit tests under the race detector, and runs the regression suite of over 1000 checks against the binary it just built. A goroutine still running when the unit tests end fails them.
 3. Runs about 300 fuzz vectors and the native Go fuzz targets, checks the standard library and the Go and Python libraries it uses for known problems, and counts the processes each command spawns. Then the leak checks: a soak test, the everyday commands in a loop that fails if the heap or the goroutine count keeps growing, and CodeQL over the Go code, the pipeline's Python, and the libraries both use.
 4. Compares the build against the frozen v2.1.0 one across a few dozen checks, for backwards compatibility.
-5. Cross-builds every target and installs each to its own tool directory.
+5. Cross-builds every target and installs each to its own tool directory. A plain run builds no arm64, so its Mac build is Intel only. `--long` builds the universal one.
 6. Rebuilds the demo gif, if it changed.
-7. Runs the Go tests on two Macs, a Windows box, a FreeBSD box and a Linux arm64 box over ssh, and the regression suite on all but Windows. The Linux arm64 box also runs the windows/arm64 Go tests under Wine.
+7. Runs the Go tests on two Macs, a Windows box, a FreeBSD box and a Linux arm64 box over ssh, and the regression suite on all but Windows. The Linux arm64 box also runs the windows/arm64 Go tests under Wine. A plain run leaves that box out, and `--long`, `--slow`, `--backlog-run-full` and `--merge-gate` include it.
 8. **Commits and pushes.** It ends by publishing - worth knowing before you run it on a fork. It commits only the tracked files the run itself changed, which is the demo gif, so other edits in the tree stay as they are.
 
 Stages 1-4 and the demo gif run in a Debian image built from `cicd/container/Dockerfile`, as does `--backlog-run-quick`, so every box lints, tests and renders with the same tool versions. The builds stage 5 installs and stage 7 tests are made with the image's Go too, then copied and sent from the box, and so are the ones `cicd/release.bash` publishes. Without a working docker they run on the box itself, with a warning. Any stage whose tooling isn't installed reports itself absent and is skipped, so a missing `gifsicle` won't stop the rest. Stage 5's destinations are one machine's paths, set in `cicd/config.bash`; on anyone else's box that stage finds nothing writable and says so, which is harmless. Stage 7's boxes are that machine's too, and a box that is off or busy is skipped the same way.
@@ -320,11 +320,11 @@ Stages 1-4 and the demo gif run in a Debian image built from `cicd/container/Doc
 ~~~bash
 cicd/cicd.bash --quick          # about 10 minutes: skips govulncheck, pip-audit, CodeQL, the demo gif and the remote tests; what you want while iterating
 cicd/cicd.bash --no-leakcheck   # everything but the soak test and CodeQL, the slowest part of stage 3; --leakcheck adds CodeQL back to --quick
-cicd/cicd.bash                  # everything, and it prompts once for a commit message
+cicd/cicd.bash                  # everything but arm64, and it prompts once for a commit message; --long adds arm64
 cicd/cicd.bash -y -m "message"  # unattended
 cicd/cicd.bash --no-container   # stages 1-4, the demo gif and the builds on this box, not in the pinned image
 cicd/cicd.bash --backlog-run-quick   # lint, the unit tests and the suites, in a few minutes; name areas to run fewer, and --gate is another name
-cicd/cicd.bash --merge-gate     # every check a plain run does, changing nothing: no sync, dogfood, publish or new gif; --ci is another name
+cicd/cicd.bash --merge-gate     # every check a --long run does, arm64 included, changing nothing: no sync, dogfood, publish or new gif; --ci is another name
 cicd/cicd.bash --list           # the steps and test IDs a run with the other options would have, running nothing
 cicd/cicd.bash --keep-temp      # keep the run's temp folder and containers, and say where they are
 cicd/cicd.bash --install-hook   # run --merge-gate on the pushed commit before every push to main, unless it changes only docs

@@ -9858,7 +9858,7 @@ sys.exit(0 if 0 < ms < 120000 else 1)' "${root}/assets/demo.gif"
 		fAssert "[dedm3] --ci says in one line that it's another name for --merge-gate" \
 			fGateAliasSays '--ci is another name for --merge-gate' --ci --no-container --no-remote --no-fuzz --no-demogif
 		fAssert "[dedm4] --merge-gate refuses -m, --quick and another run"  fGateHandsOffRefuses
-		fAssert "[dedm5] --long and --slow are a plain run, opposite --quick, and --backlog-run-quick refuses them"  fGateLong
+		fAssert "[dedm5] --long and --slow are opposite --quick and add the arm64 builds to a plain run, and --backlog-run-quick refuses them"  fGateLong
 		fAssert "[dcmat] the full run still lints, builds and runs the suites"  fGateFullRun
 		fAssert "[dd5mm] a -q run still prints every regression, fuzz, parity and spawn check"  fGateQuietSuites
 		fAssert "[dcmav] cicd.bash --help lists --gate and --install-hook" \

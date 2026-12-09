@@ -245,7 +245,7 @@ CODEQL_IGNORE=(
 
 ## Stage 5: dogfood. Build each target and copy it to the first existing, writable dir in
 ## that target's list. Cross-building is free here - the module is pure Go with no cgo -
-## so every target is built every run rather than on a cadence. Destination arrays are found
+## so every target is built every run rather than on a cadence, arm64 apart: only --long and the full runs build it. Destination arrays are found
 ## by name: DOGFOOD_DESTS_<GOOS>_<GOARCH>, upper-cased.
 DOGFOOD_TARGETS=(
 	"linux/amd64"
@@ -261,8 +261,9 @@ DOGFOOD_DESTS_WINDOWS_AMD64=(
 	"${HOME}/synced/0-0/common/exec/util/mswin/cli/by-self/win64"
 	"C:/opt/0-0/common/exec/synced/util/mswin/cli/by-self/win64"
 )
-## One macOS slot, and Macs of both CPUs read it, so the target is a universal binary:
-## amd64 and arm64 built apart, then joined by cicd/utility/macho-universal.bash. The share
+## One macOS slot, and Macs of both CPUs read it, so the target is a universal binary on a --long
+## or full run: amd64 and arm64 built apart, then joined by cicd/utility/macho-universal.bash. A plain
+## run builds the amd64 half alone. The share
 ## mounts at the same spelling from Linux and from macOS, so one entry covers both.
 DOGFOOD_DESTS_DARWIN_UNIVERSAL=(
 	"${HOME}/synced/0-0/common/exec/util/macos/bin"
@@ -410,3 +411,4 @@ PUBLISH_AUTO_MESSAGE=""
 ##		- 2026-11-24 JC: REMOTE_GO_TEST_TIMEOUT, the limit on each stage 7 Go test run.
 ##		- 2026-11-24 JC: REMOTE_GO_TEST_TIMEOUT_WINE, its own limit for the run under Wine.
 ##		- 2026-12-01 JC: Go 1.26.11, for GO-2026-4971 in 1.26.2's net.
+##		- 2026-12-08 JC: The Mac dogfood slot is universal only on --long and the full runs. A plain run builds the amd64 half.
