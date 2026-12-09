@@ -317,6 +317,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: gitTokenGap is the only reader of an origin's userinfo for the port note.
 	- Acceptance signoff: Self-closed: reproduced by mutation, the new case fails before and passes after.
 	- Closed: 20261209-044900
+	- Commit: 248591b
 
 - Code Review 20261208 enhancement 1: The 'Put a # at the start of line N' Fix for a kept 2.x file can move the lines after it into the block above
 	- ID: 2026120818224805
