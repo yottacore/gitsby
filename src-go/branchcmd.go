@@ -30,12 +30,18 @@ func (a *app) checkNewBranchName(name string) error {
 	}
 	if a.branchExistsLocal(name) {
 		// A br create or br hotfix stopped after its checkout -b leaves the branch here and unpublished, and br switch doesn't publish it.
-		if a.hasOrigin() && !a.branchExistsRemote(name) && a.upstreamOf(name).full == "" {
-			const unpublished = "Branch '%s' already exists here, but origin doesn't have it yet. To publish it:\n  "
-			if name == a.currentBranch() {
-				return usagef(unpublished+"%s", name, pasteLine(runtime.GOOS, meName+" sync"))
+		// One that tracks another branch, as branch.autoSetupMerge=always or inherit sets up from dev, was never published either, and sync won't publish it until that upstream is unset.
+		if up := a.branchRefs().push[name]; a.hasOrigin() && !a.branchExistsRemote(name) && !tracksOwnName(up, name) {
+			args := []any{name}
+			if up.upRef != "" {
+				args = append(args, pasteLine(runtime.GOOS, "git branch --unset-upstream", name))
 			}
-			return usagef(unpublished+"%s\n  %s", name, pasteLine(runtime.GOOS, meName+" br switch", name), pasteLine(runtime.GOOS, meName+" sync"))
+			if name != a.currentBranch() {
+				args = append(args, pasteLine(runtime.GOOS, meName+" br switch", name))
+			}
+			args = append(args, pasteLine(runtime.GOOS, meName+" sync"))
+			// usagef escapes a newline in an argument, so each line gets its own %s.
+			return usagef("Branch '%s' already exists here, but origin doesn't have it yet. To publish it:"+strings.Repeat("\n  %s", len(args)-1), args...)
 		}
 		return usagef("Branch '%s' already exists; use: %s", name, pasteLine(runtime.GOOS, meName+" br switch", name))
 	}
@@ -48,6 +54,11 @@ func (a *app) checkNewBranchName(name string) error {
 		return narrowFetchRefusal("whether origin has a '" + name + "'")
 	}
 	return nil
+}
+
+// tracksOwnName: whether the branch's upstream is its own name on a remote, so it was published there, though origin may not have it now. A local upstream, remote ".", is another branch here.
+func tracksOwnName(up pushRefs, name string) bool {
+	return up.upRef == "refs/heads/"+name && up.upRemote != "" && up.upRemote != "."
 }
 
 // checkoutsAhead is every branch this command checks out after the one it's on,

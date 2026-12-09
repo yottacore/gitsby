@@ -271,7 +271,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - The `git merge` lines Gitsby prints for a merge by hand say `--no-ff`: after a conflict in `br merge`, `release` or a hotfix's merge back into `dev`, and for joining unrelated histories. Under `merge.ff=only` git refused them as printed.
 
-- `br create` and `br hotfix` of a branch that's here but not on origin yet, as after a run stopped before its push, say so and name `gitsby sync` to publish it. They said to switch to it, which doesn't publish it.
+- `br create` and `br hotfix` of a branch that's here but not on origin yet, as after a run stopped before its push, say so and name `gitsby sync` to publish it. They said to switch to it, which doesn't publish it. A branch that tracks `dev`, as `branch.autoSetupMerge=always` or `inherit` sets up, gets the same answer, with `git branch --unset-upstream` first.
 
 - `raw` says it isn't acting as the folder's account when no token of the account's was used, because the account is for another host than the repo's or has no token, and names what of the account still applied. It used to say it was acting as that account.
 

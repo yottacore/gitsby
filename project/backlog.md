@@ -217,7 +217,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261208 item 6: br create run again after a stop still says the branch exists when the new branch tracks dev
 	- ID: 2026120818224877
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261208-182248
@@ -230,6 +230,16 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Reproduced [Bug]: 2026-12-09 on b23, in a fixture with a bare origin. Confirmed. autoSetupMerge=inherit should do the same, not run. sync on that branch refuses with an --unset-upstream hint, so nothing is lost.
 	- Possible cause [Bug]: The check for an unpublished branch takes any upstream as published, and dev is an upstream.
 	- Origin: 72269d7 (Code Review 20261207 item 12), in the delta. A case the fix missed.
+	- Closed reason: Done
+	- Actual cause [Bug]: The check took any upstream as published. A branch made with checkout -b under branch.autoSetupMerge=always tracks dev here, and under inherit tracks origin's dev, so it kept the br switch line, which publishes nothing.
+	- Actual fix [Bug]: A branch counts as published only when it tracks its own name on a remote. One that tracks another branch, here or on a remote, gets the unpublished-branch message, with 'git branch --unset-upstream <branch>' ahead of sync, since sync refuses a branch that tracks another name under push.default=simple. The changelog says so.
+	- Decisions: The unset line goes first, so the printed lines publish the branch as pasted. Without it sync would refuse, or under push.default=upstream push to dev. A branch that tracks its own name on another remote, such as a fork, keeps the br switch line, as before.
+	- Test case: test.bash [dgcb2] to [dgcb6].
+	- Swept: checkNewBranchName is the one place br create and br hotfix refuse a name that's taken. The other upstream checks (hasUpstream, upstreamOf) are about where sync and the park push go, which pushDest already refuses for an upstream of another name.
+	- Branch: dec09-2026120818224877
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed: 20261208-202353
+	- Verified: [dgcb2] to [dgcb5] fail on the build before the fix and pass with it. [dgcb6] passes on both, pinning the boundary. [dgcb4] pastes the printed lines and checks that origin has the branch with its commit, and that it tracks origin's. The quick gate passed with every area: test.bash 2630/0, fuzz 310/0, parity 32/0. gosec 32, none in the changed file.
 
 - Code Review 20261208 item 7: README.md, contributing.md and config.bash still say every plain run builds and tests arm64
 	- ID: 2026120818224858

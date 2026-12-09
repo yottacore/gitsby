@@ -4810,6 +4810,22 @@ GHEOF
 	fPasteRun "${bcs}/c" "${bcs}/out" 'To publish it:'
 	fAssert    "[dgb1n] and its lines, pasted, publish it with what it had" \
 		bash -c "cd '${bcs}/c' && [[ \"\$(git rev-parse --symbolic-full-name '@{u}')\" == refs/remotes/origin/newb ]] && [[ \"\$(git -C '${bcs}/origin.git' show refs/heads/newb:d.txt)\" == wip ]]"
+	## Under branch.autoSetupMerge=always or inherit, the stopped checkout -b leaves the branch tracking dev, here or origin's, and that upstream read as published.
+	local bct="${work}/$1-createtrack"
+	fStopRepo "${bct}"
+	( cd "${bct}/c" || exit 1; git config branch.autoSetupMerge always && echo wip > d.txt && git checkout --quiet -b newb && { "${gitsby}" -q br create newb > "${bct}/out" 2>&1 || true; } )
+	fAssertOut "[dgcb2] br create run again on its branch that tracks dev says origin doesn't have it"  "^${APP_NAME}: Branch 'newb' already exists here, but origin doesn't have it yet\. To publish it:$"  cat "${bct}/out"
+	fAssertOut "[dgcb3] and names the unset of that upstream"  '^  git branch --unset-upstream newb$'  cat "${bct}/out"
+	( cd "${bct}/c" || exit 1; git commit --quiet -am wip )
+	fPasteRun "${bct}/c" "${bct}/out" 'To publish it:'
+	fAssert    "[dgcb4] and its lines, pasted, publish it with what it had" \
+		bash -c "cd '${bct}/c' && [[ \"\$(git rev-parse --symbolic-full-name '@{u}')\" == refs/remotes/origin/newb ]] && [[ \"\$(git -C '${bct}/origin.git' show refs/heads/newb:d.txt)\" == wip ]]"
+	( cd "${bct}/c" || exit 1; git checkout --quiet dev && git -c branch.autoSetupMerge=inherit checkout --quiet -b newi && git checkout --quiet dev )
+	fAssertOut "[dgcb5] one that tracks origin's dev, run from dev, says so too"  "^${APP_NAME}: Branch 'newi' already exists here, but origin doesn't have it yet\. To publish it:$" \
+		bash -c "cd '${bct}/c' && '${gitsby}' -q br create newi 2>&1"
+	( cd "${bct}/c" || exit 1; git init --quiet --bare "${bct}/fork.git" && git remote add fork "${bct}/fork.git" && git checkout --quiet -b newf && git push --quiet -u fork newf && git checkout --quiet dev )
+	fAssertOut "[dgcb6] one that tracks its own name on another remote keeps the br switch line"  "^${APP_NAME}: Branch 'newf' already exists; use: ${APP_NAME} br switch newf$" \
+		bash -c "cd '${bct}/c' && '${gitsby}' -q br create newf 2>&1"
 	## The forward merge left the tree in conflict and the merge open, on a bare step failure.
 	local fm="${work}/$1-mergeclash"
 	git init --quiet --bare -b main "${fm}/origin.git"
