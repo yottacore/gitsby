@@ -264,6 +264,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Acceptance signoff: Self-closed: mechanical doc fix to match the standing decision.
 	- Swept: README.md, contributing.md and cicd/config.bash for arm64, universal, every target and plain run. cicd.bash is item 2026120818224840's.
 	- Verified: markdownlint and mdcheck clean on README.md and contributing.md. The quick gate passed for lint and suite.
+	- Commit: 104226e
 
 - Code Review 20261208 item 8: cicd.bash's plan line names both Windows boxes as if both run, and --long's help names a --quick run with --remote-host
 	- ID: 2026120818224840
