@@ -33,6 +33,179 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- Code Review 20261209 item 1: raw gh auth status gives the account's token to every other host gh is logged in to
+	- ID: 2026120915011314
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: High
+	- Opened: 20261209-150113
+	- Opened by:
+	- Related IDs: 2026111910223233, 2026102209210000
+	- Target OS: All
+	- Steps to reproduce [Bug]: With gh's hosts.yml listing the account's host and another one, run 'gitsby raw gh auth status' in the account's folder.
+	- Incorrect behavior [Bug]: gh checks every host in hosts.yml with the account's token, so the other host's API gets it.
+	- Expected behavior [Bug]: The token goes to the account's host only, as with raw glab auth status.
+	- Reproduced [Bug]: 2026-12-09 on b23, real gh 2.96 through the built gitsby, with a fake token and a dead proxy. Confirmed. Both for an Enterprise account and for a github.com one.
+	- Possible cause [Bug]: The gh grant adds no --hostname to auth status. glabScopeAuth does that for glab.
+	- Origin: 5ad79da (round nov19b), older than the delta. No round saw it for gh. Same class as Bug 2026102209210000, which was fixed for glab only.
+	- Sweep: any other gh command that walks every host in hosts.yml.
+
+- Code Review 20261209 item 2: A github.com account's token goes to a ghe.com tenant when that's the only host gh is logged in to
+	- ID: 2026120915011296
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261209-150112
+	- Opened by:
+	- Related IDs: 2026111910223233, 2026111016332206
+	- Target OS: All
+	- Steps to reproduce [Bug]: Log gh in to acme.ghe.com only, so hosts.yml lists no github.com, and leave GH_HOST unset. In a github.com account's repo, run 'gitsby raw gh api user', or plain 'gitsby whoami'.
+	- Incorrect behavior [Bug]: gh takes the only host in hosts.yml as its default and sends GH_TOKEN to api.acme.ghe.com. raw gh repo view, search and status do the same.
+	- Expected behavior [Bug]: gh is pointed at the account's host, or gets no token.
+	- Reproduced [Bug]: 2026-12-09 on b23, real gh 2.96 through the built gitsby, with a fake token and a dead proxy. Confirmed.
+	- Possible cause [Bug]: With GH_HOST unset, gh's default host comes from hosts.yml, and ghPointedAt doesn't read it. glab gets GITLAB_API_HOST, but gh gets no GH_HOST.
+	- Origin: 5ad79da (ghPointedAt) and 26c8a425 (whoami's gh api user), older than the delta. 2026111910223233 left alone only a second remote, and 2026111016332206 only a caller's GH_HOST. No round saw this case.
+	- Sweep: every gh call with no -R, gitsby's own whoami check included.
+
+- Code Review 20261209 item 3: raw gh extension upgrade gives the Enterprise token to the host the extension came from
+	- ID: 2026120915011280
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261209-150112
+	- Opened by:
+	- Related IDs: 2026111910223233
+	- Target OS: All
+	- Steps to reproduce [Bug]: Install a binary extension gh-x whose manifest.yml names host evil.test. In an Enterprise account's folder with GH_HOST set, run 'gitsby raw gh extension upgrade x', or with --all.
+	- Incorrect behavior [Bug]: gh asks evil.test for the release with the account's token. Plain gh sends no token there.
+	- Expected behavior [Bug]: No token goes to a host the account isn't on.
+	- Reproduced [Bug]: 2026-12-09 on b23, real gh 2.96 through the built gitsby, with a fake token and a dead proxy. Confirmed.
+	- Possible cause [Bug]: gh reads the host from the extension's manifest, which gitsby's host read never sees.
+	- Origin: 5ad79da (round nov19b), older than the delta. No round saw it.
+	- Sweep: gh's update check for an extension on a terminal, skill update and skill install --upstream. None were run.
+
+- Code Review 20261209 item 4: Through a gh shell alias, a host after a colon or in a flag value still gets the token
+	- ID: 2026120915011263
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261209-150112
+	- Opened by:
+	- Related IDs: 2026120818224971
+	- Target OS: All
+	- Steps to reproduce [Bug]: Set gh aliases myclone to '!gh repo clone "$@"' and mk to '!gh repo create "$@"'. In an Enterprise account's folder with GH_HOST set, run 'gitsby raw gh myclone evil.test:acme/proj', 'raw gh mk acme/new --private --template=intranet/acme/proj' or 'raw gh mk acme/new --private -pintranet/acme/proj'.
+	- Incorrect behavior [Bug]: Each hands over the token, and gh asks evil.test or intranet with it.
+	- Expected behavior [Bug]: Refused as 'not acting as the account', as the same words are without the alias. Code Review 20261208 item 1's Decisions read every word of a shell alias as gh reads a repo.
+	- Reproduced [Bug]: 2026-12-09 on b23, real gh 2.96 through the built gitsby, with a fake token and a dead proxy. Confirmed.
+	- Possible cause [Bug]: ghArgHosts' loop for shell aliases skips any word that starts with a dash, and doesn't read the colon form ghCloneHost reads.
+	- Origin: 5d42883 (Code Review 20261208 item 1), in the delta. Missed case. [dgc85] tests only the 3-part folder form.
+	- Sweep: the colon form, --x=value and -xvalue.
+
+- Code Review 20261209 item 5: A gh alias under a group gitsby doesn't list isn't expanded, so the host it names gets the token
+	- ID: 2026120915011246
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261209-150112
+	- Opened by:
+	- Related IDs: 2026120818224971, 2026120419332699
+	- Target OS: All
+	- Steps to reproduce [Bug]: Run 'gh alias set "label lc" "label clone"'. In an Enterprise account's folder with GH_HOST set, run 'gitsby raw gh label lc evil.test/acme/proj', or the same with intranet/acme/proj.
+	- Incorrect behavior [Bug]: The token goes to evil.test or intranet.
+	- Expected behavior [Bug]: Refused as 'not acting as the account', since Code Review 20261208 item 1 reads the words after gh's alias expansion.
+	- Reproduced [Bug]: 2026-12-09 on b23, real gh 2.96 through the built gitsby, with a fake token and a dead proxy. Confirmed. gh 2.96 takes an alias under any group.
+	- Possible cause [Bug]: ghBuiltins has no subcommand list for label, so 'label lc' reads as built in and the alias is never looked up.
+	- Origin: ghAliasAt is from 9f622c2 and 1e22352 (2026120419332699). Its use for reading hosts is new in 5d42883, in the delta. Missed case of Code Review 20261208 item 1.
+	- Sweep: every gh 2.96 group with no subcommand list, such as release, run and workflow.
+
+- Code Review 20261209 item 6: [dcmk9] passes on a Go panic, and the blind check lint misses a negated run through a variable
+	- ID: 2026120915011229
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261209-150112
+	- Opened by:
+	- Related IDs: 2026120818224914
+	- Target OS: All
+	- Steps to reproduce [Bug]: Put a stub in place of the binary that prints a panic and exits 2. Run [dcmk9]'s line, test.bash:7401. Run fBlindChecks over the 3 suites.
+	- Incorrect behavior [Bug]: [dcmk9] passes. The lint reports nothing, for :7401 or for [dgazc] at :7964.
+	- Expected behavior [Bug]: A refusal check fails on a panic, and the lint names every negated gitsby run, as Code Review 20261208 item 4's Swept row says.
+	- Reproduced [Bug]: 2026-12-09 on b23, with a panic stub in a script file. Confirmed.
+	- Possible cause [Bug]: The lint matches only ${gitsby} and ${goBin}. 14 variables hold the gitsby command, and 2 of the runs through them are negated.
+	- Origin: [dcmk9] is d557d079 (2026-09-14), older. The lint is 2a9caf0 (Code Review 20261208 item 4), in the delta. Missed twin. [dcmk3] uses fAssertFail, but without XDG_CONFIG_HOME, so the XDG path has no check a panic fails.
+	- Sweep: [dcmk9] and [dgazc]. fuzz.bash and parity.bash negate none.
+
+- Code Review 20261209 item 7: raw gh skill install --from-local refuses a local folder as if it named a host
+	- ID: 2026120915011212
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261209-150112
+	- Opened by:
+	- Related IDs: 2026120818224971
+	- Target OS: All
+	- Steps to reproduce [Bug]: In an account's folder, run 'gitsby raw gh skill install --from-local skills/team/foo'.
+	- Incorrect behavior [Bug]: Refused with 'not acting as the account: gh is pointed at skills'.
+	- Expected behavior [Bug]: It runs. gh reads the word as a folder, and a word gh takes as a folder isn't read as a host.
+	- Reproduced [Bug]: 2026-12-09 on b23, real gh 2.96 through the built gitsby, with a fake token and a dead proxy. Confirmed.
+	- Possible cause [Bug]: ghSkillInstall reads the first word as a repo without checking for --from-local.
+	- Origin: 5d42883 (Code Review 20261208 item 1), in the delta. New.
+
+- Code Review 20261209 item 8: cicd.bash --list says a plain run's stage 7 runs both Windows boxes 'only'
+	- ID: 2026120915011195
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261209-150111
+	- Opened by:
+	- Related IDs: 2026120818224840
+	- Target OS: All
+	- Steps to reproduce [Bug]: Run 'bash cicd/cicd.bash --list' with the other stages turned off.
+	- Incorrect behavior [Bug]: The step line says 'on b26 vmKt6m vmFreeBSD b29w vm925w only', under a plan line that says the first free Windows box. Under --long the other branch says 'on every box', with the same problem.
+	- Expected behavior [Bug]: The same boxes as the plan line, with no 'only' unless --remote-host was given.
+	- Reproduced [Bug]: 2026-12-09 on b23, in a copy of the repo. Confirmed.
+	- Possible cause [Bug]: The line was written for --remote-host, and b6b55e9 made a plain run fill the host list too.
+	- Origin: fdb94b8 (2026-12-05), wrong since b6b55e9 (2026120814214302). Code Review 20261208 item 8's sweep missed it. Missed twin. No check pins this line.
+	- Sweep: both step lines at cicd.bash:1148 and :1149, through fRemotePlanBoxes.
+
+- Code Review 20261209 item 9: contributing.md says only a --long run gives the Mac suite a --mac-bin build
+	- ID: 2026120915011178
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261209-150111
+	- Opened by:
+	- Related IDs: 2026120818224858
+	- Target OS: macOS
+	- Steps to reproduce [Bug]: Read contributing.md's stage 7 notes, then stage 7's call to remote-tests.bash on a plain run.
+	- Incorrect behavior [Bug]: contributing.md says the Mac regression suite runs when given a universal build with --mac-bin, 'as a --long run does'. A plain run passes --mac-bin too, with an amd64-only build, and [dgbze] expects that.
+	- Expected behavior [Bug]: The doc says every run that asks for a Mac passes --mac-bin.
+	- Reproduced [Bug]: 2026-12-09 on b23, from cicd.bash's stage 7 and the passing [dgbze]. Confirmed.
+	- Origin: 104226e (Code Review 20261208 item 7), in the delta. The doc fix added a new wrong line.
+
+- Code Review 20261209 enhancement 1: Nothing fails when moved2x's re-read loop stops early or always runs
+	- ID: 2026120915011160
+	- Type: Enhancement
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261209-150111
+	- Opened by:
+	- Related IDs: 2026120818224805
+	- Target OS: All
+	- Requirements [Feature]: A test that fails when the stop or the start check of moved2x's re-read loop changes. 2 such mutants change the Fix and still pass [dgc9m], [dgc9k] and [dg532]. One adds a 'Line 7 then reads differently' note the real code doesn't give, in 159 generated files a minute.
+	- Origin: 4fc39f3 (Code Review 20261208 enhancement 1), in the delta. Confirmed by mutation.
+	- Note: [dg532] checks the note only when the copy follows the whole file, which is when the loop never runs.
+
 - Code Review 20261203 enhancement 5: Drop net/url from the URL host read, which adds 98 KB to the release binary
 	- ID: 2026120313540504
 	- Type: Enhancement
