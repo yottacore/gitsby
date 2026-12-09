@@ -33,6 +33,193 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- Code Review 20261208 item 1: raw gh gives the account's token to a host named outside 'repo' commands, after a colon, without a dot, or through an alias
+	- ID: 2026120818224971
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: High
+	- Opened: 20261208-182249
+	- Opened by:
+	- Related IDs: 2026111910223247, 2026120718074386, 2026120720544548
+	- Target OS: All
+	- Steps to reproduce [Bug]: In an Enterprise account's folder with GH_HOST set, run 'gitsby raw gh label clone evil.test/a/b', 'raw gh extension install evil.test/o/gh-x', 'raw gh repo create acme/new --template=evil.test/a/b', 'raw gh repo clone evil.test:acme/proj', 'raw gh repo view intranet/a/b', or 'raw gh rc evil.test/a/b' with rc an alias for repo clone. From a github.com account, 'raw gh label clone acme.ghe.com/a/b'.
+	- Incorrect behavior [Bug]: gh sends the account's token to the other host for each one. Plain gh sends none.
+	- Expected behavior [Bug]: No token while the command line names another host, as design.md says for raw gh.
+	- Reproduced [Bug]: 2026-12-09 on b23, with real gh 2.96, GH_DEBUG=api and a dead proxy. Confirmed. The eab1f7e build does the same.
+	- Possible cause [Bug]: The host read takes bare words as repos only under 'repo', takes '--flag=value' only as a URL, wants 3 slash parts for a host, needs a dot for a bare word, and reads the words before gh's alias expansion.
+	- Origin: 5ad79da (nov19b) and 20e7cae. Older. No earlier round saw it. New ground in a class found 5 rounds in a row.
+	- Against: 2026111910223247's Decisions row reads a bare argument by glab's dotted rule, since repo clone takes a folder there. Only the second bare argument can be a folder, and only the dotless case touches that rule.
+	- Sweep: Every gh command that takes a repo as a bare word or a flag value, gh's alias expansion as 2026120419332699 does it, and glab's same spellings.
+
+- Code Review 20261208 item 2: A gh or glab URL naming the account's host on another port, or over http, gets the token
+	- ID: 2026120818224952
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261208-182249
+	- Opened by:
+	- Related IDs: 2026120718074406, 2026120721522000
+	- Target OS: All
+	- Steps to reproduce [Bug]: In an Enterprise account's folder, run 'gitsby raw gh api http://<host>/api/v3/user' or 'raw gh api https://<host>:8443/...'. In a GitLab account's folder, 'raw glab api http://<host>/api/v4/user' or one on port 8080.
+	- Incorrect behavior [Bug]: Each sends the account's token, the http ones in cleartext. A full URL also overrides glab's GITLAB_API_HOST pin.
+	- Expected behavior [Bug]: No token, as design.md says: any other port is another server, and a plain http remote gets none.
+	- Reproduced [Bug]: 2026-12-09 on b23, with real gh 2.96 and glab 1.53 and a local proxy logging each request's auth header. Confirmed.
+	- Possible cause [Bug]: The URL split drops the port and the scheme, so the host check sees the account's own host. A bare host:8443 is already read as another host.
+	- Origin: 20e7cae, with fc3448c in the delta. Older. Code Review 20261207 item 7's sweep named this function and missed it. Missed twin, and the fifth round in a row with a token to the wrong place.
+
+- Code Review 20261208 item 3: [dgc37] fails on git before 2.40, and vmDebARM64 runs it at the next long run
+	- ID: 2026120818224934
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261208-182249
+	- Opened by:
+	- Related IDs: 2026120718074731
+	- Target OS: Linux
+	- Steps to reproduce [Bug]: Run cicd/utility/include/stash-pop.bash on [dgc37]'s scene, a staged edit and an untracked file a pull then adds, under git 2.39.
+	- Incorrect behavior [Bug]: The edit comes back staged, and [dgc37] wants nothing staged. design.md's new row says an older git puts it back staged.
+	- Expected behavior [Bug]: The check passes on every git the pipeline runs on, as [dg5p0] and [dg5p4] do with the oldgit shim.
+	- Reproduced [Bug]: 2026-12-09 on b23, in a golang:1.26.11-bookworm container with git 2.39.5: staged n.txt. Host git 2.51: nothing staged. Confirmed. The 2026-12-08 full run shows the block that has it running on vmDebARM64, where [dgb2d] failed for old git. [dgc37] joined dev after that run.
+	- Origin: 733473b (Code Review 20261207 enhancement 6), in the delta. Regression. Its Verified row says the older git answer was not in the suite.
+
+- Code Review 20261208 item 4: [ddk6c] passes on a Go panic, and the [dg5jg] lint misses a negated run with a variable before it
+	- ID: 2026120818224914
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261208-182249
+	- Opened by:
+	- Related IDs: 2026120718074636
+	- Target OS: All
+	- Steps to reproduce [Bug]: Run [ddk6c]'s check with ${gitsby} set to a stub that prints a panic and a goroutine line and exits 2. Or feed fBlindChecks a line such as "! PATH=... '${gitsby}' ..." or "! env A=b '${gitsby}'".
+	- Incorrect behavior [Bug]: [ddk6c] passes. fBlindChecks flags none of 6 such forms, including '! ( ... )', '! { ...; }', '&& exit 1 || exit 0' and 'if ...; then exit 1; fi'.
+	- Expected behavior [Bug]: [ddk6c] fails on a panic, and the lint flags a negated gitsby run whatever comes before it.
+	- Reproduced [Bug]: 2026-12-09 on b23, with the real functions in a script file. Confirmed.
+	- Origin: The [dg5jg] rule from 2026120718074636, in the delta, stops at the first space. [ddk6c]'s line is older (483ebc5c). The item's sweep missed it for the variable before the run. Missed twin.
+	- Sweep: Every negated or inverted gitsby run in test.bash, fuzz.bash and parity.bash. [dgb2f] also checks the message, so it's sound.
+
+- Code Review 20261208 item 5: A kept 2.x file gets 'Check the indent of line N' in place of the quote Fix when a later line stops the copy
+	- ID: 2026120818224896
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261208-182248
+	- Opened by:
+	- Related IDs: 2026120718074541
+	- Target OS: All
+	- Steps to reproduce [Bug]: An accounts file with the 2.x footer whose block has a name line holding a quote, # and backslash, then a quoted key on the next line, such as "'user': u". Run 'gitsby account list'.
+	- Incorrect behavior [Bug]: The Fix says to check the indent of line 2 and the lines above it. Doing that changes nothing, so every run says it again. A later 'name[x]: y', '[a, b]' value or fence does the same.
+	- Expected behavior [Bug]: 'Put the value on line 2 in quotes', which it gives when line 3 is a plain 'user: u'.
+	- Reproduced [Bug]: 2026-12-09 on b23, with the built binary. Confirmed. A 150 s fuzz run adding a later line of each kind found no other Fix that changes.
+	- Possible cause [Bug]: When the copy stops at a later line it returns no values, and the last case of the Fix choice reads that as a moved path.
+	- Origin: c90cb52 (Code Review 20261207 item 14), in the delta. Missed twin. Breaks design.md's rule that the Fix fits why the file was kept.
+
+- Code Review 20261208 item 6: br create run again after a stop still says the branch exists when the new branch tracks dev
+	- ID: 2026120818224877
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261208-182248
+	- Opened by:
+	- Related IDs: 2026120718074502
+	- Target OS: All
+	- Steps to reproduce [Bug]: Set branch.autoSetupMerge=always. On dev, make newb with git checkout -b newb, as a stopped br create leaves it. Run 'gitsby br create newb' again.
+	- Incorrect behavior [Bug]: It prints 'already exists; use: gitsby br switch newb' with no publish step. With no tracking set, the same run gets the new unpublished-branch message.
+	- Expected behavior [Bug]: The unpublished-branch message, as for a branch with no upstream.
+	- Reproduced [Bug]: 2026-12-09 on b23, in a fixture with a bare origin. Confirmed. autoSetupMerge=inherit should do the same, not run. sync on that branch refuses with an --unset-upstream hint, so nothing is lost.
+	- Possible cause [Bug]: The check for an unpublished branch takes any upstream as published, and dev is an upstream.
+	- Origin: 72269d7 (Code Review 20261207 item 12), in the delta. A case the fix missed.
+
+- Code Review 20261208 item 7: README.md, contributing.md and config.bash still say every plain run builds and tests arm64
+	- ID: 2026120818224858
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261208-182248
+	- Opened by:
+	- Related IDs: 2026120814214302
+	- Target OS: All
+	- Steps to reproduce [Bug]: Read README.md's stage 5 and 7 lines, contributing.md's --long and --merge-gate lines, and the DOGFOOD_DESTS_DARWIN_UNIVERSAL comment in cicd/config.bash.
+	- Incorrect behavior [Bug]: README says a run cross-builds every target and tests a Linux arm64 box. contributing.md says --long is the same as a plain run and --merge-gate is every check a plain run does. config.bash says the Mac target is a universal binary. [dedm5]'s label says --long and --slow are a plain run.
+	- Expected behavior [Bug]: Each says what the standing decision says: a plain run builds no arm64, and --long, --slow, the full run and the merge gate add it.
+	- Reproduced [Bug]: From the docs as they read on dev at ea07307. Confirmed.
+	- Origin: README.md from 4388d960 and contributing.md older. b6b55e9 (2026120814214302) changed the behavior and left them. Missed twin.
+
+- Code Review 20261208 item 8: cicd.bash's plan line names both Windows boxes as if both run, and --long's help names a --quick run with --remote-host
+	- ID: 2026120818224840
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261208-182248
+	- Opened by:
+	- Related IDs: 2026120814214302
+	- Target OS: Linux
+	- Steps to reproduce [Bug]: Read a plain run's stage 7 plan line, or 'cicd.bash --help' under --long.
+	- Incorrect behavior [Bug]: The plan says '(b26 vmFreeBSD b29w vm925w; not vmDebARM64 ...)'. The help says a plain run, --quick included, builds no arm64 unless --remote-host names that box, but --quick refuses --remote-host.
+	- Expected behavior [Bug]: The plan says the first free of b29w and vm925w, as before, since remote-tests.bash runs one. The help doesn't name a run that's refused.
+	- Reproduced [Bug]: From the help text and [dgbze], which pins the plan text. Confirmed.
+	- Origin: b6b55e9 (2026120814214302), in the delta. Regression.
+
+- Code Review 20261208 item 9: Nothing pins whoami's port note dropping a user and password from the origin
+	- ID: 2026120818224823
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261208-182248
+	- Opened by:
+	- Related IDs: 2026120721522000
+	- Target OS: All
+	- Steps to reproduce [Bug]: Take out the line in gitTokenGap that drops userinfo, and run [dgc1y] and [dgc1z].
+	- Incorrect behavior [Bug]: Both stay green, though an origin of `https://bob:pw@host/...` would then say it names port `pw@host`. The only password case also has a port, which hides it.
+	- Expected behavior [Bug]: A case with a user and password and no port fails without that line.
+	- Reproduced [Bug]: 2026-12-09 on b23, by mutation. Confirmed.
+	- Origin: 957dbb5 (2026120721522000), in the delta. A fix with nothing pinning it, so it can come back.
+
+- Code Review 20261208 enhancement 1: The 'Put a # at the start of line N' Fix for a kept 2.x file can move the lines after it into the block above
+	- ID: 2026120818224805
+	- Type: Enhancement
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261208-182248
+	- Opened by:
+	- Related IDs: 2026120718074541
+	- Requirements [Feature]: Say so in the notice, or give a Fix that keeps the reading. In an accounts file with '(' on its own line between an account's name and email lines, 2.x closed the block there and read the email at the top level, where gitsby ignores it. With the # added the file converts, and the account now commits with that email. design.md says doing the Fix lets the next run convert, which still holds.
+	- Origin: c90cb52 (Code Review 20261207 item 14), in the delta. Confirmed with the binary, found by a fuzz property that adding the # leaves the 2.x reading as it was.
+
+- Code Review 20261208 enhancement 2: backlog-check takes any text as a Closed reason
+	- ID: 2026120818224788
+	- Type: Enhancement
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261208-182247
+	- Opened by:
+	- Related IDs: 2026120718074711
+	- Requirements [Feature]: The Closed reason rule wants one of the 6 values the standing decision allows. 'Closed reason: Fixed it, I think' passes today.
+	- Origin: Code Review 20261207 enhancement 5, in the delta. Confirmed in a fixture repo.
+
+- Code Review 20261208 enhancement 3: 3 new claims in the changelog and cicd.bash's help have no check
+	- ID: 2026120818224771
+	- Type: Enhancement
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261208-182247
+	- Opened by:
+	- Related IDs: 2026120720183799, 2026120718074502, 2026120814214302
+	- Requirements [Feature]: A check for each claim. That release from dev with changes says to set them aside with git stash: [dgay1] and [dgay9] match only the head line. That br hotfix gets the unpublished-branch message: only br create is tested, though both go through one function. That --slow turns on arm64: [dgbzd] uses only --long, so dropping --slow from the arm64 line passes.
+	- Origin: The delta, 2026120720183799, 2026120718074502 and 2026120814214302. Read only.
+
 - Code Review 20261203 enhancement 5: Drop net/url from the URL host read, which adds 98 KB to the release binary
 	- ID: 2026120313540504
 	- Type: Enhancement
