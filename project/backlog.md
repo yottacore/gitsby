@@ -362,6 +362,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: rule 6's scan is the only reader of Closed reason rows. The test.bash fixtures that close items use Done or Moot, so none needed a change.
 	- Closed: 20261208-210000
 	- Acceptance signoff: Self-closed: the item's intent was clear and its tests pass.
+	- Commit: 2443ddd
 
 - Code Review 20261208 enhancement 3: 3 new claims in the changelog and cicd.bash's help have no check
 	- ID: 2026120818224771
