@@ -175,6 +175,12 @@ func TestOld2xLineKindsConvert(t *testing.T) { // [dg5h9]
 				t.Errorf("not written blank: %q", lines[:5])
 			}
 		}},
+		{"a name with no colon and Unicode spaces after it", "account: w\r\n\tname\u00a0\r\n\tuser\u3000\f# c\r\n\temail: e@x\r\n", func(t *testing.T, cfg *config, file string) {
+			wantValue(t, cfg, "w", "email", "e@x")
+			if lines := strings.Split(readBack(t, file), "\n"); lines[1] != "\tname\r" || lines[2] != "\tuser  # c\r" {
+				t.Errorf("not written as 2.x read it: %q", lines[:4])
+			}
+		}},
 		{"item 21, a mark before line 1", utf8BOM + "account.w.name: O\"Brien#2\naccount.w.email: a@x\n", func(t *testing.T, cfg *config, file string) {
 			wantValue(t, cfg, "w", "name", `O"Brien#2`)
 			if !strings.HasPrefix(readBack(t, file), utf8BOM+"account.w.name: ") {
@@ -221,7 +227,9 @@ func TestOld2xKeptFixFits(t *testing.T) { // [dgb3j]
 		{"account: w\n\tname: \"1\", x\n", "line 2 " + differs, "Put the value on line 2 in quotes", "account: w\n\tname: '\"1\", x'\n"},
 		{"account: w\n\taccount.0.name: x\n", "line 2 " + differs, "Start each name on line 2 with a letter", "account: w\n\taccount.v0.name: x\n"},
 		{"0\n", "line 1 " + differs, "Start each name on line 1 with a letter", "v0\n"},
-		{"account: w\n\tname\u00a0\n", "line 2 " + differs, "Take the spaces off the end of line 2", "account: w\n\tname\n"},
+		// 20261208: such a line converts now, as 2.x read it (2026120723364446), so it keeps no file and has no Fix.
+		// {"account: w\n\tname\u00a0\n", "line 2 " + differs, "Take the spaces off the end of line 2", "account: w\n\tname\n"},
+		{"account: w\n\temail:\u00a0\n\t\t* a@x\n\t\t* b@x\n", "line 2 " + differs, "Replace the * items under line 2 with one value on that line", "account: w\n\temail: a@x\n"},
 		{"account: w\n\tpath:\n\t\t* /p\n\t\tname: x\n", "line 4 " + differs, "Check the indent of line 4 and of the lines above it", "account: w\n\tpath:\n\t\t* /p\n\tname: x\n"},
 		{"account: w\n\t(\n\t\tname: x\n", "line 2 was skipped by the old format, and the new one reads it differently", "Put a # at the start of line 2", "account: w\n#\t(\n\tname: x\n"},
 	} {

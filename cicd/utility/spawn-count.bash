@@ -310,24 +310,24 @@ fMeasure "[dbftg] br list"                              7 pipe repo        -q --
 fMeasure "[dbfth] account list"                         6 pipe repo        -q --no-fetch account list
 fMeasure "[dbftj] repo url"                             6 pipe repo        -q --no-fetch repo url
 fMeasure "[dbftk] pullcom"                             21 pipe repo        -q --no-fetch pullcom "spawn count"
-fMeasure "[ddf68] pullcom with a fetch"                 28 pipe repo        -q pullcom "spawn count"
+fMeasure "[ddf68] pullcom with a fetch"                 27 pipe repo        -q pullcom "spawn count"
 fMeasure "[dbftm] br switch"                           27 pipe repo        -q --no-fetch br switch main
 fMeasure "[df37t] br merge"                             43 pipe feature     -q --no-fetch br merge
-fMeasure "[df37v] br merge with a fetch"                54 pipe feature     -q br merge
+fMeasure "[df37v] br merge with a fetch"                53 pipe feature     -q br merge
 fMeasure "[df37w] br switch of a staged change"         38 pipe staged      -q --no-fetch --staged br switch dev
-fMeasure "[dbftn] br prune"                            31 pipe repo        -q --no-fetch br prune
-fMeasure "[deytk] br prune of five branches"           31 pipe prune5      -q --no-fetch br prune
-fMeasure "[ddf4z] status with a fetch"                 17 tty  repo        status
-fMeasure "[ddf50] status in an account folder"         19 tty  acct-ssh    --no-fetch status
-fMeasure "[ddf51] whoami in an account folder"         15 tty  acct-ssh    --no-fetch whoami
+fMeasure "[dbftn] br prune"                            30 pipe repo        -q --no-fetch br prune
+fMeasure "[deytk] br prune of five branches"           30 pipe prune5      -q --no-fetch br prune
+fMeasure "[ddf4z] status with a fetch"                 16 tty  repo        status
+fMeasure "[ddf50] status in an account folder"         18 tty  acct-ssh    --no-fetch status
+fMeasure "[ddf51] whoami in an account folder"         14 tty  acct-ssh    --no-fetch whoami
 fMeasure "[ddf52] account list with accounts"          10 tty  acct-ssh    --no-fetch account list
 fMeasure "[ddf53] status in an https account folder"   15 tty  acct-https  --no-fetch status
-fMeasure "[df04s] status in a tea ssh folder"          16 tty  acct-gitea  --no-fetch status
-fMeasure "[df04t] whoami in a tea ssh folder"          12 tty  acct-gitea  --no-fetch whoami
+fMeasure "[df04s] status in a tea ssh folder"          15 tty  acct-gitea  --no-fetch status
+fMeasure "[df04t] whoami in a tea ssh folder"          11 tty  acct-gitea  --no-fetch whoami
 fMeasure "[df04v] repo url in a tea ssh folder"         8 pipe acct-gitea  -q --no-fetch repo url
-fMeasure "[df051] pullcom in a tea ssh folder"         27 pipe acct-gitea  -q --no-fetch pullcom "spawn count"
-fMeasure "[df052] pr create in a tea ssh folder"       43 pipe acct-gitea  -q --no-fetch pr create
-fMeasure "[df37x] pr create in a glab ssh folder"      30 pipe acct-glab   -q --no-fetch pr create
+fMeasure "[df051] pullcom in a tea ssh folder"         26 pipe acct-gitea  -q --no-fetch pullcom "spawn count"
+fMeasure "[df052] pr create in a tea ssh folder"       42 pipe acct-gitea  -q --no-fetch pr create
+fMeasure "[df37x] pr create in a glab ssh folder"      29 pipe acct-glab   -q --no-fetch pr create
 
 ##•••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••
 ## Each count against its limit, then against the newest previous run; then record this one.
@@ -448,3 +448,4 @@ TZ=UTC0 gfs_rotate "${countDir}" spawn tsv >/dev/null 2>&1 || true
 ##		- 20261120 JC: Reads the baseline once, not once per command, and writes the record in one go.
 ##		- 20261123 JC: Names each count over its expected one that the headroom let pass. Expected counts raised for the rises that sat there: account list 7 -> 8 and 11 -> 12 for reading every global git config file, br merge 41 -> 43 and 52 -> 54 for the no-shared-history refusal and the upstream read after the checkout. pr create in the GitLab folder 31 -> 30.
 ##		- 20261124 JC: account list 8 -> 6 and 12 -> 10, since with no account fragment folder it no longer asks git for the global config files.
+##		- 20261208 JC: core.sshCommand comes on the account read, and br merge asks whether HEAD has the merged tip only for a hotfix. repo url in the tea folder and br merge are back at 8 and 43. The read the account work already makes takes 1 off pullcom with a fetch, to 27, br prune 30 and 30, status 16, 18 and 15, whoami 14 and 11, pullcom in the tea folder 26, and pr create 42 and 29. br merge with a fetch loses both, 54 -> 53.

@@ -10,6 +10,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -26,6 +27,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yottacore/gitsby/internal/kit/gittest"
 	shcl "github.com/yottacore/shcl/source/go/v3"
 )
 
@@ -2293,6 +2295,75 @@ func TestGitConfigOutsideFragments(t *testing.T) { // [dfjz0]
 	write(global, include+fragments+"/github.com_old.gitconfig\n")
 	if _, got := gitConfigOutsideFragments("", "gitsby.ghAccount"); got != "fromfragment" {
 		t.Errorf("no fragment folder: got %q, want fromfragment", got)
+	}
+}
+
+// The account read brings core.sshCommand with it, and the value has to be the one 'git config --get' gives, or the ssh -G read and the probes run another command than git does (2026120718074598).
+func TestConfigEntriesGiveCoreSSHCommand(t *testing.T) { // [dgc0v]
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	root := t.TempDir()
+	global, repo := filepath.Join(root, ".gitconfig"), filepath.Join(root, "repo")
+	t.Setenv("GIT_CONFIG_GLOBAL", global)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_COUNT", "0")
+	if out, err := exec.Command("git", "init", "--quiet", repo).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v %s", err, out)
+	}
+	t.Chdir(repo)
+	local := filepath.Join(repo, ".git", "config")
+	base, err := os.ReadFile(local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ what, global, local string }{
+		{what: "neither"},
+		{what: "only the global one", global: "[core]\n\tsshCommand = ssh -F /g/cfg\n"},
+		{what: "the repo's over the global", global: "[core]\n\tsshCommand = ssh -F /g/cfg\n", local: "[core]\n\tsshCommand = \"ssh -i '/k y/key'\"\n"},
+		{what: "the last of 2 in one file", global: "[core]\n\tsshCommand = ssh -1\n\tsshCommand = ssh -2\n"},
+		{what: "a key with no value", local: "[core]\n\tsshCommand\n"},
+		{what: "an account key beside it", global: "[gitsby]\n\tghAccount = bob\n[core]\n\tsshcommand = ssh -o User=x\n"},
+		{what: "only an account key", local: "[gitsby]\n\tghAccount = bob\n"},
+	} {
+		if err := os.WriteFile(global, []byte(c.global), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(local, append(slices.Clip(base), c.local...), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out, _ := exec.Command("git", "config", "--get", "core.sshCommand").Output()
+		want := strings.TrimRight(string(out), "\n")
+		entries := gitConfigEntries("gitsby.ghAccount", "core.sshCommand")
+		if got := lastConfigValue(entries, "core.sshCommand"); got != want {
+			t.Errorf("%s: got %q, want %q as git gives it", c.what, got, want)
+		}
+		_, wantWho := gitConfigOutsideFragments("", "gitsby.ghAccount")
+		if _, got := entriesOutsideFragments(entries, "", "gitsby.ghAccount"); got != wantWho {
+			t.Errorf("%s: account key %q, want %q", c.what, got, wantWho)
+		}
+	}
+}
+
+// Resolving the account in a repo leaves core.sshCommand read, so the ssh -G read after it asks git nothing more (2026120718074598).
+func TestResolveAccountReadsCoreSSHCommand(t *testing.T) { // [dgc0w]
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	t.Setenv("GITSBY_ACCOUNT", "")
+	_, clone := gittest.Repo(t)
+	gittest.Git(t, clone, "config", "core.sshCommand", "ssh -F /cfg/work")
+	t.Chdir(clone)
+	p := newPrinter()
+	p.out, p.err = &bytes.Buffer{}, &bytes.Buffer{}
+	a := newApp(p)
+	loadConfigFile(t, a.cfg, &a.opt, "")
+	a.opt.quiet = true
+	if err := a.resolveAccount(a.contextDir(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.git.coreSSHCommand.get(func() string { t.Error("core.sshCommand was read again"); return "" }); got != "ssh -F /cfg/work" {
+		t.Errorf("core.sshCommand = %q", got)
 	}
 }
 

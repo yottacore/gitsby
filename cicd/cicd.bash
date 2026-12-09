@@ -1641,6 +1641,6 @@ fEcho_Clean
 ##		- 2026-11-23 JC: In the container, the run's uid gets a passwd entry through nss_wrapper, so ssh starts there.
 ##		- 2026-11-24 JC: Warnings start with a capital after their label.
 ##		- 2026-12-04 JC: Stage 0 puts its stash back through fStashPopIndex, shared with the publisher, so a staged edit near a change from origin no longer stops the run as a clash.
-##	- 20261205 JC: The commit-time reads (build epoch, demo epoch) turn log.showSignature off, since its check printed ahead of the value.
+##		- 2026-12-05 JC: The commit-time reads (build epoch, demo epoch) turn log.showSignature off, since its check printed ahead of the value.
 ##		- 2026-12-05 JC: --remote-host runs stage 7 on the boxes it names only, with only the builds they use.
 ##		- 2026-12-08 JC: arm64 builds only with --long, --slow, --backlog-run-full, --merge-gate, or a --remote-host naming the arm64 box. A plain or --quick run dogfoods an amd64 Mac build and leaves that box out.

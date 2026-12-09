@@ -576,26 +576,27 @@ func (a *app) accountFallbackNote() string {
 	return ""
 }
 
-// showAccountApplied names who this run acts as, for the ordinary case where the
-// account did take effect.
+// showAccountApplied names who this run acts as, for the ordinary case where the account did take effect.
 func (a *app) showAccountApplied() {
-	// The login the account claims on its OWN host, not 'ghAccount' alone. Reading
-	// only the GitHub field reported every Gitea account as "(no GitHub account
-	// named)" - true, and no answer at all to the question this line asks.
+	// The login the account claims on its OWN host, not 'ghAccount' alone. Reading only the GitHub field reported every Gitea account as "(no GitHub account named)" - true, and no answer at all to the question this line asks.
 	line := a.accountSubject()
 	if a.accountWho(a.accountHost()) == "" {
-		// It applied its key and its commit identity and simply names no login of its
-		// own - which is a whole way of holding a second account, not a broken one.
+		// It applied its key and its commit identity and simply names no login of its own - which is a whole way of holding a second account, not a broken one.
 		line += " - it names no login" + a.accountFallbackNote()
 	}
-	// The one thing the lines below can't show: an https push authenticating with
-	// the token rather than with a key, which is what makes a second account work
-	// with no ssh setup.
+	// The one thing the lines below can't show: an https push authenticating with the token rather than with a key, which is what makes a second account work with no ssh setup. Unless origin is one git asks the helper nothing about, which the note says.
+	gap := ""
 	if a.acct.usedHTTPSAuth {
+		gap = gitTokenGap(a.authURL())
+	}
+	if a.acct.usedHTTPSAuth && gap == "" {
 		line += ", git over https"
 	}
 	a.out.clean(acctLabel + line)
 	a.showAccountFrom()
+	if gap != "" {
+		a.showAccountNote("Note", "Git gets no token from it here. "+gap)
+	}
 	switch tokenWho := a.tokenFileWho(); {
 	case tokenWho == "?":
 		a.showAccountNote("Note", "gh is unreachable or not installed here, so the token could not be checked against the account it claims.")
@@ -603,6 +604,29 @@ func (a *app) showAccountApplied() {
 		a.showAccountNote("Warn", "its token file authenticates as '"+tokenWho+
 			"', so that is who anything pushed from here goes out as.")
 	}
+}
+
+// gitTokenGap is why git gets none of the run's token on url, as a sentence, or "" when it may. The helpers' keys name https and no port, so git asks them nothing for plain http, or for a port other than https's own, which can be another server on that host (2026111910223247, 2026120721522000). A ':0443' gets nothing too, since the helpers fold only ':443' and a bare ':'.
+func gitTokenGap(url string) string {
+	rest, ok := strings.CutPrefix(url, "https://")
+	switch {
+	case strings.HasPrefix(url, "http://"):
+		return "origin is plain http, and the token goes only over https."
+	case !ok:
+		return ""
+	}
+	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
+		rest = rest[:end]
+	}
+	rest = rest[strings.LastIndex(rest, "@")+1:]
+	if end := strings.LastIndex(rest, "]"); end >= 0 {
+		rest = rest[end+1:]
+	}
+	_, port, _ := strings.Cut(rest, ":")
+	if port == "" || port == "443" {
+		return ""
+	}
+	return "origin names port " + port + ", and the token goes only to https on the host's own port, since another port can be another server."
 }
 
 // sshConfig is what 'ssh -G' says about a target: who it would connect as, where,

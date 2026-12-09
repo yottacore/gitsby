@@ -208,13 +208,16 @@ fPasteRun(){ local dir="$1" out="$2" range="/$3/,\$" line=""
 		( cd "${dir}" || exit 1; export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=merge.ff GIT_CONFIG_VALUE_0=only GIT_MERGE_AUTOEDIT=no; eval "${line}" ) > /dev/null 2>&1 || true
 	done < <(sed -nE "${range} s/^ {2,}((git|${APP_NAME}) .*)\$/\1/p" "${out}")
 }
-fStopEach(){ local top="$1" mk="$2" prep="$3" n=1 d="" stops=0; shift 3
-	local shim="${top}/shim"
-	mkdir -p "${shim}"
-	fStub "${shim}/git" <<-EOF
+## The git that counts each step that writes in STOP_COUNT and kills its caller at step STOP_AT. A global option's value, as in -c x=y or -C dir, isn't the command, so gitsby's 'git -c ... commit' counts too.
+fStopShim(){
+	fStub "$1" <<-EOF
 		#!/usr/bin/env bash
 		'$(command -v git)' "\$@"; rc=\$?
-		sub=""; for a in "\$@"; do case "\${a}" in -*) ;; *) sub="\${a}"; break ;; esac; done
+		sub=""; skip=0
+		for a in "\$@"; do
+			if ((skip)); then skip=0; continue; fi
+			case "\${a}" in -C|-c|--git-dir|--work-tree|--namespace|--config-env|--super-prefix|--attr-source) skip=1 ;; -*) ;; *) sub="\${a}"; break ;; esac
+		done
 		case "\${sub}" in
 			merge|push|checkout|switch|branch|tag|pull|commit|reset|fetch)
 				n=\$(( \$(cat "\${STOP_COUNT}" 2> /dev/null || echo 0) + 1 )); echo "\${n}" > "\${STOP_COUNT}"
@@ -222,6 +225,11 @@ fStopEach(){ local top="$1" mk="$2" prep="$3" n=1 d="" stops=0; shift 3
 		esac
 		exit "\${rc}"
 	EOF
+}
+fStopEach(){ local top="$1" mk="$2" prep="$3" n=1 d="" stops=0; shift 3
+	local shim="${top}/shim"
+	mkdir -p "${shim}"
+	fStopShim "${shim}/git"
 	"${mk}" "${top}/whole"
 	( cd "${top}/whole/c" || exit 1; "${gitsby}" -q "$@" > /dev/null 2>&1 ) || { echo "the run never stopped failed"; return 0; }
 	fStopState "${top}/whole" > "${top}/whole.state"
@@ -436,9 +444,13 @@ fLabelsCapitalized(){ local f="" line="" word="" n=0 bad=0
 	done < <(cd "${root}" && git ls-files -- 'cicd/*.bash' 'cicd/*.ps1' install.bash install.ps1 ':!cicd/test.bash')
 	((n > 0 && bad == 0))
 }
-## Succeeds when every git read of commit text in the pipeline scripts and installers turns log.showSignature off, and the walk found at least one. Under the setting a signed commit puts "No signature" ahead of the value read. test.bash is left out, since its fixtures read their own repos.
+## Succeeds when every git read of commit text in the pipeline scripts and installers turns log.showSignature off, and the walk found at least one. Under the setting a signed commit puts "No signature" ahead of the value read. test.bash is left out, since its fixtures read their own repos. Any git option may come ahead of the command, attached or not, as in -P, --no-pager, --git-dir=x or -C"x". Files given, relative to root, take the place of the walk.
 fSigReadsPinned(){ local f="" line="" n=0 bad=0
-	local re='(^|[^[:alnum:]_.-])git([[:space:]]+-[Cc][[:space:]]+("[^"]*"|[^[:space:]]+))*[[:space:]]+(log|whatchanged|shortlog|show[[:space:]][^|;]*(-s|--format|--pretty|--no-patch))([[:space:]]|\)|$)'
+	local val='("[^"]*"|'"'"'[^'"'"']*'"'"'|[^[:space:]"'"'"']+)+'
+	local opt="-[Cc][[:space:]]*${val}|--(git-dir|work-tree|namespace|config-env|super-prefix|attr-source)([[:space:]]+|=)${val}|--?[[:alnum:]][[:alnum:]-]*(=${val})?"
+	local re="(^|[^[:alnum:]_.-])git([[:space:]]+(${opt}))*[[:space:]]+((log|whatchanged|shortlog)([[:space:]]|\\)|\$)|show[[:space:]][^|;]*(-s|--format|--pretty|--oneline|--no-patch)([[:space:]=\"']|\\)|\$))"
+	local -a files=("$@")
+	((${#files[@]})) || mapfile -t files < <(cd "${root}" && git ls-files -- 'cicd/*.bash' 'cicd/*.sh' 'cicd/*.ps1' cicd/utility/n8git_backup-and-publish install.bash install.ps1 ':!cicd/test.bash')
 	while IFS= read -r f; do
 		while IFS= read -r line; do
 			[[ "${line}" =~ ^[[:space:]]*# ]] && continue
@@ -447,7 +459,7 @@ fSigReadsPinned(){ local f="" line="" n=0 bad=0
 			[[ "${line}" == *log.showSignature=false* ]] && continue
 			echo "read without log.showSignature=false: ${f}: ${line#"${line%%[![:space:]]*}"}"; bad=1
 		done < "${root}/${f}"
-	done < <(cd "${root}" && git ls-files -- 'cicd/*.bash' 'cicd/*.sh' 'cicd/*.ps1' install.bash install.ps1 ':!cicd/test.bash')
+	done < <(printf '%s\n' "${files[@]}")
 	((n > 0 && bad == 0))
 }
 ## Succeeds when every fDie message in the pipeline scripts, and every error a utility script
@@ -1787,20 +1799,23 @@ fBsdText(){
 ## aside (2026120313540336). A gitsby run piped in fAssert needs pipefail, or a run that fails
 ## but prints the text passes (2026120313540356). fAssertFail on a probe after the run passes when
 ## the probe can't run. The brackets keep this file from matching itself.
+## A gitsby run is "${gitsby}" or "${goBin}", and an fAssertFail on ls-remote passes on an origin it can't reach. Files given, relative to root, take the place of the 3 suites (2026120718074654).
 fBlindChecks(){
 	local f=""
-	for f in cicd/test.bash cicd/fuzz.bash cicd/parity.bash; do
+	local -a files=("$@")
+	((${#files[@]})) || files=(cicd/test.bash cicd/fuzz.bash cicd/parity.bash)
+	for f in "${files[@]}"; do
 		[[ -f "${root}/${f}" ]] || { echo "${f}: missing"; continue; }
 		awk -v f="${f}" '
 			/^[ \t]*#/ { next }
 			{ if (!len) start = FNR; line = line $0; len++ }
 			/\\$/ { next }
 			{ l = line; gsub(/[0-9]?>&[0-9]/, "", l)
-			  if (l ~ /![ \t]+git[^|;&]*[ \t]l[s]-remote/ || l ~ /-z[ \t]+\\?"\\?\$\(git[^)]*l[s]-remote/ || l ~ /l[s]-remote[^]]*\)\\?"[ \t]*!=/) print f ":" start ": ls-remote read as absent"
-			  if (l ~ /![ \t]+([^g|;&!=]|g[^r])[^|;&]*\|[^|;&]*g[r]ep/ || l ~ /![ \t]+g[r]ep[^|;&]*<<<[ \t]*\\?"\\?\$\(([^g]|g[^r])/) print f ":" start ": negated grep over a command"
-			  if (l ~ /fAssert(Fail)?[ \t]/ && l ~ /gitsby\}'\''?[^|;&]*\|[^|]/ && l !~ /pipefail/) print f ":" start ": gitsby piped without pipefail"
+			  if (l ~ /![ \t]+git[^|;&]*[ \t]l[s]-remote/ || l ~ /-z[ \t]+\\?"\\?\$\(git[^)]*l[s]-remote/ || l ~ /l[s]-remote[^]]*\)\\?"[ \t]*==?[ \t]*\\?"\\?"/ || l ~ /l[s]-remote[^]]*\)\\?"[ \t]*!=/ || (l ~ /fAssertFail[ \t]/ && l ~ /git[ \t]+([^|;&]*[ \t])?l[s]-remote/)) print f ":" start ": ls-remote read as absent"
+			  if (l ~ /![ \t]+([^g|;&!=]|g[^r])[^|;&]*\|[^|;&]*g[r]ep/ || l ~ /![ \t]+g[r]ep[^|;&]*<<<[ \t]*\\?"\\?\$\(([^g]|g[^r])/ || l ~ /![ \t]+g[r]ep[^|;&]*<[ \t]*<\(/ || l ~ /\[\[[ \t]+\\?"\\?\$\([^)]*\)\\?"[ \t]*!=[ \t]*\*/) print f ":" start ": negated grep over a command"
+			  if (l ~ /fAssert(Fail)?[ \t]/ && l ~ /(gitsby|goBin)\}[^|;&]*\|[^|]/ && l !~ /pipefail/) print f ":" start ": gitsby piped without pipefail"
 			  if (l ~ /![ \t]+[^ \t|;&]*\$\{(gitsby|goBin)\}/) print f ":" start ": gitsby run negated, so a panic reads as a refusal"
-			  if (l ~ /fAssertFail[ \t]/ && l ~ /gitsby\}'\''[^;]*; /) { t = l; while (match(t, /; /)) t = substr(t, RSTART + 2); if (t !~ /gitsby|exit/) print f ":" start ": fAssertFail ends on a probe" }
+			  if (l ~ /fAssertFail[ \t]/ && l ~ /(gitsby|goBin)\}[^;&]*(;|&&) /) { t = l; while (match(t, /(;|&&) /)) t = substr(t, RSTART + RLENGTH); if (t !~ /gitsby|goBin|exit/) print f ":" start ": fAssertFail ends on a probe" }
 			  line = ""; len = 0 }' "${root}/${f}"
 	done
 }
@@ -4704,6 +4719,16 @@ GHEOF
 		if [[ -z "${stopOut}" ]]; then fOk "[dg5md] a hotfix br merge stopped after any step, run again from its branch, ends where one never stopped does"; else fFail "[dg5md] a hotfix br merge stopped after any step, run again from its branch, ends where one never stopped does: ${stopOut%%$'\n'*}"; fi
 		stopOut="$(fStopEach "${work}/$1-stoprelease" fStopRepo true release v1.1.0)"
 		if [[ -z "${stopOut}" ]]; then fOk "[dg5me] a release stopped after any step, run again, ends where one never stopped does"; else fFail "[dg5me] a release stopped after any step, run again, ends where one never stopped does: ${stopOut%%$'\n'*}"; fi
+		## A step behind git's own options, as gitsby's 'git -c ... commit' is, was never a stop.
+		local stopShimDir="${work}/$1-stopshim"
+		mkdir -p "${stopShimDir}" && fStopShim "${stopShimDir}/git" && git init --quiet "${stopShimDir}/r"
+		( cd "${stopShimDir}/r" || exit 1; export STOP_COUNT="${stopShimDir}/count" STOP_AT=0
+			"${stopShimDir}/git" -c user.name=t -c user.email=t@t commit --quiet --allow-empty -m a
+			"${stopShimDir}/git" -C "${stopShimDir}/r" branch b
+			"${stopShimDir}/git" --git-dir=.git tag t1
+			"${stopShimDir}/git" -C "${stopShimDir}/r" log -1 > /dev/null ) || true
+		fAssert "[dgc2s] the stop check counts a step that writes behind -c, -C or --git-dir= as a stop, and a read as none" \
+			test "$(cat "${stopShimDir}/count" 2> /dev/null)" == 3
 	else
 		fSkipBlock "stopping a run after each step (the stub's parent is cmd)"
 	fi
@@ -8176,6 +8201,18 @@ LGEOF
 	fAssert "[dg87f] release.bash reads both build epochs as digits alone under log.showSignature" \
 		bash -c '[[ "$1" =~ ^[0-9]+\|[0-9]+\|$ ]]' _ "${relSigGot}"
 	fAssert "[dg87g] and every git read of commit text in the pipeline and installers turns it off"  fSigReadsPinned
+	## Git's own options ahead of the command, and show's format attached by =, hid a read from that walk.
+	local sigFormDir="${work}/$1-sigforms"
+	mkdir -p "${sigFormDir}"
+	# shellcheck disable=SC2016  ## lines for the walk to read, never run.
+	printf '%s\n' 'a="$(git --no-pager log -1 --format=%ct)"' 'a="$(git -P log -1)"' 'a="$(git --git-dir="${d}/.git" log -1)"' 'a="$(git --git-dir "${d}/.git" log -1)"' \
+		'a="$(git -C"${d}" log -1)"' 'a="$(git -C "${d}" -c core.x=y log -1)"' 'a="$(git show --format=%ct HEAD)"' 'a="$(git show --pretty=format:%H HEAD)"' \
+		'a="$(git --work-tree=x shortlog -s)"' 'a="$(git -C "${d}" show --no-patch --format=%H)"' > "${sigFormDir}/bare.bash"
+	# shellcheck disable=SC2016  ## lines for the walk to read, never run.
+	printf '%s\n' 'a="$(git --no-pager -c log.showSignature=false log -1)"' 'a="$(git -C"${d}" -c log.showSignature=false show --format=%ct HEAD)"' 'a="$(git show HEAD:a.txt)"' > "${sigFormDir}/pinned.bash"
+	# shellcheck disable=SC2016  ## the inner shell does the expanding.
+	fAssert "[dgc2r] and that walk finds a read behind -P, --no-pager, --git-dir, -C\"dir\" or -c, and a show with --format= alone" \
+		bash -c '[[ "$1" == 10 && -z "$2" ]]' _ "$(root="${sigFormDir}" fSigReadsPinned bare.bash | grep -c '^read without')" "$(root="${sigFormDir}" fSigReadsPinned pinned.bash)"
 	## The README's build line reads the epoch the same way, so on a signed commit it needs the pin too.
 	local readmeEpochRead=""
 	readmeEpochRead="$(grep -m1 '^CGO_ENABLED=0 GOAMD64=v1 go build ' "${root}/README.md" | grep -oE '\$\(git [^)]*\)')"
@@ -9270,7 +9307,7 @@ LGEOF
 	## Closed reason: isn't it, and old-format items, open ones and Canceled ones have none to give.
 	printf '%s\n' '# Backlog' '' '## Issues' '' '- Bug one' $'\t- ID: 2026010100000001' $'\t- Status: Closed' $'\t- Closed reason: Done' $'\t- Acceptance signoff: Self-closed: x' '' \
 		'- Bug two' $'\t- ID: 2026010100000002' $'\t- Status: Closed' $'\t- Closed reason: Done' $'\t- Acceptance signoff: Self-closed: x' $'\t- Closed: 20260101-120000' '' \
-		'- Bug three' $'\t- Status: Queued' '' '- Bug four' $'\t- Status: Canceled' '' '- Bug five' $'\t- Status: Closed' $'\t- Acceptance signoff: Self-closed: x' '' \
+		'- Bug three' $'\t- Status: Queued' '' '- Bug four' $'\t- Status: Canceled' '' '- Bug five' $'\t- Status: Closed' $'\t- Closed reason: Moot' $'\t- Acceptance signoff: Self-closed: x' '' \
 		'## Old format' '' $'\t- ✅ Bug six' $'\t\t- Status: Closed' > "${bl}/project/no-closed.md"
 	fAssert "[dfq27] and fails a closed item with no Closed row, by ID where it has one, leaving the rest be" \
 		bash -c "out=\$('${bl}/cicd/utility/backlog-check.bash' -q --backlog '${bl}/project/no-closed.md' 2>&1); [[ \$? == 1 ]] && [[ \$(grep -c '^  ' <<< \"\$out\") == 2 ]] && grep -qxF '  2026010100000001 Bug one' <<< \"\$out\" && grep -qxF '  Bug five' <<< \"\$out\""
@@ -9278,15 +9315,26 @@ LGEOF
 		bash -c "awk '{ print } /^\t- Status: Closed\$/ { print \"\t- Closed: 20260101-120000\" }' '${bl}/project/no-closed.md' > '${bl}/project/no-closed-ok.md' && '${bl}/cicd/utility/backlog-check.bash' --backlog '${bl}/project/no-closed-ok.md'"
 	## A closed item with no Acceptance signoff row saying why it closed. 41 closed by hand had none.
 	## An empty row says nothing, and a sub-bullet a level down isn't the item's row.
-	printf '%s\n' '# Backlog' '' '## Issues' '' '- Bug one' $'\t- ID: 2026010100000001' $'\t- Status: Closed' $'\t- Closed: 20260101-120000' $'\t- Progress log:' $'\t\t- Acceptance signoff: x' '' \
-		'- Bug two' $'\t- ID: 2026010100000002' $'\t- Status: Closed' $'\t- Acceptance signoff: Self-closed: x' $'\t- Closed: 20260101-120000' '' \
-		'- Bug three' $'\t- Status: Closed' $'\t- Acceptance signoff: ' $'\t- Closed: 20260101-120000' '' \
+	printf '%s\n' '# Backlog' '' '## Issues' '' '- Bug one' $'\t- ID: 2026010100000001' $'\t- Status: Closed' $'\t- Closed reason: Done' $'\t- Closed: 20260101-120000' $'\t- Progress log:' $'\t\t- Acceptance signoff: x' '' \
+		'- Bug two' $'\t- ID: 2026010100000002' $'\t- Status: Closed' $'\t- Closed reason: Done' $'\t- Acceptance signoff: Self-closed: x' $'\t- Closed: 20260101-120000' '' \
+		'- Bug three' $'\t- Status: Closed' $'\t- Closed reason: Done' $'\t- Acceptance signoff: ' $'\t- Closed: 20260101-120000' '' \
 		'- Bug four' $'\t- Status: Queued' '' '- Bug five' $'\t- Status: Canceled' '' \
 		'## Old format' '' $'\t- ✅ Bug six' $'\t\t- Status: Closed' > "${bl}/project/no-signoff.md"
 	fAssert "[dfq2k] and fails a closed item with no Acceptance signoff row, or an empty one, by ID where it has one, leaving the rest be" \
 		bash -c "out=\$('${bl}/cicd/utility/backlog-check.bash' -q --backlog '${bl}/project/no-signoff.md' 2>&1); [[ \$? == 1 ]] && [[ \$(grep -c '^  ' <<< \"\$out\") == 2 ]] && grep -qxF '  2026010100000001 Bug one' <<< \"\$out\" && grep -qxF '  Bug three' <<< \"\$out\""
 	fAssertOut "[dfq2m] and passes once each says why, counting the closed items" 'Acceptance signoff: present on every closed item \(3 listed\)' \
 		bash -c "awk '/^\t- Acceptance signoff:/ { next } { print } /^\t- Status: Closed\$/ { print \"\t- Acceptance signoff: Self-closed: x\" }' '${bl}/project/no-signoff.md' > '${bl}/project/no-signoff-ok.md' && '${bl}/cicd/utility/backlog-check.bash' --backlog '${bl}/project/no-signoff-ok.md'"
+	## A closed item with no Closed reason row saying which. 3 had the template's 'Closed reason [Closed]:' label, which the backlog helper doesn't read as one. An empty row, or one a level down, isn't it either.
+	printf '%s\n' '# Backlog' '' '## Issues' '' '- Bug one' $'\t- ID: 2026010100000001' $'\t- Status: Closed' $'\t- Closed reason [Closed]: Done' $'\t- Acceptance signoff: Self-closed: x' $'\t- Closed: 20260101-120000' '' \
+		'- Bug two' $'\t- ID: 2026010100000002' $'\t- Status: Closed' $'\t- Closed reason: Done' $'\t- Acceptance signoff: Self-closed: x' $'\t- Closed: 20260101-120000' '' \
+		'- Bug three' $'\t- Status: Closed' $'\t- Closed reason: ' $'\t- Acceptance signoff: Self-closed: x' $'\t- Closed: 20260101-120000' '' \
+		'- Bug four' $'\t- Status: Closed' $'\t- Acceptance signoff: Self-closed: x' $'\t- Closed: 20260101-120000' $'\t- Progress log:' $'\t\t- Closed reason: Done' '' \
+		'- Bug five' $'\t- Status: Queued' '' '- Bug six' $'\t- Status: Canceled' '' \
+		'## Old format' '' $'\t- ✅ Bug seven' $'\t\t- Status: Closed' > "${bl}/project/no-reason.md"
+	fAssert "[dgc2a] and fails a closed item with no Closed reason row, an empty one, or the template's label, by ID where it has one, leaving the rest be" \
+		bash -c "out=\$('${bl}/cicd/utility/backlog-check.bash' -q --backlog '${bl}/project/no-reason.md' 2>&1); [[ \$? == 1 ]] && [[ \$(grep -c '^  ' <<< \"\$out\") == 3 ]] && grep -qxF '  2026010100000001 Bug one' <<< \"\$out\" && grep -qxF '  Bug three' <<< \"\$out\" && grep -qxF '  Bug four' <<< \"\$out\""
+	fAssertOut "[dgc2b] and passes once each says which, counting the closed items" 'Closed reason: present on every closed item \(4 listed\)' \
+		bash -c "awk '/^\t- Closed reason/ { next } { print } /^\t- Status: Closed\$/ { print \"\t- Closed reason: Done\" }' '${bl}/project/no-reason.md' > '${bl}/project/no-reason-ok.md' && '${bl}/cicd/utility/backlog-check.bash' --backlog '${bl}/project/no-reason-ok.md'"
 	## A Commit: row naming a commit that isn't on the branch. A round's squash left 109 rows naming commits that never reached dev. One commit here is on a side branch, and one hash is in no repo.
 	local bc="${work}/bl-commit" cA cB cC
 	mkdir -p "${bc}/cicd/utility" "${bc}/project"
@@ -9390,6 +9438,39 @@ LGEOF
 		test -z "$(fBsdText)"
 	fAssert "[dg5jg] no check in the suites reads a failed probe as a pass: an ls-remote read as absent, a negated grep over a command, a gitsby run piped without pipefail, an fAssertFail ending on a probe, or a gitsby run negated" \
 		test -z "$(fBlindChecks)"
+	## Each form below passes when its probe can't run. The lines start with # so this file's own walk skips them.
+	local blindDir="${work}/$1-blindforms"
+	mkdir -p "${blindDir}/cicd"
+	sed 's/^#//' > "${blindDir}/cicd/bad.bash" <<-'EOF'
+		#fAssertFail "[x1]" git -C "${o}" ls-remote --exit-code origin refs/heads/f
+		#fAssert "[x2]" bash -c "! git ls-remote origin f"
+		#fAssert "[x3]" test -z "$(git ls-remote origin f)"
+		#fAssert "[x4]" bash -c '[[ "$(git ls-remote origin f)" == "" ]]'
+		#fAssert "[x5]" bash -c '[[ "$(git ls-remote origin f)" != *f* ]]'
+		#fAssert "[x6]" bash -c "! git log | grep x"
+		#fAssert "[x7]" bash -c '! grep -c x <<< "$(git log)"'
+		#fAssert "[x8]" bash -c '! grep -c x < <(git log)'
+		#fAssert "[x9]" bash -c '[[ "$(git log)" != *x* ]]'
+		#fAssert "[x10]" bash -c "cd x && '${gitsby}' -q st | grep -c y"
+		#fAssert "[x11]" bash -c "cd x && '${goBin}' -q st | grep -c y"
+		#fAssert "[x12]" bash -c "cd x && \"${goBin}\" -q st | grep -c y"
+		#fAssert "[x13]" bash -c "! '${goBin}' -q st"
+		#fAssert "[x14]" bash -c "! \"\${gitsby}\" -q st"
+		#fAssertFail "[x15]" bash -c "cd x && '${gitsby}' -q push; git rev-parse -q --verify refs/x"
+		#fAssertFail "[x16]" bash -c "cd x && '${goBin}' -q push; git rev-parse -q --verify refs/x"
+		#fAssertFail "[x17]" bash -c "cd x && '${gitsby}' -q push && git rev-parse -q --verify refs/x"
+		#fAssertFail "[x18]" bash -c "cd x && \"${gitsby}\" -q push; test -f y"
+	EOF
+	sed 's/^#//' > "${blindDir}/cicd/good.bash" <<-'EOF'
+		#fAssert "[y1]" bash -c "git ls-remote --exit-code origin f > /dev/null; [[ \$? == 2 ]]"
+		#fAssertFail "[y2]" bash -c "cd x && '${gitsby}' -q br land; rc=\$?; git checkout --quiet dev; exit \$rc"
+		#fAssert "[y3]" bash -c "set -o pipefail; cd x && '${goBin}' -q st | grep -c y"
+		#fAssertFail "[y4]" bash -c "cd x && '${gitsby}' -q a && '${gitsby}' -q b"
+		#fAssert "[y5]" bash -c '! grep -c x "${f}"'
+	EOF
+	# shellcheck disable=SC2016  ## the inner shell does the expanding.
+	fAssert "[dgc2q] and that walk flags each of 18 blind forms, by either run's name, and none of 5 sound ones" \
+		bash -c '[[ "$1" == 18 && -z "$2" ]]' _ "$(root="${blindDir}" fBlindChecks cicd/bad.bash | cut -d: -f2 | sort -u | grep -c .)" "$(root="${blindDir}" fBlindChecks cicd/good.bash)"
 	## A run that panicked, or a log that isn't there, has no plan, so a step it leaves out proves nothing.
 	fNotPlanJudges(){ local plan='Going to do:\n    git push origin dev\n[ git push origin dev ... ]\n'; [[ "$(bash -c "$(declare -f fPlanOf fAssertNotPlan); fOk(){ printf 'ok '; }; fFail(){ printf 'fail '; }; fAssertNotPlan d 'git fetch' printf 'panic: boom\n'; fAssertNotPlan d 'git fetch' cat '${work}/no-such.log'; fAssertNotPlan d 'git fetch' printf 'Going to do:\n[ git push ... ]\n'; fAssertNotPlan d 'git fetch' printf '${plan}'; fAssertNotPlan d 'git push' printf '${plan}'")" == 'fail fail fail ok fail ' ]] ;}
 	## A run that panicked exits non-zero like a refusal, so a refusal check that reads only the status passes on a crash.
@@ -10027,6 +10108,13 @@ sys.exit(0 if 0 < ms < 120000 else 1)' "${root}/assets/demo.gif"
 		fAssert "[dfkw5] and an untracked file in the way is named as that, not as a staged clash" \
 			bash -c "[[ '${pubRc}' != 0 && \"\$(git -C '${pubDir}/repo' show 'stash@{0}^3:u.txt')\" == mine ]] && grep -qF \"these untracked files weren't put back\" '${pubDir}/out' && ! grep -qF 'staged edits clash' '${pubDir}/out'"
 		git -C "${pubDir}/repo" stash drop --quiet
+		## With a staged edit too, the tree comes back but the index doesn't, so that edit is unstaged and only the kept stash has it staged (2026120313535991's Decisions).
+		sed -i 's/^5$/mine/' "${pubDir}/repo/n.txt" && git -C "${pubDir}/repo" add n.txt && echo mine > "${pubDir}/repo/w.txt"
+		echo theirs > "${pubDir}/other/w.txt" && git -C "${pubDir}/other" pull --quiet --ff-only 2>/dev/null && git -C "${pubDir}/other" add w.txt && git -C "${pubDir}/other" commit --quiet -m w && git -C "${pubDir}/other" push --quiet 2>/dev/null
+		GIT_BACKUP_AND_PUBLISH_PATHS=a.txt fPubRun -q -m pub
+		fAssert "[dgc37] and with a staged edit as well, that edit comes back unstaged, staged only in the kept stash, and the file is named" \
+			bash -c "[[ '${pubRc}' != 0 && \"\$(sed -n 5p '${pubDir}/repo/n.txt')\" == mine && \"\$(git -C '${pubDir}/repo' diff --cached --name-only)\" == '' && \"\$(git -C '${pubDir}/repo' show 'stash@{0}^2:n.txt' | sed -n 5p)\" == mine && \"\$(git -C '${pubDir}/repo' show 'stash@{0}^3:w.txt')\" == mine && \"\$(git -C '${pubDir}/repo' stash list --format=%s)\" == 'On main: auto-stash' ]] && grep -qF \"these untracked files weren't put back\" '${pubDir}/out' && grep -qF 'w.txt' '${pubDir}/out' && ! grep -qF 'staged edits clash' '${pubDir}/out'"
+		git -C "${pubDir}/repo" checkout --quiet -- n.txt && git -C "${pubDir}/repo" stash drop --quiet
 		## cicd.bash runs it with --quiet and, after a blank answer at its prompt, no -m. It writes
 		## the message itself, and never opens the editor.
 		echo a5 >> "${pubDir}/repo/a.txt"
@@ -11604,11 +11692,13 @@ printf 'protocol=https\nhost=%s\n\n' "${TW_ASK}" | git credential fill >/dev/nul
 exit 1
 FSEOF
 	local twItem
-	for twItem in gh/proj gh/gt/proj gh/gt/p443 ghe/proj gl/proj bad/proj loose/gh loose/gt; do git init --quiet "${tw}/trees/${twItem}"; done
+	for twItem in gh/proj gh/gt/proj gh/gt/p443 gh/gt/p3000 ghe/proj gl/proj bad/proj loose/gh loose/gt; do git init --quiet "${tw}/trees/${twItem}"; done
 	git -C "${tw}/trees/gh/proj" remote add origin https://github.com/acme/proj.git
 	git -C "${tw}/trees/gh/gt/proj" remote add origin https://gitea.walk.test/acme/proj.git
 	## git drops https's own port when it matches a helper's key, and keeps it in the host it asks about (2026120718074406).
 	git -C "${tw}/trees/gh/gt/p443" remote add origin https://gitea.walk.test:443/acme/proj.git
+	## Any other port gets no token, since it can be another server, and whoami says so (2026111910223247, 2026120721522000).
+	git -C "${tw}/trees/gh/gt/p3000" remote add origin https://gitea.walk.test:3000/acme/proj.git
 	git -C "${tw}/trees/loose/gh" remote add origin https://github.com/acme/proj.git
 	git -C "${tw}/trees/loose/gt" remote add origin https://gitea.walk.test/acme/proj.git
 	git -C "${tw}/trees/ghe/proj" remote add origin https://ghe.walk.test/acme/proj.git
@@ -11677,10 +11767,12 @@ FSEOF
 		"a git raw gh pr -b xx checkout starts, asking for a second Enterprise host through gh's fetch helper, on Enterprise"
 		"raw git asked for the Gitea host on another port, in a folder whose origin names port 443"
 		"plain git, the same"
+		"raw git asked for the Gitea host on port 3000, in a folder whose origin names that port"
+		"plain git, the same"
 	)
 	local -a twWhere=( gh/gt/proj gh/gt/proj gh/gt/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/proj gh/proj gl/proj
 		ghe/proj ghe/proj gl/feat ghe/proj ghe/proj gl/proj bad/proj bad/proj bad/proj gh/proj loose/gt loose/gh loose/gh
-		ghe/proj gl/proj gh/gt/proj gh/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/gt/p443 gh/gt/p443 )
+		ghe/proj gl/proj gh/gt/proj gh/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/gt/p443 gh/gt/p443 gh/gt/p3000 gh/gt/p3000 )
 	local -a twRun=(
 		"printf 'protocol=https\nhost=github.com\n\n' | env ${twEnv} git credential fill"
 		"printf 'protocol=https\nhost=github.com\n\n' | ${twG} raw git credential fill"
@@ -11715,6 +11807,8 @@ FSEOF
 		"${twGhe} TW_ASK=ghe2.walk.test ${twG} raw gh pr -b xx checkout 1"
 		"printf 'url=https://gitea.walk.test:8443/acme/proj.git\n\n' | ${twG} raw git credential fill"
 		"printf 'url=https://gitea.walk.test:8443/acme/proj.git\n\n' | env ${twEnv} git credential fill"
+		"printf 'url=https://gitea.walk.test:3000/acme/proj.git\n\n' | ${twG} raw git credential fill"
+		"printf 'url=https://gitea.walk.test:3000/acme/proj.git\n\n' | env ${twEnv} git credential fill"
 	)
 	for twItem in "${!twRun[@]}"; do
 		fAssertNotOut "[dfh5s] no token for a host it isn't for: ${twWhat[twItem]}"  'tok_walk_' \
@@ -11772,6 +11866,9 @@ FSEOF
 		fAssertOut "[dfh5t] and the token still goes to its own host: ${twWhat[twItem]}"  "tok_walk_${twWant[twItem]}" \
 			bash -c "cd '${tw}/trees/${twWhere[twItem]}' && ${twRun[twItem]}"
 	done
+	fAssert "[dgc20] whoami says git gets no token where origin names port 3000, and says git goes over https where it names 443" \
+		bash -c "cd '${tw}/trees/gh/gt/p3000' && o=\$(${twG} whoami) && grep -q 'Note: Git gets no token from it here' <<< \"\${o}\" && grep -q 'port 3000' <<< \"\${o}\" \
+			&& ! grep -q 'git over https' <<< \"\${o}\" && cd '${tw}/trees/gh/gt/p443' && o=\$(${twG} whoami) && grep -q '^Account .*, git over https' <<< \"\${o}\" && ! grep -q 'no token from it' <<< \"\${o}\""
 	## Where gh holds no token, pointed at another host or under a Gitea account, gh's own login answers its helper, as under plain gh, rather than gitsby, which answers only the grant's host (2026120718074366).
 	twWhat=( "a git raw gh repo clone starts for another host, in a github.com account's folder" "a git raw gh repo sync starts, asking for github.com, in a Gitea account's folder" )
 	twWhere=( gh/proj gh/gt/proj )
@@ -12511,3 +12608,6 @@ fEcho_Clean "passed: ${pass}, failed: ${fail}, skipped: ${skips}"
 ##		- 20261207 JC: A 2.x file kept for a quoted name or for items under email gets a Fix for that kind of line, [dgb3k].
 ##		- 20261208 JC: A refusal check fails on a Go panic or goroutine dump, through fAssertFail and fRefuses, [dgb4v]. [dg5jg] flags a negated gitsby run.
 ##		- 20261208 JC: arm64 builds only with --long or a hands-off full run, [dgbzd] to [dgbzg]. [dedn8], [dedn9], [dedna], [de4bt] and [ddg83] follow.
+##		- 20261208 JC: The backlog gate fails a closed item with no Closed reason row, [dgc2a] and [dgc2b].
+##		- 20261208 JC: The stop check counts a step behind git -c or -C, [dgc2s]. [dg87g] reads past any git option and show --format=, and walks n8git, [dgc2r]. [dg5jg] reads goBin as a run, an fAssertFail on ls-remote, and 4 more forms, [dgc2q].
+##		- 20261208 JC: The publisher with a staged edit and an untracked file in the way leaves that edit unstaged, staged only in the kept stash, [dgc37].

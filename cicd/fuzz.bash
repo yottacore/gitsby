@@ -602,4 +602,4 @@ fEcho_Clean "passed: ${pass}, failed: ${fail}, skipped: ${skips}"
 ##		- 20261107 JC: Each shellcheck disable says why, and 3 that silenced nothing are gone.
 ##		- 20261109 JC: Each config vector is written to its own file, since this build converts a flat file on first read, and a second conversion of one path in the same second kept it flat. 313 -> 314.
 ##		- 20261109 JC: Inherited git config is dropped by name, not by a loop on GIT_CONFIG_COUNT, whose arithmetic ran a command hidden in a subscript.
-##	- 20261205 JC: The recorded commit subject is read with log.showSignature off.
+##		- 20261205 JC: The recorded commit subject is read with log.showSignature off.

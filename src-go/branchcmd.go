@@ -425,7 +425,7 @@ func (a *app) cmdMerge() error {
 		if tracked && !remoteGone {
 			a.mergeDeleteRemote(remoteBranch, mergedTip, landed, merge)
 		}
-		if err := a.deleteMergedHere(workBranch, targetBranch, mergedTip); err != nil {
+		if err := a.deleteMergedHere(workBranch, targetBranch, mergedTip, wasHotfix); err != nil {
 			return err
 		}
 	}
@@ -436,9 +436,9 @@ func (a *app) cmdMerge() error {
 	return a.pullIfOnline()
 }
 
-// deleteMergedHere deletes the merged branch here. 'git branch -d' asks the branch's upstream, and once origin's copy is gone, HEAD. A hotfix whose back-merge conflicted ends on dev, which lacks it, so there the merge into the target is what says it's safe, and -D deletes it. Only while the branch still points where it was merged.
-func (a *app) deleteMergedHere(branch, target, mergedTip string) error {
-	if mergedTip != "" && !runOK("git", "merge-base", "--is-ancestor", mergedTip, "HEAD") && runOK("git", "merge-base", "--is-ancestor", mergedTip, "refs/heads/"+target) && runOut("git", "rev-parse", "-q", "--verify", "refs/heads/"+branch) == mergedTip {
+// deleteMergedHere deletes the merged branch here. 'git branch -d' asks the branch's upstream, and once origin's copy is gone, HEAD. A hotfix whose back-merge conflicted ends on dev, which lacks it, so there the merge into the target is what says it's safe, and -D deletes it. Only while the branch still points where it was merged. Only a hotfix can end off the target, so any other merge asks git nothing more (2026120718074598).
+func (a *app) deleteMergedHere(branch, target, mergedTip string, wasHotfix bool) error {
+	if wasHotfix && mergedTip != "" && !runOK("git", "merge-base", "--is-ancestor", mergedTip, "HEAD") && runOK("git", "merge-base", "--is-ancestor", mergedTip, "refs/heads/"+target) && runOut("git", "rev-parse", "-q", "--verify", "refs/heads/"+branch) == mergedTip {
 		return a.step("git", "branch", "-D", branch)
 	}
 	return a.step("git", "branch", "-d", branch)

@@ -279,6 +279,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - With a relative `GIT_DIR` and `GIT_WORK_TREE` exported from a subfolder, `sync` and the other commands that commit leave the folder of a submodule origin dropped out of the commit, as they do with an absolute `GIT_DIR`. The run stopped at exit 1 with the folder still staged, so a later `git commit` took it back, and `br switch` refused to leave dev over a folder holding only that submodule.
 
+- `whoami` and `status` say when git gets no token from the account here: on an https origin that names a port other than 443, which can be another server, or on a plain http origin. They said `git over https` beside the account, and git asked for a username.
+
 ## v3.0.0-beta.1 - 2026-11-08
 
 ### Notes

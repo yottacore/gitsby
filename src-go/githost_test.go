@@ -1813,6 +1813,40 @@ esac`)
 	}
 }
 
+// gitTokenGap says git gets no token for exactly the remotes real git asks no helper about, so whoami can't say the account applies to git where it doesn't. An https origin on port 3000 got nothing while whoami said the account applied (2026120721522000).
+func TestGitTokenGapMatchesGit(t *testing.T) { // [dgc1y]
+	credFixture(t)
+	for _, url := range []string{
+		"https://ghe.example.test/acme/proj.git", "https://ghe.example.test:443/acme/proj.git", "https://ghe.example.test:/acme/proj.git",
+		"https://bob@ghe.example.test:443/acme/proj.git", "https://ghe.example.test:3000/acme/proj.git", "https://ghe.example.test:3000",
+		"https://ghe.example.test:0443/acme/proj.git", "https://bob:pw@ghe.example.test:8443/acme/proj.git", "http://ghe.example.test/acme/proj.git",
+		"http://ghe.example.test:443/acme/proj.git",
+	} {
+		cmd := toolCmd("git", "credential", "fill")
+		cmd.Env = append(toolEnv("git"), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS=")
+		cmd.Stdin = strings.NewReader("url=" + url + "\n\n")
+		out, err := cmd.Output()
+		var exit *exec.ExitError
+		if err != nil && !errors.As(err, &exit) {
+			t.Fatalf("git credential fill didn't run: %v", err)
+		}
+		gotToken := strings.Contains(string(out), "password=tok_grant")
+		if gap := gitTokenGap(url); gotToken != (gap == "") {
+			t.Errorf("%s: git got the token %v, but gitTokenGap says %q", url, gotToken, gap)
+		}
+	}
+	for url, want := range map[string]string{
+		"git@ghe.example.test:acme/proj.git": "", "ssh://git@ghe.example.test:2222/acme/proj.git": "", "": "", "/srv/proj.git": "",
+		"https://[::1]:3000/acme/proj.git": "port 3000", "https://[::1]/acme/proj.git": "", "https://ghe.example.test:3000?x=@y:443": "port 3000",
+		"https://ghe.example.test:3000/acme/proj.git": "port 3000", "http://ghe.example.test/acme/proj.git": "plain http",
+	} {
+		got := gitTokenGap(url)
+		if (want == "") != (got == "") || !strings.Contains(got, want) {
+			t.Errorf("gitTokenGap(%q) = %q, want one naming %q", url, got, want)
+		}
+	}
+}
+
 // paramsFromGit is GIT_CONFIG_PARAMETERS as real git writes it for these -c pairs, as a git alias or hook above gitsby would leave it.
 func paramsFromGit(t *testing.T, pairs ...string) string {
 	t.Helper()

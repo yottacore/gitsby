@@ -3,7 +3,7 @@
 #  shellcheck enable=require-variable-braces  ## Every expansion braced: "${var}", not "$var".
 
 ##	Purpose:
-##		Five backlog rules that rounds kept leaking through, checked in cicd
+##		Six backlog rules that rounds kept leaking through, checked in cicd
 ##		stage 1 instead of by hand:
 ##		1. Every open code-review item (not ✅ ✋ 🚫, or in the new format not Done,
 ##		   Canceled, Moot, or Deferred) has an "Origin:" sub-bullet -
@@ -21,6 +21,7 @@
 ##		4. And an "Acceptance signoff:" row that says why it closed. An empty one
 ##		   says nothing, so it counts as missing.
 ##		5. Every hash a "Commit:" row starts with names a commit on HEAD's history. A round's squash left 109 rows naming commits that never reached dev, kept only until gc.
+##		6. Every closed item in the new format has a "Closed reason:" row that says which. The template's "Closed reason [Closed]:" label doesn't count, since the backlog helper doesn't read it as one.
 ##	Syntax:
 ##		backlog-check.bash [-q] [--base REF] [--backlog FILE]
 ##		  -q              print findings only
@@ -161,19 +162,20 @@ else
 	fi
 fi
 
-## 3 and 4. Closed items with no Closed: date, or no Acceptance signoff saying why. New format
+## 3, 4 and 6. Closed items with no Closed: date, no Acceptance signoff saying why, or no Closed reason. New format
 ## only, a top-level item whose Status row says Closed. Old-format items close by emoji and
-## carry neither row.
+## carry none of these rows.
 closedScan="$(awk '
 	function flush() {
-		if (cur != "" && closed) { print "closed " cur; if (!found) print "missing " cur; if (!signed) print "unsigned " cur }
-		cur = ""; found = 0; signed = 0; closed = 0
+		if (cur != "" && closed) { print "closed " cur; if (!found) print "missing " cur; if (!signed) print "unsigned " cur; if (!reason) print "unreasoned " cur }
+		cur = ""; found = 0; signed = 0; reason = 0; closed = 0
 	}
 	/^#/ || /^- / { flush() }
 	/^- / { cur = substr($0, 3) }
 	cur != "" && /^\t- ID:/ { id = $0; sub(/^\t- ID:[ \t]*/, "", id); if (id != "") cur = id " " cur }
 	cur != "" && /^\t- Closed:/ { found = 1 }
 	cur != "" && /^\t- Acceptance signoff:[ \t]*[^ \t]/ { signed = 1 }
+	cur != "" && /^\t- Closed reason:[ \t]*[^ \t]/ { reason = 1 }
 	cur != "" && /^\t- Status:/ {
 		status = $0; sub(/^\t- Status:[ \t]*/, "", status)
 		if (status ~ /^Closed([^A-Za-z]|$)/) closed = 1
@@ -196,6 +198,14 @@ if [[ -n "${unsigned}" ]]; then
 	findings=1
 else
 	fEcho_Clean "backlog-check: Acceptance signoff: present on every closed item (${closedCount} listed)"
+fi
+unreasoned="$(sed -n 's/^unreasoned //p' <<< "${closedScan}")"
+if [[ -n "${unreasoned}" ]]; then
+	echo "backlog-check: Closed items with no 'Closed reason:' row:"
+	while IFS= read -r line; do echo "  ${line}"; done <<< "${unreasoned}"
+	findings=1
+else
+	fEcho_Clean "backlog-check: Closed reason: present on every closed item (${closedCount} listed)"
 fi
 
 ## 5. Commit: rows naming a commit HEAD can't reach. Only the hashes a row starts with count, up to its first other word, so prose after them (an item ID, a sister project's hash) is left alone.
@@ -245,3 +255,4 @@ exit "${findings}"
 ##		- 20261123 JC: A closed item with no Closed: row is a finding.
 ##		- 20261123 JC: So is one with no Acceptance signoff: row, or an empty one.
 ##		- 20261203 JC: So is a Commit: row naming a commit that isn't on HEAD's history.
+##		- 20261208 JC: So is a closed item with no Closed reason: row, or an empty one.

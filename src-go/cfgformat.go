@@ -253,8 +253,17 @@ func trim2xEdges(text string) (string, int) {
 			continue
 		}
 		value, region, _, ok := line2x(body, &tok)
+		if !ok {
+			if bare := bareTail2x(body); bare != body {
+				lines[i] = line[:len(line)-len(body)] + bare
+				if cr {
+					lines[i] += "\r"
+				}
+			}
+			continue
+		}
 		// An item with a bare comma read as nothing in 2.x.
-		if !ok || (star2x(body) && scan2x(value, ',') >= 0) {
+		if star2x(body) && scan2x(value, ',') >= 0 {
 			continue
 		}
 		was := body[region[0]:region[1]]
@@ -283,6 +292,26 @@ func trim2xEdges(text string) (string, int) {
 		lines[i] = line
 	}
 	return strings.Join(lines, "\n"), bad
+}
+
+// bareTail2x is a line with no value, such as a name with no colon, less the Unicode spaces after it, which 2.x trimmed and the new format keeps in the name. Before a '#' they become plain ones, so the gap stays; space and tab alone are left as they were.
+func bareTail2x(body string) string {
+	if body == "" || body[0] == '#' {
+		return body
+	}
+	end := scan2x(body, '#')
+	if end < 0 {
+		end = len(body)
+	}
+	name := strings.TrimRightFunc(body[:end], unicode.IsSpace)
+	tail := body[len(name):end]
+	if strings.Trim(tail, " \t") == "" {
+		return body
+	}
+	if end == len(body) {
+		return name
+	}
+	return name + edges2x(tail) + body[end:]
 }
 
 // edges2x is piece with each space 2.x trimmed from its edges made a plain one; a space keeps the gap before a '#' or the value.
