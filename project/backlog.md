@@ -137,7 +137,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual fix [Bug]: That resume, run from dev with uncommitted changes, or staged ones under --staged, refuses before the plan, as from the default branch. It names the release and says the commit would keep dev from fast-forwarding to it, and to set the changes aside with 'git stash --include-untracked'. The changelog says so.
 	- Test case: test.bash [dgay1], [dgay2].
 	- Verified: [dgay1] and [dgay2] fail on the build before the fix and pass with it, run by hand on the same setup. The quick gate passed with every area: test.bash 2561/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
-	- Decisions: Refuse, the first of the item's two options, rather than cut the next release. A stopped release's tag may not have reached origin, and cutting the next release would never push it. Refusing matches the default branch's case, and the cost is a stash and a pop. Check: entry filed.
+	- Decisions: Refuse, the first of the item's two options, rather than cut the next release. A stopped release's tag may not have reached origin, and cutting the next release would never push it. Refusing matches the default branch's case, and the cost is a stash and a pop. Check: entry filed. Answered 2026-12-08: keep it, since a bare rerun most likely means to finish the stopped release, and a guessed tag can't be taken back.
 	- Against: 2026112017135608's decision that only the default branch is refused, since a park elsewhere doesn't reach the release. That decision came before this resume, whose only work is on dev, so the park there undoes it.
 	- Branch: dec08-2026120718074289
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
@@ -11645,7 +11645,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Origin: The resume from 2026111016332417, and the refusal scope 2026112017135608 chose. Seen 2026-12-07 on b23 in a fixture with a bare origin, while fixing 2026120718074289. Confirmed.
 	- Against: 2026112017135608's decision that only the default branch is refused, since a park elsewhere doesn't reach the release. That still holds for the release here, so refusing dev narrows it.
 	- Closed reason: Done
-	- Decisions: Refuse from dev here too, the same way as 2026120718074289. It's the same class, a park on dev that keeps the resume from bringing dev up, and refusing is easy to undo. Picked in round dec08 rather than answered by a person. Check: entry filed.
+	- Decisions: Refuse from dev here too, the same way as 2026120718074289. It's the same class, a park on dev that keeps the resume from bringing dev up, and refusing is easy to undo. Picked in round dec08 rather than answered by a person. Check: entry filed. Answered 2026-12-08: keep it, since the other option exits 0 with dev behind the release.
 	- Test case: test.bash [dgay9], [dgaya].
 	- Verified: [dgay9] and [dgaya] fail on the build before the fix and pass with it, run by hand on the same setup. The quick gate passed with every area: test.bash 2563/0, fuzz 310/0, parity 32/0. gosec 34, as on dev.
 	- Swept: every resume that still fast-forwards dev now refuses a dirty dev: this one and 2026120718074289's. The dev-push resume, with dev already on the release, still parks on dev, per 2026112017135608. A feature branch's park stays off the release. The changelog says so.
