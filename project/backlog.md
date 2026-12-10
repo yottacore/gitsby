@@ -89,40 +89,6 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Sweep: a gh extension or script that runs gh auth status.
 	- Sweep also a shell alias that runs gh extension upgrade or gh skill update, which 2026120915011280's state-host table can't see (2026-12-09).
 
-- Code Review 20261209 item 4: Through a gh shell alias, a host after a colon or in a flag value still gets the token
-	- ID: 2026120915011263
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
-	- Opened: 20261209-150112
-	- Opened by:
-	- Related IDs: 2026120818224971
-	- Target OS: All
-	- Steps to reproduce [Bug]: Set gh aliases myclone to '!gh repo clone "$@"' and mk to '!gh repo create "$@"'. In an Enterprise account's folder with GH_HOST set, run 'gitsby raw gh myclone evil.test:acme/proj', 'raw gh mk acme/new --private --template=intranet/acme/proj' or 'raw gh mk acme/new --private -pintranet/acme/proj'.
-	- Incorrect behavior [Bug]: Each hands over the token, and gh asks evil.test or intranet with it.
-	- Expected behavior [Bug]: Refused as 'not acting as the account', as the same words are without the alias. Code Review 20261208 item 1's Decisions read every word of a shell alias as gh reads a repo.
-	- Reproduced [Bug]: 2026-12-09 on b23, real gh 2.96 through the built gitsby, with a fake token and a dead proxy. Confirmed.
-	- Possible cause [Bug]: ghArgHosts' loop for shell aliases skips any word that starts with a dash, and doesn't read the colon form ghCloneHost reads.
-	- Origin: 5d42883 (Code Review 20261208 item 1), in the delta. Missed case. [dgc85] tests only the 3-part folder form.
-	- Sweep: the colon form, --x=value and -xvalue.
-	- Progress log:
-		- 2026-12-09: Design. Real gh 2.96 with a fake token and a dead proxy, without gitsby: repo clone asks the host before a colon only when an owner and a repo follow it, as gh's net/url read gives it, so 'evil.test:acme', 'fix: thing' and 'priority:high' ask none, while 'evil.test/x:acme/proj' and 'evil.test:22:acme/proj' ask evil.test. repo create reads '-pHOST/a/b', '-p=HOST/a/b', '--template=HOST/a/b', and '-cpHOST/a/b' as '-c -p'. The plan reads a shell alias's flag values too, and a colon word only with an owner and a repo after it.
-		- 2026-12-09: Built per the plan, on dec09b-2026120915011263. Left at Testing for the verify pass. The '--' case and the shell path's keep-the-token cases were added to the plan's tests.
-		- 2026-12-09: Verify failed on a6e73ee. The shell path reads each word only as repo clone does, where 2026120818224971 reads it as gh reads a repo in any command. gh 2.96's repo view and repo create's --template read 'intranet/acme/pr%zz:x', 'intranet/a#/b:x' and 'host:8443/a/b' as 'host/owner/repo' and send the token there. ghCloneHost names no host for the first 2, which ghRepoHost read on the shell path before, and only the account's host for the third in a flag value. Go [dgdke] and [dgdjx]'s 4 new cases, and test.bash [dfh5s]'s repo view shell alias case, fail on it. design.md's shell alias row says 'as repo clone reads a repo', which departs from that decision.
-		- 2026-12-09: Retry. The shell path reads each word with ghRepoHost as well as ghCloneHost, so gh's split on '/' outside repo clone, port included, counts again. design.md's shell alias row says 'as gh reads a repo' again. Left at Testing.
-		- 2026-12-09: Verify passed on b42bcf9. [dgdke], [dgdjx] with real gh 2.96 (its 6 new cases included) and [dfh5s]'s repo view shell alias case pass. gh 2.96 and the shell read agree on 'ssh://host:2222/a/b', 'host/a/b/', '/host/a/b' and 'host/a/b/c'. Quick gate passed, all areas: test.bash 2666/0, fuzz 310/0, parity 32/0. gosec 32.
-	- Actual cause [Bug]: ghArgHosts' read for a shell alias, or an alias gh won't expand, took only bare words, through ghRepoHost, which has no colon form, and skipped every word starting with a dash. Its ghNamedHosts call has no row for the alias, so it read a flag's value only as a URL. ghCloneHost also took any word with a colon as a host, where gh 2.96 asks one only with an owner and a repo after the colon.
-	- Actual fix [Bug]: ghShellAliasHosts (githost.go), called from ghArgHosts, reads each word, and each flag's value in '--x=value', '-xvalue' and '-x=value', both through ghCloneHost, as repo clone reads a repo, and through ghRepoHost, as gh's other commands split it on '/', then adds what ghNamedHosts reads. ghCloneHost reads a colon word as gh's git.ParseURL does, and names a host only with an owner and a repo after the colon. design.md's repo place table and the changelog say so.
-	- Decisions: A colon word names a host only with an owner and a repo after it, as gh 2.96 reads it, so 'fix: thing' and 'priority:high' keep the token, under repo clone and a shell alias alike. 'https:acme/proj' still names host 'https', a refusal gh didn't need. On the shell path each word and flag value is read both ways gh reads a repo, repo clone's and the other commands', so 'host/a/b%zz:x' and 'host:8443/a/b' count, per 2026120818224971. A joined short flag group such as '-cpHOST/a/b' reads with its letters on the front of the host, so it's refused, the account's own host included. After a '--' each word is read whole. The exact read of a joined group is 2026120915392201's.
-	- Test case: Go [dgdjv] TestGhCloneHostAsGhReads, [dgdjw] TestGhShellAliasReadsWhatGhWould, [dgdjx] TestGhShellAliasRealGh (real gh 2.96, skips in the gate's image), [dgdke] TestGhShellAliasColonAfterThreeParts, and 5 new cases in [dgc85] TestGhHostsReadAfterAliases. test.bash [dfh5s] 4 cases and [dfh5t] 2 cases.
-	- Verified: [dgdjv], [dgdjw], [dgdjx] and [dgc85]'s 3 issue cases fail with ghCloneHost and the shell read as at dec09b, and pass after. [dgdke] and [dgdjx]'s colon-after-3-parts and port cases fail with the shell read through ghCloneHost alone, as at a6e73ee, and pass after. [dgdjx] ran real gh 2.96 on the box, not its skip. test.bash [dfh5s]'s 3 shell alias cases fail on a build of dec09b's code and pass after. Quick gate passed, all areas: test.bash 2666/0, fuzz 310/0, parity 32/0. gosec 32.
-	- Swept: ghArgHosts' shell branch is the only reader of unexpanded words, and it now reads each one with both of gh's repo reads. ghNamedHosts' expanded path reads a repo flag's value in all 4 spellings, which [dgdjw] walks for every ghRepoPlaces row. GH_REPO goes through ghRepoHost, since gh takes no colon form there but 'git@', which glabURLHost reads. glab reads no aliases. ghStateHost and ghScopeAuth read no shell alias, which is 2026120915174535's ground.
-	- Branch: dec09b-2026120915011263
-	- Closed reason: Done
-	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
-	- Closed: 20261209-181140
-
 - Code Review 20261209 item 5: A gh alias under a group gitsby doesn't list isn't expanded, so the host it names gets the token
 	- ID: 2026120915011246
 	- Type: Bug
@@ -158,6 +124,21 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Possible cause [Bug]: The lint matches only ${gitsby} and ${goBin}. 14 variables hold the gitsby command, and 2 of the runs through them are negated.
 	- Origin: [dcmk9] is d557d079 (2026-09-14), older. The lint is 2a9caf0 (Code Review 20261208 item 4), in the delta. Missed twin. [dcmk3] uses fAssertFail, but without XDG_CONFIG_HOME, so the XDG path has no check a panic fails.
 	- Sweep: [dcmk9] and [dgazc]. fuzz.bash and parity.bash negate none.
+
+- A gh shell alias with an unquoted $* re-splits a word, so a host inside it gets the token
+	- ID: 2026120918121559
+	- Type: Bug
+	- Status: Queued
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261209-181215
+	- Opened by:
+	- Related IDs: 2026120915011263, 2026120818224971
+	- Steps to reproduce [Bug]: Set a gh shell alias sx to '!gh repo view $*'. In an Enterprise account's folder, run 'gitsby raw gh sx "x intranet:a/b"'.
+	- Incorrect behavior [Bug]: gh gets the word intranet:a/b after the shell splits it, and the token goes with it. ghShellAliasHosts reads the whole quoted word, which names no host.
+	- Expected behavior [Bug]: No token when any piece of a word, split on spaces, names another host.
+	- Origin: Found 2026-12-09 verifying 2026120915011263. Older than that fix. Not yet run through the built gitsby, so Plausible.
+	- Target version: v3.0.0-rc.1
+	- Target OS: All
 
 - On a Homebrew gh, a *.ghe.com account's token goes to api.github.com in gh's own update check
 	- ID: 2026120916290743
@@ -2263,6 +2244,41 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept (2026-10-05, `pr create` and `release`): every step after their commit. In release.go the pulls of `dev` and the default branch, both checkouts, the merge and its back-out, the tag, both pushes, and the fast-forward of `dev`. Its nothing-new check read the whole tree as work to release, and now reads the index under the flag. In pr.go the push and the `gh` or `tea` call. `pr ok` reads the whole tree to refuse, and refuses the flag. The line above about pr.go and release.go held only while they refused the flag.
 	- Acceptance signoff: 2026-10-05, all 3 choices answered.
 	- Closed: 2026-10-05
+
+- Code Review 20261209 item 4: Through a gh shell alias, a host after a colon or in a flag value still gets the token
+	- ID: 2026120915011263
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261209-150112
+	- Opened by:
+	- Related IDs: 2026120818224971
+	- Target OS: All
+	- Steps to reproduce [Bug]: Set gh aliases myclone to '!gh repo clone "$@"' and mk to '!gh repo create "$@"'. In an Enterprise account's folder with GH_HOST set, run 'gitsby raw gh myclone evil.test:acme/proj', 'raw gh mk acme/new --private --template=intranet/acme/proj' or 'raw gh mk acme/new --private -pintranet/acme/proj'.
+	- Incorrect behavior [Bug]: Each hands over the token, and gh asks evil.test or intranet with it.
+	- Expected behavior [Bug]: Refused as 'not acting as the account', as the same words are without the alias. Code Review 20261208 item 1's Decisions read every word of a shell alias as gh reads a repo.
+	- Reproduced [Bug]: 2026-12-09 on b23, real gh 2.96 through the built gitsby, with a fake token and a dead proxy. Confirmed.
+	- Possible cause [Bug]: ghArgHosts' loop for shell aliases skips any word that starts with a dash, and doesn't read the colon form ghCloneHost reads.
+	- Origin: 5d42883 (Code Review 20261208 item 1), in the delta. Missed case. [dgc85] tests only the 3-part folder form.
+	- Sweep: the colon form, --x=value and -xvalue.
+	- Progress log:
+		- 2026-12-09: Design. Real gh 2.96 with a fake token and a dead proxy, without gitsby: repo clone asks the host before a colon only when an owner and a repo follow it, as gh's net/url read gives it, so 'evil.test:acme', 'fix: thing' and 'priority:high' ask none, while 'evil.test/x:acme/proj' and 'evil.test:22:acme/proj' ask evil.test. repo create reads '-pHOST/a/b', '-p=HOST/a/b', '--template=HOST/a/b', and '-cpHOST/a/b' as '-c -p'. The plan reads a shell alias's flag values too, and a colon word only with an owner and a repo after it.
+		- 2026-12-09: Built per the plan, on dec09b-2026120915011263. Left at Testing for the verify pass. The '--' case and the shell path's keep-the-token cases were added to the plan's tests.
+		- 2026-12-09: Verify failed on a6e73ee. The shell path reads each word only as repo clone does, where 2026120818224971 reads it as gh reads a repo in any command. gh 2.96's repo view and repo create's --template read 'intranet/acme/pr%zz:x', 'intranet/a#/b:x' and 'host:8443/a/b' as 'host/owner/repo' and send the token there. ghCloneHost names no host for the first 2, which ghRepoHost read on the shell path before, and only the account's host for the third in a flag value. Go [dgdke] and [dgdjx]'s 4 new cases, and test.bash [dfh5s]'s repo view shell alias case, fail on it. design.md's shell alias row says 'as repo clone reads a repo', which departs from that decision.
+		- 2026-12-09: Retry. The shell path reads each word with ghRepoHost as well as ghCloneHost, so gh's split on '/' outside repo clone, port included, counts again. design.md's shell alias row says 'as gh reads a repo' again. Left at Testing.
+		- 2026-12-09: Verify passed on b42bcf9. [dgdke], [dgdjx] with real gh 2.96 (its 6 new cases included) and [dfh5s]'s repo view shell alias case pass. gh 2.96 and the shell read agree on 'ssh://host:2222/a/b', 'host/a/b/', '/host/a/b' and 'host/a/b/c'. Quick gate passed, all areas: test.bash 2666/0, fuzz 310/0, parity 32/0. gosec 32.
+	- Actual cause [Bug]: ghArgHosts' read for a shell alias, or an alias gh won't expand, took only bare words, through ghRepoHost, which has no colon form, and skipped every word starting with a dash. Its ghNamedHosts call has no row for the alias, so it read a flag's value only as a URL. ghCloneHost also took any word with a colon as a host, where gh 2.96 asks one only with an owner and a repo after the colon.
+	- Actual fix [Bug]: ghShellAliasHosts (githost.go), called from ghArgHosts, reads each word, and each flag's value in '--x=value', '-xvalue' and '-x=value', both through ghCloneHost, as repo clone reads a repo, and through ghRepoHost, as gh's other commands split it on '/', then adds what ghNamedHosts reads. ghCloneHost reads a colon word as gh's git.ParseURL does, and names a host only with an owner and a repo after the colon. design.md's repo place table and the changelog say so.
+	- Decisions: A colon word names a host only with an owner and a repo after it, as gh 2.96 reads it, so 'fix: thing' and 'priority:high' keep the token, under repo clone and a shell alias alike. 'https:acme/proj' still names host 'https', a refusal gh didn't need. On the shell path each word and flag value is read both ways gh reads a repo, repo clone's and the other commands', so 'host/a/b%zz:x' and 'host:8443/a/b' count, per 2026120818224971. A joined short flag group such as '-cpHOST/a/b' reads with its letters on the front of the host, so it's refused, the account's own host included. After a '--' each word is read whole. The exact read of a joined group is 2026120915392201's.
+	- Test case: Go [dgdjv] TestGhCloneHostAsGhReads, [dgdjw] TestGhShellAliasReadsWhatGhWould, [dgdjx] TestGhShellAliasRealGh (real gh 2.96, skips in the gate's image), [dgdke] TestGhShellAliasColonAfterThreeParts, and 5 new cases in [dgc85] TestGhHostsReadAfterAliases. test.bash [dfh5s] 4 cases and [dfh5t] 2 cases.
+	- Verified: [dgdjv], [dgdjw], [dgdjx] and [dgc85]'s 3 issue cases fail with ghCloneHost and the shell read as at dec09b, and pass after. [dgdke] and [dgdjx]'s colon-after-3-parts and port cases fail with the shell read through ghCloneHost alone, as at a6e73ee, and pass after. [dgdjx] ran real gh 2.96 on the box, not its skip. test.bash [dfh5s]'s 3 shell alias cases fail on a build of dec09b's code and pass after. Quick gate passed, all areas: test.bash 2666/0, fuzz 310/0, parity 32/0. gosec 32.
+	- Swept: ghArgHosts' shell branch is the only reader of unexpanded words, and it now reads each one with both of gh's repo reads. ghNamedHosts' expanded path reads a repo flag's value in all 4 spellings, which [dgdjw] walks for every ghRepoPlaces row. GH_REPO goes through ghRepoHost, since gh takes no colon form there but 'git@', which glabURLHost reads. glab reads no aliases. ghStateHost and ghScopeAuth read no shell alias, which is 2026120915174535's ground.
+	- Branch: dec09b-2026120915011263
+	- Closed reason: Done
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261209-181140
+	- Commit: ff7536f (merge of a6e73ee, 7e7d193, b42bcf9, e2bf51f)
 
 - Code Review 20261209 item 3: raw gh extension upgrade gives the Enterprise token to the host the extension came from
 	- ID: 2026120915011280
