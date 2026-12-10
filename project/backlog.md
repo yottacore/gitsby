@@ -335,6 +335,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: both step lines in cicd.bash's --list block, README.md, contributing.md and cicd/config.bash for 'only' and 'every box'. No other line has the claim.
 	- Acceptance signoff: Self-closed: its checks fail before the fix and pass after.
 	- Closed: 20261210-101846
+	- Commit: 90cc4b3
 
 - Code Review 20261209 item 9: contributing.md says only a --long run gives the Mac suite a --mac-bin build
 	- ID: 2026120915011178
@@ -359,6 +360,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: markdownlint and mdcheck clean on contributing.md. --backlog-run-quick lint suite passed.
 	- Acceptance signoff: Self-closed: mechanical doc fix to match the code.
 	- Closed: 20261210-101846
+	- Commit: 90cc4b3
 
 - Code Review 20261209 enhancement 1: Nothing fails when moved2x's re-read loop stops early or always runs
 	- ID: 2026120915011160
