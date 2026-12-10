@@ -2647,7 +2647,26 @@ func TestGhShellAliasReadsWhatGhWould(t *testing.T) { // [dgdjw]
 	}
 }
 
-// Real gh 2.96, with a dead proxy, asks a host for a repo clone word exactly where ghCloneHost names one, and a gh shell alias that runs repo clone or repo create, given the issue's words, asks only where ghShellAliasHosts names a host other than the account's (2026120915011263).
+// A word with a colon after its first slash, or a port before it, is still 'host/owner/repo' to every gh 2.96 command but repo clone, so a shell alias for repo view or repo create, given one that repo clone's net/url read can't parse, cuts short, or reads without its port, asks that host with the token. ghRepoHost read it on the shell path before 2026120915011263 (checked with gh 2.96 and a dead proxy, 2026-12-09).
+func TestGhShellAliasColonAfterThreeParts(t *testing.T) { // [dgdke]
+	a := newApp(newPrinter())
+	a.acct.credHost = "ghe.example.test"
+	for _, w := range []string{"intranet/acme/proj:x", "intranet/acme/pr%zz:x", "intranet/acme/proj:%", "intranet/a#/b:x", "intranet/a?/b:x"} {
+		for _, words := range [][]string{{"sx", w}, {"sx", "--template=" + w}, {"sx", "-p" + w}, {"sx", "-p=" + w}} {
+			if got := a.tokenElsewhere(ghShellAliasHosts(words)); got != "intranet" {
+				t.Errorf("%q: elsewhere %q, want intranet", words, got)
+			}
+		}
+	}
+	// repo view asks the account's host on another port, which gets no token, as [dgc84]'s URLs don't. repo clone's read drops the port.
+	for _, words := range [][]string{{"sx", "ghe.example.test:8443/acme/proj"}, {"sx", "--template=ghe.example.test:8443/acme/proj"}} {
+		if got := a.tokenElsewhere(ghShellAliasHosts(words)); got != "ghe.example.test:8443" {
+			t.Errorf("%q: elsewhere %q, want ghe.example.test:8443", words, got)
+		}
+	}
+}
+
+// Real gh 2.96, with a dead proxy, asks a host for a repo clone word exactly where ghCloneHost names one, and a gh shell alias that runs repo clone, repo create or repo view, given the issue's words and a colon after 3 parts ([dgdke]), asks only where ghShellAliasHosts names a host other than the account's (2026120915011263).
 func TestGhShellAliasRealGh(t *testing.T) { // [dgdjx]
 	if runtime.GOOS == "windows" {
 		t.Skip("the walk runs gh 2.96 on Linux and macOS")
@@ -2664,7 +2683,7 @@ func TestGhShellAliasRealGh(t *testing.T) { // [dgdjx]
 	if err := os.MkdirAll(cfg, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(cfg, "config.yml"), []byte("aliases:\n    myclone: '!gh repo clone \"$@\"'\n    mk: '!gh repo create \"$@\"'\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(cfg, "config.yml"), []byte("aliases:\n    myclone: '!gh repo clone \"$@\"'\n    mk: '!gh repo create \"$@\"'\n    rv: '!gh repo view \"$@\"'\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "GH_CONFIG_DIR=" + cfg, "DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent", "GH_DEBUG=api", "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "GH_NO_EXTENSION_UPDATE_NOTIFIER=1", "HTTPS_PROXY=http://127.0.0.1:1", "HTTP_PROXY=http://127.0.0.1:1", "NO_PROXY=", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + filepath.Join(dir, "gitconfig"), "GH_HOST=ghe.walk.test", "GH_ENTERPRISE_TOKEN=tok_fake"}
@@ -2703,6 +2722,11 @@ func TestGhShellAliasRealGh(t *testing.T) { // [dgdjx]
 		"mk acme/new --private -cpintranet/acme/proj",
 		"myclone ghe.walk.test:acme/proj",
 		"mk acme/new --private --description=priority:high",
+		"rv intranet/acme/pr%zz:x",
+		"rv intranet/a#/b:x",
+		"rv ghe.walk.test:8443/acme/proj",
+		"mk acme/new --private --template=ghe.walk.test:8443/acme/proj",
+		"mk acme/new --private --template=intranet/a?/b:x",
 	} {
 		words := strings.Fields(in)
 		got := asked(words...)
