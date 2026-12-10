@@ -349,7 +349,7 @@ func ghNamedHosts(args []string) []string {
 	return hosts
 }
 
-// ghShellAliasHosts is every host raw gh's args name where gh can't expand them, as for a shell alias: each word, and each flag's value in '--x=value', '-xvalue' and '-x=value', read as repo clone reads a repo, since what the alias runs may take any of them as one (2026120818224971, 2026120915011263). With no flag table, a joined short flag group such as '-cpHOST/a/b' reads with its letters on the front of the host, so it's refused. Then whatever ghNamedHosts reads, such as --hostname.
+// ghShellAliasHosts is every host raw gh's args name where gh can't expand them, as for a shell alias: each word, and each flag's value in '--x=value', '-xvalue' and '-x=value', read as gh reads a repo, both as repo clone does and as its other commands do, since what the alias runs may take any of them as one (2026120818224971, 2026120915011263). With no flag table, a joined short flag group such as '-cpHOST/a/b' reads with its letters on the front of the host, so it's refused. Then whatever ghNamedHosts reads, such as --hostname.
 func ghShellAliasHosts(args []string) []string {
 	var hosts []string
 	dash := false
@@ -366,8 +366,11 @@ func ghShellAliasHosts(args []string) []string {
 		case len(x) > 2:
 			val = strings.TrimPrefix(x[2:], "=")
 		}
-		if h := ghCloneHost(val); h != "" {
-			hosts = append(hosts, h)
+		// Both reads: repo clone's net/url one, and every other command's split on '/', which takes 'host:8443/a/b' with its port and 'host/a/b%zz:x' as host/owner/repo (2026120915011263).
+		for _, h := range []string{ghCloneHost(val), ghRepoHost(val)} {
+			if h != "" {
+				hosts = append(hosts, h)
+			}
 		}
 	}
 	return append(hosts, ghNamedHosts(args)...)
