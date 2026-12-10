@@ -236,7 +236,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Closed: 20261210-111803
 	- Closed reason: Done
 	- Note: 20261210, [dgc2q]'s count of blind forms went from 24 to 31 and then 37, and of sound ones from 9 to 14 and then 17, for the forms this item adds.
-	- Commit: 8ccdbaa
+	- Commit: 8ccdbaa, 04add71
 	- Progress log: 20261210, sent back by the dec10 adversarial pass, findings 5 and 6: names counted file-wide, alias.w read as a variable, and unquoted values, += and continued values missed. Fixed in dec10-2026120915011229-fix.
 
 - A gh shell alias with an unquoted $* re-splits a word, so a host inside it gets the token
