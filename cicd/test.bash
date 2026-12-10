@@ -11724,6 +11724,24 @@ line="$* gh=${GH_TOKEN:-} ghe=${GH_ENTERPRISE_TOKEN:-}"
 [[ "$1 $2" == "alias list" ]] && { printf 'co: pr checkout\nrc: repo clone\n'; exit 0; }
 [[ "$1" == co ]] && set -- pr checkout "${@:2}"
 [[ "$1 $2" == "pr -b" ]] && set -- pr "${@:4}"
+## As gh 2.96, where TW_GHHOSTS stands in for hosts.yml: api goes to GH_HOST, else to a lone host there, else github.com, and auth status with no --hostname checks every host there and the env token's. One line per host asked, with the token gh's rule gives it (2026120915011314, 2026120915011296).
+if [[ -n "${TW_GHHOSTS:-}" && ( "$1" == api || "$1 $2" == "auth status" ) ]]; then
+	read -ra hl <<< "${TW_GHHOSTS}"
+	d="${GH_HOST:-}"; [[ -z "${d}" && ${#hl[@]} -eq 1 ]] && d="${hl[0]}"
+	asked=("${d:-github.com}")
+	[[ "$1" == auth ]] && asked=("${GH_HOST:-github.com}" "${hl[@]}")
+	## gh reads the last --hostname, and an empty one is none.
+	if [[ "$1" == auth ]]; then
+		hn=; for ((i = 1; i <= $#; i++)); do case "${!i}" in --hostname) j=$((i + 1)); hn="${!j:-}" ;; --hostname=*) hn="${!i#--hostname=}" ;; esac; done
+		[[ -n "${hn}" ]] && asked=("${hn}")
+	fi
+	for h in "${asked[@]}"; do
+		if [[ "${h}" == github.com || "${h}" == *.ghe.com ]]; then t="${GH_TOKEN:-}"; else t="${GH_ENTERPRISE_TOKEN:-}"; fi
+		echo "to=${h} tok=${t}"
+		[[ -n "${TW_LOG:-}" ]] && echo "to=${h} tok=${t}" >> "${TW_LOG}"
+	done
+	exit 0
+fi
 if [[ "$1 $2 $3" == "auth git-credential get" ]]; then
 	h=; while IFS= read -r l && [[ -n "${l}" ]]; do [[ "${l}" == host=* ]] && h="${l#host=}"; done
 	if [[ "${h}" == github.com ]]; then t="${GH_TOKEN:-}"; else t="${GH_ENTERPRISE_TOKEN:-}"; fi
@@ -11982,6 +12000,27 @@ FSEOF
 	for twItem in "${!twRun[@]}"; do
 		fAssertOut "[dfh5t] and the token still goes to its own host: ${twWhat[twItem]}"  "tok_walk_${twWant[twItem]}" \
 			bash -c "cd '${tw}/trees/${twWhere[twItem]}' && ${twRun[twItem]}"
+	done
+	## gh's default host with no GH_HOST is a lone host in hosts.yml, and auth status checks every host there, so gh is pinned to the account's host whenever it holds the token (2026120915011296, 2026120915011314).
+	twWhat=( "raw gh api user in a github.com account's folder, with gh logged in to a ghe.com tenant alone" "raw gh auth status there" "whoami's own gh api user there" "raw gh auth status on Enterprise, with gh logged in to a second Enterprise host" )
+	twWhere=( gh/proj gh/proj gh/proj ghe/proj )
+	twWant=( gh gh gh ghe )
+	twRun=(
+		"TW_GHHOSTS=acme.ghe.com ${twG} raw gh api user"
+		"TW_GHHOSTS=acme.ghe.com ${twG} raw gh auth status"
+		": > '${tw}/gh.log'; TW_GHHOSTS=acme.ghe.com ${twG} whoami >/dev/null 2>&1; cat '${tw}/gh.log'"
+		"${twGhe} TW_GHHOSTS=ghe2.walk.test ${twG} raw gh auth status"
+	)
+	for twItem in "${!twRun[@]}"; do
+		fAssertNotOut "[dgdew] gh asks no host but the account's with its token: ${twWhat[twItem]}"  'to=(acme\.ghe\.com|ghe2\.walk\.test) tok=tok_walk_' \
+			bash -c "cd '${tw}/trees/${twWhere[twItem]}' && ${twRun[twItem]}"
+		fAssertOut "[dgdex] and asks the account's host with it: ${twWhat[twItem]}"  "to=(github\\.com|ghe\\.walk\\.test) tok=tok_walk_${twWant[twItem]}\$" \
+			bash -c "cd '${tw}/trees/${twWhere[twItem]}' && ${twRun[twItem]}"
+	done
+	## gh takes an empty --hostname as none, and checks every host in hosts.yml, so one typed empty, as by a script's unset variable, must not keep the token from going there (2026120915011314).
+	for twItem in "--hostname ''" "--hostname=" "--hostname ghe.walk.test --hostname ''"; do
+		fAssertNotOut "[dgdfh] raw gh auth status ${twItem} on Enterprise asks no other host with the token"  'to=ghe2\.walk\.test tok=tok_walk_' \
+			bash -c "cd '${tw}/trees/ghe/proj' && ${twGhe} TW_GHHOSTS=ghe2.walk.test ${twG} raw gh auth status ${twItem}"
 	done
 	fAssert "[dgc20] whoami says git gets no token where origin names port 3000, and says git goes over https where it names 443" \
 		bash -c "cd '${tw}/trees/gh/gt/p3000' && o=\$(${twG} whoami) && grep -q 'Note: Git gets no token from it here' <<< \"\${o}\" && grep -q 'port 3000' <<< \"\${o}\" \

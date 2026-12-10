@@ -839,6 +839,11 @@ func tokenEnvVar(host string) string {
 	return "GH_TOKEN"
 }
 
+// grantGh gives gh the token for host, and pins GH_HOST to host with it, in gh's environment alone. With no GH_HOST, gh 2.96 takes the only host in its hosts.yml as its default, which can be a ghe.com tenant that reads GH_TOKEN too (2026120915011296). Never called when the caller's GH_HOST names another host, since gh holds no token then.
+func grantGh(host, token string) {
+	grantFor("gh", tokenEnvVar(host)+"="+token, "GH_HOST="+strings.ToLower(host))
+}
+
 // ghEnterpriseHost: gh reads GH_ENTERPRISE_TOKEN for this host rather than GH_TOKEN.
 // gh's own rule (go-gh auth.IsEnterprise): anything but github.com, github.localhost,
 // their subdomains, and a *.ghe.com tenant. Checked against gh 2.96.
@@ -1084,7 +1089,7 @@ func (a *app) selectAccount(skipGhProbe bool) error {
 	case token != "":
 		// gh gets the token in its own variable only while it's pointed nowhere else,
 		// since gh hands that to every host its rule covers, whatever host the token
-		// came from. Backlog 2026111910223233.
+		// came from. Backlog 2026111910223233. grantGh pins gh to the host with it.
 		if onGitHubHost {
 			a.acct.ghElsewhere = a.tokenElsewhere(a.ghPointedAt())
 			a.acct.ghToken = a.acct.ghElsewhere == ""
@@ -1102,7 +1107,7 @@ func (a *app) selectAccount(skipGhProbe bool) error {
 		// reset that precedes it has already evicted any credential manager.
 		setGrant(credHost, token)
 		if a.acct.ghToken {
-			grantFor("gh", tokenEnvVar(credHost)+"="+token)
+			grantGh(credHost, token)
 			if a.acct.ghAliases != nil {
 				grantGhAliases(a.acct.ghAliases)
 			}
