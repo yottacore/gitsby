@@ -1803,17 +1803,40 @@ fBsdText(){
 ## the probe can't run. The brackets keep this file from matching itself.
 ## A gitsby run is "${gitsby}" or "${goBin}", and an fAssertFail on ls-remote passes on an origin it can't reach. Files given, relative to root, take the place of the 3 suites (2026120718074654).
 ## A negated run counts with words before it, such as env or PATH=, inside a negated ( ) or { }, or turned around by && exit 1 or if ...; then exit 1. One inside a $( ) capture doesn't, since its output gets read (2026120818224914).
+## A run through a variable that holds one, such as glDRun or parity's newBuild, counts too, by the names fRunNames finds (2026120915011229).
+# shellcheck disable=SC2016  ## awk's ${ and $, not the shell's.
+__awkBraced='function braced(s,   o) { o = ""; while (match(s, /\$[A-Za-z_][A-Za-z0-9_]*/)) { o = o substr(s, 1, RSTART - 1) "${" substr(s, RSTART + 1, RLENGTH - 1) "}"; s = substr(s, RSTART + RLENGTH) } return o s }'
+## The names a gitsby run goes by in file $1, as an awk alternation: gitsby, goBin, a variable set to a build's path, and one whose quoted or ( ) value holds any of them, to a fixpoint. An env assignment inside the value, as in TW_GITSBY='${gitsby}', names that variable rather than the one holding it. A $( ) capture holds output, not a run.
+fRunNames(){
+	awk -v sq="'" "${__awkBraced}"'
+		/^[ \t]*#/ { next }
+		{ s = braced($0)
+		  while (match(s, "(^|[^A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]*=[(\"" sq "]")) {
+			a = substr(s, RSTART, RLENGTH); sub(/^[^A-Za-z_]/, "", a); q = substr(a, length(a)); a = substr(a, 1, length(a) - 2)
+			s = substr(s, RSTART + RLENGTH); e = (q == "(") ? ")" : q; v = ""; t = s
+			while ((i = index(t, e)) > 1 && q == "\"" && substr(t, i - 1, 1) == "\\") { v = v substr(t, 1, i); t = substr(t, i + 1) }
+			v = (i ? v substr(t, 1, i - 1) : v t)
+			if (v !~ /^\$\(/) { n++; nm[n] = a; val[n] = v } } }
+		END {
+			runs["gitsby"]; runs["goBin"]
+			for (i = 1; i <= n; i++) if (val[i] ~ /\/(src-go|bin)\/gitsby(\.exe)?$|\/gitsby-go$/) runs[nm[i]]
+			do { alt = ""; for (k in runs) alt = alt (alt == "" ? "" : "|") k
+				re = "\\$\\{(" alt ")(\\[[^]]*\\])?\\}"; changed = 0
+				for (i = 1; i <= n; i++) if (!(nm[i] in runs)) { v = val[i]; gsub("=[\"" sq "]?" re, "", v); if (v ~ re) { runs[nm[i]]; changed = 1 } }
+			} while (changed)
+			print alt }' "$1"
+}
 fBlindChecks(){
 	local f=""
 	local -a files=("$@")
 	((${#files[@]})) || files=(cicd/test.bash cicd/fuzz.bash cicd/parity.bash)
 	for f in "${files[@]}"; do
 		[[ -f "${root}/${f}" ]] || { echo "${f}: missing"; continue; }
-		awk -v f="${f}" '
+		awk -v f="${f}" -v runs="$(fRunNames "${root}/${f}")" "${__awkBraced}"'
 			/^[ \t]*#/ { next }
 			{ if (!len) start = FNR; line = line $0; len++ }
 			/\\$/ { next }
-			{ l = line; gsub(/[0-9]?>&[0-9]/, "", l)
+			{ l = braced(line); gsub("\\$\\{(" runs ")(\\[[^]]*\\])?\\}", "${gitsby}", l); gsub(/[0-9]?>&[0-9]/, "", l)
 			  if (l ~ /![ \t]+git[^|;&]*[ \t]l[s]-remote/ || l ~ /-z[ \t]+\\?"\\?\$\(git[^)]*l[s]-remote/ || l ~ /l[s]-remote[^]]*\)\\?"[ \t]*==?[ \t]*\\?"\\?"/ || l ~ /l[s]-remote[^]]*\)\\?"[ \t]*!=/ || (l ~ /fAssertFail[ \t]/ && l ~ /git[ \t]+([^|;&]*[ \t])?l[s]-remote/)) print f ":" start ": ls-remote read as absent"
 			  if (l ~ /![ \t]+([^g|;&!=]|g[^r])[^|;&]*\|[^|;&]*g[r]ep/ || l ~ /![ \t]+g[r]ep[^|;&]*<<<[ \t]*\\?"\\?\$\(([^g]|g[^r])/ || l ~ /![ \t]+g[r]ep[^|;&]*<[ \t]*<\(/ || l ~ /\[\[[ \t]+\\?"\\?\$\([^)]*\)\\?"[ \t]*!=[ \t]*\*/) print f ":" start ": negated grep over a command"
 			  if (l ~ /fAssert(Fail)?[ \t]/ && l ~ /(gitsby|goBin)\}[^|;&]*\|[^|]/ && l !~ /pipefail/) print f ":" start ": gitsby piped without pipefail"
@@ -7398,7 +7421,7 @@ GHEOF
 		fAssertOut "[dcmk8] reads still pass over a file they can't read"  'Config file \.+: \(none\)' \
 			bash -c "cd '${acWork}' && env ${acUnrEnv} '${gitsby}' -q -NoFetch account 2>&1"
 		fAssert "[dcmk9] and no file is created ahead of it in XDG_CONFIG_HOME" \
-			bash -c "cd '${acWork}' && ! env ${acNoDiscovery} XDG_CONFIG_HOME='${acUnr}/xdg' HOME='${acUnr}/home' PATH='${ac}/bin:${PATH}' ${acUnrSet} >/dev/null 2>&1 && [[ ! -e '${acUnr}/xdg/gitsby/config.shcl' ]]"
+			bash -c "cd '${acWork}' && fRefuses env ${acNoDiscovery} XDG_CONFIG_HOME='${acUnr}/xdg' HOME='${acUnr}/home' PATH='${ac}/bin:${PATH}' ${acUnrSet} && [[ ! -e '${acUnr}/xdg/gitsby/config.shcl' ]]"
 		fAssertOut "[dcmka] a link to a file that isn't there is refused"  "is a link to something that isn't there" \
 			bash -c "cd '${acWork}' && env ${acNoDiscovery} HOME='${acUnr}/linkhome' PATH='${ac}/bin:${PATH}' ${acUnrSet} 2>&1"
 		fAssert "[dcmkb] and nothing is created where it points"  bash -c "[[ ! -e '${acUnr}/dot/config.shcl' ]]"
@@ -7642,7 +7665,7 @@ GHEOF
 	local acSetG="env -u GIT_AUTHOR_NAME -u GIT_AUTHOR_EMAIL ${acNoDiscovery} HOME='${ac}/sethome' GIT_CONFIG_GLOBAL='${ac}/sethome/.gitconfig' PATH='${ac}/bin:${PATH}' GIT_TERMINAL_PROMPT=0 '${gitsby}' -q -NoFetch --config '${ac}/set.shcl'"
 	local acSetW="${ac}/trees/setw/proj"
 	bash -c "cd '${acSetW}' && ${acSetG} whoami > '${ac}/set-before.txt' 2>&1; ${acSetG} account apply" >/dev/null 2>&1
-	fAssert "[dfjyt] whoami reads the same after account apply as before it"  bash -c "cd '${acSetW}' && ${acSetG} whoami 2>&1 | diff '${ac}/set-before.txt' - >/dev/null"
+	fAssert "[dfjyt] whoami reads the same after account apply as before it"  bash -c "set -o pipefail; cd '${acSetW}' && ${acSetG} whoami 2>&1 | diff '${ac}/set-before.txt' - >/dev/null"
 	fAssertOut "[dfjyv] account set says plain git keeps the old values until account apply runs again"  "^\[ Plain git still uses what the last account apply wrote\. Run '.*account apply' to update it\. \]$" \
 		bash -c "cd '${acSetW}' && ${acSetG} account set sw ghaccount newlogin 2>&1"
 	bash -c "cd '${acSetW}' && ${acSetG} account set sw email new@example.test && ${acSetG} account set sw tokenfile '${acCanon}/sethome/new.tok'" >/dev/null 2>&1
@@ -7953,7 +7976,8 @@ LGEOF
 		## A link to nothing, such as a file on a volume that isn't mounted, was replaced by a plain
 		## file, so the real one stopped applying once it was back. git refuses that case too.
 		local glDEnv="-u GIT_CONFIG_GLOBAL ${acNoDiscovery} HOME='${gl}/dhome' XDG_CONFIG_HOME='${gl}/dhome/.config' PATH='${ac}/bin:${PATH}'"
-		local glDRun="cd '${acWork}' && env ${glDEnv} '${gitsby}' -q -NoFetch --config '${gl}/x.shcl' account apply"
+		local glDApply="env ${glDEnv} '${gitsby}' -q -NoFetch --config '${gl}/x.shcl' account apply"
+		local glDRun="cd '${acWork}' && ${glDApply}"
 		mkdir -p "${gl}/dhome" "${gl}/there"; ln -s "${gl}/gone/vol/gitconfig" "${gl}/dhome/.gitconfig"
 		fAssertFail "[dgaz9] account apply refuses a ~/.gitconfig linked to a file in a folder that isn't there"  bash -c "${glDRun} > '${gl}/dangling.out' 2>&1"
 		fAssert     "[dgaza] and keeps the link, with nothing left beside it"  bash -c "[[ -L '${gl}/dhome/.gitconfig' ]] && [[ \"\$(ls -A '${gl}/dhome')\" == .gitconfig ]] && [[ ! -e '${gl}/gone' ]]"
@@ -7961,7 +7985,7 @@ LGEOF
 		## git would create the file where the link points when its folder is there. Refused like
 		## a dangling accounts file, since what belongs there is missing.
 		ln -sfn "${gl}/there/gitconfig" "${gl}/dhome/.gitconfig"
-		fAssert     "[dgazc] and refuses one whose folder is there, writing nothing there"  bash -c "! ( ${glDRun} ) >/dev/null 2>&1 && [[ -L '${gl}/dhome/.gitconfig' ]] && [[ -z \"\$(ls -A '${gl}/there')\" ]]"
+		fAssert     "[dgazc] and refuses one whose folder is there, writing nothing there"  bash -c "cd '${acWork}' && fRefuses ${glDApply} && [[ -L '${gl}/dhome/.gitconfig' ]] && [[ -z \"\$(ls -A '${gl}/there')\" ]]"
 	else
 		fSkipBlock "a linked global git config (not on Windows)"
 	fi
@@ -9507,6 +9531,17 @@ LGEOF
 		#fAssert "[x22]" bash -c "! { '${gitsby}' -q st; }"
 		#fAssert "[x23]" bash -c "'${gitsby}' -q st && exit 1 || exit 0"
 		#fAssert "[x24]" bash -c "if '${goBin}' -q st; then exit 1; fi"
+		#local r1="'${gitsby}' -q st"
+		#local r2="cd x && env A=b ${r1}"
+		#local r3=("${goBin}" -q st)
+		#nb="${root}/src-go/gitsby"
+		#fAssert "[x25]" bash -c "! env A=b ${r1} >/dev/null 2>&1 && test -f y"
+		#fAssert "[x26]" bash -c "! ( ${r2} ) >/dev/null 2>&1"
+		#fAssert "[x27]" bash -c "! $r1 st"
+		#fAssert "[x28]" bash -c "! \"\${r3[@]}\""
+		#fAssert "[x29]" bash -c "if '${nb}' st; then exit 1; fi"
+		#fAssert "[x30]" bash -c "G='${gitsby}'; ! \"\${G}\" -q st"
+		#fAssert "[x31]" bash -c "cd x && ${r1} | grep -c y"
 	EOF
 	sed 's/^#//' > "${blindDir}/cicd/good.bash" <<-'EOF'
 		#fAssert "[y1]" bash -c "git ls-remote --exit-code origin f > /dev/null; [[ \$? == 2 ]]"
@@ -9518,10 +9553,18 @@ LGEOF
 		#fAssert "[y7]" bash -c "[[ ! -x '${goBin}' ]] || '${goBin}' -q st"
 		#fAssert "[y8]" bash -c "! out=\"\$('${gitsby}' -q st 2>&1)\" && grep -qxF no <<< \"\${out}\""
 		#fAssert "[y9]" bash -c "'${gitsby}' -q st && exit 0 || exit 1"
+		#local q1="'${gitsby}' -q st"
+		#local e1="G='${gitsby}' A=b"
+		#local m1="$('${gitsby}' -q st)"
+		#fAssert "[y10]" bash -c "cd x && fRefuses ${q1}"
+		#fAssert "[y11]" bash -c "! env ${e1} grep -q x f"
+		#fAssert "[y12]" bash -c "! out=\"\$(${q1} 2>&1)\" && grep -qxF no <<< \"\${out}\""
+		#fAssert "[y13]" bash -c "set -o pipefail; ${q1} | grep -c y"
+		#fAssert "[y14]" bash -c "! grep -q x <<< '${m1}'"
 	EOF
 	# shellcheck disable=SC2016  ## the inner shell does the expanding.
-	fAssert "[dgc2q] and that walk flags each of 24 blind forms, by either run's name, and none of 9 sound ones" \
-		bash -c '[[ "$1" == 24 && -z "$2" ]]' _ "$(root="${blindDir}" fBlindChecks cicd/bad.bash | cut -d: -f2 | sort -u | grep -c .)" "$(root="${blindDir}" fBlindChecks cicd/good.bash)"
+	fAssert "[dgc2q] and that walk flags each of 31 blind forms, by any name a run goes by, and none of 14 sound ones" \
+		bash -c '[[ "$1" == 31 && -z "$2" ]]' _ "$(root="${blindDir}" fBlindChecks cicd/bad.bash | cut -d: -f2 | sort -u | grep -c .)" "$(root="${blindDir}" fBlindChecks cicd/good.bash)"
 	## A run that panicked, or a log that isn't there, has no plan, so a step it leaves out proves nothing.
 	fNotPlanJudges(){ local plan='Going to do:\n    git push origin dev\n[ git push origin dev ... ]\n'; [[ "$(bash -c "$(declare -f fPlanOf fAssertNotPlan); fOk(){ printf 'ok '; }; fFail(){ printf 'fail '; }; fAssertNotPlan d 'git fetch' printf 'panic: boom\n'; fAssertNotPlan d 'git fetch' cat '${work}/no-such.log'; fAssertNotPlan d 'git fetch' printf 'Going to do:\n[ git push ... ]\n'; fAssertNotPlan d 'git fetch' printf '${plan}'; fAssertNotPlan d 'git push' printf '${plan}'")" == 'fail fail fail ok fail ' ]] ;}
 	## A run that panicked exits non-zero like a refusal, so a refusal check that reads only the status passes on a crash.
@@ -12842,3 +12885,4 @@ fEcho_Clean "passed: ${pass}, failed: ${fail}, skipped: ${skips}"
 ##		- 20261208 JC: Checks of the merged stash restore skip on a git before 2.40, and [dgc8v] pins that git's answer with a staged edit and an untracked file in the way. [ddk6c] goes through fRefuses, and [dg5jg] reads a negated run behind env, PATH= or a group, and one turned around by exit 1, [dgc2q].
 ##		- 20261208 JC: A 2.x file kept for a value no quote fits keeps the quote Fix with a quoted name after it, and a '#' Fix names the line it changes, [dgc9v].
 ##		- 20261208 JC: Stage 7's plan names the first free Windows box when it skips arm64 or --remote-host names both, [dgbze] changed, [dgcbm], [dgcbn].
+##		- 20261210 JC: [dg5jg] reads a run through a variable that holds one, such as glDRun or newBuild, [dgc2q]. [dcmk9] and [dgazc] go through fRefuses, and [dfjyt] runs under pipefail.

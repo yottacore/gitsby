@@ -201,7 +201,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261209 item 6: [dcmk9] passes on a Go panic, and the blind check lint misses a negated run through a variable
 	- ID: 2026120915011229
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
 	- Opened: 20261209-150112
@@ -215,6 +215,17 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Possible cause [Bug]: The lint matches only ${gitsby} and ${goBin}. 14 variables hold the gitsby command, and 2 of the runs through them are negated.
 	- Origin: [dcmk9] is d557d079 (2026-09-14), older. The lint is 2a9caf0 (Code Review 20261208 item 4), in the delta. Missed twin. [dcmk3] uses fAssertFail, but without XDG_CONFIG_HOME, so the XDG path has no check a panic fails.
 	- Sweep: [dcmk9] and [dgazc]. fuzz.bash and parity.bash negate none.
+	- Actual cause [Bug]: [dcmk9] and [dgazc] wrote a refusal as a negated run, so a panic's nonzero exit read as a refusal. The lint knew a run only as ${gitsby} or ${goBin}, so a run through a variable that holds one, such as acUnrSet or glDRun, got past it.
+	- Actual fix [Bug]: [dcmk9] and [dgazc] run gitsby through fRefuses. fBlindChecks reads a run through any variable that holds one, which fRunNames finds in each file: one set to a build's path, such as parity's newBuild, and one whose quoted or ( ) value holds a run, to a fixpoint. That also named [dfjyt], a run piped into diff without pipefail, which now sets it.
+	- Decisions: The names come from each file's own assignments rather than a list, so a new variable can't escape. An env assignment inside a value, as in TW_GITSBY='${gitsby}', names that variable and not the one holding it, and a $( ) capture holds output, not a run. A name that holds a run at one site counts at every site, such as test.bash's line, which may over-flag later. A run inside a function, such as fGoneRefused, is left out, since those capture the output and check the text.
+	- Test case: test.bash [dgc2q], now 31 blind forms and 14 sound ones, and [dg5jg] over the 3 suites.
+	- Verified: The old rule flags none of the 7 new blind forms, and the new rule all 31 and none of the 14 sound ones. Turning off each part of the new rule (the fixpoint, the build-path seed, the env-assignment and capture exclusions, unbraced names, array indexes) fails [dgc2q]. The new rule on the unfixed suites names [dcmk9], [dgazc] and [dfjyt], and nothing after the fix. [dcmk9]'s and [dgazc]'s commands with a stub that panics pass before the fix and fail after, and with a stub that refuses pass both ways. Quick gate passed, all areas: test.bash 2676/0, fuzz 310/0, parity 32/0.
+	- Swept: The new rule over test.bash, fuzz.bash and parity.bash, with 21 run names found in test.bash, gitsby and goBin in fuzz.bash, and newBuild and refBuild beside those in parity.bash. Only [dcmk9], [dgazc] and [dfjyt] were flagged. [dcmk3] has no XDG_CONFIG_HOME, but [dcmk9] now fails on a panic on that path.
+	- Branch: dec10-2026120915011229
+	- Acceptance signoff: Self-closed: reproduced, its checks fail before the fix and pass after, and the sweep is answered.
+	- Closed: 20261210-095935
+	- Closed reason: Done
+	- Note: 20261210, [dgc2q]'s count of blind forms went from 24 to 31, and of sound ones from 9 to 14, for the forms this item adds.
 
 - A gh shell alias with an unquoted $* re-splits a word, so a host inside it gets the token
 	- ID: 2026120918121559
