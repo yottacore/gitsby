@@ -111,6 +111,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `raw gh extension upgrade` and `raw gh extension install --force` no longer send the account's token to the host an extension came from, which gh reads from the extension's own files. On a github.com or `*.ghe.com` account, `raw gh skill update`, and `raw gh skill install` with `--upstream` or on a terminal, no longer send it to a skill's host either. These run as gh's own login now. And running an extension under `raw gh` makes no update check, which sent the token to the extension's host.
 
+- `raw gh skill publish` no longer sends a github.com or `*.ghe.com` account's token to the host of the repo's `upstream` remote, which gh picks ahead of `origin`. It runs as gh's own login now.
+
+- On a `*.ghe.com` account, a gh built with its own update check, such as Homebrew's, no longer sends the account's token to api.github.com when it looks for a newer gh. gh makes no update check there under Gitsby.
+
 - `raw git -C <folder>` acts as the account of the repo git works in. It acted as the account of the folder it was started in, so a commit or push into another account's repo went out with the wrong name, email and token. The same goes for `--git-dir` and `GIT_DIR`, `raw tig -C`, and `raw lazygit -p`, `-w` and `-g`. With `GIT_DIR` set, every other command now takes its account from that repo too. `whoami`, `status` and the rest went by the folder they were run in.
 
 - After `account apply`, a folder inside another account's folder no longer takes the outer account's settings that its own account leaves unset. Plain git and `raw git` there answered with the inner account's username and the outer one's token, commits took the outer one's name, and ssh its key. Each such key now gets the value your global git config gives it. Where an inner account has no email and your global git config gives none, git there commits with an empty address, since git takes an empty email as given. `account apply` warns about it, and `whoami` flags it.

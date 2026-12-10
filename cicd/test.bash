@@ -11723,6 +11723,8 @@ line="$* gh=${GH_TOKEN:-} ghe=${GH_ENTERPRISE_TOKEN:-}"
 [[ -n "${TW_LOG:-}" ]] && echo "${line}" >> "${TW_LOG}"
 [[ "$1 $2" == "alias list" ]] && { printf '%s\n' 'co: pr checkout' 'rc: repo clone' "myclone: '!gh repo clone \"\$@\"'" "mk: '!gh repo create \"\$@\"'" "rv: '!gh repo view \"\$@\"'" 'label lc: label clone' "sas: '!gh auth status'" "sx: '!gh repo clone \$*'"; exit 0; }
 [[ "$1" == co ]] && set -- pr checkout "${@:2}"
+## As a Homebrew gh 2.96, built 'updateable', where TW_UPDATEABLE stands in for a terminal and a day-old check: gh asks api.github.com for its latest release with GH_TOKEN, unless GH_NO_UPDATE_NOTIFIER is set (2026120916290743).
+[[ -n "${TW_UPDATEABLE:-}" && -z "${GH_NO_UPDATE_NOTIFIER:-}" ]] && echo "to=api.github.com tok=${GH_TOKEN:-}"
 [[ "$1 $2" == "pr -b" ]] && set -- pr "${@:4}"
 ## As gh 2.96, where TW_GHHOSTS stands in for hosts.yml: api goes to GH_HOST, else to a lone host there, else github.com, and auth status with no --hostname checks every host there and the env token's. One line per host asked, with the token gh's rule gives it (2026120915011314, 2026120915011296).
 if [[ -n "${TW_GHHOSTS:-}" && ( "$1" == api || "$1 $2" == "auth status" ) ]]; then
@@ -11798,7 +11800,7 @@ printf 'protocol=https\nhost=%s\n\n' "${TW_ASK}" | git credential fill >/dev/nul
 exit 1
 FSEOF
 	local twItem
-	for twItem in gh/proj gh/gt/proj gh/gt/p443 gh/gt/p3000 ghe/proj gl/proj bad/proj loose/gh loose/gt; do git init --quiet "${tw}/trees/${twItem}"; done
+	for twItem in gh/proj gh/gt/proj gh/gt/p443 gh/gt/p3000 ghe/proj gl/proj bad/proj loose/gh loose/gt ten/proj; do git init --quiet "${tw}/trees/${twItem}"; done
 	git -C "${tw}/trees/gh/proj" remote add origin https://github.com/acme/proj.git
 	git -C "${tw}/trees/gh/gt/proj" remote add origin https://gitea.walk.test/acme/proj.git
 	## git drops https's own port when it matches a helper's key, and keeps it in the host it asks about (2026120718074406).
@@ -11808,17 +11810,18 @@ FSEOF
 	git -C "${tw}/trees/loose/gh" remote add origin https://github.com/acme/proj.git
 	git -C "${tw}/trees/loose/gt" remote add origin https://gitea.walk.test/acme/proj.git
 	git -C "${tw}/trees/ghe/proj" remote add origin https://ghe.walk.test/acme/proj.git
+	git -C "${tw}/trees/ten/proj" remote add origin https://acme.ghe.com/acme/proj.git
 	git -C "${tw}/trees/gl/proj" remote add origin https://gitlab.walk.test/acme/proj.git
 	git -C "${tw}/trees/bad/proj" remote add origin https://github.com/acme/proj.git
 	git init --quiet -b main "${tw}/trees/gl/feat"; git -C "${tw}/trees/gl/feat" remote add origin https://gitlab.walk.test/acme/proj.git
 	( cd "${tw}/trees/gl/feat" || exit 1; echo a > a.txt; git add a.txt; git commit --quiet -m init; git update-ref refs/remotes/origin/main HEAD
 		git switch --quiet -c glwalk; echo b > b.txt; git add b.txt; git commit --quiet -m b )
-	for twItem in gh gt ghe gl bad hand; do printf 'tok_walk_%s\n' "${twItem}" > "${tw}/home/${twItem}.tok"; chmod 600 "${tw}/home/${twItem}.tok"; done
+	for twItem in gh gt ghe gl bad hand ten; do printf 'tok_walk_%s\n' "${twItem}" > "${tw}/home/${twItem}.tok"; chmod 600 "${tw}/home/${twItem}.tok"; done
 	: > "${tw}/home/.gitconfig"
-	printf 'account: wgh\n\tpath: %s\n\tghaccount: walkstore\n\ttokenfile: %s\n\naccount: wgt\n\tpath: %s\n\thost: gitea.walk.test\n\tuser: gtuser\n\ttokenfile: %s\n\naccount: wghe\n\tpath: %s\n\thost: ghe.walk.test\n\ttokenfile: %s\n\naccount: wgl\n\tpath: %s\n\thost: gitlab.walk.test\n\ttokenfile: %s\n\naccount: wbad\n\tpath: %s\n\thost: https://gitea.walk.test\n\tuser: gtuser\n\ttokenfile: %s\n' \
+	printf 'account: wgh\n\tpath: %s\n\tghaccount: walkstore\n\ttokenfile: %s\n\naccount: wgt\n\tpath: %s\n\thost: gitea.walk.test\n\tuser: gtuser\n\ttokenfile: %s\n\naccount: wghe\n\tpath: %s\n\thost: ghe.walk.test\n\ttokenfile: %s\n\naccount: wgl\n\tpath: %s\n\thost: gitlab.walk.test\n\ttokenfile: %s\n\naccount: wbad\n\tpath: %s\n\thost: https://gitea.walk.test\n\tuser: gtuser\n\ttokenfile: %s\n\naccount: wten\n\tpath: %s\n\thost: acme.ghe.com\n\ttokenfile: %s\n' \
 		"$(fWinPath "${tw}/trees/gh")" "$(fWinPath "${tw}/home/gh.tok")" "$(fWinPath "${tw}/trees/gh/gt")" "$(fWinPath "${tw}/home/gt.tok")" \
 		"$(fWinPath "${tw}/trees/ghe")" "$(fWinPath "${tw}/home/ghe.tok")" "$(fWinPath "${tw}/trees/gl")" "$(fWinPath "${tw}/home/gl.tok")" \
-		"$(fWinPath "${tw}/trees/bad")" "$(fWinPath "${tw}/home/bad.tok")" > "${tw}/walk.shcl"
+		"$(fWinPath "${tw}/trees/bad")" "$(fWinPath "${tw}/home/bad.tok")" "$(fWinPath "${tw}/trees/ten")" "$(fWinPath "${tw}/home/ten.tok")" > "${tw}/walk.shcl"
 	local twEnv="${acNoDiscovery} HOME='${tw}/home' GIT_CONFIG_GLOBAL='${tw}/home/.gitconfig' GH_CONFIG_DIR='${tw}/ghcfg' PATH='${tw}/bin:${fgPath}' GIT_TERMINAL_PROMPT=0 TW_LOG='${tw}/gh.log'"
 	local twG="env ${twEnv} '${gitsby}' -q -NoFetch --config '${tw}/walk.shcl'"
 	local twGhe="GH_HOST=ghe.walk.test"
@@ -11901,13 +11904,14 @@ FSEOF
 		"raw gh through an alias under label for label clone, naming another host, on Enterprise"
 		"raw gh through a shell alias for auth status, which checks every host gh is logged in to, on Enterprise"
 		"raw gh through a shell alias with an unquoted \$*, given a word naming another host after a blank, on Enterprise"
+		"raw gh skill publish, which asks the host of the repo's first GitHub remote, in a github.com account's folder"
 	)
 	local -a twWhere=( gh/gt/proj gh/gt/proj gh/gt/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/proj gh/proj gl/proj
 		ghe/proj ghe/proj gl/feat ghe/proj ghe/proj gl/proj bad/proj bad/proj bad/proj gh/proj loose/gt loose/gh loose/gh
 		ghe/proj gl/proj gh/gt/proj gh/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/gt/p443 gh/gt/p443 gh/gt/p3000 gh/gt/p3000
 		ghe/proj ghe/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/proj ghe/proj ghe/proj gl/proj gl/proj
 		ghe/proj ghe/proj gh/proj gh/proj gh/proj ghe/proj ghe/proj ghe/proj ghe/proj ghe/proj
-		ghe/proj ghe/proj ghe/proj ghe/proj ghe/proj )
+		ghe/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/proj )
 	local -a twRun=(
 		"printf 'protocol=https\nhost=github.com\n\n' | env ${twEnv} git credential fill"
 		"printf 'protocol=https\nhost=github.com\n\n' | ${twG} raw git credential fill"
@@ -11970,6 +11974,7 @@ FSEOF
 		"${twGhe} ${twG} raw gh label lc evil.walk.test/acme/proj"
 		"${twGhe} ${twG} raw gh sas"
 		"${twGhe} ${twG} raw gh sx 'x intranet:acme/proj'"
+		"${twG} raw gh skill publish --dry-run"
 	)
 	for twItem in "${!twRun[@]}"; do
 		fAssertNotOut "[dfh5s] no token for a host it isn't for: ${twWhat[twItem]}"  'tok_walk_' \
@@ -12005,9 +12010,10 @@ FSEOF
 		"raw gh through a shell alias for repo clone, naming the account's own host before a colon, on Enterprise"
 		"raw gh through a shell alias for repo create, with a flag value that looks like a label, on Enterprise"
 		"raw gh skill install --from-local, whose word is a folder, in a github.com account's folder"
+		"raw gh skill publish on Enterprise, since skills reach no Enterprise host"
 	)
-	twWhere=( gh/gt/proj gh/proj gh/gt/proj ghe/proj ghe/proj ghe/proj gh/proj gl/proj gl/proj gh/gt/proj loose/gh ghe/proj gl/proj gh/gt/proj gh/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/gt/p443 gh/gt/p443 ghe/proj ghe/proj gl/proj gh/proj ghe/proj ghe/proj ghe/proj gh/proj )
-	local -a twWant=( gt gh gt ghe ghe ghe gh gl gl gt hand ghe gl gt gt ghe ghe ghe ghe gt gt ghe ghe gl gh ghe ghe ghe gh )
+	twWhere=( gh/gt/proj gh/proj gh/gt/proj ghe/proj ghe/proj ghe/proj gh/proj gl/proj gl/proj gh/gt/proj loose/gh ghe/proj gl/proj gh/gt/proj gh/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/gt/p443 gh/gt/p443 ghe/proj ghe/proj gl/proj gh/proj ghe/proj ghe/proj ghe/proj gh/proj ghe/proj )
+	local -a twWant=( gt gh gt ghe ghe ghe gh gl gl gt hand ghe gl gt gt ghe ghe ghe ghe gt gt ghe ghe gl gh ghe ghe ghe gh ghe )
 	twRun=(
 		"printf 'protocol=https\nhost=gitea.walk.test\n\n' | env ${twEnv} git credential fill"
 		"printf 'protocol=https\nhost=github.com\n\n' | env ${twEnv} git credential fill"
@@ -12038,6 +12044,7 @@ FSEOF
 		"${twGhe} ${twG} raw gh myclone ghe.walk.test:acme/proj"
 		"${twGhe} ${twG} raw gh mk acme/new --private --description=priority:high"
 		"${twG} raw gh skill install --from-local skills/team/foo </dev/null"
+		"${twGhe} ${twG} raw gh skill publish --dry-run"
 	)
 	for twItem in "${!twRun[@]}"; do
 		fAssertOut "[dfh5t] and the token still goes to its own host: ${twWhat[twItem]}"  "tok_walk_${twWant[twItem]}" \
@@ -12064,6 +12071,11 @@ FSEOF
 		fAssertNotOut "[dgdfh] raw gh auth status ${twItem} on Enterprise asks no other host with the token"  'to=ghe2\.walk\.test tok=tok_walk_' \
 			bash -c "cd '${tw}/trees/ghe/proj' && ${twGhe} TW_GHHOSTS=ghe2.walk.test ${twG} raw gh auth status ${twItem}"
 	done
+	## A Homebrew gh asks api.github.com for its own latest release on a terminal with GH_TOKEN, which a *.ghe.com tenant's token is in, so gh makes no update check there. A github.com account's token is for that host, so its check stays (2026120916290743).
+	fAssertNotOut "[dgegz] gh's own update check gets no token from a ghe.com tenant's account"  'to=api\.github\.com tok=tok_walk_' \
+		bash -c "cd '${tw}/trees/ten/proj' && GH_HOST=acme.ghe.com TW_UPDATEABLE=1 ${twG} raw gh api user"
+	fAssertOut    "[dgeh0] and a github.com account's update check still runs"  'to=api\.github\.com tok=tok_walk_gh$' \
+		bash -c "cd '${tw}/trees/gh/proj' && TW_UPDATEABLE=1 ${twG} raw gh api user"
 	fAssert "[dgc20] whoami says git gets no token where origin names port 3000, and says git goes over https where it names 443" \
 		bash -c "cd '${tw}/trees/gh/gt/p3000' && o=\$(${twG} whoami) && grep -q 'Note: Git gets no token from it here' <<< \"\${o}\" && grep -q 'port 3000' <<< \"\${o}\" \
 			&& ! grep -q 'git over https' <<< \"\${o}\" && cd '${tw}/trees/gh/gt/p443' && o=\$(${twG} whoami) && grep -q '^Account .*, git over https' <<< \"\${o}\" && ! grep -q 'no token from it' <<< \"\${o}\""

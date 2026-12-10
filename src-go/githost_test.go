@@ -855,11 +855,12 @@ func TestGhScopeAuth(t *testing.T) { // [dgdes]
 
 // Whenever gh gets the token it gets GH_HOST on the token's host with it, so gh's default host is the account's whatever hosts.yml lists, and nothing else gets GH_HOST.
 func TestGhGrantPinsHost(t *testing.T) { // [dgdet]
-	for _, c := range []struct{ host, callerHost, tokenVar string }{
-		{"github.com", "", "GH_TOKEN"},
-		{"GitHub.com", "", "GH_TOKEN"},
-		{"GHE.example.test", "ghe.example.test", "GH_ENTERPRISE_TOKEN"},
-		{"acme.ghe.com", "acme.ghe.com", "GH_TOKEN"},
+	for _, c := range []struct{ host, callerHost, tokenVar, noUpdate string }{
+		{"github.com", "", "GH_TOKEN", ""},
+		{"GitHub.com", "", "GH_TOKEN", ""},
+		{"GHE.example.test", "ghe.example.test", "GH_ENTERPRISE_TOKEN", ""},
+		{"acme.ghe.com", "acme.ghe.com", "GH_TOKEN", "1"},
+		{"github.localhost", "github.localhost", "GH_TOKEN", "1"},
 	} {
 		t.Run(c.host, func(t *testing.T) {
 			t.Setenv("GH_HOST", c.callerHost)
@@ -877,6 +878,10 @@ func TestGhGrantPinsHost(t *testing.T) { // [dgdet]
 			// gh's extension update check asks the manifest's host with the env token on a terminal (2026120915011280).
 			if got := grantVar("gh", "GH_NO_EXTENSION_UPDATE_NOTIFIER"); got != "1" {
 				t.Errorf("gh's GH_NO_EXTENSION_UPDATE_NOTIFIER is %q, want 1", got)
+			}
+			// A Homebrew gh's own update check asks api.github.com with GH_TOKEN on a terminal, so only a GH_TOKEN off github.com turns it off (2026120916290743).
+			if got := grantVar("gh", "GH_NO_UPDATE_NOTIFIER"); got != c.noUpdate {
+				t.Errorf("gh's GH_NO_UPDATE_NOTIFIER is %q, want %q", got, c.noUpdate)
 			}
 			for _, tool := range []string{"git", "glab", "tea", "tig", "lazygit"} {
 				if got := grantVar(tool, "GH_HOST"); got != "" {
@@ -1261,7 +1266,11 @@ func TestGhTokenStaysHome(t *testing.T) { // [dfh5w]
 
 // gh 2.96 asks a host it reads from its own files for these commands, an extension's manifest or a skill's SKILL.md, so gh gets no token for them (2026120915011280).
 func TestGhStateHost(t *testing.T) { // [dgdh3]
-	upgrade, update, follow := ghStateHosts["extension upgrade"].why, ghStateHosts["skill update"].why, ghSkillFollow.why
+	upgrade, update, follow, publish := ghStateHosts["extension upgrade"].why, ghStateHosts["skill update"].why, ghSkillFollow.why, ghStateHosts["skill publish"].why
+	// The rows' own reasons are what the cases want, so a missing row would want nothing.
+	if slices.Contains([]string{upgrade, update, follow, publish}, "") {
+		t.Fatal("a ghStateHosts row is missing")
+	}
 	for _, c := range []struct {
 		args            string
 		ghToken, canAsk bool
@@ -1274,6 +1283,9 @@ func TestGhStateHost(t *testing.T) { // [dgdh3]
 		{"--help extension upgrade x", false, false, upgrade},
 		{"skill update", true, false, update},
 		{"skills update --all", true, false, update},
+		{"skill publish", true, false, publish},
+		{"skills publish --dry-run ./repo", true, true, publish},
+		{"skill publish --tag v1", true, false, publish},
 		{"skill install o/r --upstream", true, false, follow},
 		{"skill add o/r --upstream", true, false, follow},
 		{"skill install --upstream=true o/r", true, false, follow},
@@ -1296,6 +1308,7 @@ func TestGhStateHost(t *testing.T) { // [dgdh3]
 		{"skill install --from-local ./s --upstream", true, true, ""},
 		{"skill preview o/r", true, true, ""},
 		{"skill update", false, true, ""},
+		{"skill publish --dry-run", false, true, ""},
 		{"skill install o/r --upstream", false, true, ""},
 	} {
 		asked := false
@@ -1333,6 +1346,9 @@ func TestGhStateHostKeepsToken(t *testing.T) { // [dgdh4]
 		{"github.com", "", "skill install acme/proj", true},
 		{"github.com", "", "api user", true},
 		{"acme.ghe.com", "acme.ghe.com", "skills update", false},
+		{"github.com", "", "skill publish --dry-run", false},
+		{"acme.ghe.com", "acme.ghe.com", "skill publish", false},
+		{"ghe.example.test", "ghe.example.test", "skill publish", true},
 	} {
 		t.Setenv("GH_HOST", c.ghHost)
 		a := newApp(newPrinter())
@@ -2817,6 +2833,8 @@ func TestGhStateHostRealGh(t *testing.T) { // [dgdh5]
 		{"install force ghe", "ghe.walk.test", "ghe.walk.test", "evil.walk.test", "extension install o/gh-x --force", "https://evil.walk.test/", false},
 		{"install force other owner ghe", "ghe.walk.test", "ghe.walk.test", "evil.walk.test", "extension install other/gh-x --force", "https://evil.walk.test/", false},
 		{"install force dotcom", "github.com", "", "acme.ghe.com", "ext install o/gh-x --force", "https://api.acme.ghe.com/", false},
+		// gh takes the upstream remote's host, whatever GH_HOST says (2026120916290111).
+		{"publish dotcom", "github.com", "", "acme.ghe.com", "skill publish --dry-run REPO", "https://api.acme.ghe.com/", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if c.tty && script == "" {
@@ -2843,7 +2861,21 @@ func TestGhStateHostRealGh(t *testing.T) { // [dgdh5]
 					t.Fatal(err)
 				}
 			}
-			args := strings.Fields(strings.ReplaceAll(c.args, "SKILLS", filepath.Dir(skills)))
+			repo := filepath.Join(dir, "repo")
+			if strings.Contains(c.args, "REPO") {
+				if err := os.MkdirAll(filepath.Join(repo, "skills", "s1"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(repo, "skills", "s1", "SKILL.md"), []byte("---\nname: s1\ndescription: a skill\n---\nbody\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				for _, g := range [][]string{{"init", "-q"}, {"remote", "add", "origin", "https://github.com/o/r.git"}, {"remote", "add", "upstream", "https://" + c.extHost + "/u/r.git"}} {
+					if out, err := exec.Command("git", append([]string{"-C", repo}, g...)...).CombinedOutput(); err != nil {
+						t.Fatalf("git %v: %v\n%s", g, err, out)
+					}
+				}
+			}
+			args := strings.Fields(strings.NewReplacer("SKILLS", filepath.Dir(skills), "REPO", repo).Replace(c.args))
 			t.Setenv("GH_HOST", c.callerHost)
 			testGrant(t, c.host, "tok_fake")
 			a := newApp(newPrinter())

@@ -544,7 +544,7 @@ type ghStateRow struct {
 	valueFlags  []string // the command's flags that take a value, so their next word isn't read as a flag
 }
 
-// ghStateHosts are gh 2.96's commands that ask a host from gh's own files: an extension's manifest.yml or git origin, an installed skill's SKILL.md, or a published skill's upstream. gh sends the env token to any host its rule covers, whatever GH_HOST says, so gh gets no token for them (2026120915011280). design.md's second table under the credentials table has a row for each.
+// ghStateHosts are gh 2.96's commands that ask a host from gh's own files or the repo's remotes: an extension's manifest.yml or git origin, an installed skill's SKILL.md, a published skill's upstream, or the remote skill publish picks. gh sends the env token to any host its rule covers, whatever GH_HOST says, so gh gets no token for them (2026120915011280). design.md's second table under the credentials table has a row for each.
 var ghStateHosts = map[string]ghStateRow{
 	"extension upgrade": {why: "gh extension upgrade asks the host each extension came from"},
 	// With --force, gh upgrades an installed extension of the same name, whatever owner the repo names, from the host in that extension's manifest.
@@ -552,6 +552,8 @@ var ghStateHosts = map[string]ghStateRow{
 	"skill update":      {why: "gh skill update asks the host each skill came from", ghTokenOnly: true},
 	"skill install":     ghSkillFollow,
 	"skill add":         ghSkillFollow,
+	// gh takes the first remote on github.com or a *.ghe.com host, upstream first, so GH_HOST's remote rule never sees it (2026120916290111).
+	"skill publish": {why: "gh skill publish asks the host of the repo's first GitHub remote", ghTokenOnly: true},
 }
 
 var ghSkillFollow = ghStateRow{why: "gh skill install may follow a skill to the host it was first published on", ghTokenOnly: true, onFlag: "--upstream", mayFollow: true, valueFlags: ghSkillInstall.valueFlags}

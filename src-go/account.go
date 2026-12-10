@@ -874,8 +874,13 @@ func tokenEnvVar(host string) string {
 
 // grantGh gives gh the token for host, and pins GH_HOST to host with it, in gh's environment alone. With no GH_HOST, gh 2.96 takes the only host in its hosts.yml as its default, which can be a ghe.com tenant that reads GH_TOKEN too (2026120915011296). Never called when the caller's GH_HOST names another host, since gh holds no token then.
 // No extension update check either: run on a terminal, gh 2.96 asks the host in the extension's manifest with the env token (2026120915011280).
+// Nor gh's own, off github.com: a Homebrew gh asks api.github.com for its latest release on a terminal, with the GH_TOKEN a *.ghe.com tenant's token is in. GH_ENTERPRISE_TOKEN never goes there (2026120916290743).
 func grantGh(host, token string) {
-	grantFor("gh", tokenEnvVar(host)+"="+token, "GH_HOST="+strings.ToLower(host), "GH_NO_EXTENSION_UPDATE_NOTIFIER=1")
+	kv := []string{tokenEnvVar(host) + "=" + token, "GH_HOST=" + strings.ToLower(host), "GH_NO_EXTENSION_UPDATE_NOTIFIER=1"}
+	if tokenEnvVar(host) == "GH_TOKEN" && !strings.EqualFold(host, "github.com") {
+		kv = append(kv, "GH_NO_UPDATE_NOTIFIER=1")
+	}
+	grantFor("gh", kv...)
 }
 
 // ghEnterpriseHost: gh reads GH_ENTERPRISE_TOKEN for this host rather than GH_TOKEN.

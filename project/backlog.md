@@ -36,7 +36,8 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - A gh extension that runs gh auth status, extension upgrade or skill update gets the account's token
 	- ID: 2026121009154056
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting for answers
+		- Waits on the 2026121009154056 question in questions.md: keep the token for an extension, or not.
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261210-091540
@@ -47,6 +48,8 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Incorrect behavior [Bug]: The extension keeps the token, so the gh it runs checks every host gh is logged in to with it.
 	- Expected behavior [Bug]: The token goes to the account's host only.
 	- Origin: 5ad79da (round nov19b). Found in round dec10 sweeping 2026120915174535, whose Sweep row names it. Plausible: read only. raw gh can't read what an extension runs, so a fix is either no token for any extension, or none.
+	- Progress log:
+		- 2026-12-10: Read from gh 2.96's source: an extension's gh inherits the token variable, GH_HOST and both update-check variables, and no variable limits auth status's walk of hosts.yml. The question in questions.md weighs no token for any extension, keeping it as a known limit, and a gh shim on PATH.
 
 - A gh shell alias whose text sets GH_HOST or GH_REPO on another host still gets the account's token
 	- ID: 2026121009154037
@@ -76,7 +79,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - raw gh skill publish gives the account's token to the host of the repo's upstream remote
 	- ID: 2026120916290111
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
 	- Opened: 20261209-162901
@@ -86,10 +89,20 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Steps to reproduce [Bug]: In a github.com account's folder whose repo has an 'upstream' remote on acme.ghe.com, run 'gitsby raw gh skill publish --dry-run'.
 	- Incorrect behavior [Bug]: gh asks acme.ghe.com for the repo and its rulesets with the account's GH_TOKEN, though GH_HOST is pinned to github.com.
 	- Expected behavior [Bug]: No token goes to a host the account isn't on.
-	- Reproduced [Bug]: 2026-12-09 on b23, real gh 2.96 with GH_HOST=github.com, a fake GH_TOKEN and a dead proxy, without gitsby. Not yet run through the built gitsby.
+	- Reproduced [Bug]: 2026-12-10 on b23, real gh 2.96 through the built gitsby, with a fake token and a dead proxy: in a github.com account's folder, skill publish --dry-run asked api.acme.ghe.com for the repo and its rulesets with the account's token. Confirmed.
 	- Possible cause [Bug]: gh 2.96's skill publish takes the host from the first remote on github.com or a *.ghe.com host, in the order upstream, github, origin, then the rest, and ignores GH_HOST. raw gh reads no remotes.
-	- Origin: 5ad79da (round nov19b). Found sweeping 2026120915011280. Confirmed for gh alone, Plausible through gitsby.
+	- Origin: 5ad79da (round nov19b). Found sweeping 2026120915011280. Confirmed.
 	- Sweep: other gh 2.96 commands that read a remote themselves rather than through GH_HOST's remote rule.
+	- Actual cause [Bug]: gh 2.96's skill publish takes its host from the first remote on github.com or a *.ghe.com host, upstream first, and ignores GH_HOST. raw gh read no remotes, so gh held GH_TOKEN and sent it there.
+	- Actual fix [Bug]: skill publish has a row in ghStateHosts (githost.go), so under GH_TOKEN gh gets no token for it, and raw gh says why on its 'not acting as the account' line. design.md's table, accounts.md and the changelog say so.
+	- Decisions: A ghStateHosts row, rather than raw gh reading the remotes the way gh picks one. That would copy gh's pick order, URL rules and directory argument, which go stale with no failure. Same rule and cost as 2026120915011280's skill update: raw gh skill publish from a github.com or *.ghe.com account runs as gh's own login. --dry-run and --fix ask the remote's host too, so the row needs no flag. An Enterprise token is never read for those hosts, so it stays.
+	- Test case: Go [dgdh3] TestGhStateHost, [dgdh4] TestGhStateHostKeepsToken, [dgdh5] TestGhStateHostRealGh's 'publish dotcom' case (real gh 2.96, skips in the gate's image). test.bash [dfh5s] and [dfh5t] 'raw gh skill publish' cases.
+	- Verified: test.bash [dfh5s]'s case fails on a build of dec10's code and passes after, and [dfh5t]'s passes on both. [dgdh4] and [dgdh5] fail with the row taken out, and pass after. [dgdh5] ran real gh 2.96, not its skip. Real gh 2.96 through the built gitsby: after the fix, skill publish --dry-run asks api.acme.ghe.com with an empty Authorization header. Quick gate passed, all areas: test.bash 2676/0, fuzz 310/0, parity 32/0. gosec 32, as before.
+	- Swept: gh 2.96's reads of git remotes outside its GH_HOST-filtered resolver, every git.Client Remotes caller in pkg/cmd: skill publish, and an extension's git origin, which the extension upgrade row has. The other skill commands take the host from the command line, GH_HOST, or github.com for skill update, which has a row. A shell alias that runs skill publish is read through ghShellStateHost.
+	- Branch: dec10-2026120916290111
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed reason: Done
+	- Closed: 20261210-094000
 
 - raw gh reads no host from gh's combined short flags, so '-dR host/a/b' gives gh the token for that host
 	- ID: 2026120915392201
@@ -231,9 +244,8 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - On a Homebrew gh, a *.ghe.com account's token goes to api.github.com in gh's own update check
 	- ID: 2026120916290743
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
-	- Needs external testing: a Homebrew gh on a Mac, such as the macos.yml workflow's runner, with a dead proxy and GH_DEBUG=api.
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261209-162907
 	- Opened by:
@@ -242,9 +254,19 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Steps to reproduce [Bug]: With gh from Homebrew, in a *.ghe.com account's folder, run 'gitsby raw gh api user' on a terminal, once its last update check is a day old.
 	- Incorrect behavior [Bug]: gh asks api.github.com for its own latest release with the tenant's GH_TOKEN, since gh reads GH_TOKEN for github.com too.
 	- Expected behavior [Bug]: No token goes to a host the account isn't on.
-	- Reproduced [Bug]: Not run. b23's gh 2.96 is built without the 'updateable' tag that Homebrew's formula sets, so its update check is off. Read from gh 2.96's internal/ghcmd and internal/update.
+	- Reproduced [Bug]: 2026-12-10 on b23, gh 2.96 built from its source with Homebrew's 'updateable' tag, through the built gitsby, on a pty with a fake token and a dead proxy: in a *.ghe.com account's folder, gh asked api.github.com for its latest release with the account's token. With an Enterprise token gh sends no Authorization header there. Confirmed.
 	- Possible cause [Bug]: gh's update check asks api.github.com on a terminal, with the token gh reads for github.com. grantGh doesn't set GH_NO_UPDATE_NOTIFIER.
-	- Origin: 5ad79da (round nov19b). Found sweeping 2026120915011280. Plausible.
+	- Origin: 5ad79da (round nov19b). Found sweeping 2026120915011280. Confirmed.
+	- Actual cause [Bug]: A gh built with the 'updateable' tag, as Homebrew's is, asks api.github.com for its latest release on a terminal, with the token it holds for github.com. That is GH_TOKEN, where a *.ghe.com tenant's token goes, and grantGh didn't set GH_NO_UPDATE_NOTIFIER.
+	- Actual fix [Bug]: grantGh (account.go) sets GH_NO_UPDATE_NOTIFIER=1 beside the token when the token goes in GH_TOKEN for a host other than github.com. design.md's table, accounts.md and the changelog say so.
+	- Decisions: Only for GH_TOKEN off github.com, rather than whenever gh holds the token. A github.com account's token is for api.github.com, and GH_ENTERPRISE_TOKEN never goes there, so those keep gh's update notice. A gh built from gh 2.96's source with the same tag stood in for Homebrew's, which builds that source the same way, so the Homebrew run on a Mac is dropped.
+	- Test case: Go [dgdet] TestGhGrantPinsHost. test.bash [dgegz] and [dgeh0].
+	- Verified: test.bash [dgegz] fails on a build of dec10's code and passes after, and [dgeh0] passes on both. [dgdet] fails with the condition taken out, and with it always on. The 'updateable' gh through the built gitsby made no request to api.github.com after the fix. Quick gate passed, all areas: test.bash 2676/0, fuzz 310/0, parity 32/0. gosec 32, as before.
+	- Swept: selectAccount is the only place gh gets the token, through grantGh, so raw gh and gitsby's own gh calls all get the variable. An extension's own gh inherits it.
+	- Branch: dec10-2026120916290111
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed reason: Done
+	- Closed: 20261210-094000
 
 - Code Review 20261209 item 7: raw gh skill install --from-local refuses a local folder as if it named a host
 	- ID: 2026120915011212
