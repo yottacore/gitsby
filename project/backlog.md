@@ -365,7 +365,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261209 enhancement 1: Nothing fails when moved2x's re-read loop stops early or always runs
 	- ID: 2026120915011160
 	- Type: Enhancement
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261209-150111
@@ -375,6 +375,15 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Requirements [Feature]: A test that fails when the stop or the start check of moved2x's re-read loop changes. 2 such mutants change the Fix and still pass [dgc9m], [dgc9k] and [dg532]. One adds a 'Line 7 then reads differently' note the real code doesn't give, in 159 generated files a minute.
 	- Origin: 4fc39f3 (Code Review 20261208 enhancement 1), in the delta. Confirmed by mutation.
 	- Note: [dg532] checks the note only when the copy follows the whole file, which is when the loop never runs.
+	- Closed reason: Done
+	- Actual fix [Feature]: Go [dgejf] holds the Fix to the same lines in both readings, on 3 files where the copy can't follow the file with the #. A merged path after the # leaves nothing said, a line that moves before it is named, and items that attach above the # leave nothing said. Each case also checks the copy can't follow the line it is built on, so it stays a case the loop has to cut. No code change.
+	- Decisions: The 2 mutants are 'stops after the first read' (the end check always true) and 'compares past a line it can't follow up to the #' (the return 0 dropped). The issue doesn't give the review's exact mutants, so these 2 are the ones that change the Fix without hanging. A table of files rather than a fuzz property, since a property would need its own copy of the loop to know where the readings are cut. The case that names a line is held to the real module, which reads that line differently with the #.
+	- Test case: Go [dgejf] TestOld2xHashFixReadsOverSameLines.
+	- Verified: [dgejf] passes on the code as it is. It fails with the end check made always true (the merged path case gets 'Line 5 then reads differently'), and with the return on a line it can't follow up to the # dropped (the items case gets 'Line 4 then reads differently'). [dgc9m] and [dgc9k] pass under both. Quick gate lint and unit passed. gosec 32.
+	- Swept: moved2x is the one place that reads 2 texts over a shared span. readAbove2x's loop cuts one text only, and was left alone.
+	- Branch: dec10-2026120915011160
+	- Acceptance signoff: Self-closed: the new check fails under both mutants and passes on the code.
+	- Closed: 20261210-102645
 
 - Code Review 20261203 enhancement 5: Drop net/url from the URL host read, which adds 98 KB to the release binary
 	- ID: 2026120313540504
