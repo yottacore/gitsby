@@ -1324,8 +1324,8 @@ func TestGhStateHostKeepsToken(t *testing.T) { // [dgdh4]
 		{"ghe.example.test", "ghe.example.test", "skill update --all", true},
 		{"ghe.example.test", "ghe.example.test", "x", true},
 		{"ghe.example.test", "ghe.example.test", "pr list", true},
-		// What a shell alias runs can't be read, so it keeps today's answer until 2026120915174535.
-		{"ghe.example.test", "ghe.example.test", "sh", true},
+		// A shell alias whose text runs one gets none either (2026120915174535).
+		{"ghe.example.test", "ghe.example.test", "sh", false},
 		{"github.com", "", "extension upgrade x", false},
 		{"github.com", "", "skill update --all", false},
 		{"github.com", "", "su", false},
@@ -1840,13 +1840,13 @@ func TestGhPathThroughAliases(t *testing.T) { // [dg7gj]
 		t.Fatalf("gh co 1 with no aliases read: GH_PATH %q, want none", got)
 	}
 	grantGhAliases(parseGhAliases(ghAliasList))
-	takes := [][]string{{"co", "1"}, {"co"}, {"c2", "1"}, {"-R", "o/r", "co", "1"}, {"pr", "c", "1"}, {"pr", "-R", "o/r", "c", "1"}, {"p", "checkout", "1"}, {"p", "co"}, {"cr"}, {"@sq"}, {"quoted"}}
+	takes := [][]string{{"co", "1"}, {"co"}, {"c2", "1"}, {"-R", "o/r", "co", "1"}, {"pr", "c", "1"}, {"pr", "-R", "o/r", "c", "1"}, {"p", "checkout", "1"}, {"p", "co"}, {"cr"}, {"@sq"}, {"quoted"}, {"run", "x"}}
 	for _, args := range takes {
 		if got := envValue(toolEnv("gh", args...), "GH_PATH"); got != self {
 			t.Errorf("gh %q: GH_PATH %q, want %q", args, got, self)
 		}
 	}
-	leaves := [][]string{{"sh1", "x"}, {"ml"}, {"q"}, {"colon"}, {"hash"}, {"loop"}, {"need", "checkout"}, {"p", "list"}, {"pr", "list"}, {"pr", "co2"}, {"run", "x"}, {"none", "1"}, {"auth", "setup-git"}, {"--", "co"}}
+	leaves := [][]string{{"sh1", "x"}, {"ml"}, {"q"}, {"colon"}, {"hash"}, {"loop"}, {"need", "checkout"}, {"p", "list"}, {"pr", "list"}, {"pr", "co2"}, {"run", "ls"}, {"none", "1"}, {"auth", "setup-git"}, {"--", "co"}}
 	for _, args := range leaves {
 		if got := envValue(toolEnv("gh", args...), "GH_PATH"); got != "" {
 			t.Errorf("gh %q: GH_PATH %q, want none", args, got)
@@ -1977,12 +1977,12 @@ func TestGhAliasesReadOnlyWhenOneMayRun(t *testing.T) { // [dg7gm]
 		t.Errorf("with no grant, gh co 1 read the aliases %d times", n)
 	}
 	testGhGrant(t, "ghe.example.test", "tok_grant")
-	for _, args := range [][]string{{"pr", "list"}, {"api", "user"}, {"repo", "sync"}, {"--version"}, {}, {"run", "x"}, {"ext", "ls"}} {
+	for _, args := range [][]string{{"pr", "list"}, {"api", "user"}, {"repo", "sync"}, {"--version"}, {}, {"run", "ls"}, {"ext", "ls"}} {
 		if n, _ := read(args...); n != 0 {
 			t.Errorf("gh %q read the aliases %d times, want none", args, n)
 		}
 	}
-	for _, args := range [][]string{{"co", "1"}, {"pr", "c"}, {"my-ext"}} {
+	for _, args := range [][]string{{"co", "1"}, {"pr", "c"}, {"my-ext"}, {"run", "x"}} {
 		testGhGrant(t, "ghe.example.test", "tok_grant")
 		n, ghPath := read(args...)
 		if n != 1 {
@@ -3024,5 +3024,388 @@ func TestGhRowsMatchRealGh(t *testing.T) { // [dgc86]
 		case !asked && named:
 			t.Errorf("gh %s: ghNamedHosts names %s, which gh never asks", c.args, c.host)
 		}
+	}
+}
+
+// A word of joined short flags reads as gh's and glab's pflag reads it: bool letters, then one that takes a value from the rest or the next word. So a bool ahead of -R, or of -h in the auth commands, doesn't hide the host (2026120915392201).
+func TestGhJoinedShortFlags(t *testing.T) { // [dgeg1]
+	takes := func(name string) bool { return name == "-R" || name == "-h" }
+	for in, want := range map[string]string{
+		"-dR":         "-d -R",
+		"-dRx/y/z":    "-d -R=x/y/z",
+		"-dR=x/y/z":   "-d -R=x/y/z",
+		"-R=":         "-R==",
+		"-h=":         "-h==",
+		"-sh":         "-s -h",
+		"-hR":         "-h=R",
+		"-d=R":        "-d=R",
+		"-abc":        "-a -b -c",
+		"-Rx":         "-R=x",
+		"-xy=":        "-x -y -=",
+		"-tFixReadme": "-t -F -i -x -R=eadme",
+	} {
+		var got []string
+		for _, f := range shortFlags(in, takes) {
+			if f.hasVal {
+				got = append(got, f.name+"="+f.val)
+			} else {
+				got = append(got, f.name)
+			}
+		}
+		if strings.Join(got, " ") != want {
+			t.Errorf("%q -> %q, want %q", in, strings.Join(got, " "), want)
+		}
+	}
+	for _, c := range []struct{ in, want string }{
+		{"pr list -dR evil.test/a/b", "evil.test"},
+		{"pr list -dRevil.test/a/b", "evil.test"},
+		{"pr list -dR=evil.test/a/b", "evil.test"},
+		{"pr list -dwR intranet/a/b", "intranet"},
+		{"auth token -sh evil.test", "evil.test"},
+		{"auth status -th evil.test", "evil.test"},
+		{"auth token -shevil.test", "evil.test"},
+		{"repo create acme/new -cpintranet/a/b", "intranet"},
+		{"repo create acme/new -cp intranet/a/b", "intranet"},
+		{"repo sync -s intranet/a/b", "intranet"},
+		{"label clone -fR intranet/a/b acme/x", "intranet"},
+		{"api -ih evil.test user", ""},
+		{"pr list -lpriority:high", ""},
+		{"pr create -tfix-the-thing", ""},
+		{"issue create -tFixReadme", ""},
+		{"pr list -dR a/b", ""},
+	} {
+		if got := strings.Join(ghNamedHosts(strings.Fields(c.in)), " "); got != c.want {
+			t.Errorf("gh %s -> %q, want %q", c.in, got, c.want)
+		}
+	}
+	for _, c := range []struct{ in, want string }{
+		{"mr list -dR gitlab.evil.test/a/b", "gitlab.evil.test"},
+		{"mr list -dRgitlab.evil.test/a/b", "gitlab.evil.test"},
+		{"auth status -th gitlab.evil.test", "gitlab.evil.test"},
+		{"mr create -lpriority:high", ""},
+	} {
+		if got := strings.Join(glabNamedHosts(strings.Fields(c.in)), " "); got != c.want {
+			t.Errorf("glab %s -> %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+// auth status's -a and -t are bools, so '-th ""' is '-t -h ""', the last host flag, and gh then checks every host. raw gh adds the account's host after it (2026120915392201).
+func TestGhScopeAuthJoinedGroup(t *testing.T) { // [dgeg2]
+	host := "ghe.example.test"
+	for _, c := range []struct {
+		args string
+		adds bool
+	}{
+		{"auth status --hostname ghe.example.test -th ''", true},
+		{"auth status --hostname ghe.example.test -ath=", true},
+		{"auth status -th ghe.example.test", false},
+		{"auth status -tah ghe.example.test", false},
+		{"auth status -thghe.example.test", false},
+		{"auth status --hostname ghe.example.test -ta", false},
+	} {
+		args := strings.Fields(strings.ReplaceAll(c.args, "''", "\x00"))
+		for i := range args {
+			args[i] = strings.ReplaceAll(args[i], "\x00", "")
+		}
+		got := ghScopeAuth(args, nil, host)
+		if adds := !slices.Equal(got, args); adds != c.adds {
+			t.Errorf("gh %q -> %q, adds the host %v, want %v", args, got, adds, c.adds)
+		}
+	}
+}
+
+// gh 2.96 takes a nested alias under every group that doesn't run by itself, one level down too, so an alias such as 'label lc' for label clone is read as what it runs. Every subcommand ghBuiltins lists is no alias (2026120915011246).
+func TestGhAliasUnderEveryGroup(t *testing.T) { // [dgeg3]
+	for group, subs := range ghBuiltins {
+		if group == "" {
+			continue
+		}
+		words := strings.Fields(group)
+		aliases := map[string]string{group + " zq": "label clone"}
+		args := append(slices.Clone(words), "zq", "evil.test/a/b")
+		if got := ghNamedHosts(ghExpandAliases(args, aliases)); !slices.Contains(got, "evil.test") {
+			t.Errorf("gh %q, with %q an alias for label clone: hosts %q, no evil.test", args, group+" zq", got)
+		}
+		if !ghMayBeAlias(args) {
+			t.Errorf("gh %q: not read as an alias", args)
+		}
+		for _, sub := range subs {
+			if _, nested := ghBuiltins[group+" "+sub]; nested {
+				continue
+			}
+			if name, _, ok := ghAliasAt(append(slices.Clone(words), sub), func(string) bool { return true }); ok {
+				t.Errorf("gh %s %s read as alias %q", group, sub, name)
+			}
+		}
+	}
+	aliases := parseGhAliases("cs zq: repo view\nrs zq: repo view\nat zq: repo view\n")
+	for _, typed := range []string{"cs", "codespace", "rs", "ruleset", "at", "attestation"} {
+		if got := ghNamedHosts(ghExpandAliases([]string{typed, "zq", "intranet/a/b"}, aliases)); !slices.Contains(got, "intranet") {
+			t.Errorf("gh %s zq intranet/a/b: hosts %q, no intranet", typed, got)
+		}
+	}
+	for _, args := range [][]string{{"agent-task", "zq", "intranet/a/b"}, {"codespace", "ports", "zq"}, {"api", "zq"}} {
+		if ghMayBeAlias(args) {
+			t.Errorf("gh %q read as an alias, where gh 2.96 takes none", args)
+		}
+	}
+}
+
+// skill install and add with --from-local take the word as a folder, so it names no host. The last --from-local given wins, as for any bool (2026120915011212).
+func TestGhSkillFromLocal(t *testing.T) { // [dgeg5]
+	for _, c := range []struct{ in, want string }{
+		{"skill install --from-local skills/team/foo", ""},
+		{"skill add skills/team/foo --from-local", ""},
+		{"skills install --from-local=true intranet/a/b", ""},
+		{"skill install --from-local=false intranet/a/b", "intranet"},
+		{"skill install --from-local --from-local=false intranet/a/b", "intranet"},
+		{"skill install --from-local=maybe intranet/a/b", "intranet"},
+		{"skill install --dir --from-local intranet/a/b", "intranet"},
+		{"skill install intranet/a/b", "intranet"},
+		{"skill install -- --from-local intranet/a/b", ""},
+		{"skill preview --from-local intranet/a/b", "intranet"},
+	} {
+		if got := strings.Join(ghNamedHosts(strings.Fields(c.in)), " "); got != c.want {
+			t.Errorf("gh %s -> %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+// A shell alias with an unquoted $* or $1 splits a word again on blanks, so each piece is read as a word of its own (2026120918121559).
+func TestGhShellAliasResplit(t *testing.T) { // [dgeg6]
+	a := newApp(newPrinter())
+	a.acct.credHost = "ghe.example.test"
+	for _, c := range []struct {
+		words []string
+		want  string
+	}{
+		{[]string{"sx", "x intranet:a/b"}, "intranet"},
+		{[]string{"sx", "-u up intranet:a/b"}, "intranet"},
+		{[]string{"sx", "a\tevil.test/a/b"}, "evil.test"},
+		{[]string{"sx", "x\n-pintranet/a/b"}, "intranet"},
+		{[]string{"sx", "x -R", "evil.test/a/b"}, "evil.test"},
+		{[]string{"sx", "x -h evil"}, "evil"},
+		{[]string{"sx", "fix the thing"}, ""},
+		{[]string{"sx", "x ghe.example.test:a/b"}, ""},
+	} {
+		hosts := ghShellAliasHosts(c.words)
+		if got := a.tokenElsewhere(hosts); c.want == "" && got != "" || c.want != "" && !slices.Contains(hosts, c.want) {
+			t.Errorf("%q: hosts %q, elsewhere %q, want %q", c.words, hosts, got, c.want)
+		}
+	}
+}
+
+// A shell alias whose text runs auth status, where ghScopeAuth can't add --hostname, or a command that asks a host from gh's own files, or names another host in GH_HOST, GH_REPO or a joined flag, gets no token. The alias's text is read for each gh it runs, its args in for $@, $* and $N (2026120915174535).
+func TestGhShellAliasStateHost(t *testing.T) { // [dgeg7]
+	logCalls(t, "gh", `[ "$1 $2" = "alias list" ] && printf '%s\n' "sas: '!gh auth status'" "sas2: '!gh auth status --hostname ghe.example.test'" "g: '!gh \"\$@\"'" "eu: '!gh ext upgrade --all && echo done'" "env1: '!GH_HOST=evil.test gh api user'" "env2: '!GH_REPO=evil.test/a/b gh pr list'" "env3: '!GH_REPO=acme/proj gh pr list'" 'via: sas' "tok: '!/usr/bin/gh auth token \"\$@\" 2>/dev/null'" "ls: '!gh pr list \"\$@\" | head'" "echo1: '!echo hi'" "nest: '!gh sas'" "loop: '!gh loop'" "sv: '!gh repo view \$*'"`)
+	t.Setenv("GH_PROMPT_DISABLED", "1")
+	t.Setenv("GH_HOST", "ghe.example.test")
+	for _, c := range []struct {
+		args  string
+		token bool
+	}{
+		{"sas", false},
+		{"sas --hostname ghe.example.test", false},
+		{"sas2", true},
+		{"g auth status", false},
+		{"g auth status --hostname ghe.example.test", true},
+		{"g pr list", true},
+		{"g -R evil.test/a/b pr list", false},
+		{"eu", false},
+		{"env1", false},
+		{"env2", false},
+		{"env3", true},
+		{"via", false},
+		{"tok -sh evil.test", false},
+		{"tok", true},
+		{"ls -dR evil.test/a/b", false},
+		{"ls -L 5", true},
+		{"echo1", true},
+		{"nest", false},
+		{"loop", false},
+		{"sv x", true},
+	} {
+		a := newApp(newPrinter())
+		a.acct.credHost, a.acct.ghArgs = "ghe.example.test", strings.Fields(c.args)
+		a.ghMayHold("ghe.example.test")
+		if a.acct.ghToken != c.token {
+			t.Errorf("gh %s: token %v (elsewhere %q, why %q), want %v", c.args, a.acct.ghToken, a.acct.ghElsewhere, a.acct.ghStateHost, c.token)
+		}
+	}
+}
+
+// ghBuiltins against real gh 2.96: every command 'gh reference' lists is there, and gh takes a nested alias under each group it lists and under none of the commands that run by themselves (2026120915011246).
+func TestGhBuiltinsMatchRealGh(t *testing.T) { // [dgeg4]
+	if runtime.GOOS == "windows" {
+		t.Skip("the walk runs gh 2.96 on Linux and macOS")
+	}
+	gh, err := exec.LookPath("gh")
+	if err != nil {
+		t.Skip("no gh")
+	}
+	if out, _ := exec.Command(gh, "--version").Output(); !strings.HasPrefix(string(out), "gh version 2.96.") {
+		t.Skip("gh isn't 2.96")
+	}
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "gh")
+	if err := os.MkdirAll(cfg, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfg, "config.yml"), []byte("version: \"1\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "GH_CONFIG_DIR=" + cfg, "DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent", "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "GH_NO_EXTENSION_UPDATE_NOTIFIER=1"}
+	run := func(args ...string) (string, bool) {
+		cmd := exec.Command(gh, args...)
+		cmd.Dir, cmd.Env = dir, env
+		out, err := cmd.CombinedOutput()
+		return string(out), err == nil
+	}
+	ref, ok := run("reference")
+	if !ok {
+		t.Fatalf("gh reference: %s", ref)
+	}
+	cmdRE := regexp.MustCompile(`(?m)^#{2,4} gh ([a-z][\w-]*(?: [a-z][\w-]*)*)`)
+	listed := 0
+	for _, m := range cmdRE.FindAllStringSubmatch(ref, -1) {
+		words := strings.Fields(m[1])
+		parent := strings.Join(words[:len(words)-1], " ")
+		if _, group := ghBuiltins[parent]; !group {
+			// The ones that run by themselves take no alias under them, which the alias walk below checks.
+			if !slices.Contains([]string{"agent-task", "codespace ports"}, parent) {
+				t.Errorf("gh %s is under %s, which ghBuiltins has no group for", m[1], parent)
+			}
+			continue
+		}
+		if !slices.Contains(ghBuiltins[parent], words[len(words)-1]) {
+			t.Errorf("gh %s isn't in ghBuiltins[%q]", m[1], parent)
+		}
+		listed++
+	}
+	if listed < 150 {
+		t.Fatalf("read %d commands from gh reference, so the walk read nothing", listed)
+	}
+	for group := range ghBuiltins {
+		if group == "" {
+			continue
+		}
+		if out, ok := run("alias", "set", group+" zq", "pr list"); !ok {
+			t.Errorf("gh takes no alias under %s, so it isn't a group: %s", group, out)
+		}
+	}
+	for _, leaf := range []string{"agent-task", "codespace ports", "api", "status"} {
+		if _, ok := run("alias", "set", leaf+" zq", "pr list"); ok {
+			t.Errorf("gh takes an alias under %s, which ghBuiltins has no group for", leaf)
+		}
+	}
+}
+
+// Real gh 2.96, with a dead proxy, is run the way raw gh would run it, token decision and grant included, for the joined short flags, the aliases under every group, the shell aliases and skill install --from-local. No host but the account's may get the account's token, and a case that should keep it does (2026120915392201, 2026120915011246, 2026120918121559, 2026120915174535, 2026120915011212).
+func TestGhTokenHostClassRealGh(t *testing.T) { // [dgeg8]
+	if runtime.GOOS == "windows" {
+		t.Skip("the walk runs gh 2.96 on Linux and macOS")
+	}
+	gh, err := exec.LookPath("gh")
+	if err != nil {
+		t.Skip("no gh")
+	}
+	if out, _ := exec.Command(gh, "--version").Output(); !strings.HasPrefix(string(out), "gh version 2.96.") {
+		t.Skip("gh isn't 2.96")
+	}
+	t.Setenv("GH_PROMPT_DISABLED", "1")
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "gh")
+	repo := filepath.Join(dir, "repo")
+	if err := os.MkdirAll(filepath.Join(repo, "skills", "team", "foo"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(cfg, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "-q", repo}, {"-C", repo, "remote", "add", "origin", "https://ghe.walk.test/acme/proj.git"}} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %q: %v %s", args, err, out)
+		}
+	}
+	aliases := "version: \"1\"\naliases:\n    label lc: label clone\n    release rv: repo view\n    repo autolink zq: repo view\n    cs zq: repo view\n    sx: '!gh repo clone $*'\n    sas: '!gh auth status'\n    g: '!gh \"$@\"'\n"
+	hosts := "other.walk.test:\n    users:\n        someone:\n            oauth_token: tok_stored\n    git_protocol: https\n    user: someone\n    oauth_token: tok_stored\n"
+	for f, body := range map[string]string{"config.yml": aliases, "hosts.yml": hosts} {
+		if err := os.WriteFile(filepath.Join(cfg, f), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	base := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "GH_CONFIG_DIR=" + cfg, "DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent", "GH_DEBUG=api", "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "HTTPS_PROXY=http://127.0.0.1:1", "HTTP_PROXY=http://127.0.0.1:1", "NO_PROXY=", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + filepath.Join(dir, "gitconfig")}
+	listCmd := exec.Command(gh, "alias", "list")
+	listCmd.Dir, listCmd.Env = dir, base
+	list, err := listCmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		host, callerHost string
+		args             []string
+		asks             string // a host gh must ask, so the case is walked, or nothing
+		token            bool
+	}{
+		{"ghe.walk.test", "ghe.walk.test", []string{"pr", "list", "-dR", "evil.walk.test/a/b"}, "evil.walk.test", false},
+		{"ghe.walk.test", "ghe.walk.test", []string{"pr", "list", "-dRevil.walk.test/a/b"}, "evil.walk.test", false},
+		{"ghe.walk.test", "ghe.walk.test", []string{"repo", "create", "acme/new", "--public", "-cpintranet/a/b"}, "intranet", false},
+		{"ghe.walk.test", "ghe.walk.test", []string{"auth", "status", "--hostname", "ghe.walk.test", "-th", ""}, "ghe.walk.test", true},
+		{"ghe.walk.test", "ghe.walk.test", []string{"api", "-ih", "evil.walk.test", "user"}, "", true},
+		{"ghe.walk.test", "ghe.walk.test", []string{"label", "lc", "evil.walk.test/a/b"}, "evil.walk.test", false},
+		{"ghe.walk.test", "ghe.walk.test", []string{"release", "rv", "intranet/a/b"}, "intranet", false},
+		{"ghe.walk.test", "ghe.walk.test", []string{"repo", "autolink", "zq", "intranet/a/b"}, "intranet", false},
+		{"ghe.walk.test", "ghe.walk.test", []string{"codespace", "zq", "intranet/a/b"}, "intranet", false},
+		{"ghe.walk.test", "ghe.walk.test", []string{"sx", "intranet:acme/proj somedir"}, "intranet", false},
+		{"ghe.walk.test", "ghe.walk.test", []string{"sx", "-u up intranet:acme/proj"}, "intranet", false},
+		{"ghe.walk.test", "ghe.walk.test", []string{"sas"}, "other.walk.test", false},
+		{"ghe.walk.test", "ghe.walk.test", []string{"g", "auth", "status"}, "other.walk.test", false},
+		{"ghe.walk.test", "ghe.walk.test", []string{"g", "auth", "status", "--hostname", "ghe.walk.test"}, "ghe.walk.test", true},
+		{"github.com", "", []string{"skill", "install", "--from-local", "skills/team/foo"}, "", true},
+		{"github.com", "", []string{"skill", "install", "acme.ghe.com/a/b", "--from-local=false", "--agent", "claude-code"}, "api.acme.ghe.com", false},
+	} {
+		t.Run(strings.Join(c.args, " "), func(t *testing.T) {
+			t.Setenv("GH_HOST", c.callerHost)
+			testGrant(t, c.host, "tok_fake")
+			a := newApp(newPrinter())
+			a.acct.credHost, a.acct.ghArgs, a.acct.ghAliases = c.host, c.args, parseGhAliases(string(list))
+			a.ghMayHold(c.host)
+			if a.acct.ghToken != c.token {
+				t.Errorf("token %v (elsewhere %q, why %q), want %v", a.acct.ghToken, a.acct.ghElsewhere, a.acct.ghStateHost, c.token)
+			}
+			args := c.args
+			env := slices.Clone(base)
+			if c.callerHost != "" {
+				env = append(env, "GH_HOST="+c.callerHost)
+			}
+			if a.acct.ghToken {
+				grantGh(c.host, "tok_fake")
+				args = ghScopeAuth(args, a.acct.ghAliases, c.host)
+				env = append(env, grantEnv("gh", args...)...)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, gh, args...)
+			cmd.Dir, cmd.Env = repo, env
+			out, _ := cmd.CombinedOutput()
+			// A request's headers are the '> ' lines right under its '* Request to' line.
+			asked, to := false, ""
+			for line := range strings.Lines(string(out)) {
+				switch {
+				case strings.HasPrefix(line, "* Request to "):
+					u := strings.TrimPrefix(strings.TrimSpace(line), "* Request to ")
+					to = strings.SplitN(strings.SplitN(u, "://", 2)[1], "/", 2)[0]
+					asked = asked || c.asks != "" && to == c.asks
+				case !strings.HasPrefix(line, "> "):
+					to = ""
+				case to != "" && to != c.host && strings.HasPrefix(line, "> Authorization:") && strings.Contains(line, "tok_fake"):
+					t.Errorf("gh %q asked %s with the account's token:\n%s", args, to, out)
+				}
+			}
+			if c.asks != "" && !asked {
+				t.Errorf("gh %q didn't ask %s, so nothing was walked:\n%s", args, c.asks, out)
+			}
+		})
 	}
 }
