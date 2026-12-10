@@ -51,352 +51,6 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Progress log:
 		- 2026-12-10: Read from gh 2.96's source: an extension's gh inherits the token variable, GH_HOST and both update-check variables, and no variable limits auth status's walk of hosts.yml. The question in questions.md weighs no token for any extension, keeping it as a known limit, and a gh shim on PATH.
 
-- A gh shell alias whose text sets GH_HOST or GH_REPO on another host still gets the account's token
-	- ID: 2026121009154037
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261210-091540
-	- Opened by:
-	- Related IDs: 2026120915174535, 2026111910223233
-	- Target OS: All
-	- Steps to reproduce [Bug]: Set a gh shell alias env1 to '!GH_HOST=evil.test gh api user'. In an Enterprise account's folder, run 'gitsby raw gh env1'.
-	- Incorrect behavior [Bug]: The gh the alias runs is pointed at evil.test and gets the account's token, since raw gh reads GH_HOST and GH_REPO only from its own environment.
-	- Expected behavior [Bug]: Refused as 'not acting as the account', as 'GH_HOST=evil.test gitsby raw gh api user' is.
-	- Origin: 5ad79da (round nov19b), where a shell alias kept the token. Found in round dec10 sweeping 2026120915174535. Plausible: read only.
-	- Closed reason: Done
-	- Reproduced [Bug]: 2026-12-10, Go [dgeg7] with ghShellLines' host check taken out: 'env1' and 'env2' got the token. Not run through real gh.
-	- Actual fix [Bug]: ghShellLines (githost.go) reads GH_HOST= and GH_REPO= in a shell alias's text, and ghShellStateHost gives gh no token when either names another host. design.md says so.
-		- 20261210: An empty GH_HOST= or GH_REPO=, unset, and env -u get no token either, through the fail-closed read in 2026120915174535 (review of round dec10, finding 2).
-	- Test case: Go [dgeg7] TestGhShellAliasStateHost's env1, env2 and env3 cases. Go [dgek5] TestGhShellAliasFailsClosed's e1 to e4 cases, and test.bash [dfh5s] 3 cases, for the empty and removed forms.
-	- Verified: env1 and env2 fail with the check taken out, and pass after. env3, a GH_REPO with no host, keeps the token. Quick gate passed, all areas: test.bash 2672/0, fuzz 310/0, parity 32/0. gosec 32, as before.
-	- Branch: dec10-2026120915392201
-	- Acceptance signoff: Self-closed: its test failed before the fix and passes after.
-	- Closed: 20261210-092520
-	- Actual cause [Bug]: raw gh read the words given to a shell alias, and not the alias's text, so a GH_HOST= or GH_REPO= there went unread.
-	- Commit: 4dbaed7, dbd8eef
-
-- raw gh skill publish gives the account's token to the host of the repo's upstream remote
-	- ID: 2026120916290111
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
-	- Opened: 20261209-162901
-	- Opened by:
-	- Related IDs: 2026120915011280, 2026111910223233
-	- Target OS: All
-	- Steps to reproduce [Bug]: In a github.com account's folder whose repo has an 'upstream' remote on acme.ghe.com, run 'gitsby raw gh skill publish --dry-run'.
-	- Incorrect behavior [Bug]: gh asks acme.ghe.com for the repo and its rulesets with the account's GH_TOKEN, though GH_HOST is pinned to github.com.
-	- Expected behavior [Bug]: No token goes to a host the account isn't on.
-	- Reproduced [Bug]: 2026-12-10 on b23, real gh 2.96 through the built gitsby, with a fake token and a dead proxy: in a github.com account's folder, skill publish --dry-run asked api.acme.ghe.com for the repo and its rulesets with the account's token. Confirmed.
-	- Possible cause [Bug]: gh 2.96's skill publish takes the host from the first remote on github.com or a *.ghe.com host, in the order upstream, github, origin, then the rest, and ignores GH_HOST. raw gh reads no remotes.
-	- Origin: 5ad79da (round nov19b). Found sweeping 2026120915011280. Confirmed.
-	- Sweep: other gh 2.96 commands that read a remote themselves rather than through GH_HOST's remote rule.
-	- Actual cause [Bug]: gh 2.96's skill publish takes its host from the first remote on github.com or a *.ghe.com host, upstream first, and ignores GH_HOST. raw gh read no remotes, so gh held GH_TOKEN and sent it there.
-	- Actual fix [Bug]: skill publish has a row in ghStateHosts (githost.go), so under GH_TOKEN gh gets no token for it, and raw gh says why on its 'not acting as the account' line. design.md's table, accounts.md and the changelog say so.
-	- Decisions: A ghStateHosts row, rather than raw gh reading the remotes the way gh picks one. That would copy gh's pick order, URL rules and directory argument, which go stale with no failure. Same rule and cost as 2026120915011280's skill update: raw gh skill publish from a github.com or *.ghe.com account runs as gh's own login. --dry-run and --fix ask the remote's host too, so the row needs no flag. An Enterprise token is never read for those hosts, so it stays.
-	- Test case: Go [dgdh3] TestGhStateHost, [dgdh4] TestGhStateHostKeepsToken, [dgdh5] TestGhStateHostRealGh's 'publish dotcom' case (real gh 2.96, skips in the gate's image). test.bash [dfh5s] and [dfh5t] 'raw gh skill publish' cases.
-	- Verified: test.bash [dfh5s]'s case fails on a build of dec10's code and passes after, and [dfh5t]'s passes on both. [dgdh4] and [dgdh5] fail with the row taken out, and pass after. [dgdh5] ran real gh 2.96, not its skip. Real gh 2.96 through the built gitsby: after the fix, skill publish --dry-run asks api.acme.ghe.com with an empty Authorization header. Quick gate passed, all areas: test.bash 2676/0, fuzz 310/0, parity 32/0. gosec 32, as before.
-	- Swept: gh 2.96's reads of git remotes outside its GH_HOST-filtered resolver, every git.Client Remotes caller in pkg/cmd: skill publish, and an extension's git origin, which the extension upgrade row has. The other skill commands take the host from the command line, GH_HOST, or github.com for skill update, which has a row. A shell alias that runs skill publish is read through ghShellStateHost.
-	- Branch: dec10-2026120916290111
-	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
-	- Closed reason: Done
-	- Closed: 20261210-094000
-	- Commit: 32a2fcb
-
-- raw gh reads no host from gh's combined short flags, so '-dR host/a/b' gives gh the token for that host
-	- ID: 2026120915392201
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
-	- Opened: 20261209-153922
-	- Opened by:
-	- Related IDs: 2026120915011314, 2026111910223233
-	- Target OS: All
-	- Steps to reproduce [Bug]: In an Enterprise account's folder with GH_HOST set, run 'gitsby raw gh pr list -dR evil.test/a/b'.
-	- Incorrect behavior [Bug]: gh reads '-dR x' as '-d -R x' and asks evil.test with the account's token. ghNamedHosts reads '-dR' as '-d' with the value 'R', and finds no host.
-	- Expected behavior [Bug]: Refused as 'not acting as the account', as 'pr list -d -R evil.test/a/b' is.
-	- Reproduced [Bug]: 2026-12-09 on b23. Real gh 2.96 with a fake token and a dead proxy asked evil.walk.test for 'pr list -dR evil.walk.test/a/b'. ghNamedHosts returned no host for it, and for 'auth token -sh evil.walk.test' and 'api -ih evil.walk.test user'. Not yet run through the built gitsby.
-	- Possible cause [Bug]: ghNamedHosts takes a short flag's first letter as its name and the rest as its value, so a bool and a value flag joined in one word hide the value flag. glabNamedHosts may read glab's the same way.
-	- Origin: 5ad79da (round nov19b). Plausible through gitsby, confirmed for gh's parse and ghNamedHosts' read.
-	- Sweep: glabNamedHosts, and every other read of a short flag's value in raw gh's and raw glab's arguments.
-	- Sweep also ghScopeAuth: 'raw gh auth status --hostname <account host> -th ''' still walks every host, since gh reads -th '' as -t -h '' (found 2026-12-09 verifying 2026120915011314).
-	- Closed reason: Done
-	- Actual cause [Bug]: ghNamedHosts read a word of joined short flags as its first letter with the rest as that letter's value, so a bool joined ahead of -R or -h hid the host flag, as in '-dR host/a/b' and '-sh host'. ghScopeAuth read -h only at a word's start, so with '-th ""' it kept an earlier --hostname that gh no longer reads. glab's cliNamedHosts read -R and -h only at a word's start.
-	- Actual fix [Bug]: shortFlags (githost.go) reads a word of short flags as pflag does: bool letters, then one that takes a value from the rest of the word or from the next word. ghNamedHosts reads each such word that way as well as by its first letter, with -R, the row's flags and, in the auth commands, -h as the letters that take a value. ghScopeAuth and glab's cliNamedHosts use it too. design.md and the changelog say so.
-	- Decisions: Past a word's first letter, -h takes a value only in the auth commands, where it's --hostname. Elsewhere gh 2.96 reads it as --help and asks nothing, and reading it as a host there refused '-lpriority:high' as host 'igh'. -h alone, or first in a word, still counts as a host everywhere, per 2026111910223233. A letter the command's row doesn't list is read as a bool, which can only add a host. The first-letter read stays, so a URL in the value of a flag the row doesn't list still counts.
-		- 20261210: Replaced for gh's own commands. A letter takes a value as ghShortValues (ghshort.go) says for that command, one row per gh 2.96 command and cobra name, read from 'gh reference', with 'gh <cmd> --help -x' asked where a bool's usage shows a name. So '-tRevert docs/api/v2 change' is a title, not '-t -R'. Reading every unlisted letter as a bool refused that as host 'evert docs' (review of round dec10, finding 4). A command with no row, such as an extension or 'repo autolink create', keeps the bool read. Past the first letter, -h is a host only in auth, so repo create's --homepage isn't read as one.
-	- Test case: Go [dgeg1] TestGhJoinedShortFlags, [dgeg2] TestGhScopeAuthJoinedGroup, [dgeg8] TestGhTokenHostClassRealGh (real gh 2.96, skips in the gate's image). test.bash [dfh5s] 2 cases.
-		- 20261210: Go [dgek6] TestGhJoinedValueFlags, [dgek7] TestGhShortValuesMatchRealGh (real gh 2.96, skips in the gate's image). test.bash [dfh5t] 3 cases.
-	- Verified: [dgeg1], [dgeg2] and [dgeg8]'s 3 joined flag cases fail with shortFlags reading only a word's first letter, and pass after. [dgeg8] ran real gh 2.96, not its skip: gh asked evil.walk.test for 'pr list -dR evil.walk.test/a/b' and intranet for 'repo create acme/new -cpintranet/a/b', with no token after the fix. test.bash [dfh5s]'s 2 cases fail on a build of dec10's code and pass after. Quick gate passed, all areas: test.bash 2672/0, fuzz 310/0, parity 32/0. gosec 32, as before.
-		- 20261210: test.bash [dfh5t]'s 3 joined value cases fail on a build of dec10's code and pass after. [dgek6]'s 5 joined value cases fail with ghNamedHosts not reading ghShortValues, and pass after. [dgek7] ran real gh 2.96, not its skip, and fails with a letter taken out of or added to a row. Quick gate passed, all areas: test.bash 2688/0, fuzz 310/0, parity 32/0. gosec 32, as before.
-	- Swept: ghNamedHosts, ghScopeAuth and glab's cliNamedHosts, fixed. ghShellAliasHosts reads through ghNamedHosts, and a shell alias's gh line through ghShellStateHost with its own command, so '!gh auth token "$@"' given '-sh evil.test' is refused. ghStateHost reads long flags only, and extension install and skill install have no short flag it needs (gh 2.96 --help). glabScopeAuth needs none: it adds --hostname last, and glab with GITLAB_HOST set checks only that host. cobraNextWord takes no next word for a joined word, as cobra's stripFlags doesn't, so the command words are found as before.
-	- Branch: dec10-2026120915392201
-	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
-	- Closed: 20261210-092457
-	- Commit: 4dbaed7, dbd8eef
-
-- Through a gh shell alias, raw gh auth status still checks every host gh is logged in to with the account's token
-	- ID: 2026120915174535
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
-	- Opened: 20261209-151700
-	- Opened by:
-	- Prereq IDs: 2026120915011314
-	- Related IDs: 2026120915011314, 2026120915011263
-	- Target OS: All
-	- Steps to reproduce [Bug]: Set a gh alias sas to '!gh auth status'. In an Enterprise account's folder with GH_HOST set, and another host in gh's hosts.yml, run 'gitsby raw gh sas'.
-	- Incorrect behavior [Bug]: The gh the alias runs checks every host in hosts.yml, so the other host's API gets the token. The --hostname that 2026120915011314's fix adds can't reach it, since gitsby can't read what a shell alias runs.
-	- Expected behavior [Bug]: The token goes to the account's host only.
-	- Reproduced [Bug]: 2026-12-09 on b23, real gh 2.96 with a fake token and a dead proxy, without gitsby: GH_HOST and GH_ENTERPRISE_TOKEN set, 'gh sas --hostname <account host>' still asked the other host. Not yet run through the built gitsby.
-	- Origin: 5ad79da (round nov19b), where a shell alias kept the token. The rest of the auth status walk is 2026120915011314. Confirmed for gh alone, Plausible through gitsby.
-	- Sweep: a gh extension or script that runs gh auth status.
-	- Closed reason: Done
-	- Actual cause [Bug]: raw gh can't run a shell alias, so it gave gh the token without reading what the alias runs, and ghScopeAuth's --hostname can't reach a gh the alias's text starts.
-	- Actual fix [Bug]: ghShellStateHost (githost.go), called from ghMayHold, reads a shell alias's text with ghShellLines, the alias's args in for $@, $* and $1 to $9. gh gets no token when a gh line there is auth status without --hostname on the account's host, a ghStateHosts row, or names another host by its flags, GH_HOST= or GH_REPO=. raw gh says why on its 'not acting as the account' line. design.md, accounts.md and the changelog say so.
-	- Decisions: The text is read fail closed (20261210). A shell alias keeps the token only when every part of its text is a form ghShellLines reads: commands joined by ; & && || | and newlines, quoted words, the alias's args, a redirect, a comment, a non-empty GH_HOST= or GH_REPO= ahead of a command, and as the command gh or one of ghShellCommands, a short list of text tools. Anything else gets no token, and raw gh names the part: a value parseGhAliases can't read, such as a YAML block, an empty or removed GH_HOST, shift, set, eval, exec, a function, $(...), and any other program. Why: the loose read let every form it didn't model through, and reviews found its twins round after round. The list stays small rather than growing deny forms. Plain aliases ahead of the shell one, and a gh alias a line runs, are followed 8 deep. Per 2026111910223233, too many hosts means no token.
-		- A line's own command is known, so its flags are read as that command's: '!gh auth token "$@"' given '-sh evil.test' is refused.
-	- Against: this item's own call of 20261209, that the text is read loosely and a gh command it builds, as through a function or $(...), keeps the token. Reversed 20261210 by the round's note for the review of round dec10.
-	- Test case: Go [dgeg7] TestGhShellAliasStateHost, [dgeg8] TestGhTokenHostClassRealGh's 'sas' and 'g auth status' cases (real gh 2.96, skips in the gate's image). test.bash [dfh5s] 1 case.
-		- 20261210: [dgdh4] TestGhStateHostKeepsToken's shell alias 'sh' case, for '!gh extension upgrade --all', now wants no token. It kept the token until this item, as its comment said.
-		- 20261210: Go [dgek5] TestGhShellAliasFailsClosed. test.bash [dfh5s] 6 cases: a YAML block, an empty, unset or env -u GH_HOST, and shift ahead of "$@" and of "$1".
-	- Verified: [dgeg7] and [dgeg8]'s 2 cases fail with ghMayHold not calling ghShellStateHost, and pass after. [dgeg8] ran real gh 2.96 with other.walk.test in hosts.yml: with ghShellStateHost taken out, 'sas' and 'g auth status' asked other.walk.test with the account's token, and after, only with gh's stored one. test.bash [dfh5s]'s case fails on a build of dec10's code and passes after. Quick gate passed, all areas: test.bash 2672/0, fuzz 310/0, parity 32/0. gosec 32, as before.
-		- 20261210: test.bash [dfh5s]'s 6 new cases fail on a build of dec10's code and pass after. [dgek5] fails on 25 of its cases with ghShellLines as at dec10 and the unread check taken out, and passes after. Quick gate passed, all areas: test.bash 2688/0, fuzz 310/0, parity 32/0. gosec 32, as before.
-	- Swept: a shell alias that runs extension upgrade, extension install --force, skill update or skill install, through ghStateHost, per the second Sweep row. A gh extension that runs gh auth status can't be read, filed as 2026121009154056. A shell alias that sets GH_HOST= or GH_REPO= is 2026121009154037, fixed with it.
-		- 20261210: ghShellLines is the only reader of a shell alias's text, and ghShellStateHost its only caller. ghShellAliasHosts reads the words given to the alias, not its text, and is unchanged. ghAliasUnread replaces both places parseGhAliases kept a bare '!'. A chain of plain aliases past 8 now gets no token too.
-	- Progress log:
-		- 2026-12-10: Review of round dec10, findings 1 to 3, fixed: a shell alias 'gh alias list' prints as a YAML block was read as empty, an empty, unset or env -u GH_HOST in the text went unread, and shift or set moved the args gitsby put in for $1 and $@. All kept the token. The text is now read fail closed, per Decisions. Finding 4 is under 2026120915392201.
-	- Branch: dec10-2026120915392201
-	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
-	- Closed: 20261210-092520
-	- Commit: 4dbaed7, dbd8eef
-	- Sweep also a shell alias that runs gh extension upgrade or gh skill update, which 2026120915011280's state-host table can't see (2026-12-09).
-
-- Code Review 20261209 item 5: A gh alias under a group gitsby doesn't list isn't expanded, so the host it names gets the token
-	- ID: 2026120915011246
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
-	- Opened: 20261209-150112
-	- Opened by:
-	- Related IDs: 2026120818224971, 2026120419332699
-	- Target OS: All
-	- Steps to reproduce [Bug]: Run 'gh alias set "label lc" "label clone"'. In an Enterprise account's folder with GH_HOST set, run 'gitsby raw gh label lc evil.test/acme/proj', or the same with intranet/acme/proj.
-	- Incorrect behavior [Bug]: The token goes to evil.test or intranet.
-	- Expected behavior [Bug]: Refused as 'not acting as the account', since Code Review 20261208 item 1 reads the words after gh's alias expansion.
-	- Reproduced [Bug]: 2026-12-09 on b23, real gh 2.96 through the built gitsby, with a fake token and a dead proxy. Confirmed. gh 2.96 takes an alias under any group.
-	- Possible cause [Bug]: ghBuiltins has no subcommand list for label, so 'label lc' reads as built in and the alias is never looked up.
-	- Origin: ghAliasAt is from 9f622c2 and 1e22352 (2026120419332699). Its use for reading hosts is new in 5d42883, in the delta. Missed case of Code Review 20261208 item 1.
-	- Sweep: every gh 2.96 group with no subcommand list, such as release, run and workflow.
-	- Closed reason: Done
-	- Actual cause [Bug]: ghBuiltins listed subcommands for 6 groups only, so 'label lc' read as gh's own label with an argument, and the alias was never looked up. gh 2.96 takes a nested alias under any command that doesn't run by itself, one level down too, as in 'repo autolink zz'.
-	- Actual fix [Bug]: ghBuiltins (account.go) lists every gh 2.96 group's subcommands, with cobra's other names and the hidden ones gh refuses an alias for, and 'repo autolink', 'repo deploy-key', 'repo gitignore' and 'repo license' one level down. ghAliasAt looks an alias up under each, and ghGroupNames adds cs, rs and at. design.md says so.
-	- Against: 2026120419332699's Decisions, 'A nested alias such as pr c is looked for under repo, pr, issue, gist, extension and skill only.' 2026120818224971's newer decision reads the words after gh's alias expansion, which needs every group. The older one's reason, no extra start of gh for a built-in command, still holds, since gh's aliases are read only for a word that isn't one of the group's own.
-	- Decisions: agent-task and 'codespace ports' run by themselves, and gh 2.96 takes no alias under them, so they aren't groups here. A hidden subcommand gitsby doesn't list costs one read of gh's aliases.
-	- Test case: Go [dgeg3] TestGhAliasUnderEveryGroup, [dgeg4] TestGhBuiltinsMatchRealGh (real gh 2.96, skips in the gate's image), [dgeg8] TestGhTokenHostClassRealGh's 4 alias cases. test.bash [dfh5s] 1 case.
-		- 20261210: [dg7gj] TestGhPathThroughAliases moves 'run x' from no GH_PATH to GH_PATH, and [dg7gm] TestGhAliasesReadOnlyWhenOneMayRun from no read of gh's aliases to one, since gh 2.96 runs an alias 'run x'. A new 'run ls' case keeps what 'run x' checked.
-	- Verified: [dgeg3], [dgeg4] and [dgeg8]'s 4 alias cases fail with ghBuiltins cut back to its 6 groups, and pass after. [dgeg8] ran real gh 2.96: 'label lc', 'release rv', 'repo autolink zq' and 'codespace zq' asked the other host, with no token after the fix. test.bash [dfh5s]'s label lc case fails on a build of dec10's code and passes after. Quick gate passed, all areas: test.bash 2672/0, fuzz 310/0, parity 32/0. gosec 32, as before.
-	- Swept: every group 'gh reference' lists, each tried with 'gh alias set "<group> zq"' on gh 2.96. ghStartsGit and ghStateHost read 2 command words for commands that sit under 6 groups listed before, so they need no change. parseGhAliases keys a nested alias through ghGroup, so cs, rs and at need only their ghGroupNames rows.
-	- Branch: dec10-2026120915392201
-	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
-	- Closed: 20261210-092457
-	- Commit: 4dbaed7
-
-- Code Review 20261209 item 6: [dcmk9] passes on a Go panic, and the blind check lint misses a negated run through a variable
-	- ID: 2026120915011229
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
-	- Opened: 20261209-150112
-	- Opened by:
-	- Related IDs: 2026120818224914
-	- Target OS: All
-	- Steps to reproduce [Bug]: Put a stub in place of the binary that prints a panic and exits 2. Run [dcmk9]'s line, test.bash:7401. Run fBlindChecks over the 3 suites.
-	- Incorrect behavior [Bug]: [dcmk9] passes. The lint reports nothing, for :7401 or for [dgazc] at :7964.
-	- Expected behavior [Bug]: A refusal check fails on a panic, and the lint names every negated gitsby run, as Code Review 20261208 item 4's Swept row says.
-	- Reproduced [Bug]: 2026-12-09 on b23, with a panic stub in a script file. Confirmed.
-	- Possible cause [Bug]: The lint matches only ${gitsby} and ${goBin}. 14 variables hold the gitsby command, and 2 of the runs through them are negated.
-	- Origin: [dcmk9] is d557d079 (2026-09-14), older. The lint is 2a9caf0 (Code Review 20261208 item 4), in the delta. Missed twin. [dcmk3] uses fAssertFail, but without XDG_CONFIG_HOME, so the XDG path has no check a panic fails.
-	- Sweep: [dcmk9] and [dgazc]. fuzz.bash and parity.bash negate none.
-	- Actual cause [Bug]: [dcmk9] and [dgazc] wrote a refusal as a negated run, so a panic's nonzero exit read as a refusal. The lint knew a run only as ${gitsby} or ${goBin}, so a run through a variable that holds one, such as acUnrSet or glDRun, got past it.
-	- Actual fix [Bug]: [dcmk9] and [dgazc] run gitsby through fRefuses. fBlindChecks reads a run through any variable that holds one, which a first pass over each file finds: one set to a build's path, such as parity's newBuild, and one whose value holds a run, to a fixpoint. A name set inside a function counts only in that function, and one set at the top level counts in the whole file. That also named [dfjyt], a run piped into diff without pipefail, which now sets it.
-	- Decisions: The names come from each file's own assignments rather than a list, so a new variable can't escape. An env assignment inside a value, as in TW_GITSBY='${gitsby}', names that variable and not the one holding it, a git key such as alias.w= names none, and a $( ) capture holds output, not a run. Scope is the function defined at column 0, so a function nested in a test function shares its scope, and a name set in one function without local and read in another isn't followed. A run inside a wrapper function, such as fRunG(){ "${gitsby}" "$@"; } read as '! fRunG', stays out of scope, since telling it from helpers that capture the output and check the text, such as fGoneRefused, needs a parse of the body.
-	- Test case: test.bash [dgc2q], now 37 blind forms and 17 sound ones, and [dg5jg] over the 3 suites.
-	- Verified: The first rule flags none of x25 to x31, and this one all 37 forms and none of the 17 sound ones. dec10's rule missed x32 to x36 and flagged y15 and y16. Turning off each part of the rule fails [dgc2q]: the fixpoint, the build-path seed, the env-assignment and capture exclusions, unbraced names, array indexes, the git-key exclusion, scopes, top-level names inside a function, the escaped-quote capture, +=, unquoted values and the backslash join. [dcmk9]'s and [dgazc]'s commands with a stub that panics pass before the fix and fail after, and with a stub that refuses pass both ways. Quick gate passed: test.bash 2688/0 with lint and suite.
-	- Swept: The rule over test.bash, fuzz.bash and parity.bash. In test.bash, line counts only in fPasteRun, the 17 command variables only in the test function that sets them, and w is gone. fuzz.bash has gitsby and goBin, and parity.bash newBuild and refBuild beside those. Only [dcmk9], [dgazc] and [dfjyt] were flagged, before the first fix. [dcmk3] has no XDG_CONFIG_HOME, but [dcmk9] now fails on a panic on that path.
-	- Branch: dec10-2026120915011229, dec10-2026120915011229-fix
-	- Acceptance signoff: Self-closed: reproduced, its checks fail before the fix and pass after, and the sweep is answered.
-	- Closed: 20261210-111803
-	- Closed reason: Done
-	- Note: 20261210, [dgc2q]'s count of blind forms went from 24 to 31 and then 37, and of sound ones from 9 to 14 and then 17, for the forms this item adds.
-	- Commit: 8ccdbaa, 04add71
-	- Progress log: 20261210, sent back by the dec10 adversarial pass, findings 5 and 6: names counted file-wide, alias.w read as a variable, and unquoted values, += and continued values missed. Fixed in dec10-2026120915011229-fix.
-
-- A gh shell alias with an unquoted $* re-splits a word, so a host inside it gets the token
-	- ID: 2026120918121559
-	- Type: Bug
-	- Status: Closed
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261209-181215
-	- Opened by:
-	- Related IDs: 2026120915011263, 2026120818224971
-	- Steps to reproduce [Bug]: Set a gh shell alias sx to '!gh repo view $*'. In an Enterprise account's folder, run 'gitsby raw gh sx "x intranet:a/b"'.
-	- Incorrect behavior [Bug]: gh gets the word intranet:a/b after the shell splits it, and the token goes with it. ghShellAliasHosts reads the whole quoted word, which names no host.
-	- Expected behavior [Bug]: No token when any piece of a word, split on spaces, names another host.
-	- Origin: Found 2026-12-09 verifying 2026120915011263. Older than that fix. Not yet run through the built gitsby, so Plausible.
-	- Target version: v3.0.0-rc.1
-	- Target OS: All
-	- Closed reason: Done
-	- Reproduced [Bug]: 2026-12-10 on b23, through a build of dec10's code with the suite's fake gh: 'raw gh sx "x intranet:acme/proj"' for '!gh repo clone $*' handed over the token. Real gh 2.96 asked intranet with it for '-u up intranet:acme/proj', with the shell text read taken out too. Confirmed.
-	- Actual cause [Bug]: ghShellAliasHosts read each word whole, while sh splits an unquoted $* or $1 on blanks.
-	- Actual fix [Bug]: ghShellAliasHosts also reads the words split on spaces, tabs and newlines (githost.go). design.md says so.
-	- Decisions: Each piece is read as gh reads a repo, as each word is. A glob in a piece isn't expanded: a folder it matches can't change the host before its first slash, unless the host is the pattern.
-	- Test case: Go [dgeg6] TestGhShellAliasResplit, [dgeg8] TestGhTokenHostClassRealGh's '-u up intranet:acme/proj' case (real gh 2.96, skips in the gate's image). test.bash [dfh5s] 1 case.
-	- Verified: [dgeg6] fails with the split read taken out, and passes after. [dgeg8]'s case fails with both the split read and ghShellStateHost taken out, since the alias's text read finds it too, and passes after. test.bash [dfh5s]'s case fails on a build of dec10's code and passes after. Quick gate passed, all areas: test.bash 2672/0, fuzz 310/0, parity 32/0. gosec 32, as before.
-	- Branch: dec10-2026120915392201
-	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
-	- Closed: 20261210-092520
-	- Commit: 4dbaed7, dbd8eef
-
-- On a Homebrew gh, a *.ghe.com account's token goes to api.github.com in gh's own update check
-	- ID: 2026120916290743
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261209-162907
-	- Opened by:
-	- Related IDs: 2026120915011280
-	- Target OS: macOS, Linux with Homebrew
-	- Steps to reproduce [Bug]: With gh from Homebrew, in a *.ghe.com account's folder, run 'gitsby raw gh api user' on a terminal, once its last update check is a day old.
-	- Incorrect behavior [Bug]: gh asks api.github.com for its own latest release with the tenant's GH_TOKEN, since gh reads GH_TOKEN for github.com too.
-	- Expected behavior [Bug]: No token goes to a host the account isn't on.
-	- Reproduced [Bug]: 2026-12-10 on b23, gh 2.96 built from its source with Homebrew's 'updateable' tag, through the built gitsby, on a pty with a fake token and a dead proxy: in a *.ghe.com account's folder, gh asked api.github.com for its latest release with the account's token. With an Enterprise token gh sends no Authorization header there. Confirmed.
-	- Possible cause [Bug]: gh's update check asks api.github.com on a terminal, with the token gh reads for github.com. grantGh doesn't set GH_NO_UPDATE_NOTIFIER.
-	- Origin: 5ad79da (round nov19b). Found sweeping 2026120915011280. Confirmed.
-	- Actual cause [Bug]: A gh built with the 'updateable' tag, as Homebrew's is, asks api.github.com for its latest release on a terminal, with the token it holds for github.com. That is GH_TOKEN, where a *.ghe.com tenant's token goes, and grantGh didn't set GH_NO_UPDATE_NOTIFIER.
-	- Actual fix [Bug]: grantGh (account.go) sets GH_NO_UPDATE_NOTIFIER=1 beside the token when the token goes in GH_TOKEN for a host other than github.com. design.md's table, accounts.md and the changelog say so.
-	- Decisions: Only for GH_TOKEN off github.com, rather than whenever gh holds the token. A github.com account's token is for api.github.com, and GH_ENTERPRISE_TOKEN never goes there, so those keep gh's update notice. A gh built from gh 2.96's source with the same tag stood in for Homebrew's, which builds that source the same way, so the Homebrew run on a Mac is dropped.
-	- Test case: Go [dgdet] TestGhGrantPinsHost. test.bash [dgegz] and [dgeh0].
-	- Verified: test.bash [dgegz] fails on a build of dec10's code and passes after, and [dgeh0] passes on both. [dgdet] fails with the condition taken out, and with it always on. The 'updateable' gh through the built gitsby made no request to api.github.com after the fix. Quick gate passed, all areas: test.bash 2676/0, fuzz 310/0, parity 32/0. gosec 32, as before.
-	- Swept: selectAccount is the only place gh gets the token, through grantGh, so raw gh and gitsby's own gh calls all get the variable. An extension's own gh inherits it.
-	- Branch: dec10-2026120916290111
-	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
-	- Closed reason: Done
-	- Closed: 20261210-094000
-	- Commit: 32a2fcb
-
-- Code Review 20261209 item 7: raw gh skill install --from-local refuses a local folder as if it named a host
-	- ID: 2026120915011212
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261209-150112
-	- Opened by:
-	- Related IDs: 2026120818224971
-	- Target OS: All
-	- Steps to reproduce [Bug]: In an account's folder, run 'gitsby raw gh skill install --from-local skills/team/foo'.
-	- Incorrect behavior [Bug]: Refused with 'not acting as the account: gh is pointed at skills'.
-	- Expected behavior [Bug]: It runs. gh reads the word as a folder, and a word gh takes as a folder isn't read as a host.
-	- Reproduced [Bug]: 2026-12-09 on b23, real gh 2.96 through the built gitsby, with a fake token and a dead proxy. Confirmed.
-	- Possible cause [Bug]: ghSkillInstall reads the first word as a repo without checking for --from-local.
-	- Origin: 5d42883 (Code Review 20261208 item 1), in the delta. New.
-	- Closed reason: Done
-	- Actual cause [Bug]: ghSkillInstall's row read the first bare word as a repo with or without --from-local.
-	- Actual fix [Bug]: ghRepoPlace has a localFlag, --from-local for skill install and add, and ghNamedHosts reads no bare word as a repo while it's on, read as pflag reads a bool: the last one given wins, and '--from-local=false' is off (ghFlagOn in githost.go, which ghStateHost now uses too). design.md says so.
-	- Decisions: A value that isn't a bool, such as '--from-local=maybe', counts as off, so the word is still read, on the side of no token.
-	- Test case: Go [dgeg5] TestGhSkillFromLocal, [dgeg8] TestGhTokenHostClassRealGh's 2 skill install cases (real gh 2.96, skips in the gate's image). test.bash [dfh5t] 1 case.
-	- Verified: [dgeg5] and [dgeg8]'s --from-local case fail with the localFlag check taken out, and pass after. [dgeg8] ran real gh 2.96: 'skill install --from-local skills/team/foo' asked no host, and with '--from-local=false' it asked api.acme.ghe.com, with no token. test.bash [dfh5t]'s case fails on a build of dec10's code and passes after. Quick gate passed, all areas: test.bash 2672/0, fuzz 310/0, parity 32/0. gosec 32, as before.
-	- Swept: skill preview and show take no --from-local in gh 2.96. ghStateHost's --from-local read goes through the same ghFlagOn.
-	- Branch: dec10-2026120915392201
-	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
-	- Closed: 20261210-092520
-	- Commit: 4dbaed7
-
-- Code Review 20261209 item 8: cicd.bash --list says a plain run's stage 7 runs both Windows boxes 'only'
-	- ID: 2026120915011195
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261209-150111
-	- Opened by:
-	- Related IDs: 2026120818224840
-	- Target OS: All
-	- Steps to reproduce [Bug]: Run 'bash cicd/cicd.bash --list' with the other stages turned off.
-	- Incorrect behavior [Bug]: The step line says 'on b26 vmKt6m vmFreeBSD b29w vm925w only', under a plan line that says the first free Windows box. Under --long the other branch says 'on every box', with the same problem.
-	- Expected behavior [Bug]: The same boxes as the plan line, with no 'only' unless --remote-host was given.
-	- Reproduced [Bug]: 2026-12-09 on b23, in a copy of the repo. Confirmed.
-	- Possible cause [Bug]: The line was written for --remote-host, and b6b55e9 made a plain run fill the host list too.
-	- Origin: fdb94b8 (2026-12-05), wrong since b6b55e9 (2026120814214302). Code Review 20261208 item 8's sweep missed it. Missed twin. No check pins this line.
-	- Sweep: both step lines at cicd.bash:1148 and :1149, through fRemotePlanBoxes.
-	- Closed reason: Done
-	- Actual cause [Bug]: The step line was written for --remote-host. A plain run fills the host list too, so it printed 'only' with every box, and the --long branch said 'on every box' without the Windows rule.
-	- Actual fix [Bug]: The line names the same boxes as the plan line, through fRemotePlanBoxes, and says 'only' just when --remote-host was given. The --long branch names the Mac and Unix boxes and the first free Windows one.
-	- Test case: test.bash [dgehs] (plain), [dgeht] (--long) and [dgehv] (--remote-host), all with --list.
-	- Verified: [dgehs], [dgeht] and [dgehv] fail on the old cicd.bash (suite 2676 passed, 3 failed) and pass after (2679/0). --backlog-run-quick lint suite passed.
-	- Swept: both step lines in cicd.bash's --list block, README.md, contributing.md and cicd/config.bash for 'only' and 'every box'. No other line has the claim.
-	- Acceptance signoff: Self-closed: its checks fail before the fix and pass after.
-	- Closed: 20261210-101846
-	- Commit: 90cc4b3
-
-- Code Review 20261209 item 9: contributing.md says only a --long run gives the Mac suite a --mac-bin build
-	- ID: 2026120915011178
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261209-150111
-	- Opened by:
-	- Related IDs: 2026120818224858
-	- Target OS: macOS
-	- Steps to reproduce [Bug]: Read contributing.md's stage 7 notes, then stage 7's call to remote-tests.bash on a plain run.
-	- Incorrect behavior [Bug]: contributing.md says the Mac regression suite runs when given a universal build with --mac-bin, 'as a --long run does'. A plain run passes --mac-bin too, with an amd64-only build, and [dgbze] expects that.
-	- Expected behavior [Bug]: The doc says every run that asks for a Mac passes --mac-bin.
-	- Reproduced [Bug]: 2026-12-09 on b23, from cicd.bash's stage 7 and the passing [dgbze]. Confirmed.
-	- Origin: 104226e (Code Review 20261208 item 7), in the delta. The doc fix added a new wrong line.
-	- Closed reason: Done
-	- Actual cause [Bug]: The doc fix of 2026120818224858 wrote the Mac suite as a --long thing, but a plain run passes --mac-bin with an Intel-only build.
-	- Actual fix [Bug]: contributing.md says every run that asks for a Mac passes --mac-bin, universal under --long and Intel only on a plain run. remote-tests.bash's header and --mac-bin help say the same instead of 'the universal build'.
-	- Test case: none new. [dgbze] already pins the plain run's --mac-bin call. The rest is prose, which no check reads.
-	- Swept: README.md, contributing.md, cicd/config.bash and cicd/remote-tests.bash for 'universal' and --mac-bin. README and config.bash already say Intel only on a plain run.
-	- Verified: markdownlint and mdcheck clean on contributing.md. --backlog-run-quick lint suite passed.
-	- Acceptance signoff: Self-closed: mechanical doc fix to match the code.
-	- Closed: 20261210-101846
-	- Commit: 90cc4b3
-
-- Code Review 20261209 enhancement 1: Nothing fails when moved2x's re-read loop stops early or always runs
-	- ID: 2026120915011160
-	- Type: Enhancement
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261209-150111
-	- Opened by:
-	- Related IDs: 2026120818224805
-	- Target OS: All
-	- Requirements [Feature]: A test that fails when the stop or the start check of moved2x's re-read loop changes. 2 such mutants change the Fix and still pass [dgc9m], [dgc9k] and [dg532]. One adds a 'Line 7 then reads differently' note the real code doesn't give, in 159 generated files a minute.
-	- Origin: 4fc39f3 (Code Review 20261208 enhancement 1), in the delta. Confirmed by mutation.
-	- Note: [dg532] checks the note only when the copy follows the whole file, which is when the loop never runs.
-	- Closed reason: Done
-	- Actual fix [Feature]: Go [dgejf] holds the Fix to the same lines in both readings, on 3 files where the copy can't follow the file with the #. A merged path after the # leaves nothing said, a line that moves before it is named, and items that attach above the # leave nothing said. Each case also checks the copy can't follow the line it is built on, so it stays a case the loop has to cut. No code change.
-	- Decisions: The 2 mutants are 'stops after the first read' (the end check always true) and 'compares past a line it can't follow up to the #' (the return 0 dropped). The issue doesn't give the review's exact mutants, so these 2 are the ones that change the Fix without hanging. A table of files rather than a fuzz property, since a property would need its own copy of the loop to know where the readings are cut. The case that names a line is held to the real module, which reads that line differently with the #.
-	- Test case: Go [dgejf] TestOld2xHashFixReadsOverSameLines.
-	- Verified: [dgejf] passes on the code as it is. It fails with the end check made always true (the merged path case gets 'Line 5 then reads differently'), and with the return on a line it can't follow up to the # dropped (the items case gets 'Line 4 then reads differently'). [dgc9m] and [dgc9k] pass under both. Quick gate lint and unit passed. gosec 32.
-	- Swept: moved2x is the one place that reads 2 texts over a shared span. readAbove2x's loop cuts one text only, and was left alone.
-	- Branch: dec10-2026120915011160
-	- Acceptance signoff: Self-closed: the new check fails under both mutants and passes on the code.
-	- Closed: 20261210-102645
-	- Commit: 2b9713c
-
 - Code Review 20261203 enhancement 5: Drop net/url from the URL host read, which adds 98 KB to the release binary
 	- ID: 2026120313540504
 	- Type: Enhancement
@@ -2418,6 +2072,168 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept (2026-10-05, `pr create` and `release`): every step after their commit. In release.go the pulls of `dev` and the default branch, both checkouts, the merge and its back-out, the tag, both pushes, and the fast-forward of `dev`. Its nothing-new check read the whole tree as work to release, and now reads the index under the flag. In pr.go the push and the `gh` or `tea` call. `pr ok` reads the whole tree to refuse, and refuses the flag. The line above about pr.go and release.go held only while they refused the flag.
 	- Acceptance signoff: 2026-10-05, all 3 choices answered.
 	- Closed: 2026-10-05
+
+- raw gh skill publish gives the account's token to the host of the repo's upstream remote
+	- ID: 2026120916290111
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261209-162901
+	- Opened by:
+	- Related IDs: 2026120915011280, 2026111910223233
+	- Target OS: All
+	- Steps to reproduce [Bug]: In a github.com account's folder whose repo has an 'upstream' remote on acme.ghe.com, run 'gitsby raw gh skill publish --dry-run'.
+	- Incorrect behavior [Bug]: gh asks acme.ghe.com for the repo and its rulesets with the account's GH_TOKEN, though GH_HOST is pinned to github.com.
+	- Expected behavior [Bug]: No token goes to a host the account isn't on.
+	- Reproduced [Bug]: 2026-12-10 on b23, real gh 2.96 through the built gitsby, with a fake token and a dead proxy: in a github.com account's folder, skill publish --dry-run asked api.acme.ghe.com for the repo and its rulesets with the account's token. Confirmed.
+	- Possible cause [Bug]: gh 2.96's skill publish takes the host from the first remote on github.com or a *.ghe.com host, in the order upstream, github, origin, then the rest, and ignores GH_HOST. raw gh reads no remotes.
+	- Origin: 5ad79da (round nov19b). Found sweeping 2026120915011280. Confirmed.
+	- Sweep: other gh 2.96 commands that read a remote themselves rather than through GH_HOST's remote rule.
+	- Actual cause [Bug]: gh 2.96's skill publish takes its host from the first remote on github.com or a *.ghe.com host, upstream first, and ignores GH_HOST. raw gh read no remotes, so gh held GH_TOKEN and sent it there.
+	- Actual fix [Bug]: skill publish has a row in ghStateHosts (githost.go), so under GH_TOKEN gh gets no token for it, and raw gh says why on its 'not acting as the account' line. design.md's table, accounts.md and the changelog say so.
+	- Decisions: A ghStateHosts row, rather than raw gh reading the remotes the way gh picks one. That would copy gh's pick order, URL rules and directory argument, which go stale with no failure. Same rule and cost as 2026120915011280's skill update: raw gh skill publish from a github.com or *.ghe.com account runs as gh's own login. --dry-run and --fix ask the remote's host too, so the row needs no flag. An Enterprise token is never read for those hosts, so it stays.
+	- Test case: Go [dgdh3] TestGhStateHost, [dgdh4] TestGhStateHostKeepsToken, [dgdh5] TestGhStateHostRealGh's 'publish dotcom' case (real gh 2.96, skips in the gate's image). test.bash [dfh5s] and [dfh5t] 'raw gh skill publish' cases.
+	- Verified: test.bash [dfh5s]'s case fails on a build of dec10's code and passes after, and [dfh5t]'s passes on both. [dgdh4] and [dgdh5] fail with the row taken out, and pass after. [dgdh5] ran real gh 2.96, not its skip. Real gh 2.96 through the built gitsby: after the fix, skill publish --dry-run asks api.acme.ghe.com with an empty Authorization header. Quick gate passed, all areas: test.bash 2676/0, fuzz 310/0, parity 32/0. gosec 32, as before.
+	- Swept: gh 2.96's reads of git remotes outside its GH_HOST-filtered resolver, every git.Client Remotes caller in pkg/cmd: skill publish, and an extension's git origin, which the extension upgrade row has. The other skill commands take the host from the command line, GH_HOST, or github.com for skill update, which has a row. A shell alias that runs skill publish is read through ghShellStateHost.
+	- Branch: dec10-2026120916290111
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed reason: Done
+	- Closed: 20261210-094000
+	- Commit: 32a2fcb
+
+- raw gh reads no host from gh's combined short flags, so '-dR host/a/b' gives gh the token for that host
+	- ID: 2026120915392201
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261209-153922
+	- Opened by:
+	- Related IDs: 2026120915011314, 2026111910223233
+	- Target OS: All
+	- Steps to reproduce [Bug]: In an Enterprise account's folder with GH_HOST set, run 'gitsby raw gh pr list -dR evil.test/a/b'.
+	- Incorrect behavior [Bug]: gh reads '-dR x' as '-d -R x' and asks evil.test with the account's token. ghNamedHosts reads '-dR' as '-d' with the value 'R', and finds no host.
+	- Expected behavior [Bug]: Refused as 'not acting as the account', as 'pr list -d -R evil.test/a/b' is.
+	- Reproduced [Bug]: 2026-12-09 on b23. Real gh 2.96 with a fake token and a dead proxy asked evil.walk.test for 'pr list -dR evil.walk.test/a/b'. ghNamedHosts returned no host for it, and for 'auth token -sh evil.walk.test' and 'api -ih evil.walk.test user'. Not yet run through the built gitsby.
+	- Possible cause [Bug]: ghNamedHosts takes a short flag's first letter as its name and the rest as its value, so a bool and a value flag joined in one word hide the value flag. glabNamedHosts may read glab's the same way.
+	- Origin: 5ad79da (round nov19b). Plausible through gitsby, confirmed for gh's parse and ghNamedHosts' read.
+	- Sweep: glabNamedHosts, and every other read of a short flag's value in raw gh's and raw glab's arguments.
+	- Sweep also ghScopeAuth: 'raw gh auth status --hostname <account host> -th ''' still walks every host, since gh reads -th '' as -t -h '' (found 2026-12-09 verifying 2026120915011314).
+	- Closed reason: Done
+	- Actual cause [Bug]: ghNamedHosts read a word of joined short flags as its first letter with the rest as that letter's value, so a bool joined ahead of -R or -h hid the host flag, as in '-dR host/a/b' and '-sh host'. ghScopeAuth read -h only at a word's start, so with '-th ""' it kept an earlier --hostname that gh no longer reads. glab's cliNamedHosts read -R and -h only at a word's start.
+	- Actual fix [Bug]: shortFlags (githost.go) reads a word of short flags as pflag does: bool letters, then one that takes a value from the rest of the word or from the next word. ghNamedHosts reads each such word that way as well as by its first letter, with -R, the row's flags and, in the auth commands, -h as the letters that take a value. ghScopeAuth and glab's cliNamedHosts use it too. design.md and the changelog say so.
+	- Decisions: Past a word's first letter, -h takes a value only in the auth commands, where it's --hostname. Elsewhere gh 2.96 reads it as --help and asks nothing, and reading it as a host there refused '-lpriority:high' as host 'igh'. -h alone, or first in a word, still counts as a host everywhere, per 2026111910223233. A letter the command's row doesn't list is read as a bool, which can only add a host. The first-letter read stays, so a URL in the value of a flag the row doesn't list still counts.
+		- 20261210: Replaced for gh's own commands. A letter takes a value as ghShortValues (ghshort.go) says for that command, one row per gh 2.96 command and cobra name, read from 'gh reference', with 'gh <cmd> --help -x' asked where a bool's usage shows a name. So '-tRevert docs/api/v2 change' is a title, not '-t -R'. Reading every unlisted letter as a bool refused that as host 'evert docs' (review of round dec10, finding 4). A command with no row, such as an extension or 'repo autolink create', keeps the bool read. Past the first letter, -h is a host only in auth, so repo create's --homepage isn't read as one.
+	- Test case: Go [dgeg1] TestGhJoinedShortFlags, [dgeg2] TestGhScopeAuthJoinedGroup, [dgeg8] TestGhTokenHostClassRealGh (real gh 2.96, skips in the gate's image). test.bash [dfh5s] 2 cases.
+		- 20261210: Go [dgek6] TestGhJoinedValueFlags, [dgek7] TestGhShortValuesMatchRealGh (real gh 2.96, skips in the gate's image). test.bash [dfh5t] 3 cases.
+	- Verified: [dgeg1], [dgeg2] and [dgeg8]'s 3 joined flag cases fail with shortFlags reading only a word's first letter, and pass after. [dgeg8] ran real gh 2.96, not its skip: gh asked evil.walk.test for 'pr list -dR evil.walk.test/a/b' and intranet for 'repo create acme/new -cpintranet/a/b', with no token after the fix. test.bash [dfh5s]'s 2 cases fail on a build of dec10's code and pass after. Quick gate passed, all areas: test.bash 2672/0, fuzz 310/0, parity 32/0. gosec 32, as before.
+		- 20261210: test.bash [dfh5t]'s 3 joined value cases fail on a build of dec10's code and pass after. [dgek6]'s 5 joined value cases fail with ghNamedHosts not reading ghShortValues, and pass after. [dgek7] ran real gh 2.96, not its skip, and fails with a letter taken out of or added to a row. Quick gate passed, all areas: test.bash 2688/0, fuzz 310/0, parity 32/0. gosec 32, as before.
+	- Swept: ghNamedHosts, ghScopeAuth and glab's cliNamedHosts, fixed. ghShellAliasHosts reads through ghNamedHosts, and a shell alias's gh line through ghShellStateHost with its own command, so '!gh auth token "$@"' given '-sh evil.test' is refused. ghStateHost reads long flags only, and extension install and skill install have no short flag it needs (gh 2.96 --help). glabScopeAuth needs none: it adds --hostname last, and glab with GITLAB_HOST set checks only that host. cobraNextWord takes no next word for a joined word, as cobra's stripFlags doesn't, so the command words are found as before.
+	- Branch: dec10-2026120915392201
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261210-092457
+	- Commit: 4dbaed7, dbd8eef
+
+- Through a gh shell alias, raw gh auth status still checks every host gh is logged in to with the account's token
+	- ID: 2026120915174535
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261209-151700
+	- Opened by:
+	- Prereq IDs: 2026120915011314
+	- Related IDs: 2026120915011314, 2026120915011263
+	- Target OS: All
+	- Steps to reproduce [Bug]: Set a gh alias sas to '!gh auth status'. In an Enterprise account's folder with GH_HOST set, and another host in gh's hosts.yml, run 'gitsby raw gh sas'.
+	- Incorrect behavior [Bug]: The gh the alias runs checks every host in hosts.yml, so the other host's API gets the token. The --hostname that 2026120915011314's fix adds can't reach it, since gitsby can't read what a shell alias runs.
+	- Expected behavior [Bug]: The token goes to the account's host only.
+	- Reproduced [Bug]: 2026-12-09 on b23, real gh 2.96 with a fake token and a dead proxy, without gitsby: GH_HOST and GH_ENTERPRISE_TOKEN set, 'gh sas --hostname <account host>' still asked the other host. Not yet run through the built gitsby.
+	- Origin: 5ad79da (round nov19b), where a shell alias kept the token. The rest of the auth status walk is 2026120915011314. Confirmed for gh alone, Plausible through gitsby.
+	- Sweep: a gh extension or script that runs gh auth status.
+	- Closed reason: Done
+	- Actual cause [Bug]: raw gh can't run a shell alias, so it gave gh the token without reading what the alias runs, and ghScopeAuth's --hostname can't reach a gh the alias's text starts.
+	- Actual fix [Bug]: ghShellStateHost (githost.go), called from ghMayHold, reads a shell alias's text with ghShellLines, the alias's args in for $@, $* and $1 to $9. gh gets no token when a gh line there is auth status without --hostname on the account's host, a ghStateHosts row, or names another host by its flags, GH_HOST= or GH_REPO=. raw gh says why on its 'not acting as the account' line. design.md, accounts.md and the changelog say so.
+	- Decisions: The text is read fail closed (20261210). A shell alias keeps the token only when every part of its text is a form ghShellLines reads: commands joined by ; & && || | and newlines, quoted words, the alias's args, a redirect, a comment, a non-empty GH_HOST= or GH_REPO= ahead of a command, and as the command gh or one of ghShellCommands, a short list of text tools. Anything else gets no token, and raw gh names the part: a value parseGhAliases can't read, such as a YAML block, an empty or removed GH_HOST, shift, set, eval, exec, a function, $(...), and any other program. Why: the loose read let every form it didn't model through, and reviews found its twins round after round. The list stays small rather than growing deny forms. Plain aliases ahead of the shell one, and a gh alias a line runs, are followed 8 deep. Per 2026111910223233, too many hosts means no token.
+		- A line's own command is known, so its flags are read as that command's: '!gh auth token "$@"' given '-sh evil.test' is refused.
+	- Against: this item's own call of 20261209, that the text is read loosely and a gh command it builds, as through a function or $(...), keeps the token. Reversed 20261210 by the round's note for the review of round dec10.
+	- Test case: Go [dgeg7] TestGhShellAliasStateHost, [dgeg8] TestGhTokenHostClassRealGh's 'sas' and 'g auth status' cases (real gh 2.96, skips in the gate's image). test.bash [dfh5s] 1 case.
+		- 20261210: [dgdh4] TestGhStateHostKeepsToken's shell alias 'sh' case, for '!gh extension upgrade --all', now wants no token. It kept the token until this item, as its comment said.
+		- 20261210: Go [dgek5] TestGhShellAliasFailsClosed. test.bash [dfh5s] 6 cases: a YAML block, an empty, unset or env -u GH_HOST, and shift ahead of "$@" and of "$1".
+	- Verified: [dgeg7] and [dgeg8]'s 2 cases fail with ghMayHold not calling ghShellStateHost, and pass after. [dgeg8] ran real gh 2.96 with other.walk.test in hosts.yml: with ghShellStateHost taken out, 'sas' and 'g auth status' asked other.walk.test with the account's token, and after, only with gh's stored one. test.bash [dfh5s]'s case fails on a build of dec10's code and passes after. Quick gate passed, all areas: test.bash 2672/0, fuzz 310/0, parity 32/0. gosec 32, as before.
+		- 20261210: test.bash [dfh5s]'s 6 new cases fail on a build of dec10's code and pass after. [dgek5] fails on 25 of its cases with ghShellLines as at dec10 and the unread check taken out, and passes after. Quick gate passed, all areas: test.bash 2688/0, fuzz 310/0, parity 32/0. gosec 32, as before.
+	- Swept: a shell alias that runs extension upgrade, extension install --force, skill update or skill install, through ghStateHost, per the second Sweep row. A gh extension that runs gh auth status can't be read, filed as 2026121009154056. A shell alias that sets GH_HOST= or GH_REPO= is 2026121009154037, fixed with it.
+		- 20261210: ghShellLines is the only reader of a shell alias's text, and ghShellStateHost its only caller. ghShellAliasHosts reads the words given to the alias, not its text, and is unchanged. ghAliasUnread replaces both places parseGhAliases kept a bare '!'. A chain of plain aliases past 8 now gets no token too.
+	- Progress log:
+		- 2026-12-10: Review of round dec10, findings 1 to 3, fixed: a shell alias 'gh alias list' prints as a YAML block was read as empty, an empty, unset or env -u GH_HOST in the text went unread, and shift or set moved the args gitsby put in for $1 and $@. All kept the token. The text is now read fail closed, per Decisions. Finding 4 is under 2026120915392201.
+	- Branch: dec10-2026120915392201
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261210-092520
+	- Commit: 4dbaed7, dbd8eef
+	- Sweep also a shell alias that runs gh extension upgrade or gh skill update, which 2026120915011280's state-host table can't see (2026-12-09).
+
+- Code Review 20261209 item 5: A gh alias under a group gitsby doesn't list isn't expanded, so the host it names gets the token
+	- ID: 2026120915011246
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261209-150112
+	- Opened by:
+	- Related IDs: 2026120818224971, 2026120419332699
+	- Target OS: All
+	- Steps to reproduce [Bug]: Run 'gh alias set "label lc" "label clone"'. In an Enterprise account's folder with GH_HOST set, run 'gitsby raw gh label lc evil.test/acme/proj', or the same with intranet/acme/proj.
+	- Incorrect behavior [Bug]: The token goes to evil.test or intranet.
+	- Expected behavior [Bug]: Refused as 'not acting as the account', since Code Review 20261208 item 1 reads the words after gh's alias expansion.
+	- Reproduced [Bug]: 2026-12-09 on b23, real gh 2.96 through the built gitsby, with a fake token and a dead proxy. Confirmed. gh 2.96 takes an alias under any group.
+	- Possible cause [Bug]: ghBuiltins has no subcommand list for label, so 'label lc' reads as built in and the alias is never looked up.
+	- Origin: ghAliasAt is from 9f622c2 and 1e22352 (2026120419332699). Its use for reading hosts is new in 5d42883, in the delta. Missed case of Code Review 20261208 item 1.
+	- Sweep: every gh 2.96 group with no subcommand list, such as release, run and workflow.
+	- Closed reason: Done
+	- Actual cause [Bug]: ghBuiltins listed subcommands for 6 groups only, so 'label lc' read as gh's own label with an argument, and the alias was never looked up. gh 2.96 takes a nested alias under any command that doesn't run by itself, one level down too, as in 'repo autolink zz'.
+	- Actual fix [Bug]: ghBuiltins (account.go) lists every gh 2.96 group's subcommands, with cobra's other names and the hidden ones gh refuses an alias for, and 'repo autolink', 'repo deploy-key', 'repo gitignore' and 'repo license' one level down. ghAliasAt looks an alias up under each, and ghGroupNames adds cs, rs and at. design.md says so.
+	- Against: 2026120419332699's Decisions, 'A nested alias such as pr c is looked for under repo, pr, issue, gist, extension and skill only.' 2026120818224971's newer decision reads the words after gh's alias expansion, which needs every group. The older one's reason, no extra start of gh for a built-in command, still holds, since gh's aliases are read only for a word that isn't one of the group's own.
+	- Decisions: agent-task and 'codespace ports' run by themselves, and gh 2.96 takes no alias under them, so they aren't groups here. A hidden subcommand gitsby doesn't list costs one read of gh's aliases.
+	- Test case: Go [dgeg3] TestGhAliasUnderEveryGroup, [dgeg4] TestGhBuiltinsMatchRealGh (real gh 2.96, skips in the gate's image), [dgeg8] TestGhTokenHostClassRealGh's 4 alias cases. test.bash [dfh5s] 1 case.
+		- 20261210: [dg7gj] TestGhPathThroughAliases moves 'run x' from no GH_PATH to GH_PATH, and [dg7gm] TestGhAliasesReadOnlyWhenOneMayRun from no read of gh's aliases to one, since gh 2.96 runs an alias 'run x'. A new 'run ls' case keeps what 'run x' checked.
+	- Verified: [dgeg3], [dgeg4] and [dgeg8]'s 4 alias cases fail with ghBuiltins cut back to its 6 groups, and pass after. [dgeg8] ran real gh 2.96: 'label lc', 'release rv', 'repo autolink zq' and 'codespace zq' asked the other host, with no token after the fix. test.bash [dfh5s]'s label lc case fails on a build of dec10's code and passes after. Quick gate passed, all areas: test.bash 2672/0, fuzz 310/0, parity 32/0. gosec 32, as before.
+	- Swept: every group 'gh reference' lists, each tried with 'gh alias set "<group> zq"' on gh 2.96. ghStartsGit and ghStateHost read 2 command words for commands that sit under 6 groups listed before, so they need no change. parseGhAliases keys a nested alias through ghGroup, so cs, rs and at need only their ghGroupNames rows.
+	- Branch: dec10-2026120915392201
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261210-092457
+	- Commit: 4dbaed7
+
+- Code Review 20261209 item 6: [dcmk9] passes on a Go panic, and the blind check lint misses a negated run through a variable
+	- ID: 2026120915011229
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261209-150112
+	- Opened by:
+	- Related IDs: 2026120818224914
+	- Target OS: All
+	- Steps to reproduce [Bug]: Put a stub in place of the binary that prints a panic and exits 2. Run [dcmk9]'s line, test.bash:7401. Run fBlindChecks over the 3 suites.
+	- Incorrect behavior [Bug]: [dcmk9] passes. The lint reports nothing, for :7401 or for [dgazc] at :7964.
+	- Expected behavior [Bug]: A refusal check fails on a panic, and the lint names every negated gitsby run, as Code Review 20261208 item 4's Swept row says.
+	- Reproduced [Bug]: 2026-12-09 on b23, with a panic stub in a script file. Confirmed.
+	- Possible cause [Bug]: The lint matches only ${gitsby} and ${goBin}. 14 variables hold the gitsby command, and 2 of the runs through them are negated.
+	- Origin: [dcmk9] is d557d079 (2026-09-14), older. The lint is 2a9caf0 (Code Review 20261208 item 4), in the delta. Missed twin. [dcmk3] uses fAssertFail, but without XDG_CONFIG_HOME, so the XDG path has no check a panic fails.
+	- Sweep: [dcmk9] and [dgazc]. fuzz.bash and parity.bash negate none.
+	- Actual cause [Bug]: [dcmk9] and [dgazc] wrote a refusal as a negated run, so a panic's nonzero exit read as a refusal. The lint knew a run only as ${gitsby} or ${goBin}, so a run through a variable that holds one, such as acUnrSet or glDRun, got past it.
+	- Actual fix [Bug]: [dcmk9] and [dgazc] run gitsby through fRefuses. fBlindChecks reads a run through any variable that holds one, which a first pass over each file finds: one set to a build's path, such as parity's newBuild, and one whose value holds a run, to a fixpoint. A name set inside a function counts only in that function, and one set at the top level counts in the whole file. That also named [dfjyt], a run piped into diff without pipefail, which now sets it.
+	- Decisions: The names come from each file's own assignments rather than a list, so a new variable can't escape. An env assignment inside a value, as in TW_GITSBY='${gitsby}', names that variable and not the one holding it, a git key such as alias.w= names none, and a $( ) capture holds output, not a run. Scope is the function defined at column 0, so a function nested in a test function shares its scope, and a name set in one function without local and read in another isn't followed. A run inside a wrapper function, such as fRunG(){ "${gitsby}" "$@"; } read as '! fRunG', stays out of scope, since telling it from helpers that capture the output and check the text, such as fGoneRefused, needs a parse of the body.
+	- Test case: test.bash [dgc2q], now 37 blind forms and 17 sound ones, and [dg5jg] over the 3 suites.
+	- Verified: The first rule flags none of x25 to x31, and this one all 37 forms and none of the 17 sound ones. dec10's rule missed x32 to x36 and flagged y15 and y16. Turning off each part of the rule fails [dgc2q]: the fixpoint, the build-path seed, the env-assignment and capture exclusions, unbraced names, array indexes, the git-key exclusion, scopes, top-level names inside a function, the escaped-quote capture, +=, unquoted values and the backslash join. [dcmk9]'s and [dgazc]'s commands with a stub that panics pass before the fix and fail after, and with a stub that refuses pass both ways. Quick gate passed: test.bash 2688/0 with lint and suite.
+	- Swept: The rule over test.bash, fuzz.bash and parity.bash. In test.bash, line counts only in fPasteRun, the 17 command variables only in the test function that sets them, and w is gone. fuzz.bash has gitsby and goBin, and parity.bash newBuild and refBuild beside those. Only [dcmk9], [dgazc] and [dfjyt] were flagged, before the first fix. [dcmk3] has no XDG_CONFIG_HOME, but [dcmk9] now fails on a panic on that path.
+	- Branch: dec10-2026120915011229, dec10-2026120915011229-fix
+	- Acceptance signoff: Self-closed: reproduced, its checks fail before the fix and pass after, and the sweep is answered.
+	- Closed: 20261210-111803
+	- Closed reason: Done
+	- Note: 20261210, [dgc2q]'s count of blind forms went from 24 to 31 and then 37, and of sound ones from 9 to 14 and then 17, for the forms this item adds.
+	- Commit: 8ccdbaa, 04add71
+	- Progress log: 20261210, sent back by the dec10 adversarial pass, findings 5 and 6: names counted file-wide, alias.w read as a variable, and unquoted values, += and continued values missed. Fixed in dec10-2026120915011229-fix.
 
 - Code Review 20261209 item 4: Through a gh shell alias, a host after a colon or in a flag value still gets the token
 	- ID: 2026120915011263
@@ -6255,6 +6071,166 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: stage 7's harness on gover after round 4, 2026-10-04. b26: Go tests pass, and test.bash against the universal build 1255/0. vmFreeBSD, vmDebARM64 and vm925w: Go tests pass. The Unix boxes ran Go tests only this time, since no Unix builds were passed. Their full test.bash ran earlier the same day and failed only `[db712]`, fixed since.
 	- Acceptance signoff: Self-closed: tested on every box, and its one question is answered.
 	- Closed: 20261004-190953
+
+- A gh shell alias whose text sets GH_HOST or GH_REPO on another host still gets the account's token
+	- ID: 2026121009154037
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261210-091540
+	- Opened by:
+	- Related IDs: 2026120915174535, 2026111910223233
+	- Target OS: All
+	- Steps to reproduce [Bug]: Set a gh shell alias env1 to '!GH_HOST=evil.test gh api user'. In an Enterprise account's folder, run 'gitsby raw gh env1'.
+	- Incorrect behavior [Bug]: The gh the alias runs is pointed at evil.test and gets the account's token, since raw gh reads GH_HOST and GH_REPO only from its own environment.
+	- Expected behavior [Bug]: Refused as 'not acting as the account', as 'GH_HOST=evil.test gitsby raw gh api user' is.
+	- Origin: 5ad79da (round nov19b), where a shell alias kept the token. Found in round dec10 sweeping 2026120915174535. Plausible: read only.
+	- Closed reason: Done
+	- Reproduced [Bug]: 2026-12-10, Go [dgeg7] with ghShellLines' host check taken out: 'env1' and 'env2' got the token. Not run through real gh.
+	- Actual fix [Bug]: ghShellLines (githost.go) reads GH_HOST= and GH_REPO= in a shell alias's text, and ghShellStateHost gives gh no token when either names another host. design.md says so.
+		- 20261210: An empty GH_HOST= or GH_REPO=, unset, and env -u get no token either, through the fail-closed read in 2026120915174535 (review of round dec10, finding 2).
+	- Test case: Go [dgeg7] TestGhShellAliasStateHost's env1, env2 and env3 cases. Go [dgek5] TestGhShellAliasFailsClosed's e1 to e4 cases, and test.bash [dfh5s] 3 cases, for the empty and removed forms.
+	- Verified: env1 and env2 fail with the check taken out, and pass after. env3, a GH_REPO with no host, keeps the token. Quick gate passed, all areas: test.bash 2672/0, fuzz 310/0, parity 32/0. gosec 32, as before.
+	- Branch: dec10-2026120915392201
+	- Acceptance signoff: Self-closed: its test failed before the fix and passes after.
+	- Closed: 20261210-092520
+	- Actual cause [Bug]: raw gh read the words given to a shell alias, and not the alias's text, so a GH_HOST= or GH_REPO= there went unread.
+	- Commit: 4dbaed7, dbd8eef
+
+- A gh shell alias with an unquoted $* re-splits a word, so a host inside it gets the token
+	- ID: 2026120918121559
+	- Type: Bug
+	- Status: Closed
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261209-181215
+	- Opened by:
+	- Related IDs: 2026120915011263, 2026120818224971
+	- Steps to reproduce [Bug]: Set a gh shell alias sx to '!gh repo view $*'. In an Enterprise account's folder, run 'gitsby raw gh sx "x intranet:a/b"'.
+	- Incorrect behavior [Bug]: gh gets the word intranet:a/b after the shell splits it, and the token goes with it. ghShellAliasHosts reads the whole quoted word, which names no host.
+	- Expected behavior [Bug]: No token when any piece of a word, split on spaces, names another host.
+	- Origin: Found 2026-12-09 verifying 2026120915011263. Older than that fix. Not yet run through the built gitsby, so Plausible.
+	- Target version: v3.0.0-rc.1
+	- Target OS: All
+	- Closed reason: Done
+	- Reproduced [Bug]: 2026-12-10 on b23, through a build of dec10's code with the suite's fake gh: 'raw gh sx "x intranet:acme/proj"' for '!gh repo clone $*' handed over the token. Real gh 2.96 asked intranet with it for '-u up intranet:acme/proj', with the shell text read taken out too. Confirmed.
+	- Actual cause [Bug]: ghShellAliasHosts read each word whole, while sh splits an unquoted $* or $1 on blanks.
+	- Actual fix [Bug]: ghShellAliasHosts also reads the words split on spaces, tabs and newlines (githost.go). design.md says so.
+	- Decisions: Each piece is read as gh reads a repo, as each word is. A glob in a piece isn't expanded: a folder it matches can't change the host before its first slash, unless the host is the pattern.
+	- Test case: Go [dgeg6] TestGhShellAliasResplit, [dgeg8] TestGhTokenHostClassRealGh's '-u up intranet:acme/proj' case (real gh 2.96, skips in the gate's image). test.bash [dfh5s] 1 case.
+	- Verified: [dgeg6] fails with the split read taken out, and passes after. [dgeg8]'s case fails with both the split read and ghShellStateHost taken out, since the alias's text read finds it too, and passes after. test.bash [dfh5s]'s case fails on a build of dec10's code and passes after. Quick gate passed, all areas: test.bash 2672/0, fuzz 310/0, parity 32/0. gosec 32, as before.
+	- Branch: dec10-2026120915392201
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261210-092520
+	- Commit: 4dbaed7, dbd8eef
+
+- On a Homebrew gh, a *.ghe.com account's token goes to api.github.com in gh's own update check
+	- ID: 2026120916290743
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261209-162907
+	- Opened by:
+	- Related IDs: 2026120915011280
+	- Target OS: macOS, Linux with Homebrew
+	- Steps to reproduce [Bug]: With gh from Homebrew, in a *.ghe.com account's folder, run 'gitsby raw gh api user' on a terminal, once its last update check is a day old.
+	- Incorrect behavior [Bug]: gh asks api.github.com for its own latest release with the tenant's GH_TOKEN, since gh reads GH_TOKEN for github.com too.
+	- Expected behavior [Bug]: No token goes to a host the account isn't on.
+	- Reproduced [Bug]: 2026-12-10 on b23, gh 2.96 built from its source with Homebrew's 'updateable' tag, through the built gitsby, on a pty with a fake token and a dead proxy: in a *.ghe.com account's folder, gh asked api.github.com for its latest release with the account's token. With an Enterprise token gh sends no Authorization header there. Confirmed.
+	- Possible cause [Bug]: gh's update check asks api.github.com on a terminal, with the token gh reads for github.com. grantGh doesn't set GH_NO_UPDATE_NOTIFIER.
+	- Origin: 5ad79da (round nov19b). Found sweeping 2026120915011280. Confirmed.
+	- Actual cause [Bug]: A gh built with the 'updateable' tag, as Homebrew's is, asks api.github.com for its latest release on a terminal, with the token it holds for github.com. That is GH_TOKEN, where a *.ghe.com tenant's token goes, and grantGh didn't set GH_NO_UPDATE_NOTIFIER.
+	- Actual fix [Bug]: grantGh (account.go) sets GH_NO_UPDATE_NOTIFIER=1 beside the token when the token goes in GH_TOKEN for a host other than github.com. design.md's table, accounts.md and the changelog say so.
+	- Decisions: Only for GH_TOKEN off github.com, rather than whenever gh holds the token. A github.com account's token is for api.github.com, and GH_ENTERPRISE_TOKEN never goes there, so those keep gh's update notice. A gh built from gh 2.96's source with the same tag stood in for Homebrew's, which builds that source the same way, so the Homebrew run on a Mac is dropped.
+	- Test case: Go [dgdet] TestGhGrantPinsHost. test.bash [dgegz] and [dgeh0].
+	- Verified: test.bash [dgegz] fails on a build of dec10's code and passes after, and [dgeh0] passes on both. [dgdet] fails with the condition taken out, and with it always on. The 'updateable' gh through the built gitsby made no request to api.github.com after the fix. Quick gate passed, all areas: test.bash 2676/0, fuzz 310/0, parity 32/0. gosec 32, as before.
+	- Swept: selectAccount is the only place gh gets the token, through grantGh, so raw gh and gitsby's own gh calls all get the variable. An extension's own gh inherits it.
+	- Branch: dec10-2026120916290111
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed reason: Done
+	- Closed: 20261210-094000
+	- Commit: 32a2fcb
+
+- Code Review 20261209 item 7: raw gh skill install --from-local refuses a local folder as if it named a host
+	- ID: 2026120915011212
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261209-150112
+	- Opened by:
+	- Related IDs: 2026120818224971
+	- Target OS: All
+	- Steps to reproduce [Bug]: In an account's folder, run 'gitsby raw gh skill install --from-local skills/team/foo'.
+	- Incorrect behavior [Bug]: Refused with 'not acting as the account: gh is pointed at skills'.
+	- Expected behavior [Bug]: It runs. gh reads the word as a folder, and a word gh takes as a folder isn't read as a host.
+	- Reproduced [Bug]: 2026-12-09 on b23, real gh 2.96 through the built gitsby, with a fake token and a dead proxy. Confirmed.
+	- Possible cause [Bug]: ghSkillInstall reads the first word as a repo without checking for --from-local.
+	- Origin: 5d42883 (Code Review 20261208 item 1), in the delta. New.
+	- Closed reason: Done
+	- Actual cause [Bug]: ghSkillInstall's row read the first bare word as a repo with or without --from-local.
+	- Actual fix [Bug]: ghRepoPlace has a localFlag, --from-local for skill install and add, and ghNamedHosts reads no bare word as a repo while it's on, read as pflag reads a bool: the last one given wins, and '--from-local=false' is off (ghFlagOn in githost.go, which ghStateHost now uses too). design.md says so.
+	- Decisions: A value that isn't a bool, such as '--from-local=maybe', counts as off, so the word is still read, on the side of no token.
+	- Test case: Go [dgeg5] TestGhSkillFromLocal, [dgeg8] TestGhTokenHostClassRealGh's 2 skill install cases (real gh 2.96, skips in the gate's image). test.bash [dfh5t] 1 case.
+	- Verified: [dgeg5] and [dgeg8]'s --from-local case fail with the localFlag check taken out, and pass after. [dgeg8] ran real gh 2.96: 'skill install --from-local skills/team/foo' asked no host, and with '--from-local=false' it asked api.acme.ghe.com, with no token. test.bash [dfh5t]'s case fails on a build of dec10's code and passes after. Quick gate passed, all areas: test.bash 2672/0, fuzz 310/0, parity 32/0. gosec 32, as before.
+	- Swept: skill preview and show take no --from-local in gh 2.96. ghStateHost's --from-local read goes through the same ghFlagOn.
+	- Branch: dec10-2026120915392201
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261210-092520
+	- Commit: 4dbaed7
+
+- Code Review 20261209 item 8: cicd.bash --list says a plain run's stage 7 runs both Windows boxes 'only'
+	- ID: 2026120915011195
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261209-150111
+	- Opened by:
+	- Related IDs: 2026120818224840
+	- Target OS: All
+	- Steps to reproduce [Bug]: Run 'bash cicd/cicd.bash --list' with the other stages turned off.
+	- Incorrect behavior [Bug]: The step line says 'on b26 vmKt6m vmFreeBSD b29w vm925w only', under a plan line that says the first free Windows box. Under --long the other branch says 'on every box', with the same problem.
+	- Expected behavior [Bug]: The same boxes as the plan line, with no 'only' unless --remote-host was given.
+	- Reproduced [Bug]: 2026-12-09 on b23, in a copy of the repo. Confirmed.
+	- Possible cause [Bug]: The line was written for --remote-host, and b6b55e9 made a plain run fill the host list too.
+	- Origin: fdb94b8 (2026-12-05), wrong since b6b55e9 (2026120814214302). Code Review 20261208 item 8's sweep missed it. Missed twin. No check pins this line.
+	- Sweep: both step lines at cicd.bash:1148 and :1149, through fRemotePlanBoxes.
+	- Closed reason: Done
+	- Actual cause [Bug]: The step line was written for --remote-host. A plain run fills the host list too, so it printed 'only' with every box, and the --long branch said 'on every box' without the Windows rule.
+	- Actual fix [Bug]: The line names the same boxes as the plan line, through fRemotePlanBoxes, and says 'only' just when --remote-host was given. The --long branch names the Mac and Unix boxes and the first free Windows one.
+	- Test case: test.bash [dgehs] (plain), [dgeht] (--long) and [dgehv] (--remote-host), all with --list.
+	- Verified: [dgehs], [dgeht] and [dgehv] fail on the old cicd.bash (suite 2676 passed, 3 failed) and pass after (2679/0). --backlog-run-quick lint suite passed.
+	- Swept: both step lines in cicd.bash's --list block, README.md, contributing.md and cicd/config.bash for 'only' and 'every box'. No other line has the claim.
+	- Acceptance signoff: Self-closed: its checks fail before the fix and pass after.
+	- Closed: 20261210-101846
+	- Commit: 90cc4b3
+
+- Code Review 20261209 item 9: contributing.md says only a --long run gives the Mac suite a --mac-bin build
+	- ID: 2026120915011178
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261209-150111
+	- Opened by:
+	- Related IDs: 2026120818224858
+	- Target OS: macOS
+	- Steps to reproduce [Bug]: Read contributing.md's stage 7 notes, then stage 7's call to remote-tests.bash on a plain run.
+	- Incorrect behavior [Bug]: contributing.md says the Mac regression suite runs when given a universal build with --mac-bin, 'as a --long run does'. A plain run passes --mac-bin too, with an amd64-only build, and [dgbze] expects that.
+	- Expected behavior [Bug]: The doc says every run that asks for a Mac passes --mac-bin.
+	- Reproduced [Bug]: 2026-12-09 on b23, from cicd.bash's stage 7 and the passing [dgbze]. Confirmed.
+	- Origin: 104226e (Code Review 20261208 item 7), in the delta. The doc fix added a new wrong line.
+	- Closed reason: Done
+	- Actual cause [Bug]: The doc fix of 2026120818224858 wrote the Mac suite as a --long thing, but a plain run passes --mac-bin with an Intel-only build.
+	- Actual fix [Bug]: contributing.md says every run that asks for a Mac passes --mac-bin, universal under --long and Intel only on a plain run. remote-tests.bash's header and --mac-bin help say the same instead of 'the universal build'.
+	- Test case: none new. [dgbze] already pins the plain run's --mac-bin call. The rest is prose, which no check reads.
+	- Swept: README.md, contributing.md, cicd/config.bash and cicd/remote-tests.bash for 'universal' and --mac-bin. README and config.bash already say Intel only on a plain run.
+	- Verified: markdownlint and mdcheck clean on contributing.md. --backlog-run-quick lint suite passed.
+	- Acceptance signoff: Self-closed: mechanical doc fix to match the code.
+	- Closed: 20261210-101846
+	- Commit: 90cc4b3
 
 - A 2.x file whose line 1 is only a second byte-order mark converts, and loses the name on line 2
 	- ID: 2026120819491081
@@ -12363,6 +12339,30 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Test case: [ddf4q] and [ddf4r] in test.bash.
 	- Acceptance signoff: Self-closed: the intent was clear, and its tests fail before and pass after.
 	- Closed: 20261003-145130
+
+- Code Review 20261209 enhancement 1: Nothing fails when moved2x's re-read loop stops early or always runs
+	- ID: 2026120915011160
+	- Type: Enhancement
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261209-150111
+	- Opened by:
+	- Related IDs: 2026120818224805
+	- Target OS: All
+	- Requirements [Feature]: A test that fails when the stop or the start check of moved2x's re-read loop changes. 2 such mutants change the Fix and still pass [dgc9m], [dgc9k] and [dg532]. One adds a 'Line 7 then reads differently' note the real code doesn't give, in 159 generated files a minute.
+	- Origin: 4fc39f3 (Code Review 20261208 enhancement 1), in the delta. Confirmed by mutation.
+	- Note: [dg532] checks the note only when the copy follows the whole file, which is when the loop never runs.
+	- Closed reason: Done
+	- Actual fix [Feature]: Go [dgejf] holds the Fix to the same lines in both readings, on 3 files where the copy can't follow the file with the #. A merged path after the # leaves nothing said, a line that moves before it is named, and items that attach above the # leave nothing said. Each case also checks the copy can't follow the line it is built on, so it stays a case the loop has to cut. No code change.
+	- Decisions: The 2 mutants are 'stops after the first read' (the end check always true) and 'compares past a line it can't follow up to the #' (the return 0 dropped). The issue doesn't give the review's exact mutants, so these 2 are the ones that change the Fix without hanging. A table of files rather than a fuzz property, since a property would need its own copy of the loop to know where the readings are cut. The case that names a line is held to the real module, which reads that line differently with the #.
+	- Test case: Go [dgejf] TestOld2xHashFixReadsOverSameLines.
+	- Verified: [dgejf] passes on the code as it is. It fails with the end check made always true (the merged path case gets 'Line 5 then reads differently'), and with the return on a line it can't follow up to the # dropped (the items case gets 'Line 4 then reads differently'). [dgc9m] and [dgc9k] pass under both. Quick gate lint and unit passed. gosec 32.
+	- Swept: moved2x is the one place that reads 2 texts over a shared span. readAbove2x's loop cuts one text only, and was left alone.
+	- Branch: dec10-2026120915011160
+	- Acceptance signoff: Self-closed: the new check fails under both mutants and passes on the code.
+	- Closed: 20261210-102645
+	- Commit: 2b9713c
 
 - Code Review 20261208 enhancement 1: The 'Put a # at the start of line N' Fix for a kept 2.x file can move the lines after it into the block above
 	- ID: 2026120818224805
