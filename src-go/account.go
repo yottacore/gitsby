@@ -373,7 +373,7 @@ func ghStartsGit(args []string) bool {
 }
 
 // ghGroupNames are cobra's other names for a group in ghGitCommands or ghBuiltins, which list each group under the name gh 2.96 gives it. gh files a nested alias under the group itself, so 'ext zz' runs for 'gh ext zz', 'gh extension zz' and 'gh extensions zz' alike.
-var ghGroupNames = map[string]string{"ext": "extension", "extensions": "extension", "skills": "skill"}
+var ghGroupNames = map[string]string{"ext": "extension", "extensions": "extension", "skills": "skill", "cs": "codespace", "rs": "ruleset", "at": "attestation"}
 
 // ghGroup is the name gh gives the group a command word names, or the word itself.
 func ghGroup(word string) string {
@@ -388,20 +388,20 @@ func ghCommandWords(args []string) []int { return cobraCommandWords(args, "--hel
 
 // cobraCommandWords is where the first 2 command words sit in args, as cobra 1.10's Find reads them, with topBools the top level's bools. The second is looked for in args without the first, from the start again, as Find does one level down, where gh's and glab's groups have only --help.
 func cobraCommandWords(args []string, topBools ...string) []int {
-	first := cobraNextWord(args, -1, topBools...)
+	first := cobraNextWord(args, nil, topBools...)
 	if first < 0 {
 		return nil
 	}
-	if second := cobraNextWord(args, first, "--help"); second >= 0 {
+	if second := cobraNextWord(args, []int{first}, "--help"); second >= 0 {
 		return []int{first, second}
 	}
 	return []int{first}
 }
 
-// cobraNextWord is the index of the first command word in args, leaving out index gone, as cobra's stripFlags finds it for gh and glab: a '--name' or '-x' with no '=' takes the next word as its value, unless it's one of bools, spelled as typed, so a flag cobra doesn't know takes one too. 'pr -b xx checkout' is checkout with -b xx, and an empty word is none. -1 for none. Backlog 2026120718074386, 2026120720544548.
-func cobraNextWord(args []string, gone int, bools ...string) int {
+// cobraNextWord is the index of the first command word in args, leaving out the indexes in gone, as cobra's stripFlags finds it for gh and glab: a '--name' or '-x' with no '=' takes the next word as its value, unless it's one of bools, spelled as typed, so a flag cobra doesn't know takes one too. 'pr -b xx checkout' is checkout with -b xx, and an empty word is none. -1 for none. Backlog 2026120718074386, 2026120720544548.
+func cobraNextWord(args []string, gone []int, bools ...string) int {
 	for i := 0; i < len(args); i++ {
-		if i == gone {
+		if slices.Contains(gone, i) {
 			continue
 		}
 		switch a := args[i]; {
@@ -413,26 +413,49 @@ func cobraNextWord(args []string, gone int, bools ...string) int {
 		case strings.Contains(a, "="):
 		case slices.Contains(bools, a):
 		case strings.HasPrefix(a, "--") || len(a) == 2:
-			if i++; i == gone {
-				i++
+			for i++; slices.Contains(gone, i); i++ {
 			}
 		}
 	}
 	return -1
 }
 
-// ghBuiltins are gh 2.96's own command words with cobra's aliases for them, the top level under "" and the subcommands of the groups ghGitCommands names, each under the name ghGroup gives it. gh refuses an alias that a built-in has the name of, so a word here is never one, and raw gh reads gh's aliases only for a word that isn't here. A command gh adds later costs that one read and nothing else.
+// ghBuiltins are gh 2.96's own command words with cobra's aliases for them: the top level under "", and the subcommands of every group gh takes a nested alias under, each under the name ghGroup gives it, from 'gh reference', each command's ALIASES, and the hidden ones gh refuses an alias for. 'repo autolink' and the like are groups one level down. agent-task and 'codespace ports' run by themselves, so gh takes no alias under them. gh refuses an alias that a built-in has the name of, so a word here is never one, and raw gh reads gh's aliases only for a word that isn't here. A command gh adds later costs that one read and nothing else. [dgeg4] checks the lists against gh's own.
 var ghBuiltins = map[string][]string{
-	"":          {"accessibility", "actions", "agent", "agent-task", "agent-tasks", "agents", "alias", "api", "at", "attestation", "auth", "browse", "cache", "codespace", "completion", "config", "copilot", "cs", "discussion", "environment", "exit-codes", "ext", "extension", "extensions", "formatting", "gist", "gpg-key", "help", "issue", "label", "licenses", "mintty", "org", "pr", "preview", "project", "reference", "release", "repo", "rs", "ruleset", "run", "search", "secret", "skill", "skills", "ssh-key", "status", "telemetry", "variable", "version", "workflow"},
-	"pr":        {"checkout", "checks", "close", "co", "comment", "create", "diff", "edit", "list", "lock", "ls", "merge", "new", "ready", "reopen", "revert", "review", "status", "unlock", "update-branch", "view"},
-	"repo":      {"archive", "autolink", "clone", "create", "delete", "deploy-key", "edit", "fork", "gitignore", "license", "list", "ls", "new", "read-dir", "read-file", "rename", "set-default", "sync", "unarchive", "view"},
-	"issue":     {"close", "comment", "create", "delete", "develop", "edit", "list", "lock", "ls", "new", "pin", "reopen", "status", "transfer", "unlock", "unpin", "view"},
-	"gist":      {"clone", "create", "delete", "edit", "list", "ls", "new", "rename", "view"},
-	"extension": {"browse", "create", "exec", "install", "list", "ls", "remove", "search", "uninstall", "upgrade"},
-	"skill":     {"add", "install", "list", "ls", "preview", "publish", "search", "show", "update"},
+	"":                {"accessibility", "actions", "agent", "agent-task", "agent-tasks", "agents", "alias", "api", "at", "attestation", "auth", "browse", "cache", "codespace", "completion", "config", "copilot", "cs", "discussion", "environment", "exit-codes", "ext", "extension", "extensions", "formatting", "gist", "gpg-key", "help", "issue", "label", "licenses", "mintty", "org", "pr", "preview", "project", "reference", "release", "repo", "rs", "ruleset", "run", "search", "secret", "skill", "skills", "ssh-key", "status", "telemetry", "variable", "version", "workflow"},
+	"alias":           {"delete", "import", "list", "ls", "set"},
+	"attestation":     {"download", "trusted-root", "verify"},
+	"auth":            {"git-credential", "login", "logout", "refresh", "setup-git", "status", "switch", "token"},
+	"cache":           {"delete", "list", "ls"},
+	"codespace":       {"code", "cp", "create", "delete", "edit", "jupyter", "list", "logs", "ls", "ports", "rebuild", "select", "ssh", "stop", "view"},
+	"config":          {"clear-cache", "get", "list", "ls", "set"},
+	"discussion":      {"comment", "create", "edit", "list", "ls", "view"},
+	"extension":       {"browse", "create", "exec", "install", "list", "ls", "remove", "search", "uninstall", "upgrade"},
+	"gist":            {"clone", "create", "delete", "edit", "list", "ls", "new", "rename", "view"},
+	"gpg-key":         {"add", "delete", "list", "ls"},
+	"issue":           {"close", "comment", "create", "delete", "develop", "edit", "list", "lock", "ls", "new", "pin", "reopen", "status", "transfer", "unlock", "unpin", "view"},
+	"label":           {"clone", "create", "delete", "edit", "list", "ls"},
+	"org":             {"list", "ls"},
+	"pr":              {"checkout", "checks", "close", "co", "comment", "create", "diff", "edit", "list", "lock", "ls", "merge", "new", "ready", "reopen", "revert", "review", "status", "unlock", "update-branch", "view"},
+	"preview":         {"prompter"},
+	"project":         {"close", "copy", "create", "delete", "edit", "field-create", "field-delete", "field-list", "item-add", "item-archive", "item-create", "item-delete", "item-edit", "item-list", "link", "list", "ls", "mark-template", "unlink", "view"},
+	"release":         {"create", "delete", "delete-asset", "download", "edit", "list", "ls", "new", "upload", "verify", "verify-asset", "view"},
+	"repo":            {"archive", "autolink", "clone", "create", "credits", "delete", "deploy-key", "edit", "fork", "garden", "gitignore", "license", "list", "ls", "new", "read-dir", "read-file", "rename", "set-default", "sync", "unarchive", "view"},
+	"repo autolink":   {"create", "delete", "list", "ls", "new", "view"},
+	"repo deploy-key": {"add", "delete", "list", "ls"},
+	"repo gitignore":  {"list", "ls", "view"},
+	"repo license":    {"list", "ls", "view"},
+	"ruleset":         {"check", "list", "ls", "view"},
+	"run":             {"cancel", "delete", "download", "list", "ls", "rerun", "view", "watch"},
+	"search":          {"code", "commits", "issues", "prs", "repos"},
+	"secret":          {"delete", "list", "ls", "remove", "set"},
+	"skill":           {"add", "install", "list", "ls", "preview", "publish", "search", "show", "update"},
+	"ssh-key":         {"add", "delete", "list", "ls"},
+	"variable":        {"delete", "get", "list", "ls", "remove", "set"},
+	"workflow":        {"disable", "enable", "list", "ls", "run", "view"},
 }
 
-// ghAliasAt is the alias gh args start with, as isAlias names them, and the args without its words, as gh hands them to it: a top-level one, or one under a group of ghBuiltins, such as 'pr c'. A nested one is named by the group's own name, as parseGhAliases keys it. A name that a built-in has is no alias, as gh doesn't take it as one.
+// ghAliasAt is the alias gh args start with, as isAlias names them, adn the args without its words, as gh hands them to it: a top-level one, or one under a group of ghBuiltins, such as 'pr c' or 'repo autolink c'. A nested one is named by the group's own name, as parseGhAliases keys it. A name that a built-in has is no alias, as gh doesn't take it as one.
 func ghAliasAt(args []string, isAlias func(name string) bool) (name string, rest []string, ok bool) {
 	at := ghCommandWords(args)
 	if len(at) == 0 {
@@ -442,10 +465,20 @@ func ghAliasAt(args []string, isAlias func(name string) bool) (name string, rest
 	if slices.Contains(ghBuiltins[""], first) {
 		group := ghGroup(first)
 		subs, isGroup := ghBuiltins[group]
-		if !isGroup || len(at) < 2 || slices.Contains(subs, args[at[1]]) {
+		if !isGroup || len(at) < 2 {
 			return "", nil, false
 		}
-		name = group + " " + args[at[1]]
+		// One level down, as for 'repo autolink': cobra looks for the third word in args without the first 2.
+		if inner, nested := ghBuiltins[group+" "+args[at[1]]]; nested {
+			third := cobraNextWord(args, at, "--help")
+			if third < 0 || slices.Contains(inner, args[third]) {
+				return "", nil, false
+			}
+			group, at = group+" "+args[at[1]], append(at, third)
+		} else if slices.Contains(subs, args[at[1]]) {
+			return "", nil, false
+		}
+		name = group + " " + args[at[len(at)-1]]
 	} else {
 		name, at = first, at[:1]
 	}
@@ -577,7 +610,10 @@ func readGhAliases(args []string) {
 	}
 }
 
-// parseGhAliases reads what 'gh alias list' prints, one 'name: expansion' line each, as gh 2.96 writes them through yaml.v3. A value in a form it doesn't read, such as a block, counts as a shell alias, so it gets no GH_PATH.
+// ghAliasUnread is what parseGhAliases keeps for an alias whose value it can't read, such as a YAML block, and for 2 names of one alias that differ. It reads as a shell alias, so it gets no GH_PATH, and ghShellStateHost gives it no token (2026120915392201).
+const ghAliasUnread = "!"
+
+// parseGhAliases reads what 'gh alias list' prints, one 'name: expansion' line each, as gh 2.96 writes them through yaml.v3. A value in a form it doesn't read, such as a block, is kept as ghAliasUnread.
 func parseGhAliases(out string) map[string]string {
 	aliases := map[string]string{}
 	for line := range strings.Lines(out) {
@@ -591,7 +627,7 @@ func parseGhAliases(out string) map[string]string {
 		}
 		value, after, ok := yamlScalarAt(strings.TrimLeft(rest, " "), false)
 		if !ok || after != "" {
-			value = "!"
+			value = ghAliasUnread
 		}
 		// gh splits a name as it does an alias, so 'pr c' and 'pr  c' are one name, and files a nested one under its group, so 'ext c' and 'extension c' are too. Two such names run either one as gh picks, so they count as a shell alias unless both say the same.
 		if words, ok := ghSplitWords(key); ok && len(words) > 0 {
@@ -600,7 +636,7 @@ func parseGhAliases(out string) map[string]string {
 			}
 			name := strings.Join(words, " ")
 			if had, twice := aliases[name]; twice && had != value {
-				value = "!"
+				value = ghAliasUnread
 			}
 			aliases[name] = value
 		}
@@ -841,8 +877,13 @@ func tokenEnvVar(host string) string {
 
 // grantGh gives gh the token for host, and pins GH_HOST to host with it, in gh's environment alone. With no GH_HOST, gh 2.96 takes the only host in its hosts.yml as its default, which can be a ghe.com tenant that reads GH_TOKEN too (2026120915011296). Never called when the caller's GH_HOST names another host, since gh holds no token then.
 // No extension update check either: run on a terminal, gh 2.96 asks the host in the extension's manifest with the env token (2026120915011280).
+// Nor gh's own, off github.com: a Homebrew gh asks api.github.com for its latest release on a terminal, with the GH_TOKEN a *.ghe.com tenant's token is in. GH_ENTERPRISE_TOKEN never goes there (2026120916290743).
 func grantGh(host, token string) {
-	grantFor("gh", tokenEnvVar(host)+"="+token, "GH_HOST="+strings.ToLower(host), "GH_NO_EXTENSION_UPDATE_NOTIFIER=1")
+	kv := []string{tokenEnvVar(host) + "=" + token, "GH_HOST=" + strings.ToLower(host), "GH_NO_EXTENSION_UPDATE_NOTIFIER=1"}
+	if tokenEnvVar(host) == "GH_TOKEN" && !strings.EqualFold(host, "github.com") {
+		kv = append(kv, "GH_NO_UPDATE_NOTIFIER=1")
+	}
+	grantFor("gh", kv...)
 }
 
 // ghEnterpriseHost: gh reads GH_ENTERPRISE_TOKEN for this host rather than GH_TOKEN.
@@ -1183,12 +1224,17 @@ func (a *app) selectAccount(skipGhProbe bool) error {
 	return nil
 }
 
-// ghMayHold settles whether gh gets the token for credHost: not while it's pointed at another host, nor for a command that asks a host only gh's own files name (2026120915011280). A shell alias is left to 2026120915174535.
+// ghMayHold settles whether gh gets the token for credHost: not while it's pointed at another host, nor for a command that asks a host only gh's own files name (2026120915011280), nor for a shell alias whose text runs one, or runs auth status, which ghScopeAuth can't reach there (2026120915174535).
 func (a *app) ghMayHold(credHost string) {
 	a.acct.ghElsewhere = a.tokenElsewhere(a.ghPointedAt())
 	a.acct.ghStateHost = ""
-	if run, ok := a.ghRunArgs(); ok && a.acct.ghElsewhere == "" {
-		a.acct.ghStateHost = ghStateHost(run, tokenEnvVar(credHost) == "GH_TOKEN", ghCanPrompt)
+	ghToken := tokenEnvVar(credHost) == "GH_TOKEN"
+	switch run, ok := a.ghRunArgs(); {
+	case a.acct.ghElsewhere != "":
+	case ok:
+		a.acct.ghStateHost = ghStateHost(run, ghToken, ghCanPrompt)
+	default:
+		a.acct.ghStateHost = ghShellStateHost(a.acct.ghArgs, a.acct.ghAliases, strings.ToLower(credHost), ghToken, ghCanPrompt)
 	}
 	a.acct.ghToken = a.acct.ghElsewhere == "" && a.acct.ghStateHost == ""
 }

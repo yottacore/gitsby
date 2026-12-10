@@ -323,6 +323,48 @@ func TestOld2xHashFixSaysWhatMoves(t *testing.T) { // [dgc9m]
 	}
 }
 
+// Where the copy can't follow a line of the file with the # or without it, the 2 readings are held to the same lines, and a line up to the # that it can't follow leaves nothing to compare. Each case stops one way of breaking moved2x's re-read loop: stopping after the first read, or comparing past a line it can't follow. Code Review 20261209 enhancement 1.
+func TestOld2xHashFixReadsOverSameLines(t *testing.T) { // [dgejf]
+	for _, c := range []struct {
+		body, fix string
+		cant      int // the line of the file with the # the copy can't follow
+	}{
+		// With the #, the path on line 5 is a second one under the account, made equal to the first by its item, which the copy can't follow. Lines 1 to 4 read the same, so nothing is said.
+		{"account: w\n\tpath:\n\t\t* a\n(\n\tpath:\n\t\t* a\n\tuser: u\n", "Put a # at the start of line 4, then run this again.", 5},
+		// As above, but line 5 moves under the account first.
+		{"account: w\n\tpath:\n\t\t* a\n(\n\temail: e@x\n\tpath:\n\t\t* a\n", "Put a # at the start of line 4, then run this again. Line 5 then reads differently, since the old format ended a block at line 4.", 6},
+		// With the #, the items on lines 4 and 5 are line 2's, one in quotes it doesn't need, which the copy can't follow.
+		{"account: w\n\tname\n(\n\t\t* 'a'\n\t\t* b\n\tuser: u\n", "Put a # at the start of line 3, then run this again.", 2},
+	} {
+		body := c.body + shcl2Footer
+		cfg := writeConfig(t, body)
+		if cfg.migration == nil || cfg.migration.done || cfg.migration.fix != c.fix {
+			t.Errorf("%q:\n%+v\nwant the Fix %q", c.body, cfg.migration, c.fix)
+			continue
+		}
+		var n, moved int
+		if _, err := fmt.Sscanf(c.fix, "Put a # at the start of line %d", &n); err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(body, "\n")
+		lines[n-1] = "#" + lines[n-1]
+		hashed := strings.Join(lines, "\n")
+		// The case stays one the loop has to cut.
+		if _, cant := reading2x(body); cant != 0 {
+			t.Errorf("%q: the copy can't follow line %d", c.body, cant)
+		}
+		if _, cant := reading2x(hashed); cant != c.cant {
+			t.Errorf("%q with the #: the copy can't follow line %d, want %d", c.body, cant, c.cant)
+		}
+		// A line the Fix names reads differently in the real module too.
+		if _, err := fmt.Sscanf(c.fix[strings.Index(c.fix, ".")+1:], " Line %d then reads differently", &moved); err == nil {
+			if slices.Equal(pathsAt(realReading2x(body), moved), pathsAt(realReading2x(hashed), moved)) {
+				t.Errorf("%q: 2.x reads line %d the same with the #", c.body, moved)
+			}
+		}
+	}
+}
+
 // The copy of 2.x's reader reads each kind of line the way the real module does, or names the line as one it can't follow.
 func TestOld2xReadingCopy(t *testing.T) { // [dg531]
 	for _, c := range []struct {

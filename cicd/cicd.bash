@@ -160,7 +160,7 @@ fUsage(){ fEcho_Clean "$*" >&2; exit 2; }
 
 ## Parse options. cliArgs keeps them for the move into the memory scope.
 cliArgs=("$@")
-assumeYes=0; quiet=0; quick=0; leakcheck=0; leakOpt=""; doSync=1; doLint=1; doTest=1; doFuzz=1; doParity=1; doRemote=1; noRemote=0; cliMessage=""; remoteHosts=()
+assumeYes=0; quiet=0; quick=0; leakcheck=0; leakOpt=""; doSync=1; doLint=1; doTest=1; doFuzz=1; doParity=1; doRemote=1; noRemote=0; cliMessage=""; remoteHosts=(); remoteHostGiven=0
 gate=0; installHook=0; stageOpts=(); containerOpt=""; gateAreas=(); handsOff=""; aliasNote=""; keepTemp=0; listOnly=0
 while (($#)); do case "$1" in
 	-q|--quiet)               quiet=1; assumeYes=1; shift ;;   ## quiet + unattended; publish runs quiet too
@@ -174,7 +174,7 @@ while (($#)); do case "$1" in
 	--no-demogif)             DO_DEMOGIF=0; stageOpts+=("$1"); shift ;;
 	--no-remote)              doRemote=0; noRemote=1; stageOpts+=("$1"); shift ;;
 	--remote-host)            [[ -n "${2:-}" && "$2" != -* ]] || fUsage "--remote-host needs a box name, such as vmDebARM64"
-	                          remoteHosts+=("$2"); stageOpts+=("$1"); shift 2 ;;
+	                          remoteHosts+=("$2"); remoteHostGiven=1; stageOpts+=("$1"); shift 2 ;;
 	--no-publish)             GIT_PUBLISH=(); stageOpts+=("$1"); shift ;;
 	## What fits in about 10 minutes, and reaches no host but origin. Every cross-build is a few
 	## seconds, so they all stay. Sync and publish stay too, since origin is the repo's own host.
@@ -1145,8 +1145,11 @@ if ((listOnly)); then
 	((! doParity)) || [[ ! -f "${PARITY_CMD[0]:-}" ]] || fListTests "$(fStepOf parity)  Backwards compatibility" "${PARITY_CMD[0]}"
 	if ((doRemote)) && [[ -f "${REMOTE_TEST_CMD[0]:-}" ]]; then
 		fEcho_Clean
-		if ((${#remoteHosts[@]})); then fEcho_Clean "$(fStepOf remote)  Remote tests: the Go unit tests above, and the regression tests where the box runs them, on ${remoteHosts[*]} only"
-		else fEcho_Clean "$(fStepOf remote)  Remote tests: the Go unit tests above on every box, and the regression tests on ${REMOTE_MAC_HOSTS[*]%%:*} ${REMOTE_UNIX_HOSTS[*]%%:*}"; fi
+		## Same boxes as the plan line, with 'only' just for a --remote-host run.
+		remoteListNote="the Go unit tests above, and the regression tests where the box runs them,"
+		if ((remoteHostGiven)); then fEcho_Clean "$(fStepOf remote)  Remote tests: ${remoteListNote} on $(fRemotePlanBoxes) only"
+		elif ((${#remoteHosts[@]})); then fEcho_Clean "$(fStepOf remote)  Remote tests: ${remoteListNote} on $(fRemotePlanBoxes)"
+		else fEcho_Clean "$(fStepOf remote)  Remote tests: ${remoteListNote} on ${REMOTE_MAC_HOSTS[*]%%:*} ${REMOTE_UNIX_HOSTS[*]%%:*}; first free of ${REMOTE_WINDOWS_HOSTS[*]%%:*}"; fi
 	fi
 	fEcho_Clean
 	exit 0

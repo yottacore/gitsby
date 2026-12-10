@@ -236,9 +236,12 @@ func (a *app) glabTokenEnv(args []string) (gave bool, elsewhere string) {
 }
 
 // tokenElsewhere is the first of hosts that isn't the one this run's token is for, or nothing. A plain http URL's host, which glabURLHost marks, never is. Every hand-over to a tool that sends its token wherever it's pointed asks this first.
-func (a *app) tokenElsewhere(hosts []string) string {
+func (a *app) tokenElsewhere(hosts []string) string { return hostElsewhere(hosts, a.acct.credHost) }
+
+// hostElsewhere is tokenElsewhere for a token for tokenHost.
+func hostElsewhere(hosts []string, tokenHost string) string {
 	for _, x := range hosts {
-		if strings.HasPrefix(x, "http://") || !sameService(x, a.acct.credHost) {
+		if strings.HasPrefix(x, "http://") || !sameService(x, tokenHost) {
 			return x
 		}
 	}
@@ -293,11 +296,33 @@ func ghNamedHosts(args []string) []string {
 	if _, isGroup := ghBuiltins[ghGroup(firstOr(words))]; len(at) == 2 && !hasRow && (!isGroup || !ghBuiltin(words)) {
 		at = at[:1]
 	}
+	// A word gh takes as a folder, as with skill install's --from-local, isn't read as a repo (2026120915011212).
+	if place.localFlag != "" {
+		if local, odd := ghFlagOn(args, at, place.localFlag, place.valueFlags); local && !odd {
+			bare = nil
+		}
+	}
 	var hosts []string
 	add := func(h string) {
-		if h != "" {
+		if h != "" && !slices.Contains(hosts, h) {
 			hosts = append(hosts, h)
 		}
+	}
+	hostFlag := func(name string) bool { return name == "--hostname" || name == "-h" }
+	repoFlag := func(name string) bool {
+		return name == "--repo" || name == "-R" || slices.Contains(place.repoFlags, name)
+	}
+	takesValue := func(name string) bool {
+		return hostFlag(name) || repoFlag(name) || slices.Contains(place.valueFlags, name)
+	}
+	// Past a group's first letter, a letter takes a value as the command's ghShortValues row says, so '-tRevert docs/a/b' is a title. An h is --hostname only in the auth commands. Elsewhere it's --help, or repo create's --homepage, so a word such as '-lpriority:high' doesn't name host 'igh'.
+	auth := ghGroup(firstOr(words)) == "auth"
+	shorts, known := ghShortValues[strings.Join(append([]string{ghGroup(firstOr(words))}, words[min(1, len(words)):len(at)]...), " ")]
+	groupTakes := func(name string) bool {
+		if known {
+			return name == "-R" || strings.Contains(shorts, name[1:])
+		}
+		return takesValue(name) && (name != "-h" || auth)
 	}
 	dash, pos := false, 0
 	for i := 0; i < len(args); i++ {
@@ -321,36 +346,112 @@ func ghNamedHosts(args []string) []string {
 			add(h)
 			continue
 		}
-		name, val, hasVal := x, "", false
-		if strings.HasPrefix(x, "--") {
-			name, val, hasVal = cutFlag(x)
-		} else if len(x) > 2 {
-			name, val, hasVal = x[:2], strings.TrimPrefix(x[2:], "="), true
-		}
-		hostFlag := name == "--hostname" || name == "-h"
-		repoFlag := name == "--repo" || name == "-R" || slices.Contains(place.repoFlags, name)
-		if !hasVal && (hostFlag || repoFlag || slices.Contains(place.valueFlags, name)) {
-			if i+1 == len(args) {
-				break
-			}
-			i++
-			val, hasVal = args[i], true
-		}
+		var flags []ghFlag
 		switch {
-		case !hasVal:
-		case hostFlag:
-			add(val)
-		case repoFlag:
-			add(ghRepoHost(val))
+		case strings.HasPrefix(x, "--"):
+			name, val, hasVal := cutFlag(x)
+			flags = []ghFlag{{name, val, hasVal}}
+		case len(x) == 2:
+			flags = []ghFlag{{name: x}}
 		default:
-			add(glabURLHost(val))
+			// The first letter takes the rest as its value, as before, since a flag gh has that isn't in the row may, and then the group as pflag reads it.
+			flags = append([]ghFlag{{x[:2], strings.TrimPrefix(x[2:], "="), true}}, shortFlags(x, groupTakes)...)
+		}
+		takes, joined := takesValue, len(x) > 2 && !strings.HasPrefix(x, "--")
+		if joined {
+			takes = groupTakes
+		}
+		for k, f := range flags {
+			if !f.hasVal && takes(f.name) {
+				if i+1 == len(args) {
+					break
+				}
+				i++
+				f.val, f.hasVal = args[i], true
+				// With no ghShortValues row, the letters before it might take a value gh has, so the next word might be a bare one.
+				if joined && !known && bare != nil && !place.firstOnly {
+					add(bare(f.val))
+				}
+			}
+			switch {
+			case !f.hasVal:
+			case hostFlag(f.name) && (k == 0 || !joined || f.name != "-h" || auth):
+				add(f.val)
+			case repoFlag(f.name):
+				add(ghRepoHost(f.val))
+			default:
+				add(glabURLHost(f.val))
+			}
 		}
 	}
 	return hosts
 }
 
+// ghFlag is one flag a gh or glab word gives, with its value when it has one.
+type ghFlag struct {
+	name, val string
+	hasVal    bool
+}
+
+// shortFlags is the flags a word starting with one dash gives, as pflag 1.0 reads a group of them for gh and glab: each letter is a flag, a bool unless takesValue says it takes a value, and that one takes the rest of the word, or the next word when nothing's left, which comes back with no value. A letter with '=' and more after it takes what follows the '=', bool or not. So '-dR x' is -d and '-R x', and '-sh x' is -s and '-h x' (2026120915392201).
+func shortFlags(x string, takesValue func(name string) bool) []ghFlag {
+	var flags []ghFlag
+	for i := 1; i < len(x); i++ {
+		name, rest := "-"+x[i:i+1], x[i+1:]
+		switch {
+		case len(rest) > 1 && rest[0] == '=':
+			return append(flags, ghFlag{name, rest[1:], true})
+		case !takesValue(name):
+			flags = append(flags, ghFlag{name: name})
+		case rest != "":
+			return append(flags, ghFlag{name, rest, true})
+		default:
+			return append(flags, ghFlag{name: name})
+		}
+	}
+	return flags
+}
+
+// ghFlagOn is whether bool flag name is on in args, as pflag reads it: the last one given wins, and '--x=false' is off. The command words at are skipped, a value flag's next word is its value, and nothing past a '--' is read. odd is whether the last value given isn't a bool, which gh refuses.
+func ghFlagOn(args []string, at []int, name string, valueFlags []string) (on, odd bool) {
+	for i := 0; i < len(args); i++ {
+		x := args[i]
+		if x == "--" {
+			break
+		}
+		if slices.Contains(at, i) {
+			continue
+		}
+		n, val, hasVal := cutFlag(x)
+		switch {
+		case n == name && hasVal:
+			b, err := strconv.ParseBool(val)
+			on, odd = b, err != nil
+		case n == name:
+			on, odd = true, false
+		case !hasVal && slices.Contains(valueFlags, n):
+			i++
+		}
+	}
+	return on, odd
+}
+
 // ghShellAliasHosts is every host raw gh's args name where gh can't expand them, as for a shell alias: each word, and each flag's value in '--x=value', '-xvalue' and '-x=value', read as gh reads a repo, both as repo clone does and as its other commands do, since what the alias runs may take any of them as one (2026120818224971, 2026120915011263). With no flag table, a joined short flag group such as '-cpHOST/a/b' reads with its letters on the front of the host, so it's refused. Then whatever ghNamedHosts reads, such as --hostname.
 func ghShellAliasHosts(args []string) []string {
+	hosts := ghShellWordHosts(args)
+	// An unquoted $* or $1 in the alias splits a word again on blanks, so 'x intranet:a/b' runs as 2 words (2026120918121559).
+	var split []string
+	for _, x := range args {
+		split = append(split, strings.FieldsFunc(x, func(r rune) bool { return r == ' ' || r == '\t' || r == '\n' })...)
+	}
+	if !slices.Equal(split, args) {
+		hosts = append(hosts, ghShellWordHosts(split)...)
+	}
+	return hosts
+}
+
+// ghShellWordHosts does what ghShellAliasHosts does for the words as given, different than the split ones.
+func ghShellWordHosts(args []string) []string {
 	var hosts []string
 	dash := false
 	for _, x := range args {
@@ -407,6 +508,7 @@ type ghRepoPlace struct {
 	colon      bool     // a word with a colon is a URL, so 'host:owner/repo' names a host, as repo clone reads it
 	repoFlags  []string // flags whose value gh takes as a repo
 	valueFlags []string // the command's other flags that take a value, so the value isn't counted as a bare word
+	localFlag  string   // a bool flag that makes gh take the bare words as folders, so none is read
 }
 
 // ghRepoPlaces are gh 2.96's commands that take a repo in a bare word or a flag of their own, keyed by group and subcommand, with cobra's other names for them. -R, --repo and --hostname count in every command. Only the rows with firstOnly need every flag that takes a value, since one left out there moves the repo past the first place; elsewhere it costs no more than a value read as a repo.
@@ -436,7 +538,7 @@ var ghRepoPlaces = map[string]ghRepoPlace{
 
 var (
 	ghRepoCreate   = ghRepoPlace{repoFlags: []string{"-p", "--template"}, valueFlags: []string{"-d", "--description", "--homepage", "-t", "--team", "-g", "--gitignore", "-l", "--license", "-s", "--source", "-r", "--remote"}}
-	ghSkillInstall = ghRepoPlace{firstOnly: true, valueFlags: []string{"--agent", "--scope", "--pin", "--dir"}}
+	ghSkillInstall = ghRepoPlace{firstOnly: true, valueFlags: []string{"--agent", "--scope", "--pin", "--dir"}, localFlag: "--from-local"}
 )
 
 // ghStateRow is one of gh 2.96's commands that asks a host it reads from its own files rather than from the command line, so raw gh can't tell where the token would go.
@@ -448,7 +550,7 @@ type ghStateRow struct {
 	valueFlags  []string // the command's flags that take a value, so their next word isn't read as a flag
 }
 
-// ghStateHosts are gh 2.96's commands that ask a host from gh's own files: an extension's manifest.yml or git origin, an installed skill's SKILL.md, or a published skill's upstream. gh sends the env token to any host its rule covers, whatever GH_HOST says, so gh gets no token for them (2026120915011280). design.md's second table under the credentials table has a row for each.
+// ghStateHosts are gh 2.96's commands that ask a host from gh's own files or the repo's remotes: an extension's manifest.yml or git origin, an installed skill's SKILL.md, a published skill's upstream, or the remote skill publish picks. gh sends the env token to any host its rule covers, whatever GH_HOST says, so gh gets no token for them (2026120915011280). design.md's second table under the credentials table has a row for each.
 var ghStateHosts = map[string]ghStateRow{
 	"extension upgrade": {why: "gh extension upgrade asks the host each extension came from"},
 	// With --force, gh upgrades an installed extension of the same name, whatever owner the repo names, from the host in that extension's manifest.
@@ -456,6 +558,8 @@ var ghStateHosts = map[string]ghStateRow{
 	"skill update":      {why: "gh skill update asks the host each skill came from", ghTokenOnly: true},
 	"skill install":     ghSkillFollow,
 	"skill add":         ghSkillFollow,
+	// gh takes the first remote on github.com or a *.ghe.com host, upstream first, so GH_HOST's remote rule never sees it (2026120916290111).
+	"skill publish": {why: "gh skill publish asks the host of the repo's first GitHub remote", ghTokenOnly: true},
 }
 
 var ghSkillFollow = ghStateRow{why: "gh skill install may follow a skill to the host it was first published on", ghTokenOnly: true, onFlag: "--upstream", mayFollow: true, valueFlags: ghSkillInstall.valueFlags}
@@ -473,34 +577,358 @@ func ghStateHost(args []string, ghToken bool, canPrompt func() bool) string {
 	if row.onFlag == "" {
 		return row.why
 	}
-	// Both are bools, so the last one given wins, and '--x=false' is off. A value flag's next word is its value, as cobra reads it.
-	on, local := false, false
-	for i := 0; i < len(args); i++ {
-		x := args[i]
-		if x == "--" {
-			break
-		}
-		if slices.Contains(at, i) {
-			continue
-		}
-		name, val, hasVal := cutFlag(x)
-		set, err := true, error(nil)
-		if hasVal {
-			set, err = strconv.ParseBool(val)
-		}
-		switch {
-		case name == row.onFlag:
-			on = set || err != nil
-		case row.mayFollow && name == "--from-local":
-			local = set && err == nil
-		case !hasVal && slices.Contains(row.valueFlags, name):
-			i++
-		}
+	// A value gh can't read as a bool counts as on for the row's flag, and as off for --from-local, on the side of no token.
+	on, odd := ghFlagOn(args, at, row.onFlag, row.valueFlags)
+	on = on || odd
+	local := false
+	if row.mayFollow {
+		l, lodd := ghFlagOn(args, at, "--from-local", row.valueFlags)
+		local = l && !lodd
 	}
 	if local || !on && (!row.mayFollow || !canPrompt()) {
 		return ""
 	}
 	return row.why
+}
+
+// ghAuthWalkWhy is raw gh's reason when a gh it can't scope runs auth status, which checks every host in hosts.yml with the token it holds.
+const ghAuthWalkWhy = "gh auth status checks every host gh is logged in to"
+
+// ghShellStateHost is why gh mustn't hold the token for raw gh args that start with a shell alias, or nothing: what the alias runs includes a gh command that asks a host its command line doesn't name, auth status without --hostname on the account's host, or a ghStateHosts row (2026120915174535), or its text has a part ghShellLines can't follow, or parseGhAliases couldn't read it (2026120915392201). gitsby can't run the shell, so the alias's text is read by ghShellLines, and a gh alias one of its lines starts with is read the same way, 8 deep.
+func ghShellStateHost(args []string, aliases map[string]string, host string, ghToken bool, canPrompt func() bool) string {
+	return ghShellStateHostAt(args, aliases, host, ghToken, canPrompt, 0)
+}
+
+func ghShellStateHostAt(args []string, aliases map[string]string, host string, ghToken bool, canPrompt func() bool, depth int) string {
+	if run := ghExpandAliases(args, aliases); run != nil {
+		// A line's own command is known, so its flags read as that command's, as '-sh x' for auth token.
+		if x := hostElsewhere(ghNamedHosts(run), host); x != "" {
+			return "gh is pointed at " + printable(x)
+		}
+		if why := ghStateHost(run, ghToken, canPrompt); why != "" {
+			return why
+		}
+		if !slices.Equal(ghScopeAuth(run, nil, host), run) {
+			return ghAuthWalkWhy
+		}
+		return ""
+	}
+	if depth == 8 {
+		return "a gh shell alias runs too many others to read"
+	}
+	isAlias := func(name string) bool { _, ok := aliases[name]; return ok }
+	// Through the plain aliases in front of it, as gh expands them, to the shell one.
+	for range 8 {
+		name, rest, ok := ghAliasAt(args, isAlias)
+		if !ok {
+			return ""
+		}
+		text := aliases[name]
+		if text == ghAliasUnread {
+			return "gitsby can't read the gh shell alias " + name
+		}
+		if strings.HasPrefix(text, "!") {
+			lines, envHosts, odd := ghShellLines(text[1:], rest)
+			if odd != "" {
+				return "gitsby can't follow " + odd + " in the gh shell alias " + name
+			}
+			if x := hostElsewhere(envHosts, host); x != "" {
+				return "gh is pointed at " + printable(x) + ", through the gh shell alias " + name
+			}
+			for _, line := range lines {
+				// A line that changes gh's aliases leaves the ones read for the lines after it stale.
+				if at := ghCommandWords(line); len(at) == 2 && line[at[0]] == "alias" && line[at[1]] != "list" && line[at[1]] != "ls" {
+					return "gitsby can't follow 'gh alias " + printable(line[at[1]]) + "' in the gh shell alias " + name
+				}
+				if why := ghShellStateHostAt(line, aliases, host, ghToken, canPrompt, depth+1); why != "" {
+					return why + ", through the gh shell alias " + name
+				}
+			}
+			return ""
+		}
+		if args = ghExpandAliases(args, map[string]string{name: text}); args == nil {
+			return ""
+		}
+	}
+	return "a gh alias runs too many others to read"
+}
+
+// ghShellCommands are the commands other than gh that a gh shell alias's text may run and keep the token: each takes no host, starts no gh, and leaves nothing a later line reads. Kept small on purpose, since anything else gets no token (2026120915392201).
+var ghShellCommands = []string{"cat", "cut", "echo", "grep", "head", "jq", "printf", "tail", "tr", "wc"}
+
+// shellAssignRE is a NAME= that sh reads as an assignment ahead of a command.
+var shellAssignRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+
+// ghShellLines is each gh command line a shell alias's text runs, for ghShellStateHost, the hosts a GH_HOST= or GH_REPO= ahead of a command names, and the first part of the text it can't follow, or nothing. gh runs the text with sh, the alias's args after it, so $@, $* and $1 to $9 are those args, split and quoted as sh does. It reads only a few forms, and anything else is odd, so the alias gets no token: commands joined by ; & && || | and newlines, words with quotes, backslashes and those args, a redirect to a file, a # comment, a non-empty GH_HOST= or GH_REPO= ahead of a command, and as a command gh, by name or path, or one of ghShellCommands. Every line counts as run (2026120915392201).
+func ghShellLines(text string, args []string) (lines [][]string, envHosts []string, odd string) {
+	r := &shellRead{s: text, args: args}
+	var cmd []string
+	named := false
+	endCmd := func() string {
+		name := firstOr(cmd)
+		run := cmd
+		cmd, named = nil, false
+		switch {
+		case len(run) == 0:
+		case name == "gh" || strings.HasSuffix(name, "/gh") || strings.EqualFold(name, "gh.exe") || strings.HasSuffix(strings.ToLower(name), "/gh.exe"):
+			lines = append(lines, run[1:])
+		case !slices.Contains(ghShellCommands, name):
+			return name
+		}
+		return ""
+	}
+	quote := func(x string) string { return "'" + printable(x) + "'" }
+	for r.i < len(r.s) {
+		c := r.s[r.i]
+		switch {
+		case c == ' ' || c == '\t':
+			r.i++
+		case strings.HasPrefix(r.s[r.i:], "\\\n"):
+			r.i += 2
+		case strings.IndexByte("\n;&|", c) >= 0:
+			r.i++
+			if x := endCmd(); x != "" {
+				return nil, nil, quote(x)
+			}
+		case c == '#':
+			for r.i < len(r.s) && r.s[r.i] != '\n' {
+				r.i++
+			}
+		case c == '<' || c == '>':
+			if x := r.redirect(); x != "" {
+				return nil, nil, x
+			}
+		case !named && shellAssignRE.MatchString(r.s[r.i:]):
+			name := shellAssignRE.FindString(r.s[r.i:])
+			r.i += len(name)
+			r.fields = nil
+			if x := r.word(true); x != "" {
+				return nil, nil, x
+			}
+			val := strings.Join(r.fields, "")
+			switch {
+			case val == "" || name != "GH_HOST=" && name != "GH_REPO=":
+				return nil, nil, quote(name)
+			case name == "GH_HOST=":
+				envHosts = append(envHosts, val)
+			case ghRepoHost(val) != "":
+				envHosts = append(envHosts, ghRepoHost(val))
+			}
+		default:
+			start := r.i
+			r.fields = nil
+			if x := r.word(false); x != "" {
+				return nil, nil, x
+			}
+			// Digits right ahead of < or > are the descriptor it opens.
+			if r.i < len(r.s) && (r.s[r.i] == '<' || r.s[r.i] == '>') && strings.Trim(r.s[start:r.i], "0123456789") == "" {
+				continue
+			}
+			named = true
+			cmd = append(cmd, r.fields...)
+		}
+	}
+	if x := endCmd(); x != "" {
+		return nil, nil, quote(x)
+	}
+	return lines, envHosts, ""
+}
+
+// shellRead reads a gh shell alias's text for ghShellLines, a word at a time.
+type shellRead struct {
+	s      string
+	i      int
+	args   []string
+	fields []string        // the word's fields so far
+	cur    strings.Builder // the field being read
+	has    bool            // cur is a field, an empty one too, as after ""
+}
+
+func (r *shellRead) lit(x string) {
+	r.cur.WriteString(x)
+	r.has = true
+}
+
+func (r *shellRead) end() {
+	if r.has {
+		r.fields = append(r.fields, r.cur.String())
+		r.cur.Reset()
+		r.has = false
+	}
+}
+
+func (r *shellRead) arg(n byte) string {
+	if i := int(n - '1'); i < len(r.args) {
+		return r.args[i]
+	}
+	return ""
+}
+
+// split adds what an unquoted $ gives, which sh splits on blanks. Globs in it aren't expanded, per 2026120918121559.
+func (r *shellRead) split(x string) {
+	blank := func(c rune) bool { return c == ' ' || c == '\t' || c == '\n' }
+	if x == "" {
+		return
+	}
+	if blank(rune(x[0])) {
+		r.end()
+	}
+	for k, piece := range strings.FieldsFunc(x, blank) {
+		if k > 0 {
+			r.end()
+		}
+		r.lit(piece)
+	}
+	if blank(rune(x[len(x)-1])) {
+		r.end()
+	}
+}
+
+// param reads the $ at r.i: $1 to $9, $@ or $*, braced or not. Anything else, such as $HOME, $0, $# or $(, is odd.
+func (r *shellRead) param() (kind byte, odd string) {
+	rest := r.s[r.i+1:]
+	switch {
+	case rest != "" && strings.IndexByte("123456789@*", rest[0]) >= 0:
+		r.i += 2
+		return rest[0], ""
+	case len(rest) >= 3 && rest[0] == '{' && rest[2] == '}' && strings.IndexByte("123456789@*", rest[1]) >= 0:
+		r.i += 4
+		return rest[1], ""
+	}
+	n := 1
+	for n < len(rest) && n < 32 && (rest[n] == '_' || unicode.IsLetter(rune(rest[n])) || unicode.IsDigit(rune(rest[n]))) && (rest[0] == '_' || unicode.IsLetter(rune(rest[0]))) {
+		n++
+	}
+	return 0, "'$" + printable(rest[:min(n, len(rest))]) + "'"
+}
+
+// word reads one word at r.i into r.fields, up to a blank or an operator. An assignment's value isn't split, as in sh.
+func (r *shellRead) word(assign bool) (odd string) {
+	for r.i < len(r.s) {
+		c := r.s[r.i]
+		switch {
+		case strings.IndexByte(" \t\n;&|<>", c) >= 0:
+			r.end()
+			return ""
+		case c == '\'':
+			j := strings.IndexByte(r.s[r.i+1:], '\'')
+			if j < 0 {
+				return "an open quote"
+			}
+			r.lit(r.s[r.i+1 : r.i+1+j])
+			r.i += j + 2
+		case c == '"':
+			if x := r.quoted(assign); x != "" {
+				return x
+			}
+		case c == '\\':
+			if r.i+1 == len(r.s) {
+				return "a backslash at the end"
+			}
+			if r.s[r.i+1] != '\n' {
+				r.lit(r.s[r.i+1 : r.i+2])
+			}
+			r.i += 2
+		case c == '$':
+			kind, x := r.param()
+			switch {
+			case x != "":
+				return x
+			case kind == '@' || kind == '*':
+				if assign {
+					r.lit(strings.Join(r.args, " "))
+				} else {
+					r.split(strings.Join(r.args, " "))
+				}
+			case assign:
+				r.lit(r.arg(kind))
+			default:
+				r.split(r.arg(kind))
+			}
+		case c == '{' && shellPlaceholderRE.MatchString(r.s[r.i:]):
+			// gh api's {owner} and the like, which neither dash nor bash expands, with no comma or .. inside.
+			m := shellPlaceholderRE.FindString(r.s[r.i:])
+			r.lit(m)
+			r.i += len(m)
+		case strings.IndexByte("`()*?[]{}~!", c) >= 0:
+			return "'" + string(c) + "'"
+		default:
+			r.lit(r.s[r.i : r.i+1])
+			r.i++
+		}
+	}
+	r.end()
+	return ""
+}
+
+// shellPlaceholderRE is a {name} in a word, which sh leaves as it is.
+var shellPlaceholderRE = regexp.MustCompile(`^\{[A-Za-z_]+\}`)
+
+// quoted reads the double-quoted part at r.i, where $ is still read and a backquote is odd. "$@" gives each arg as a field of its own, and nothing at all with no args.
+func (r *shellRead) quoted(assign bool) (odd string) {
+	r.i++
+	onlyAt, sawAt := true, false
+	for r.i < len(r.s) {
+		c := r.s[r.i]
+		switch {
+		case c == '"':
+			r.i++
+			if !onlyAt || !sawAt {
+				r.has = true
+			}
+			return ""
+		case c == '\\' && r.i+1 < len(r.s) && strings.IndexByte("$`\"\\\n", r.s[r.i+1]) >= 0:
+			if r.s[r.i+1] != '\n' {
+				r.lit(r.s[r.i+1 : r.i+2])
+			}
+			onlyAt = false
+			r.i += 2
+		case c == '`':
+			return "'`'"
+		case c == '$':
+			kind, x := r.param()
+			switch {
+			case x != "":
+				return x
+			case kind == '@' && !assign:
+				sawAt = true
+				for k, a := range r.args {
+					if k > 0 {
+						r.fields = append(r.fields, r.cur.String())
+						r.cur.Reset()
+					}
+					r.lit(a)
+				}
+			case kind == '@' || kind == '*':
+				onlyAt = false
+				r.lit(strings.Join(r.args, " "))
+			default:
+				onlyAt = false
+				r.lit(r.arg(kind))
+			}
+		default:
+			onlyAt = false
+			r.lit(r.s[r.i : r.i+1])
+			r.i++
+		}
+	}
+	return "an open quote"
+}
+
+// redirect reads the redirect at r.i, < > >> <> >| <& or >&, and the file or descriptor after it, which gh never reads. A here-document is odd.
+func (r *shellRead) redirect() (odd string) {
+	if strings.HasPrefix(r.s[r.i:], "<<") {
+		return "'<<'"
+	}
+	r.i++
+	if r.i < len(r.s) && strings.IndexByte("<>&|", r.s[r.i]) >= 0 {
+		r.i++
+	}
+	for r.i < len(r.s) && (r.s[r.i] == ' ' || r.s[r.i] == '\t') {
+		r.i++
+	}
+	r.fields = nil
+	return r.word(false)
 }
 
 // ghCanPrompt is whether gh 2.96 can ask on a terminal, as its IOStreams.CanPrompt reads it: stdin and stdout are terminals, GH_FORCE_TTY counting for stdout, and GH_PROMPT_DISABLED isn't set. gh's 'prompt: disabled' setting isn't read, which costs only a refusal gh didn't need.
@@ -551,6 +979,14 @@ func cliNamedHosts(args, cmd []string) []string {
 			}
 		} else if len(x) > 2 && (strings.HasPrefix(x, "-R") || strings.HasPrefix(x, "-h")) {
 			name, val, hasVal = x[:2], strings.TrimPrefix(x[2:], "="), true
+		} else if len(x) > 2 && x[0] == '-' {
+			// glab's pflag reads '-dR x' as -d and '-R x' too, and '-sh x' as -s and '-h x' in the auth commands, where -h isn't --help (2026120915392201).
+			auth := len(cmd) > 0 && cmd[0] == "auth"
+			for _, f := range shortFlags(x, func(n string) bool { return n == "-R" || n == "-h" && auth }) {
+				if f.name == "-R" || f.name == "-h" {
+					name, val, hasVal = f.name, f.val, f.hasVal
+				}
+			}
 		}
 		hostFlag := name == "--hostname" || name == "-h"
 		repoFlag := name == "--repo" || name == "-R"
@@ -667,8 +1103,8 @@ func glabScopeAuth(args []string, host string) []string {
 	return append(append([]string{}, args...), "--hostname", host)
 }
 
-// ghScopeAuth pins 'gh auth status' to the account's host, as glabScopeAuth does for glab. gh 2.96's auth status ignores GH_HOST and checks every host in hosts.yml with the token gh holds (2026120915011314). An alias is read through its expansion, and handed over expanded, which is what gh runs, so the host can't fill one of its $N. A shell alias is left alone, since what it runs can't be read (2026120915174535).
-// The host goes before a '--', past which gh reads no flag, and otherwise last, so it wins over a host gh reads from a word ghNamedHosts doesn't, such as '-th evil.test'.
+// ghScopeAuth pins 'gh auth status' to the account's host, as glabScopeAuth does for glab. gh 2.96's auth status ignores GH_HOST and checks every host in hosts.yml with the token gh holds (2026120915011314). An alias is read through its expansion, and handed over expanded, which is what gh runs, so the host can't fill one of its $N. A shell alias that runs auth status gets no token instead (ghShellStateHost, 2026120915174535).
+// The host goes before a '--', past which gh reads no flag, and otherwise last, so it wins over any host gh read before it.
 func ghScopeAuth(args []string, aliases map[string]string, host string) []string {
 	run := ghExpandAliases(args, aliases)
 	at := ghCommandWords(run)
@@ -690,18 +1126,25 @@ func ghScopeAuth(args []string, aliases map[string]string, host string) []string
 			}
 		case strings.HasPrefix(x, "--hostname="):
 			last = strings.TrimPrefix(x, "--hostname=")
-		case strings.HasPrefix(x, "-h="):
-			last = x[2:]
-			if len(x) > 3 {
-				last = x[3:]
-			}
-		case strings.HasPrefix(x, "-h"):
-			last = x[2:]
 		case x == "--jq" || x == "--json" || x == "--template":
 			i++
+		case strings.HasPrefix(x, "-") && !strings.HasPrefix(x, "--"):
+			// -a and -t are bools here, so '-th ""' is '-t -h ""' (2026120915392201).
+			for _, f := range shortFlags(x, func(name string) bool { return name == "-h" }) {
+				if f.name != "-h" {
+					continue
+				}
+				last = f.val
+				if !f.hasVal {
+					if last = ""; i+1 < end {
+						i++
+						last = run[i]
+					}
+				}
+			}
 		}
 	}
-	// ghNamedHosts read every non-empty one, so it names the account's host, or gh got no token. A joined form such as '-th x' isn't read here, and the added --hostname wins over it.
+	// ghNamedHosts read every non-empty one, so it names the account's host, or gh got no token.
 	if sameService(last, host) {
 		return args
 	}

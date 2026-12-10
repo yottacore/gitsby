@@ -5,7 +5,7 @@
 ##	Purpose:
 ##		- Runs the tests on a Mac and a Windows box over ssh. cicd.bash stage 7 runs it on a
 ##		  full run, or run it alone.
-##		- Mac: the Go tests, cross-built for it, then test.bash against the universal build.
+##		- Mac: the Go tests, cross-built for it, then test.bash against the Mac build.
 ##		  Both run in a copy of this tree, git dir included, in the stage's own folder under
 ##		  the box's temp root, replaced each run. The suite reads the history and builds offline, so
 ##		  the box fetches the Go modules first.
@@ -34,7 +34,7 @@
 ##		- The boxes, the lock and the paths are in config.bash, under stage 7. --host runs only the boxes it names, so one skipped as held can be run again alone.
 ##	Syntax:
 ##		cicd/remote-tests.bash [--mac-bin FILE] [--bin GOOS/GOARCH FILE]... [--host NAME]...
-##		  --mac-bin FILE  the universal build test.bash runs against on each Mac. Without it the
+##		  --mac-bin FILE  the Mac build (universal under --long, Intel only otherwise) test.bash runs against on each Mac. Without it the
 ##		                  Macs run the Go tests only.
 ##		  --bin T FILE    the same for the Unix boxes whose target is T, such as freebsd/amd64.
 ##		  --host NAME     only the box of that name in config.bash, in any case, such as vmDebARM64.

@@ -1803,24 +1803,58 @@ fBsdText(){
 ## the probe can't run. The brackets keep this file from matching itself.
 ## A gitsby run is "${gitsby}" or "${goBin}", and an fAssertFail on ls-remote passes on an origin it can't reach. Files given, relative to root, take the place of the 3 suites (2026120718074654).
 ## A negated run counts with words before it, such as env or PATH=, inside a negated ( ) or { }, or turned around by && exit 1 or if ...; then exit 1. One inside a $( ) capture doesn't, since its output gets read (2026120818224914).
+## A run through a variable that holds one, such as glDRun or parity's newBuild, counts too, by the names the first pass over the file finds (2026120915011229).
+## Those are gitsby, goBin, a variable set to a build's path, and one whose value holds any of them, to a fixpoint. An env assignment inside a value, as in TW_GITSBY='${gitsby}', names that variable rather than the one holding it, and a git key such as alias.w= names none. A $( ) capture holds output, not a run.
+## A name set at the top level counts in the whole file, and one set inside a function defined at column 0 counts only there, so a name such as line, a run in fPasteRun and text elsewhere, isn't read as a run where it holds text. A run inside a function, such as fRunG(){ "${gitsby}" "$@"; }, isn't followed.
+# shellcheck disable=SC2016  ## awk's ${ and $, not the shell's.
+__awkBraced='function braced(s,   o) { o = ""; while (match(s, /\$[A-Za-z_][A-Za-z0-9_]*/)) { o = o substr(s, 1, RSTART - 1) "${" substr(s, RSTART + 1, RLENGTH - 1) "}"; s = substr(s, RSTART + RLENGTH) } return o s }'
+# shellcheck disable=SC2016  ## awk's ${ and $, not the shell's.
+__awkRunNames='
+	function addRun(sc, n) { if (!((sc, n) in isRun)) { isRun[sc, n]; runs[sc] = runs[sc] (runs[sc] == "" ? "" : "|") n } }
+	function runRe(sc) { return "\\$\\{(" runs[sc] ")(\\[[^]]*\\])?\\}" }
+	function setsOf(s, sc,   a, q, e, v, t, i) {
+		s = braced(s); scopes[sc]
+		while (match(s, "(^|[ \t;&|({\"" sq "])[A-Za-z_][A-Za-z0-9_]*\\+?=")) {
+			a = substr(s, RSTART, RLENGTH); sub(/^[^A-Za-z_]/, "", a); sub(/\+?=$/, "", a)
+			s = substr(s, RSTART + RLENGTH); q = substr(s, 1, 1)
+			if (q == "\"" || q == sq || q == "(") {
+				s = substr(s, 2); e = (q == "(") ? ")" : q; v = ""; t = s
+				while ((i = index(t, e)) > 1 && q == "\"" && substr(t, i - 1, 1) == "\\") { v = v substr(t, 1, i); t = substr(t, i + 1) }
+				v = (i ? v substr(t, 1, i - 1) : v t)
+			} else { v = s; sub(/[ \t;&|)].*/, "", v); sub("^\\\\?[\"" sq "]", "", v) }
+			if (v !~ /^\\?\$\(/) { n++; nm[n] = a; val[n] = v; at[n] = sc } } }
+	function closeOver(sc,   i, v, re, changed) {
+		for (i = 1; i <= n; i++) if (at[i] == sc && val[i] ~ /\/(src-go|bin)\/gitsby(\.exe)?$|\/gitsby-go$/) addRun(sc, nm[i])
+		do { re = runRe(sc); changed = 0
+			for (i = 1; i <= n; i++) if (at[i] == sc && !((sc, nm[i]) in isRun)) { v = val[i]; gsub("=[\"" sq "]?" re, "", v); if (v ~ re) { addRun(sc, nm[i]); changed = 1 } }
+		} while (changed) }
+	function solve(   sc, k, g, gn) {
+		addRun(0, "gitsby"); addRun(0, "goBin"); closeOver(0); gn = split(runs[0], g, "|")
+		for (sc in scopes) if (sc != 0) { for (k = 1; k <= gn; k++) addRun(sc, g[k]); closeOver(sc) } }
+	FNR == 1 { pass++; cur = 0; one = 0; line = ""; len = 0 }
+	/^[ \t]*#/ { next }
+	pass == 1 { if (!cur && $0 ~ /^(function[ \t]+)?[A-Za-z_][A-Za-z0-9_]*[ \t]*\(\)[ \t]*\{/) { cur = FNR; one = ($0 ~ /(;|[ \t])\}[ \t]*$/) } scopeAt[FNR] = cur; if (one || (cur && $0 ~ /^\}/)) { cur = 0; one = 0 } }
+	{ if (!len) start = FNR; line = line $0; len++ }
+	/\\$/ { next }
+	pass == 1 { setsOf(line, scopeAt[start]); line = ""; len = 0; next }
+	!solved { solve(); solved = 1 }
+	{ sc = (scopeAt[start] in scopes) ? scopeAt[start] : 0 }
+'
 fBlindChecks(){
 	local f=""
 	local -a files=("$@")
 	((${#files[@]})) || files=(cicd/test.bash cicd/fuzz.bash cicd/parity.bash)
 	for f in "${files[@]}"; do
 		[[ -f "${root}/${f}" ]] || { echo "${f}: missing"; continue; }
-		awk -v f="${f}" '
-			/^[ \t]*#/ { next }
-			{ if (!len) start = FNR; line = line $0; len++ }
-			/\\$/ { next }
-			{ l = line; gsub(/[0-9]?>&[0-9]/, "", l)
+		awk -v f="${f}" -v sq="'" "${__awkBraced}${__awkRunNames}"'
+			{ l = braced(line); gsub(runRe(sc), "${gitsby}", l); gsub(/[0-9]?>&[0-9]/, "", l)
 			  if (l ~ /![ \t]+git[^|;&]*[ \t]l[s]-remote/ || l ~ /-z[ \t]+\\?"\\?\$\(git[^)]*l[s]-remote/ || l ~ /l[s]-remote[^]]*\)\\?"[ \t]*==?[ \t]*\\?"\\?"/ || l ~ /l[s]-remote[^]]*\)\\?"[ \t]*!=/ || (l ~ /fAssertFail[ \t]/ && l ~ /git[ \t]+([^|;&]*[ \t])?l[s]-remote/)) print f ":" start ": ls-remote read as absent"
 			  if (l ~ /![ \t]+([^g|;&!=]|g[^r])[^|;&]*\|[^|;&]*g[r]ep/ || l ~ /![ \t]+g[r]ep[^|;&]*<<<[ \t]*\\?"\\?\$\(([^g]|g[^r])/ || l ~ /![ \t]+g[r]ep[^|;&]*<[ \t]*<\(/ || l ~ /\[\[[ \t]+\\?"\\?\$\([^)]*\)\\?"[ \t]*!=[ \t]*\*/) print f ":" start ": negated grep over a command"
 			  if (l ~ /fAssert(Fail)?[ \t]/ && l ~ /(gitsby|goBin)\}[^|;&]*\|[^|]/ && l !~ /pipefail/) print f ":" start ": gitsby piped without pipefail"
 			  r = l; gsub(/\$\([^()]*\)/, "", r); gsub(/\$\([^()]*\)/, "", r)
 			  if (r ~ /![ \t]+([^ \t|;&]*|[A-Za-z_][^|;&]*|[({][^)}]*)\$\{(gitsby|goBin)\}/ || r ~ /(gitsby|goBin)\}[^|;&]*&&[ \t]*(exit|return)[ \t]+[1-9]/ || r ~ /(^|[^A-Za-z0-9_])if[ \t]+[^;]*\$\{(gitsby|goBin)\}[^;]*;[ \t]*then[ \t]+(exit|return)[ \t]+[1-9]/) print f ":" start ": gitsby run negated, so a panic reads as a refusal"
 			  if (l ~ /fAssertFail[ \t]/ && l ~ /(gitsby|goBin)\}[^;&]*(;|&&) /) { t = l; while (match(t, /(;|&&) /)) t = substr(t, RSTART + RLENGTH); if (t !~ /gitsby|goBin|exit/) print f ":" start ": fAssertFail ends on a probe" }
-			  line = ""; len = 0 }' "${root}/${f}"
+			  line = ""; len = 0 }' "${root}/${f}" "${root}/${f}"
 	done
 }
 ## Functions defined in the pipeline's bash whose name shows up nowhere else in it, as file: name.
@@ -7398,7 +7432,7 @@ GHEOF
 		fAssertOut "[dcmk8] reads still pass over a file they can't read"  'Config file \.+: \(none\)' \
 			bash -c "cd '${acWork}' && env ${acUnrEnv} '${gitsby}' -q -NoFetch account 2>&1"
 		fAssert "[dcmk9] and no file is created ahead of it in XDG_CONFIG_HOME" \
-			bash -c "cd '${acWork}' && ! env ${acNoDiscovery} XDG_CONFIG_HOME='${acUnr}/xdg' HOME='${acUnr}/home' PATH='${ac}/bin:${PATH}' ${acUnrSet} >/dev/null 2>&1 && [[ ! -e '${acUnr}/xdg/gitsby/config.shcl' ]]"
+			bash -c "cd '${acWork}' && fRefuses env ${acNoDiscovery} XDG_CONFIG_HOME='${acUnr}/xdg' HOME='${acUnr}/home' PATH='${ac}/bin:${PATH}' ${acUnrSet} && [[ ! -e '${acUnr}/xdg/gitsby/config.shcl' ]]"
 		fAssertOut "[dcmka] a link to a file that isn't there is refused"  "is a link to something that isn't there" \
 			bash -c "cd '${acWork}' && env ${acNoDiscovery} HOME='${acUnr}/linkhome' PATH='${ac}/bin:${PATH}' ${acUnrSet} 2>&1"
 		fAssert "[dcmkb] and nothing is created where it points"  bash -c "[[ ! -e '${acUnr}/dot/config.shcl' ]]"
@@ -7642,7 +7676,7 @@ GHEOF
 	local acSetG="env -u GIT_AUTHOR_NAME -u GIT_AUTHOR_EMAIL ${acNoDiscovery} HOME='${ac}/sethome' GIT_CONFIG_GLOBAL='${ac}/sethome/.gitconfig' PATH='${ac}/bin:${PATH}' GIT_TERMINAL_PROMPT=0 '${gitsby}' -q -NoFetch --config '${ac}/set.shcl'"
 	local acSetW="${ac}/trees/setw/proj"
 	bash -c "cd '${acSetW}' && ${acSetG} whoami > '${ac}/set-before.txt' 2>&1; ${acSetG} account apply" >/dev/null 2>&1
-	fAssert "[dfjyt] whoami reads the same after account apply as before it"  bash -c "cd '${acSetW}' && ${acSetG} whoami 2>&1 | diff '${ac}/set-before.txt' - >/dev/null"
+	fAssert "[dfjyt] whoami reads the same after account apply as before it"  bash -c "set -o pipefail; cd '${acSetW}' && ${acSetG} whoami 2>&1 | diff '${ac}/set-before.txt' - >/dev/null"
 	fAssertOut "[dfjyv] account set says plain git keeps the old values until account apply runs again"  "^\[ Plain git still uses what the last account apply wrote\. Run '.*account apply' to update it\. \]$" \
 		bash -c "cd '${acSetW}' && ${acSetG} account set sw ghaccount newlogin 2>&1"
 	bash -c "cd '${acSetW}' && ${acSetG} account set sw email new@example.test && ${acSetG} account set sw tokenfile '${acCanon}/sethome/new.tok'" >/dev/null 2>&1
@@ -7953,7 +7987,8 @@ LGEOF
 		## A link to nothing, such as a file on a volume that isn't mounted, was replaced by a plain
 		## file, so the real one stopped applying once it was back. git refuses that case too.
 		local glDEnv="-u GIT_CONFIG_GLOBAL ${acNoDiscovery} HOME='${gl}/dhome' XDG_CONFIG_HOME='${gl}/dhome/.config' PATH='${ac}/bin:${PATH}'"
-		local glDRun="cd '${acWork}' && env ${glDEnv} '${gitsby}' -q -NoFetch --config '${gl}/x.shcl' account apply"
+		local glDApply="env ${glDEnv} '${gitsby}' -q -NoFetch --config '${gl}/x.shcl' account apply"
+		local glDRun="cd '${acWork}' && ${glDApply}"
 		mkdir -p "${gl}/dhome" "${gl}/there"; ln -s "${gl}/gone/vol/gitconfig" "${gl}/dhome/.gitconfig"
 		fAssertFail "[dgaz9] account apply refuses a ~/.gitconfig linked to a file in a folder that isn't there"  bash -c "${glDRun} > '${gl}/dangling.out' 2>&1"
 		fAssert     "[dgaza] and keeps the link, with nothing left beside it"  bash -c "[[ -L '${gl}/dhome/.gitconfig' ]] && [[ \"\$(ls -A '${gl}/dhome')\" == .gitconfig ]] && [[ ! -e '${gl}/gone' ]]"
@@ -7961,7 +7996,7 @@ LGEOF
 		## git would create the file where the link points when its folder is there. Refused like
 		## a dangling accounts file, since what belongs there is missing.
 		ln -sfn "${gl}/there/gitconfig" "${gl}/dhome/.gitconfig"
-		fAssert     "[dgazc] and refuses one whose folder is there, writing nothing there"  bash -c "! ( ${glDRun} ) >/dev/null 2>&1 && [[ -L '${gl}/dhome/.gitconfig' ]] && [[ -z \"\$(ls -A '${gl}/there')\" ]]"
+		fAssert     "[dgazc] and refuses one whose folder is there, writing nothing there"  bash -c "cd '${acWork}' && fRefuses ${glDApply} && [[ -L '${gl}/dhome/.gitconfig' ]] && [[ -z \"\$(ls -A '${gl}/there')\" ]]"
 	else
 		fSkipBlock "a linked global git config (not on Windows)"
 	fi
@@ -9507,6 +9542,33 @@ LGEOF
 		#fAssert "[x22]" bash -c "! { '${gitsby}' -q st; }"
 		#fAssert "[x23]" bash -c "'${gitsby}' -q st && exit 1 || exit 0"
 		#fAssert "[x24]" bash -c "if '${goBin}' -q st; then exit 1; fi"
+		#local r1="'${gitsby}' -q st"
+		#local r2="cd x && env A=b ${r1}"
+		#local r3=("${goBin}" -q st)
+		#nb="${root}/src-go/gitsby"
+		#fAssert "[x25]" bash -c "! env A=b ${r1} >/dev/null 2>&1 && test -f y"
+		#fAssert "[x26]" bash -c "! ( ${r2} ) >/dev/null 2>&1"
+		#fAssert "[x27]" bash -c "! $r1 st"
+		#fAssert "[x28]" bash -c "! \"\${r3[@]}\""
+		#fAssert "[x29]" bash -c "if '${nb}' st; then exit 1; fi"
+		#fAssert "[x30]" bash -c "G='${gitsby}'; ! \"\${G}\" -q st"
+		#fAssert "[x31]" bash -c "cd x && ${r1} | grep -c y"
+		#u2=${gitsby}
+		#u3=${root}/src-go/gitsby
+		#arr+=("${goBin}" -q st)
+		#c1="cd x && \
+		#'${gitsby}' -q st"
+		#fAssert "[x32]" bash -c "! ${u2} -q st"
+		#fAssert "[x33]" bash -c "! ${u3} -q st"
+		#fAssert "[x34]" bash -c "! \"\${arr[@]}\""
+		#fAssert "[x35]" bash -c "! ( ${c1} )"
+		#fC(){
+		#fAssert "[x36]" bash -c "! ${u2} st"
+		#}
+		#fD(){
+		#local d1="'${gitsby}' -q st"
+		#fAssert "[x37]" bash -c "! ${d1}"
+		#}
 	EOF
 	sed 's/^#//' > "${blindDir}/cicd/good.bash" <<-'EOF'
 		#fAssert "[y1]" bash -c "git ls-remote --exit-code origin f > /dev/null; [[ \$? == 2 ]]"
@@ -9518,10 +9580,23 @@ LGEOF
 		#fAssert "[y7]" bash -c "[[ ! -x '${goBin}' ]] || '${goBin}' -q st"
 		#fAssert "[y8]" bash -c "! out=\"\$('${gitsby}' -q st 2>&1)\" && grep -qxF no <<< \"\${out}\""
 		#fAssert "[y9]" bash -c "'${gitsby}' -q st && exit 0 || exit 1"
+		#local q1="'${gitsby}' -q st"
+		#local e1="G='${gitsby}' A=b"
+		#local m1="$('${gitsby}' -q st)"
+		#fAssert "[y10]" bash -c "cd x && fRefuses ${q1}"
+		#fAssert "[y11]" bash -c "! env ${e1} grep -q x f"
+		#fAssert "[y12]" bash -c "! out=\"\$(${q1} 2>&1)\" && grep -qxF no <<< \"\${out}\""
+		#fAssert "[y13]" bash -c "set -o pipefail; ${q1} | grep -c y"
+		#fAssert "[y14]" bash -c "! grep -q x <<< '${m1}'"
+		#fE(){ local s1="'${gitsby}' -q st"; fRefuses ${s1}; }
+		#fAssert "[y15]" bash -c "! grep -qF '${s1}' f"
+		#git -c alias.w='!"${gitsby}" st' w
+		#fAssert "[y16]" bash -c "! grep -qF '${w}' f"
+		#fAssert "[y17]" bash -c "t=\"\$('${gitsby}' -q st)\" && ! grep -q x <<< \"\${t}\""
 	EOF
 	# shellcheck disable=SC2016  ## the inner shell does the expanding.
-	fAssert "[dgc2q] and that walk flags each of 24 blind forms, by either run's name, and none of 9 sound ones" \
-		bash -c '[[ "$1" == 24 && -z "$2" ]]' _ "$(root="${blindDir}" fBlindChecks cicd/bad.bash | cut -d: -f2 | sort -u | grep -c .)" "$(root="${blindDir}" fBlindChecks cicd/good.bash)"
+	fAssert "[dgc2q] and that walk flags each of 37 blind forms, by any name a run goes by where it's set, and none of 17 sound ones" \
+		bash -c '[[ "$1" == 37 && -z "$2" ]]' _ "$(root="${blindDir}" fBlindChecks cicd/bad.bash | cut -d: -f2 | sort -u | grep -c .)" "$(root="${blindDir}" fBlindChecks cicd/good.bash)"
 	## A run that panicked, or a log that isn't there, has no plan, so a step it leaves out proves nothing.
 	fNotPlanJudges(){ local plan='Going to do:\n    git push origin dev\n[ git push origin dev ... ]\n'; [[ "$(bash -c "$(declare -f fPlanOf fAssertNotPlan); fOk(){ printf 'ok '; }; fFail(){ printf 'fail '; }; fAssertNotPlan d 'git fetch' printf 'panic: boom\n'; fAssertNotPlan d 'git fetch' cat '${work}/no-such.log'; fAssertNotPlan d 'git fetch' printf 'Going to do:\n[ git push ... ]\n'; fAssertNotPlan d 'git fetch' printf '${plan}'; fAssertNotPlan d 'git push' printf '${plan}'")" == 'fail fail fail ok fail ' ]] ;}
 	## A run that panicked exits non-zero like a refusal, so a refusal check that reads only the status passes on a crash.
@@ -10366,6 +10441,16 @@ sys.exit(0 if 0 < ms < 120000 else 1)' "${root}/assets/demo.gif"
 			bash -c "[[ '${gateRc}' == 0 ]] && grep -qE '^remote-tests\.bash .*--host b26 --host vm925w --host b29w\$' '${gateCalls}' && grep -qxF 'Remote tests ........: cicd/remote-tests.bash (only b26; first free of vm925w b29w, from --remote-host)' '${gateOut}'"
 		fAssert "[dgcbn] cicd.bash --help gives --remote-host as the arm64 way in for a plain run only, since --quick refuses it" \
 			bash -c "out=\$('${gateDir}/cicd/cicd.bash' --help) && grep -qF 'A plain or --quick run builds no arm64, except a plain run whose --remote-host names that box.' <<< \"\$out\" && ! grep -qF -- '--quick included' <<< \"\$out\""
+		## --list says 'only' for a --remote-host run alone, and names the boxes the plan line does.
+		fGateOnly remote --list
+		fAssert "[dgehs] --list on a plain run names the plan line's boxes, with no 'only'" \
+			bash -c "[[ '${gateRc}' == 0 ]] && grep -qE 'Remote tests: .* on b26 vmFreeBSD; first free of b29w vm925w\$' '${gateOut}' && ! grep -qE 'Remote tests: .* only\$' '${gateOut}'"
+		fGateOnly remote --list --long
+		fAssert "[dgeht] --list under --long names every box with the first free Windows one, with no 'only'" \
+			bash -c "[[ '${gateRc}' == 0 ]] && grep -qE 'Remote tests: .* on .*; first free of b29w vm925w\$' '${gateOut}' && ! grep -qE 'Remote tests: .* only\$' '${gateOut}' && ! grep -qF 'on every box' '${gateOut}'"
+		fGateOnly remote --list --remote-host b26 --remote-host vm925w --remote-host b29w
+		fAssert "[dgehv] --list with --remote-host says only, with the plan line's boxes" \
+			bash -c "[[ '${gateRc}' == 0 ]] && grep -qE 'Remote tests: .* on b26; first free of vm925w b29w only\$' '${gateOut}'"
 		fGateOnly remote --backlog-run-full
 		fAssert "[dgbzf] --backlog-run-full builds arm64 too, and hands the harness every box" \
 			bash -c "[[ '${gateRc}' == 0 ]] && grep -qF 'macho-universal.bash ${gateDir}/src-go/gitsby-darwin-universal ' '${gateCalls}' && grep -qxF 'remote-tests.bash --mac-bin ${gateDir}/src-go/gitsby-darwin-universal --bin freebsd/amd64 ${gateDir}/src-go/gitsby-freebsd-amd64 --bin linux/arm64 ${gateDir}/src-go/gitsby-linux-arm64' '${gateCalls}'"
@@ -11710,7 +11795,7 @@ GHEOF
 	## walkstore on the Enterprise host alone, and answers for GH_HOST's host when none is named.
 	local tw="${fg}/tokwalk"
 	mkdir -p "${tw}/home" "${tw}/bin" "${tw}/ghcfg"
-	## The fakes' helpers answer any host as gh 2.96 and glab 1.53 do: gh with GH_TOKEN for github.com and GH_ENTERPRISE_TOKEN for any other host, glab with GITLAB_TOKEN for every host. Each 'repo clone' starts a git that asks for TW_ASK's host, gh's with its own helper for the clone's host passed with -c, as gh does, and glab's and tea's with none (2026120313535843). gh's 'repo sync' passes its helper with no host, through GH_PATH, as gh 2.96's fetch, pull and push do (2026120317325583), and so does 'pr checkout' through gh's default alias 'co', which 'alias list' names (2026120419332699), with 'rc' for 'repo clone', whose host gitsby reads after the expansion (2026120818224971), and 'myclone', 'mk' and 'rv' as shell aliases for 'repo clone', 'repo create' and 'repo view' (2026120915011263). 'repo clone' names GH_PATH too, as gh 2.96 does, scoped to the URL's host. With no token for a host, the helper answers from gh's own login there, which TW_GHSTORE names (2026120718074366).
+	## The fakes' helpers answer any host as gh 2.96 and glab 1.53 do: gh with GH_TOKEN for github.com and GH_ENTERPRISE_TOKEN for any other host, glab with GITLAB_TOKEN for every host. Each 'repo clone' starts a git that asks for TW_ASK's host, gh's with its own helper for the clone's host passed with -c, as gh does, and glab's and tea's with none (2026120313535843). gh's 'repo sync' passes its helper with no host, through GH_PATH, as gh 2.96's fetch, pull and push do (2026120317325583), and so does 'pr checkout' through gh's default alias 'co', which 'alias list' names (2026120419332699), with 'rc' for 'repo clone', whose host gitsby reads after the expansion (2026120818224971), and 'myclone', 'mk' and 'rv' as shell aliases for 'repo clone', 'repo create' and 'repo view' (2026120915011263), 'label lc' under label (2026120915011246), and 'sas' and 'sx' as shell aliases for 'auth status' and an unquoted 'repo clone $*' (2026120915174535, 2026120918121559). 'ml' is a shell alias gh prints as a YAML block, and 'e1' to 'e3', 'sh1' and 'sh2' empty or remove GH_HOST, or shift the args, which gitsby doesn't follow (2026120915392201). 'repo clone' names GH_PATH too, as gh 2.96 does, scoped to the URL's host. With no token for a host, the helper answers from gh's own login there, which TW_GHSTORE names (2026120718074366).
 	fStub "${tw}/bin/gh" <<'GHEOF'
 #!/usr/bin/env bash
 if [[ " $* " == *" --user "* ]]; then
@@ -11721,8 +11806,10 @@ if [[ " $* " == *" --user "* ]]; then
 fi
 line="$* gh=${GH_TOKEN:-} ghe=${GH_ENTERPRISE_TOKEN:-}"
 [[ -n "${TW_LOG:-}" ]] && echo "${line}" >> "${TW_LOG}"
-[[ "$1 $2" == "alias list" ]] && { printf '%s\n' 'co: pr checkout' 'rc: repo clone' "myclone: '!gh repo clone \"\$@\"'" "mk: '!gh repo create \"\$@\"'" "rv: '!gh repo view \"\$@\"'"; exit 0; }
+[[ "$1 $2" == "alias list" ]] && { printf '%s\n' 'co: pr checkout' 'rc: repo clone' "myclone: '!gh repo clone \"\$@\"'" "mk: '!gh repo create \"\$@\"'" "rv: '!gh repo view \"\$@\"'" 'label lc: label clone' "sas: '!gh auth status'" "sx: '!gh repo clone \$*'" 'ml: |-' '    !gh auth status' '    echo done' "e1: '!GH_HOST= gh api user'" "e2: '!unset GH_HOST; gh api user'" "e3: '!env -u GH_HOST gh api user'" "sh1: '!shift; gh \"\$@\"'" "sh2: '!shift; gh api --hostname \"\$1\" user'"; exit 0; }
 [[ "$1" == co ]] && set -- pr checkout "${@:2}"
+## As a Homebrew gh 2.96, built 'updateable', where TW_UPDATEABLE stands in for a terminal and a day-old check: gh asks api.github.com for its latest release with GH_TOKEN, unless GH_NO_UPDATE_NOTIFIER is set (2026120916290743).
+[[ -n "${TW_UPDATEABLE:-}" && -z "${GH_NO_UPDATE_NOTIFIER:-}" ]] && echo "to=api.github.com tok=${GH_TOKEN:-}"
 [[ "$1 $2" == "pr -b" ]] && set -- pr "${@:4}"
 ## As gh 2.96, where TW_GHHOSTS stands in for hosts.yml: api goes to GH_HOST, else to a lone host there, else github.com, and auth status with no --hostname checks every host there and the env token's. One line per host asked, with the token gh's rule gives it (2026120915011314, 2026120915011296).
 if [[ -n "${TW_GHHOSTS:-}" && ( "$1" == api || "$1 $2" == "auth status" ) ]]; then
@@ -11798,7 +11885,7 @@ printf 'protocol=https\nhost=%s\n\n' "${TW_ASK}" | git credential fill >/dev/nul
 exit 1
 FSEOF
 	local twItem
-	for twItem in gh/proj gh/gt/proj gh/gt/p443 gh/gt/p3000 ghe/proj gl/proj bad/proj loose/gh loose/gt; do git init --quiet "${tw}/trees/${twItem}"; done
+	for twItem in gh/proj gh/gt/proj gh/gt/p443 gh/gt/p3000 ghe/proj gl/proj bad/proj loose/gh loose/gt ten/proj; do git init --quiet "${tw}/trees/${twItem}"; done
 	git -C "${tw}/trees/gh/proj" remote add origin https://github.com/acme/proj.git
 	git -C "${tw}/trees/gh/gt/proj" remote add origin https://gitea.walk.test/acme/proj.git
 	## git drops https's own port when it matches a helper's key, and keeps it in the host it asks about (2026120718074406).
@@ -11808,17 +11895,18 @@ FSEOF
 	git -C "${tw}/trees/loose/gh" remote add origin https://github.com/acme/proj.git
 	git -C "${tw}/trees/loose/gt" remote add origin https://gitea.walk.test/acme/proj.git
 	git -C "${tw}/trees/ghe/proj" remote add origin https://ghe.walk.test/acme/proj.git
+	git -C "${tw}/trees/ten/proj" remote add origin https://acme.ghe.com/acme/proj.git
 	git -C "${tw}/trees/gl/proj" remote add origin https://gitlab.walk.test/acme/proj.git
 	git -C "${tw}/trees/bad/proj" remote add origin https://github.com/acme/proj.git
 	git init --quiet -b main "${tw}/trees/gl/feat"; git -C "${tw}/trees/gl/feat" remote add origin https://gitlab.walk.test/acme/proj.git
 	( cd "${tw}/trees/gl/feat" || exit 1; echo a > a.txt; git add a.txt; git commit --quiet -m init; git update-ref refs/remotes/origin/main HEAD
 		git switch --quiet -c glwalk; echo b > b.txt; git add b.txt; git commit --quiet -m b )
-	for twItem in gh gt ghe gl bad hand; do printf 'tok_walk_%s\n' "${twItem}" > "${tw}/home/${twItem}.tok"; chmod 600 "${tw}/home/${twItem}.tok"; done
+	for twItem in gh gt ghe gl bad hand ten; do printf 'tok_walk_%s\n' "${twItem}" > "${tw}/home/${twItem}.tok"; chmod 600 "${tw}/home/${twItem}.tok"; done
 	: > "${tw}/home/.gitconfig"
-	printf 'account: wgh\n\tpath: %s\n\tghaccount: walkstore\n\ttokenfile: %s\n\naccount: wgt\n\tpath: %s\n\thost: gitea.walk.test\n\tuser: gtuser\n\ttokenfile: %s\n\naccount: wghe\n\tpath: %s\n\thost: ghe.walk.test\n\ttokenfile: %s\n\naccount: wgl\n\tpath: %s\n\thost: gitlab.walk.test\n\ttokenfile: %s\n\naccount: wbad\n\tpath: %s\n\thost: https://gitea.walk.test\n\tuser: gtuser\n\ttokenfile: %s\n' \
+	printf 'account: wgh\n\tpath: %s\n\tghaccount: walkstore\n\ttokenfile: %s\n\naccount: wgt\n\tpath: %s\n\thost: gitea.walk.test\n\tuser: gtuser\n\ttokenfile: %s\n\naccount: wghe\n\tpath: %s\n\thost: ghe.walk.test\n\ttokenfile: %s\n\naccount: wgl\n\tpath: %s\n\thost: gitlab.walk.test\n\ttokenfile: %s\n\naccount: wbad\n\tpath: %s\n\thost: https://gitea.walk.test\n\tuser: gtuser\n\ttokenfile: %s\n\naccount: wten\n\tpath: %s\n\thost: acme.ghe.com\n\ttokenfile: %s\n' \
 		"$(fWinPath "${tw}/trees/gh")" "$(fWinPath "${tw}/home/gh.tok")" "$(fWinPath "${tw}/trees/gh/gt")" "$(fWinPath "${tw}/home/gt.tok")" \
 		"$(fWinPath "${tw}/trees/ghe")" "$(fWinPath "${tw}/home/ghe.tok")" "$(fWinPath "${tw}/trees/gl")" "$(fWinPath "${tw}/home/gl.tok")" \
-		"$(fWinPath "${tw}/trees/bad")" "$(fWinPath "${tw}/home/bad.tok")" > "${tw}/walk.shcl"
+		"$(fWinPath "${tw}/trees/bad")" "$(fWinPath "${tw}/home/bad.tok")" "$(fWinPath "${tw}/trees/ten")" "$(fWinPath "${tw}/home/ten.tok")" > "${tw}/walk.shcl"
 	local twEnv="${acNoDiscovery} HOME='${tw}/home' GIT_CONFIG_GLOBAL='${tw}/home/.gitconfig' GH_CONFIG_DIR='${tw}/ghcfg' PATH='${tw}/bin:${fgPath}' GIT_TERMINAL_PROMPT=0 TW_LOG='${tw}/gh.log'"
 	local twG="env ${twEnv} '${gitsby}' -q -NoFetch --config '${tw}/walk.shcl'"
 	local twGhe="GH_HOST=ghe.walk.test"
@@ -11896,12 +11984,25 @@ FSEOF
 		"raw gh through a shell alias for repo create, with a --template= naming a host with no dot, on Enterprise"
 		"raw gh through a shell alias for repo create, with -p joined to a host with no dot, on Enterprise"
 		"raw gh through a shell alias for repo view, naming a host with no dot in a repo with a colon after its 3 parts, on Enterprise"
+		"raw gh pr list with a bool joined ahead of -R, naming another host, on Enterprise"
+		"raw gh auth token with a bool joined ahead of -h, naming another host, on Enterprise"
+		"raw gh through an alias under label for label clone, naming another host, on Enterprise"
+		"raw gh through a shell alias for auth status, which checks every host gh is logged in to, on Enterprise"
+		"raw gh through a shell alias with an unquoted \$*, given a word naming another host after a blank, on Enterprise"
+		"raw gh skill publish, which asks the host of the repo's first GitHub remote, in a github.com account's folder"
+		"raw gh through a shell alias gh prints as a YAML block, which runs auth status, on Enterprise"
+		"raw gh through a shell alias that empties GH_HOST, in a github.com account's folder"
+		"raw gh through a shell alias that unsets GH_HOST, in a github.com account's folder"
+		"raw gh through a shell alias that runs gh under env -u GH_HOST, in a github.com account's folder"
+		"raw gh through a shell alias that shifts its args ahead of gh \"\$@\", given auth status after the shift, on Enterprise"
+		"raw gh through a shell alias that shifts its args ahead of --hostname \"\$1\", given another host after the shift, in a github.com account's folder"
 	)
 	local -a twWhere=( gh/gt/proj gh/gt/proj gh/gt/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/proj gh/proj gl/proj
 		ghe/proj ghe/proj gl/feat ghe/proj ghe/proj gl/proj bad/proj bad/proj bad/proj gh/proj loose/gt loose/gh loose/gh
 		ghe/proj gl/proj gh/gt/proj gh/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/gt/p443 gh/gt/p443 gh/gt/p3000 gh/gt/p3000
 		ghe/proj ghe/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/proj ghe/proj ghe/proj gl/proj gl/proj
-		ghe/proj ghe/proj gh/proj gh/proj gh/proj ghe/proj ghe/proj ghe/proj ghe/proj ghe/proj )
+		ghe/proj ghe/proj gh/proj gh/proj gh/proj ghe/proj ghe/proj ghe/proj ghe/proj ghe/proj
+		ghe/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/proj ghe/proj gh/proj gh/proj gh/proj ghe/proj gh/proj )
 	local -a twRun=(
 		"printf 'protocol=https\nhost=github.com\n\n' | env ${twEnv} git credential fill"
 		"printf 'protocol=https\nhost=github.com\n\n' | ${twG} raw git credential fill"
@@ -11959,6 +12060,18 @@ FSEOF
 		"${twGhe} ${twG} raw gh mk acme/new --private --template=intranet/acme/proj"
 		"${twGhe} ${twG} raw gh mk acme/new --private -pintranet/acme/proj"
 		"${twGhe} ${twG} raw gh rv intranet/acme/pr%zz:x"
+		"${twGhe} ${twG} raw gh pr list -dR evil.walk.test/acme/proj"
+		"${twGhe} ${twG} raw gh auth token -sh evil.walk.test"
+		"${twGhe} ${twG} raw gh label lc evil.walk.test/acme/proj"
+		"${twGhe} ${twG} raw gh sas"
+		"${twGhe} ${twG} raw gh sx 'x intranet:acme/proj'"
+		"${twG} raw gh skill publish --dry-run"
+		"${twGhe} ${twG} raw gh ml"
+		"${twG} raw gh e1"
+		"${twG} raw gh e2"
+		"${twG} raw gh e3"
+		"${twGhe} ${twG} raw gh sh1 x auth status"
+		"${twG} raw gh sh2 github.com evil.walk.test"
 	)
 	for twItem in "${!twRun[@]}"; do
 		fAssertNotOut "[dfh5s] no token for a host it isn't for: ${twWhat[twItem]}"  'tok_walk_' \
@@ -11993,9 +12106,14 @@ FSEOF
 		"raw gh skill update on Enterprise, since skills reach no Enterprise host"
 		"raw gh through a shell alias for repo clone, naming the account's own host before a colon, on Enterprise"
 		"raw gh through a shell alias for repo create, with a flag value that looks like a label, on Enterprise"
+		"raw gh skill install --from-local, whose word is a folder, in a github.com account's folder"
+		"raw gh skill publish on Enterprise, since skills reach no Enterprise host"
+		"raw gh pr create with a joined title holding a capital R and a slash, on Enterprise"
+		"raw gh issue create with a joined body holding a capital R and 2 slashes, on Enterprise"
+		"raw gh api with a joined -f value holding a capital R and a slash, on Enterprise"
 	)
-	twWhere=( gh/gt/proj gh/proj gh/gt/proj ghe/proj ghe/proj ghe/proj gh/proj gl/proj gl/proj gh/gt/proj loose/gh ghe/proj gl/proj gh/gt/proj gh/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/gt/p443 gh/gt/p443 ghe/proj ghe/proj gl/proj gh/proj ghe/proj ghe/proj ghe/proj )
-	local -a twWant=( gt gh gt ghe ghe ghe gh gl gl gt hand ghe gl gt gt ghe ghe ghe ghe gt gt ghe ghe gl gh ghe ghe ghe )
+	twWhere=( gh/gt/proj gh/proj gh/gt/proj ghe/proj ghe/proj ghe/proj gh/proj gl/proj gl/proj gh/gt/proj loose/gh ghe/proj gl/proj gh/gt/proj gh/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/gt/p443 gh/gt/p443 ghe/proj ghe/proj gl/proj gh/proj ghe/proj ghe/proj ghe/proj gh/proj ghe/proj ghe/proj ghe/proj ghe/proj )
+	local -a twWant=( gt gh gt ghe ghe ghe gh gl gl gt hand ghe gl gt gt ghe ghe ghe ghe gt gt ghe ghe gl gh ghe ghe ghe gh ghe ghe ghe ghe )
 	twRun=(
 		"printf 'protocol=https\nhost=gitea.walk.test\n\n' | env ${twEnv} git credential fill"
 		"printf 'protocol=https\nhost=github.com\n\n' | env ${twEnv} git credential fill"
@@ -12025,6 +12143,11 @@ FSEOF
 		"${twGhe} ${twG} raw gh skill update --all"
 		"${twGhe} ${twG} raw gh myclone ghe.walk.test:acme/proj"
 		"${twGhe} ${twG} raw gh mk acme/new --private --description=priority:high"
+		"${twG} raw gh skill install --from-local skills/team/foo </dev/null"
+		"${twGhe} ${twG} raw gh skill publish --dry-run"
+		"${twGhe} ${twG} raw gh pr create '-tRevert docs/api/v2 change'"
+		"${twGhe} ${twG} raw gh issue create '-bSee Readme for a/b/c'"
+		"${twGhe} ${twG} raw gh api repos/o/r/git/refs -fRef=refs/heads/x"
 	)
 	for twItem in "${!twRun[@]}"; do
 		fAssertOut "[dfh5t] and the token still goes to its own host: ${twWhat[twItem]}"  "tok_walk_${twWant[twItem]}" \
@@ -12051,6 +12174,11 @@ FSEOF
 		fAssertNotOut "[dgdfh] raw gh auth status ${twItem} on Enterprise asks no other host with the token"  'to=ghe2\.walk\.test tok=tok_walk_' \
 			bash -c "cd '${tw}/trees/ghe/proj' && ${twGhe} TW_GHHOSTS=ghe2.walk.test ${twG} raw gh auth status ${twItem}"
 	done
+	## A Homebrew gh asks api.github.com for its own latest release on a terminal with GH_TOKEN, which a *.ghe.com tenant's token is in, so gh makes no update check there. A github.com account's token is for that host, so its check stays (2026120916290743).
+	fAssertNotOut "[dgegz] gh's own update check gets no token from a ghe.com tenant's account"  'to=api\.github\.com tok=tok_walk_' \
+		bash -c "cd '${tw}/trees/ten/proj' && GH_HOST=acme.ghe.com TW_UPDATEABLE=1 ${twG} raw gh api user"
+	fAssertOut    "[dgeh0] and a github.com account's update check still runs"  'to=api\.github\.com tok=tok_walk_gh$' \
+		bash -c "cd '${tw}/trees/gh/proj' && TW_UPDATEABLE=1 ${twG} raw gh api user"
 	fAssert "[dgc20] whoami says git gets no token where origin names port 3000, and says git goes over https where it names 443" \
 		bash -c "cd '${tw}/trees/gh/gt/p3000' && o=\$(${twG} whoami) && grep -q 'Note: Git gets no token from it here' <<< \"\${o}\" && grep -q 'port 3000' <<< \"\${o}\" \
 			&& ! grep -q 'git over https' <<< \"\${o}\" && cd '${tw}/trees/gh/gt/p443' && o=\$(${twG} whoami) && grep -q '^Account .*, git over https' <<< \"\${o}\" && ! grep -q 'no token from it' <<< \"\${o}\""
@@ -12817,3 +12945,6 @@ fEcho_Clean "passed: ${pass}, failed: ${fail}, skipped: ${skips}"
 ##		- 20261208 JC: Checks of the merged stash restore skip on a git before 2.40, and [dgc8v] pins that git's answer with a staged edit and an untracked file in the way. [ddk6c] goes through fRefuses, and [dg5jg] reads a negated run behind env, PATH= or a group, and one turned around by exit 1, [dgc2q].
 ##		- 20261208 JC: A 2.x file kept for a value no quote fits keeps the quote Fix with a quoted name after it, and a '#' Fix names the line it changes, [dgc9v].
 ##		- 20261208 JC: Stage 7's plan names the first free Windows box when it skips arm64 or --remote-host names both, [dgbze] changed, [dgcbm], [dgcbn].
+##		- 20261210 JC: Stage 7's --list line names the plan line's boxes and says 'only' for --remote-host alone, [dgehs], [dgeht], [dgehv].
+##		- 20261210 JC: [dg5jg] reads a run through a variable that holds one, such as glDRun or newBuild, [dgc2q]. [dcmk9] and [dgazc] go through fRefuses, and [dfjyt] runs under pipefail.
+##		- 20261210 JC: [dg5jg] counts a run's name only in the function that sets it, or file-wide when set at the top level, and reads unquoted values, += and a value continued with a backslash. A git key such as alias.w= names no variable, [dgc2q].
