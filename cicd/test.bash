@@ -1803,47 +1803,58 @@ fBsdText(){
 ## the probe can't run. The brackets keep this file from matching itself.
 ## A gitsby run is "${gitsby}" or "${goBin}", and an fAssertFail on ls-remote passes on an origin it can't reach. Files given, relative to root, take the place of the 3 suites (2026120718074654).
 ## A negated run counts with words before it, such as env or PATH=, inside a negated ( ) or { }, or turned around by && exit 1 or if ...; then exit 1. One inside a $( ) capture doesn't, since its output gets read (2026120818224914).
-## A run through a variable that holds one, such as glDRun or parity's newBuild, counts too, by the names fRunNames finds (2026120915011229).
+## A run through a variable that holds one, such as glDRun or parity's newBuild, counts too, by the names the first pass over the file finds (2026120915011229).
+## Those are gitsby, goBin, a variable set to a build's path, and one whose value holds any of them, to a fixpoint. An env assignment inside a value, as in TW_GITSBY='${gitsby}', names that variable rather than the one holding it, and a git key such as alias.w= names none. A $( ) capture holds output, not a run.
+## A name set at the top level counts in the whole file, and one set inside a function defined at column 0 counts only there, so a name such as line, a run in fPasteRun and text elsewhere, isn't read as a run where it holds text. A run inside a function, such as fRunG(){ "${gitsby}" "$@"; }, isn't followed.
 # shellcheck disable=SC2016  ## awk's ${ and $, not the shell's.
 __awkBraced='function braced(s,   o) { o = ""; while (match(s, /\$[A-Za-z_][A-Za-z0-9_]*/)) { o = o substr(s, 1, RSTART - 1) "${" substr(s, RSTART + 1, RLENGTH - 1) "}"; s = substr(s, RSTART + RLENGTH) } return o s }'
-## The names a gitsby run goes by in file $1, as an awk alternation: gitsby, goBin, a variable set to a build's path, and one whose quoted or ( ) value holds any of them, to a fixpoint. An env assignment inside the value, as in TW_GITSBY='${gitsby}', names that variable rather than the one holding it. A $( ) capture holds output, not a run.
-fRunNames(){
-	awk -v sq="'" "${__awkBraced}"'
-		/^[ \t]*#/ { next }
-		{ s = braced($0)
-		  while (match(s, "(^|[^A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]*=[(\"" sq "]")) {
-			a = substr(s, RSTART, RLENGTH); sub(/^[^A-Za-z_]/, "", a); q = substr(a, length(a)); a = substr(a, 1, length(a) - 2)
-			s = substr(s, RSTART + RLENGTH); e = (q == "(") ? ")" : q; v = ""; t = s
-			while ((i = index(t, e)) > 1 && q == "\"" && substr(t, i - 1, 1) == "\\") { v = v substr(t, 1, i); t = substr(t, i + 1) }
-			v = (i ? v substr(t, 1, i - 1) : v t)
-			if (v !~ /^\$\(/) { n++; nm[n] = a; val[n] = v } } }
-		END {
-			runs["gitsby"]; runs["goBin"]
-			for (i = 1; i <= n; i++) if (val[i] ~ /\/(src-go|bin)\/gitsby(\.exe)?$|\/gitsby-go$/) runs[nm[i]]
-			do { alt = ""; for (k in runs) alt = alt (alt == "" ? "" : "|") k
-				re = "\\$\\{(" alt ")(\\[[^]]*\\])?\\}"; changed = 0
-				for (i = 1; i <= n; i++) if (!(nm[i] in runs)) { v = val[i]; gsub("=[\"" sq "]?" re, "", v); if (v ~ re) { runs[nm[i]]; changed = 1 } }
-			} while (changed)
-			print alt }' "$1"
-}
+# shellcheck disable=SC2016  ## awk's ${ and $, not the shell's.
+__awkRunNames='
+	function addRun(sc, n) { if (!((sc, n) in isRun)) { isRun[sc, n]; runs[sc] = runs[sc] (runs[sc] == "" ? "" : "|") n } }
+	function runRe(sc) { return "\\$\\{(" runs[sc] ")(\\[[^]]*\\])?\\}" }
+	function setsOf(s, sc,   a, q, e, v, t, i) {
+		s = braced(s); scopes[sc]
+		while (match(s, "(^|[ \t;&|({\"" sq "])[A-Za-z_][A-Za-z0-9_]*\\+?=")) {
+			a = substr(s, RSTART, RLENGTH); sub(/^[^A-Za-z_]/, "", a); sub(/\+?=$/, "", a)
+			s = substr(s, RSTART + RLENGTH); q = substr(s, 1, 1)
+			if (q == "\"" || q == sq || q == "(") {
+				s = substr(s, 2); e = (q == "(") ? ")" : q; v = ""; t = s
+				while ((i = index(t, e)) > 1 && q == "\"" && substr(t, i - 1, 1) == "\\") { v = v substr(t, 1, i); t = substr(t, i + 1) }
+				v = (i ? v substr(t, 1, i - 1) : v t)
+			} else { v = s; sub(/[ \t;&|)].*/, "", v); sub("^\\\\?[\"" sq "]", "", v) }
+			if (v !~ /^\\?\$\(/) { n++; nm[n] = a; val[n] = v; at[n] = sc } } }
+	function closeOver(sc,   i, v, re, changed) {
+		for (i = 1; i <= n; i++) if (at[i] == sc && val[i] ~ /\/(src-go|bin)\/gitsby(\.exe)?$|\/gitsby-go$/) addRun(sc, nm[i])
+		do { re = runRe(sc); changed = 0
+			for (i = 1; i <= n; i++) if (at[i] == sc && !((sc, nm[i]) in isRun)) { v = val[i]; gsub("=[\"" sq "]?" re, "", v); if (v ~ re) { addRun(sc, nm[i]); changed = 1 } }
+		} while (changed) }
+	function solve(   sc, k, g, gn) {
+		addRun(0, "gitsby"); addRun(0, "goBin"); closeOver(0); gn = split(runs[0], g, "|")
+		for (sc in scopes) if (sc != 0) { for (k = 1; k <= gn; k++) addRun(sc, g[k]); closeOver(sc) } }
+	FNR == 1 { pass++; cur = 0; one = 0; line = ""; len = 0 }
+	/^[ \t]*#/ { next }
+	pass == 1 { if (!cur && $0 ~ /^(function[ \t]+)?[A-Za-z_][A-Za-z0-9_]*[ \t]*\(\)[ \t]*\{/) { cur = FNR; one = ($0 ~ /(;|[ \t])\}[ \t]*$/) } scopeAt[FNR] = cur; if (one || (cur && $0 ~ /^\}/)) { cur = 0; one = 0 } }
+	{ if (!len) start = FNR; line = line $0; len++ }
+	/\\$/ { next }
+	pass == 1 { setsOf(line, scopeAt[start]); line = ""; len = 0; next }
+	!solved { solve(); solved = 1 }
+	{ sc = (scopeAt[start] in scopes) ? scopeAt[start] : 0 }
+'
 fBlindChecks(){
 	local f=""
 	local -a files=("$@")
 	((${#files[@]})) || files=(cicd/test.bash cicd/fuzz.bash cicd/parity.bash)
 	for f in "${files[@]}"; do
 		[[ -f "${root}/${f}" ]] || { echo "${f}: missing"; continue; }
-		awk -v f="${f}" -v runs="$(fRunNames "${root}/${f}")" "${__awkBraced}"'
-			/^[ \t]*#/ { next }
-			{ if (!len) start = FNR; line = line $0; len++ }
-			/\\$/ { next }
-			{ l = braced(line); gsub("\\$\\{(" runs ")(\\[[^]]*\\])?\\}", "${gitsby}", l); gsub(/[0-9]?>&[0-9]/, "", l)
+		awk -v f="${f}" -v sq="'" "${__awkBraced}${__awkRunNames}"'
+			{ l = braced(line); gsub(runRe(sc), "${gitsby}", l); gsub(/[0-9]?>&[0-9]/, "", l)
 			  if (l ~ /![ \t]+git[^|;&]*[ \t]l[s]-remote/ || l ~ /-z[ \t]+\\?"\\?\$\(git[^)]*l[s]-remote/ || l ~ /l[s]-remote[^]]*\)\\?"[ \t]*==?[ \t]*\\?"\\?"/ || l ~ /l[s]-remote[^]]*\)\\?"[ \t]*!=/ || (l ~ /fAssertFail[ \t]/ && l ~ /git[ \t]+([^|;&]*[ \t])?l[s]-remote/)) print f ":" start ": ls-remote read as absent"
 			  if (l ~ /![ \t]+([^g|;&!=]|g[^r])[^|;&]*\|[^|;&]*g[r]ep/ || l ~ /![ \t]+g[r]ep[^|;&]*<<<[ \t]*\\?"\\?\$\(([^g]|g[^r])/ || l ~ /![ \t]+g[r]ep[^|;&]*<[ \t]*<\(/ || l ~ /\[\[[ \t]+\\?"\\?\$\([^)]*\)\\?"[ \t]*!=[ \t]*\*/) print f ":" start ": negated grep over a command"
 			  if (l ~ /fAssert(Fail)?[ \t]/ && l ~ /(gitsby|goBin)\}[^|;&]*\|[^|]/ && l !~ /pipefail/) print f ":" start ": gitsby piped without pipefail"
 			  r = l; gsub(/\$\([^()]*\)/, "", r); gsub(/\$\([^()]*\)/, "", r)
 			  if (r ~ /![ \t]+([^ \t|;&]*|[A-Za-z_][^|;&]*|[({][^)}]*)\$\{(gitsby|goBin)\}/ || r ~ /(gitsby|goBin)\}[^|;&]*&&[ \t]*(exit|return)[ \t]+[1-9]/ || r ~ /(^|[^A-Za-z0-9_])if[ \t]+[^;]*\$\{(gitsby|goBin)\}[^;]*;[ \t]*then[ \t]+(exit|return)[ \t]+[1-9]/) print f ":" start ": gitsby run negated, so a panic reads as a refusal"
 			  if (l ~ /fAssertFail[ \t]/ && l ~ /(gitsby|goBin)\}[^;&]*(;|&&) /) { t = l; while (match(t, /(;|&&) /)) t = substr(t, RSTART + RLENGTH); if (t !~ /gitsby|goBin|exit/) print f ":" start ": fAssertFail ends on a probe" }
-			  line = ""; len = 0 }' "${root}/${f}"
+			  line = ""; len = 0 }' "${root}/${f}" "${root}/${f}"
 	done
 }
 ## Functions defined in the pipeline's bash whose name shows up nowhere else in it, as file: name.
@@ -9542,6 +9553,22 @@ LGEOF
 		#fAssert "[x29]" bash -c "if '${nb}' st; then exit 1; fi"
 		#fAssert "[x30]" bash -c "G='${gitsby}'; ! \"\${G}\" -q st"
 		#fAssert "[x31]" bash -c "cd x && ${r1} | grep -c y"
+		#u2=${gitsby}
+		#u3=${root}/src-go/gitsby
+		#arr+=("${goBin}" -q st)
+		#c1="cd x && \
+		#'${gitsby}' -q st"
+		#fAssert "[x32]" bash -c "! ${u2} -q st"
+		#fAssert "[x33]" bash -c "! ${u3} -q st"
+		#fAssert "[x34]" bash -c "! \"\${arr[@]}\""
+		#fAssert "[x35]" bash -c "! ( ${c1} )"
+		#fC(){
+		#fAssert "[x36]" bash -c "! ${u2} st"
+		#}
+		#fD(){
+		#local d1="'${gitsby}' -q st"
+		#fAssert "[x37]" bash -c "! ${d1}"
+		#}
 	EOF
 	sed 's/^#//' > "${blindDir}/cicd/good.bash" <<-'EOF'
 		#fAssert "[y1]" bash -c "git ls-remote --exit-code origin f > /dev/null; [[ \$? == 2 ]]"
@@ -9561,10 +9588,15 @@ LGEOF
 		#fAssert "[y12]" bash -c "! out=\"\$(${q1} 2>&1)\" && grep -qxF no <<< \"\${out}\""
 		#fAssert "[y13]" bash -c "set -o pipefail; ${q1} | grep -c y"
 		#fAssert "[y14]" bash -c "! grep -q x <<< '${m1}'"
+		#fE(){ local s1="'${gitsby}' -q st"; fRefuses ${s1}; }
+		#fAssert "[y15]" bash -c "! grep -qF '${s1}' f"
+		#git -c alias.w='!"${gitsby}" st' w
+		#fAssert "[y16]" bash -c "! grep -qF '${w}' f"
+		#fAssert "[y17]" bash -c "t=\"\$('${gitsby}' -q st)\" && ! grep -q x <<< \"\${t}\""
 	EOF
 	# shellcheck disable=SC2016  ## the inner shell does the expanding.
-	fAssert "[dgc2q] and that walk flags each of 31 blind forms, by any name a run goes by, and none of 14 sound ones" \
-		bash -c '[[ "$1" == 31 && -z "$2" ]]' _ "$(root="${blindDir}" fBlindChecks cicd/bad.bash | cut -d: -f2 | sort -u | grep -c .)" "$(root="${blindDir}" fBlindChecks cicd/good.bash)"
+	fAssert "[dgc2q] and that walk flags each of 37 blind forms, by any name a run goes by where it's set, and none of 17 sound ones" \
+		bash -c '[[ "$1" == 37 && -z "$2" ]]' _ "$(root="${blindDir}" fBlindChecks cicd/bad.bash | cut -d: -f2 | sort -u | grep -c .)" "$(root="${blindDir}" fBlindChecks cicd/good.bash)"
 	## A run that panicked, or a log that isn't there, has no plan, so a step it leaves out proves nothing.
 	fNotPlanJudges(){ local plan='Going to do:\n    git push origin dev\n[ git push origin dev ... ]\n'; [[ "$(bash -c "$(declare -f fPlanOf fAssertNotPlan); fOk(){ printf 'ok '; }; fFail(){ printf 'fail '; }; fAssertNotPlan d 'git fetch' printf 'panic: boom\n'; fAssertNotPlan d 'git fetch' cat '${work}/no-such.log'; fAssertNotPlan d 'git fetch' printf 'Going to do:\n[ git push ... ]\n'; fAssertNotPlan d 'git fetch' printf '${plan}'; fAssertNotPlan d 'git push' printf '${plan}'")" == 'fail fail fail ok fail ' ]] ;}
 	## A run that panicked exits non-zero like a refusal, so a refusal check that reads only the status passes on a crash.
@@ -12915,3 +12947,4 @@ fEcho_Clean "passed: ${pass}, failed: ${fail}, skipped: ${skips}"
 ##		- 20261208 JC: Stage 7's plan names the first free Windows box when it skips arm64 or --remote-host names both, [dgbze] changed, [dgcbm], [dgcbn].
 ##		- 20261210 JC: Stage 7's --list line names the plan line's boxes and says 'only' for --remote-host alone, [dgehs], [dgeht], [dgehv].
 ##		- 20261210 JC: [dg5jg] reads a run through a variable that holds one, such as glDRun or newBuild, [dgc2q]. [dcmk9] and [dgazc] go through fRefuses, and [dfjyt] runs under pipefail.
+##		- 20261210 JC: [dg5jg] counts a run's name only in the function that sets it, or file-wide when set at the top level, and reads unquoted values, += and a value continued with a backslash. A git key such as alias.w= names no variable, [dgc2q].
