@@ -106,6 +106,8 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Possible cause [Bug]: ghArgHosts' loop for shell aliases skips any word that starts with a dash, and doesn't read the colon form ghCloneHost reads.
 	- Origin: 5d42883 (Code Review 20261208 item 1), in the delta. Missed case. [dgc85] tests only the 3-part folder form.
 	- Sweep: the colon form, --x=value and -xvalue.
+	- Progress log:
+		- 2026-12-09: Design. Real gh 2.96 with a fake token and a dead proxy, without gitsby: repo clone asks the host before a colon only when an owner and a repo follow it, as gh's net/url read gives it, so 'evil.test:acme', 'fix: thing' and 'priority:high' ask none, while 'evil.test/x:acme/proj' and 'evil.test:22:acme/proj' ask evil.test. repo create reads '-pHOST/a/b', '-p=HOST/a/b', '--template=HOST/a/b', and '-cpHOST/a/b' as '-c -p'. The plan reads a shell alias's flag values too, and a colon word only with an owner and a repo after it.
 
 - Code Review 20261209 item 5: A gh alias under a group gitsby doesn't list isn't expanded, so the host it names gets the token
 	- ID: 2026120915011246
