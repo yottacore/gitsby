@@ -1207,18 +1207,12 @@ func (a *app) ghPointedAt() []string {
 	return hosts
 }
 
-// ghArgHosts is every host raw gh's args name, read after gh's alias expansion, as gh runs them (2026120818224971). gh's aliases are read once, and only when a command word isn't one of gh's own, so a built-in command costs no extra start of gh. A shell alias, or one gh won't expand, has each of its words read as gh reads a repo, dotted or not, since what it runs may take any of them as one.
+// ghArgHosts is every host raw gh's args name, read after gh's alias expansion, as gh runs them (2026120818224971). gh's aliases are read once, and only when a command word isn't one of gh's own, so a built-in command costs no extra start of gh. A shell alias, or one gh won't expand, has each of its words and each flag's value read as gh reads a repo, 'host:owner/repo' included, dotted or not, since what it runs may take any of them as one (ghShellAliasHosts).
 func (a *app) ghArgHosts() []string {
 	if run, ok := a.ghRunArgs(); ok {
 		return ghNamedHosts(run)
 	}
-	var hosts []string
-	for _, x := range a.acct.ghArgs {
-		if h := ghRepoHost(x); h != "" && !strings.HasPrefix(x, "-") {
-			hosts = append(hosts, h)
-		}
-	}
-	return append(hosts, ghNamedHosts(a.acct.ghArgs)...)
+	return ghShellAliasHosts(a.acct.ghArgs)
 }
 
 // ghRunArgs is raw gh's args with gh's aliases expanded, as gh runs them, and false for a shell alias or one gh won't expand. gh's aliases are read once, and only when a command word isn't one of gh's own.

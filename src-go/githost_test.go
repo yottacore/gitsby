@@ -2514,7 +2514,7 @@ func TestURLOnAnotherPortOrHTTPGetsNoToken(t *testing.T) { // [dgc84]
 
 // raw gh's hosts are read from the command its alias stands for, with gh's aliases read once and only when a command word isn't one of gh's own. A shell alias has each word read as gh reads a repo (2026120818224971).
 func TestGhHostsReadAfterAliases(t *testing.T) { // [dgc85]
-	logFile := logCalls(t, "gh", `[ "$1 $2" = "alias list" ] && printf '%s\n' 'rc: repo clone' 'lc: label clone' "sc: '!gh repo clone \"\$1\"'"`)
+	logFile := logCalls(t, "gh", `[ "$1 $2" = "alias list" ] && printf '%s\n' 'rc: repo clone' 'lc: label clone' "sc: '!gh repo clone \"\$1\"'" "myclone: '!gh repo clone \"\$@\"'" "mk: '!gh repo create \"\$@\"'"`)
 	for _, c := range []struct {
 		args  string
 		want  string
@@ -2523,6 +2523,11 @@ func TestGhHostsReadAfterAliases(t *testing.T) { // [dgc85]
 		{"rc intranet/a/b", "intranet", 1},
 		{"lc evil.test/a/b", "evil.test", 1},
 		{"sc intranet/a/b", "intranet", 1},
+		{"myclone evil.test:acme/proj", "evil.test", 1},
+		{"mk acme/new --private --template=intranet/acme/proj", "intranet", 1},
+		{"mk acme/new --private -pintranet/acme/proj", "intranet", 1},
+		{"myclone ghe.example.test:acme/proj", "", 1},
+		{"mk acme/new --private --description=priority:high", "", 1},
 		{"rc a/b some.dir/x/y", "", 1},
 		{"label clone intranet/a/b", "intranet", 0},
 		{"pr list", "", 0},
@@ -2538,6 +2543,199 @@ func TestGhHostsReadAfterAliases(t *testing.T) { // [dgc85]
 		}
 		if n := callsTo(t, logFile, "alias list"); n != c.reads {
 			t.Errorf("gh %s read the aliases %d times, want %d", c.args, n, c.reads)
+		}
+	}
+}
+
+// ghCloneHostWords are words repo clone takes, with the host gh 2.96 asked for each, or none, measured with a dead proxy (2026120915011263). 'https:acme/proj' is the one word read as a host that gh asks none for, since gh leaves a word starting with a scheme alone.
+var ghCloneHostWords = []struct{ word, host string }{
+	{"evil.test:acme/proj", "evil.test"},
+	{"intranet:acme/proj", "intranet"},
+	{"evil.test:/acme/proj", "evil.test"},
+	{"evil.test:acme/proj/x", "evil.test"},
+	{"EVIL.test:acme/proj.git", "evil.test"},
+	{"evil.test:acme/proj?x=1", "evil.test"},
+	{"evil.test/x:acme/proj", "evil.test"},
+	{"evil.test:22:acme/proj", "evil.test"},
+	{"u@intranet:acme/proj", "intranet"},
+	{"feat: add a/b support", "feat"},
+	{"C:/x/y", "c"},
+	{"intranet/acme/proj", "intranet"},
+	{"evil.test:acme", ""},
+	{"fix: thing", ""},
+	{"evil.test:a//b", ""},
+	{"priority:high", ""},
+	{"my title: a/b", ""},
+	{"[evil.test]:acme/proj", ""},
+	{":acme/proj", ""},
+	{"a b:acme/proj", ""},
+	{"acme/proj", ""},
+	{"evil.test/a b:c/d", "evil.test"},
+	{"evil.test/a%zz:b/c", ""},
+}
+
+// repo clone's colon word names a host only where gh 2.96 asks one, with an owner and a repo after the colon (2026120915011263).
+func TestGhCloneHostAsGhReads(t *testing.T) { // [dgdjv]
+	for _, c := range ghCloneHostWords {
+		if got := ghCloneHost(c.word); !strings.EqualFold(got, c.host) {
+			t.Errorf("%q -> %q, want %q", c.word, got, c.host)
+		}
+	}
+	if got := ghCloneHost("https:acme/proj"); got != "https" {
+		t.Errorf("https:acme/proj -> %q, want the over-read https", got)
+	}
+}
+
+// A shell alias, where gitsby can't see what runs, names every host gh would read in any command that takes a repo, in each spelling: a bare word, a repo flag's value in all 4 forms, the colon form, and -R. Words gh sends nowhere, such as a label or a title, keep the token (2026120915011263).
+func TestGhShellAliasReadsWhatGhWould(t *testing.T) { // [dgdjw]
+	spell := func(f, v string) [][]string {
+		if strings.HasPrefix(f, "--") {
+			return [][]string{{f, v}, {f + "=" + v}}
+		}
+		return [][]string{{f, v}, {f + v}, {f + "=" + v}}
+	}
+	for key, place := range ghRepoPlaces {
+		cmd := strings.Fields(key)
+		tries := [][]string{{"intranet/a/b"}}
+		if place.colon {
+			tries = append(tries, []string{"intranet:a/b"})
+		}
+		for _, f := range append([]string{"-R", "--repo"}, place.repoFlags...) {
+			tries = append(tries, spell(f, "intranet/a/b")...)
+		}
+		for _, more := range tries {
+			if !slices.Contains(ghNamedHosts(append(slices.Clone(cmd), more...)), "intranet") {
+				t.Errorf("%s %q: ghNamedHosts names no intranet, so this spelling isn't walked", key, more)
+				continue
+			}
+			if got := ghShellAliasHosts(append([]string{"sx"}, more...)); !slices.Contains(got, "intranet") {
+				t.Errorf("sx %q, as %s: %q, no intranet", more, key, got)
+			}
+		}
+	}
+	a := newApp(newPrinter())
+	a.acct.credHost = "ghe.example.test"
+	for in, want := range map[string]string{
+		"sx ghe.example.test:acme/proj":       "",
+		"sx -pghe.example.test/a/b":           "",
+		"sx --template=ghe.example.test/a/b":  "",
+		"sx --label=priority:high":            "",
+		"sx --label priority:high":            "",
+		"sx -lpriority:high":                  "",
+		"sx --title=fix: thing":               "",
+		"sx a/b --flag":                       "",
+		"sx evil.test:acme/proj":              "evil.test",
+		"sx --template=intranet/acme/proj":    "intranet",
+		"sx -pintranet/acme/proj":             "intranet",
+		"sx -p=intranet/acme/proj":            "intranet",
+		"sx --source=evil.test:acme/proj":     "evil.test",
+		"sx -cpintranet/acme/proj":            "pintranet",
+		"sx -- -pintranet/acme/proj":          "-pintranet",
+		"sx -- --template=intranet/acme/proj": "--template=intranet",
+		"sx -- intranet/acme/proj":            "intranet",
+		"sx -x https://evil.test/a":           "evil.test",
+		"sx --api=https://evil.test/a":        "evil.test",
+		"sx --hostname evil.test":             "evil.test",
+	} {
+		words := strings.Split(in, " ")
+		if strings.HasPrefix(in, "sx --title=") {
+			words = []string{"sx", "--title=fix: thing"}
+		}
+		if got := a.tokenElsewhere(ghShellAliasHosts(words)); got != want {
+			t.Errorf("%q: elsewhere %q, want %q", in, got, want)
+		}
+	}
+}
+
+// A word with a colon after its first slash, or a port before it, is still 'host/owner/repo' to every gh 2.96 command but repo clone, so a shell alias for repo view or repo create, given one that repo clone's net/url read can't parse, cuts short, or reads without its port, asks that host with the token. ghRepoHost read it on the shell path before 2026120915011263 (checked with gh 2.96 and a dead proxy, 2026-12-09).
+func TestGhShellAliasColonAfterThreeParts(t *testing.T) { // [dgdke]
+	a := newApp(newPrinter())
+	a.acct.credHost = "ghe.example.test"
+	for _, w := range []string{"intranet/acme/proj:x", "intranet/acme/pr%zz:x", "intranet/acme/proj:%", "intranet/a#/b:x", "intranet/a?/b:x"} {
+		for _, words := range [][]string{{"sx", w}, {"sx", "--template=" + w}, {"sx", "-p" + w}, {"sx", "-p=" + w}} {
+			if got := a.tokenElsewhere(ghShellAliasHosts(words)); got != "intranet" {
+				t.Errorf("%q: elsewhere %q, want intranet", words, got)
+			}
+		}
+	}
+	// repo view asks the account's host on another port, which gets no token, as [dgc84]'s URLs don't. repo clone's read drops the port.
+	for _, words := range [][]string{{"sx", "ghe.example.test:8443/acme/proj"}, {"sx", "--template=ghe.example.test:8443/acme/proj"}} {
+		if got := a.tokenElsewhere(ghShellAliasHosts(words)); got != "ghe.example.test:8443" {
+			t.Errorf("%q: elsewhere %q, want ghe.example.test:8443", words, got)
+		}
+	}
+}
+
+// Real gh 2.96, with a dead proxy, asks a host for a repo clone word exactly where ghCloneHost names one, and a gh shell alias that runs repo clone, repo create or repo view, given the issue's words and a colon after 3 parts ([dgdke]), asks only where ghShellAliasHosts names a host other than the account's (2026120915011263).
+func TestGhShellAliasRealGh(t *testing.T) { // [dgdjx]
+	if runtime.GOOS == "windows" {
+		t.Skip("the walk runs gh 2.96 on Linux and macOS")
+	}
+	gh, err := exec.LookPath("gh")
+	if err != nil {
+		t.Skip("no gh")
+	}
+	if out, _ := exec.Command(gh, "--version").Output(); !strings.HasPrefix(string(out), "gh version 2.96.") {
+		t.Skip("gh isn't 2.96")
+	}
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "gh")
+	if err := os.MkdirAll(cfg, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfg, "config.yml"), []byte("aliases:\n    myclone: '!gh repo clone \"$@\"'\n    mk: '!gh repo create \"$@\"'\n    rv: '!gh repo view \"$@\"'\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "GH_CONFIG_DIR=" + cfg, "DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent", "GH_DEBUG=api", "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "GH_NO_EXTENSION_UPDATE_NOTIFIER=1", "HTTPS_PROXY=http://127.0.0.1:1", "HTTP_PROXY=http://127.0.0.1:1", "NO_PROXY=", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + filepath.Join(dir, "gitconfig"), "GH_HOST=ghe.walk.test", "GH_ENTERPRISE_TOKEN=tok_fake"}
+	asksRE := regexp.MustCompile(`Request to https?://([^/\s]+)`)
+	// asked is every host gh asked other than the account's, lower case.
+	asked := func(args ...string) []string {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, gh, args...)
+		cmd.Dir, cmd.Env = dir, env
+		out, _ := cmd.CombinedOutput()
+		var hosts []string
+		for _, m := range asksRE.FindAllStringSubmatch(string(out), -1) {
+			if h := strings.ToLower(m[1]); h != "ghe.walk.test" && !slices.Contains(hosts, h) {
+				hosts = append(hosts, h)
+			}
+		}
+		return hosts
+	}
+	for _, c := range ghCloneHostWords {
+		got, host := asked("repo", "clone", c.word), strings.ToLower(ghCloneHost(c.word))
+		if host == "" && len(got) != 0 || host != "" && !slices.Equal(got, []string{host}) {
+			t.Errorf("gh repo clone %q asked %q, where ghCloneHost names %q", c.word, got, host)
+		}
+	}
+	if got := asked("repo", "clone", "https:acme/proj"); len(got) != 0 {
+		t.Errorf("gh repo clone https:acme/proj asked %q; ghCloneHost's over-read there is no longer one", got)
+	}
+	a := newApp(newPrinter())
+	a.acct.credHost = "ghe.walk.test"
+	for _, in := range []string{
+		"myclone evil.test:acme/proj",
+		"mk acme/new --private --template=intranet/acme/proj",
+		"mk acme/new --private -pintranet/acme/proj",
+		"mk acme/new --private -p=intranet/acme/proj",
+		"mk acme/new --private -cpintranet/acme/proj",
+		"myclone ghe.walk.test:acme/proj",
+		"mk acme/new --private --description=priority:high",
+		"rv intranet/acme/pr%zz:x",
+		"rv intranet/a#/b:x",
+		"rv ghe.walk.test:8443/acme/proj",
+		"mk acme/new --private --template=ghe.walk.test:8443/acme/proj",
+		"mk acme/new --private --template=intranet/a?/b:x",
+	} {
+		words := strings.Fields(in)
+		got := asked(words...)
+		elsewhere := a.tokenElsewhere(ghShellAliasHosts(words))
+		switch {
+		case len(got) > 0 && elsewhere == "":
+			t.Errorf("gh %s asked %q, and raw gh would give it the token", in, got)
+		case len(got) == 0 && elsewhere != "":
+			t.Errorf("gh %s asked no other host, where raw gh refuses for %q", in, elsewhere)
 		}
 	}
 }
