@@ -262,7 +262,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Branch: dec10-2026120915392201
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
 	- Closed: 20261210-092520
-	- Commit: 4dbaed7
+	- Commit: 4dbaed7, dbd8eef
 
 - On a Homebrew gh, a *.ghe.com account's token goes to api.github.com in gh's own update check
 	- ID: 2026120916290743
