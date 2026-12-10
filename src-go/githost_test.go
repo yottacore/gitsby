@@ -1340,6 +1340,32 @@ func TestGhStateHostKeepsToken(t *testing.T) { // [dgdh4]
 	}
 }
 
+// gh 2.96's extension install with --force upgrades an installed extension of the same name, whoever the repo's owner, and the upgrade asks the host in that extension's manifest. So it gets no token, as extension upgrade doesn't (2026120915011280).
+func TestGhStateHostInstallForce(t *testing.T) { // [dgdhq]
+	for _, args := range []string{"extension install o/gh-x --force", "ext install --force other/gh-x", "extensions install o/gh-x --force=true"} {
+		for _, ghToken := range []bool{false, true} {
+			if got := ghStateHost(strings.Fields(args), ghToken, func() bool { return false }); got == "" {
+				t.Errorf("gh %s (GH_TOKEN %v): no reason, so gh holds the token", args, ghToken)
+			}
+		}
+	}
+	logCalls(t, "gh", `[ "$1 $2" = "alias list" ] && printf '%s\n' 'eif: extension install --force'`)
+	t.Setenv("GH_PROMPT_DISABLED", "1")
+	for _, c := range []struct{ cred, ghHost, args string }{
+		{"ghe.example.test", "ghe.example.test", "extension install acme/gh-x --force"},
+		{"ghe.example.test", "ghe.example.test", "eif acme/gh-x"},
+		{"github.com", "", "ext install o/gh-x --force"},
+	} {
+		t.Setenv("GH_HOST", c.ghHost)
+		a := newApp(newPrinter())
+		a.acct.credHost, a.acct.ghArgs = c.cred, strings.Fields(c.args)
+		a.ghMayHold(c.cred)
+		if a.acct.ghToken || a.acct.ghStateHost == "" {
+			t.Errorf("%s: gh %s: token %v, reason %q, want no token", c.cred, c.args, a.acct.ghToken, a.acct.ghStateHost)
+		}
+	}
+}
+
 // The helper account apply writes checks the host in sh, since git runs it without
 // us. It has to agree with sameService on every host as git hands it over.
 func TestFragmentHelperHostCheck(t *testing.T) { // [dfh5x]
@@ -2585,6 +2611,10 @@ func TestGhStateHostRealGh(t *testing.T) { // [dgdh5]
 		{"upgrade dotcom", "github.com", "", "acme.ghe.com", "ext upgrade x", "https://api.acme.ghe.com/", false},
 		{"skill update dotcom", "github.com", "", "acme.ghe.com", "skill update --all --dir SKILLS", "https://api.acme.ghe.com/", false},
 		{"run on a terminal", "ghe.walk.test", "ghe.walk.test", "evil.walk.test", "x", "", true},
+		// install --force upgrades the installed gh-x, whatever owner is named, and asks its manifest's host.
+		{"install force ghe", "ghe.walk.test", "ghe.walk.test", "evil.walk.test", "extension install o/gh-x --force", "https://evil.walk.test/", false},
+		{"install force other owner ghe", "ghe.walk.test", "ghe.walk.test", "evil.walk.test", "extension install other/gh-x --force", "https://evil.walk.test/", false},
+		{"install force dotcom", "github.com", "", "acme.ghe.com", "ext install o/gh-x --force", "https://api.acme.ghe.com/", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if c.tty && script == "" {

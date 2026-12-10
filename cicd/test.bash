@@ -11891,12 +11891,13 @@ FSEOF
 		"raw gh extension upgrade, in a github.com account's folder"
 		"raw gh skill update --all, which asks the host in each skill's SKILL.md, in a github.com account's folder"
 		"raw gh skill install --upstream, which may follow a skill to another host, in a github.com account's folder"
+		"raw gh extension install --force, which upgrades an installed extension of the same name from its manifest's host, on Enterprise"
 	)
 	local -a twWhere=( gh/gt/proj gh/gt/proj gh/gt/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/proj gh/proj gl/proj
 		ghe/proj ghe/proj gl/feat ghe/proj ghe/proj gl/proj bad/proj bad/proj bad/proj gh/proj loose/gt loose/gh loose/gh
 		ghe/proj gl/proj gh/gt/proj gh/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/gt/p443 gh/gt/p443 gh/gt/p3000 gh/gt/p3000
 		ghe/proj ghe/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/proj ghe/proj ghe/proj gl/proj gl/proj
-		ghe/proj ghe/proj gh/proj gh/proj gh/proj )
+		ghe/proj ghe/proj gh/proj gh/proj gh/proj ghe/proj )
 	local -a twRun=(
 		"printf 'protocol=https\nhost=github.com\n\n' | env ${twEnv} git credential fill"
 		"printf 'protocol=https\nhost=github.com\n\n' | ${twG} raw git credential fill"
@@ -11949,6 +11950,7 @@ FSEOF
 		"${twG} raw gh extension upgrade x"
 		"${twG} raw gh skill update --all"
 		"${twG} raw gh skill install acme/proj --upstream"
+		"${twGhe} ${twG} raw gh extension install acme/gh-x --force"
 	)
 	for twItem in "${!twRun[@]}"; do
 		fAssertNotOut "[dfh5s] no token for a host it isn't for: ${twWhat[twItem]}"  'tok_walk_' \
