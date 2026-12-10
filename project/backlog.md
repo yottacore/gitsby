@@ -75,7 +75,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Acceptance signoff: Self-closed: its test failed before the fix and passes after.
 	- Closed: 20261210-092520
 	- Actual cause [Bug]: raw gh read the words given to a shell alias, and not the alias's text, so a GH_HOST= or GH_REPO= there went unread.
-	- Commit: 4dbaed7
+	- Commit: 4dbaed7, dbd8eef
 
 - raw gh skill publish gives the account's token to the host of the repo's upstream remote
 	- ID: 2026120916290111
@@ -137,7 +137,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Branch: dec10-2026120915392201
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
 	- Closed: 20261210-092457
-	- Commit: 4dbaed7
+	- Commit: 4dbaed7, dbd8eef
 
 - Through a gh shell alias, raw gh auth status still checks every host gh is logged in to with the account's token
 	- ID: 2026120915174535
@@ -174,7 +174,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Branch: dec10-2026120915392201
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
 	- Closed: 20261210-092520
-	- Commit: 4dbaed7
+	- Commit: 4dbaed7, dbd8eef
 	- Sweep also a shell alias that runs gh extension upgrade or gh skill update, which 2026120915011280's state-host table can't see (2026-12-09).
 
 - Code Review 20261209 item 5: A gh alias under a group gitsby doesn't list isn't expanded, so the host it names gets the token
