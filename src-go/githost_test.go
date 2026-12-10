@@ -3267,6 +3267,240 @@ func TestGhShellAliasStateHost(t *testing.T) { // [dgeg7]
 	}
 }
 
+// A shell alias keeps the token only when ghShellLines reads every part of its text. A block value parseGhAliases can't read, an empty or removed GH_HOST, shift, set, eval, a function, $(...) and any command but gh and ghShellCommands get none, with raw gh saying why (review of round dec10, findings 1 to 3).
+func TestGhShellAliasFailsClosed(t *testing.T) { // [dgek5]
+	t.Setenv("GH_PROMPT_DISABLED", "1")
+	t.Setenv("GH_HOST", "")
+	list := strings.Join([]string{
+		"ml: |-", "    !gh auth status", "    echo done",
+		"e1: '!GH_HOST= gh api user'",
+		"e2: '!unset GH_HOST; gh api user'",
+		"e3: '!env -u GH_HOST gh api user'",
+		"e4: '!GH_REPO= gh pr list'",
+		`sh1: '!shift; gh "$@"'`,
+		`sh2: '!shift; gh api --hostname "$1" user'`,
+		`set1: '!set -- auth status; gh "$@"'`,
+		"ev: '!eval gh auth status'",
+		"src: '!. ./x.sh; gh pr list'",
+		"ex: '!exec gh pr list'",
+		"fn: '!f() { gh pr list; }; f'",
+		"cs1: '!gh $(echo auth status)'",
+		"bq: '!gh `echo auth` status'",
+		"var: '!gh api --hostname $H user'",
+		"git1: '!git push && gh pr create --fill'",
+		"xa: '!echo auth status | xargs gh'",
+		"glob: '!gh repo view *'",
+		"br: '!gh api repos/{owner}/{a,b}'",
+		"hd: '!gh api user <<EOF'",
+		"al: '!gh alias import x.yml && gh zz'",
+		"bang: '!'",
+		"open: '!gh pr list \"$@'",
+		`nest: '!gh sh1 x pr list'`,
+		// These read whole, so they keep the token.
+		`ls: '!gh pr list "$@" | head -n 3'`,
+		`ig: '!gh issue list --label="$1" | grep "$2"'`,
+		`jq1: '!gh pr list --json number --jq ''.[].number'' | grep 1 || echo none'`,
+		"home: '!GH_HOST=ghe.example.test gh api user'",
+		`rv: '!gh repo view "$1" 2>/dev/null >&2 # quiet'`,
+		`cl: '!gh repo clone "$@"'`,
+		"echo1: '!echo gh auth status; printf %s\\\\n done'",
+		// Read word by word as sh splits them, so a host only a quoted arg names still counts.
+		`rq: '!gh repo view "$1"'`,
+		"pl: '!gh api repos/{owner}/{repo}/pulls'",
+	}, "\n") + "\n"
+	aliases := parseGhAliases(list)
+	for _, c := range []struct {
+		args  string
+		token bool
+		why   string
+	}{
+		{"ml", false, "can't read the gh shell alias ml"},
+		{"e1", false, "'GH_HOST='"},
+		{"e2", false, "'unset'"},
+		{"e3", false, "'env'"},
+		{"e4", false, "'GH_REPO='"},
+		{"sh1 x auth status", false, "'shift'"},
+		{"sh2 ghe.example.test evil.test", false, "'shift'"},
+		{"set1 pr list", false, "'set'"},
+		{"ev", false, "'eval'"},
+		{"src", false, "'.'"},
+		{"ex", false, "'exec'"},
+		{"fn", false, "'('"},
+		{"cs1", false, "'$('"},
+		{"bq", false, "'`'"},
+		{"var", false, "'$H'"},
+		{"git1", false, "'git'"},
+		{"xa", false, "'xargs'"},
+		{"glob", false, "'*'"},
+		{"br", false, "'{'"},
+		{"hd", false, "'<<'"},
+		{"al", false, "'gh alias import'"},
+		{"bang", false, "can't read the gh shell alias bang"},
+		{"open", false, "an open quote"},
+		{"nest", false, "'shift'"},
+		{"ls -L 5", true, ""},
+		{"ig bug crash", true, ""},
+		{"jq1", true, ""},
+		{"home", true, ""},
+		{"rv acme/proj", true, ""},
+		{"cl acme/proj 'my dir'", true, ""},
+		{"echo1", true, ""},
+		{"rq acme/proj", true, ""},
+		{"pl", true, ""},
+	} {
+		a := newApp(newPrinter())
+		a.acct.credHost, a.acct.ghArgs, a.acct.ghAliases = "ghe.example.test", strings.Fields(c.args), aliases
+		a.ghMayHold("ghe.example.test")
+		if a.acct.ghToken != c.token || !strings.Contains(a.acct.ghStateHost, c.why) {
+			t.Errorf("gh %s: token %v (elsewhere %q, why %q), want %v and a why with %q", c.args, a.acct.ghToken, a.acct.ghElsewhere, a.acct.ghStateHost, c.token, c.why)
+		}
+	}
+	// A host the alias's own words name, read as sh splits and quotes them.
+	for _, c := range []struct {
+		text string
+		args []string
+		want string
+	}{
+		{`gh "$@" x$1y`, []string{"a b", "c"}, `["a b" "c" "xa" "by"]`},
+		{`gh $*`, []string{"a b", "c"}, `["a" "b" "c"]`},
+		{`gh "$*" "" $3`, []string{"a b", "c"}, `["a b c" ""]`},
+		{`gh 'it''s' "q\"\$1" \;x`, nil, `["its" "q\"$1" ";x"]`},
+		{"gh pr \\\nlist | grep x > /dev/null 2>&1", nil, `["pr" "list"]`},
+	} {
+		lines, _, odd := ghShellLines(c.text, c.args)
+		if got := fmt.Sprintf("%q", lines); odd != "" || len(lines) != 1 || fmt.Sprintf("%q", lines[0]) != c.want {
+			t.Errorf("%q with %q: lines %s, odd %q, want one line %s", c.text, c.args, got, odd, c.want)
+		}
+	}
+	a := newApp(newPrinter())
+	a.acct.credHost, a.acct.ghArgs, a.acct.ghAliases = "ghe.example.test", []string{"rq", "intranet/a/b"}, aliases
+	a.ghMayHold("ghe.example.test")
+	if a.acct.ghToken {
+		t.Errorf("gh rq intranet/a/b kept the token")
+	}
+}
+
+// In a word of joined short flags, a letter the command takes a value for gets the rest of the word, so a capital R in a title or body names no host, while a bool joined ahead of -R still does (review of round dec10, finding 4).
+func TestGhJoinedValueFlags(t *testing.T) { // [dgek6]
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"pr", "create", "-tRevert docs/api/v2 change"}, ""},
+		{[]string{"pr", "new", "-tRevert docs/api/v2 change"}, ""},
+		{[]string{"issue", "create", "-bSee Readme for a/b/c"}, ""},
+		{[]string{"api", "repos/o/r/git/refs", "-fRef=refs/heads/x"}, ""},
+		{[]string{"api", "-fRef=refs/heads/x", "repos/o/r/git/refs"}, ""},
+		{[]string{"repo", "create", "acme/new", "-ch", "x.test/a/b"}, ""},
+		{[]string{"pr", "list", "-dR", "evil.test/a/b"}, "evil.test"},
+		{[]string{"pr", "create", "-dRevil.test/a/b"}, "evil.test"},
+		{[]string{"pr", "create", "-dt", "x", "-R", "evil.test/a/b"}, "evil.test"},
+		{[]string{"auth", "token", "-sh", "evil.test"}, "evil.test"},
+		{[]string{"api", "-ih", "evil.test", "user"}, ""},
+		{[]string{"myext", "-tRevil.test/a/b"}, "evil.test"},
+		{[]string{"repo", "autolink", "create", "-dRevil.test/a/b"}, "evil.test"},
+	} {
+		if got := strings.Join(ghNamedHosts(c.args), " "); got != c.want {
+			t.Errorf("gh %q -> %q, want %q", c.args, got, c.want)
+		}
+	}
+}
+
+// ghShortValues against real gh 2.96: each command 'gh reference' lists, and its cobra other names, has a row with the short flags that take a value, and no row is left for a command gh doesn't have. A shown name that may be a backquoted word in a bool's usage is asked of gh with '--help -x', which refuses a flag with no value (review of round dec10, finding 4).
+func TestGhShortValuesMatchRealGh(t *testing.T) { // [dgek7]
+	if runtime.GOOS == "windows" {
+		t.Skip("the walk runs gh 2.96 on Linux and macOS")
+	}
+	gh, err := exec.LookPath("gh")
+	if err != nil {
+		t.Skip("no gh")
+	}
+	if out, _ := exec.Command(gh, "--version").Output(); !strings.HasPrefix(string(out), "gh version 2.96.") {
+		t.Skip("gh isn't 2.96")
+	}
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "gh")
+	if err := os.MkdirAll(cfg, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfg, "config.yml"), []byte("version: \"1\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "GH_CONFIG_DIR=" + cfg, "DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent", "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "GH_NO_EXTENSION_UPDATE_NOTIFIER=1", "HTTPS_PROXY=http://127.0.0.1:1"}
+	run := func(args ...string) (string, bool) {
+		cmd := exec.Command(gh, args...)
+		cmd.Dir, cmd.Env = dir, env
+		out, err := cmd.CombinedOutput()
+		return string(out), err == nil
+	}
+	ref, ok := run("reference")
+	if !ok {
+		t.Fatalf("gh reference: %s", ref)
+	}
+	headRE := regexp.MustCompile(`^#{2,4} gh (.*)$`)
+	flagRE := regexp.MustCompile(`^  -(\w), --[\w-]+( \S+)?  `)
+	types := []string{"string", "int", "strings", "stringArray", "uint", "int32", "int64", "float64", "duration", "stringSlice"}
+	want := map[string]string{}
+	var cmd []string
+	inAliases := false
+	for line := range strings.Lines(ref) {
+		line = strings.TrimRight(line, "\n")
+		if m := headRE.FindStringSubmatch(line); m != nil {
+			cmd, inAliases = nil, false
+			words := strings.Fields(m[1])
+			n := slices.IndexFunc(words, func(w string) bool { return strings.ContainsAny(w[:1], "<[{") })
+			if n < 0 {
+				n = len(words)
+			}
+			if n <= 2 && (n == len(words) || words[n] != "<command>") {
+				cmd = words[:n]
+				want[strings.Join(cmd, " ")] += ""
+			}
+			continue
+		}
+		switch m := flagRE.FindStringSubmatch(line); {
+		case cmd == nil:
+		case line == "Aliases":
+			inAliases = true
+		case inAliases && strings.HasPrefix(line, "gh "):
+			for _, other := range strings.Split(line, ", ") {
+				if words := strings.Fields(other)[1:]; len(words) == len(cmd) {
+					want[strings.Join(words, " ")] = want[strings.Join(cmd, " ")]
+				}
+			}
+		case m == nil || m[2] == "" || strings.Contains(m[2], "[="):
+		case slices.Contains(types, strings.TrimSpace(m[2])):
+			want[strings.Join(cmd, " ")] += m[1]
+		default:
+			if _, ran := run(append(slices.Clone(cmd), "--help", "-"+m[1])...); !ran {
+				want[strings.Join(cmd, " ")] += m[1]
+			}
+		}
+	}
+	if len(want) < 200 {
+		t.Fatalf("read %d commands from gh reference, so the walk read nothing", len(want))
+	}
+	for name, letters := range want {
+		l := []byte(letters)
+		slices.Sort(l)
+		if got, ok := ghShortValues[name]; !ok || got != string(l) {
+			t.Errorf("ghShortValues[%q] is %q (%v), gh reads %q; the row is\n\t%q: %q,", name, got, ok, l, name, l)
+		}
+	}
+	for name := range ghShortValues {
+		if _, ok := want[name]; !ok {
+			t.Errorf("ghShortValues has %q, which gh reference doesn't list", name)
+		}
+	}
+	// The ask itself: a bool with a backquoted word shows a name, and a flag that takes one is refused with no value.
+	if _, ok := run("auth", "setup-git", "--help", "-f"); !ok {
+		t.Errorf("gh auth setup-git --help -f was refused, so the ask can't tell a bool")
+	}
+	if _, ok := run("pr", "create", "--help", "-t"); ok {
+		t.Errorf("gh pr create --help -t ran, so the ask can't tell a flag that takes a value")
+	}
+}
+
 // ghBuiltins against real gh 2.96: every command 'gh reference' lists is there, and gh takes a nested alias under each group it lists and under none of the commands that run by themselves (2026120915011246).
 func TestGhBuiltinsMatchRealGh(t *testing.T) { // [dgeg4]
 	if runtime.GOOS == "windows" {

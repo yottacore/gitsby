@@ -610,7 +610,10 @@ func readGhAliases(args []string) {
 	}
 }
 
-// parseGhAliases reads what 'gh alias list' prints, one 'name: expansion' line each, as gh 2.96 writes them through yaml.v3. A value in a form it doesn't read, such as a block, counts as a shell alias, so it gets no GH_PATH.
+// ghAliasUnread is what parseGhAliases keeps for an alias whose value it can't read, such as a YAML block, and for 2 names of one alias that differ. It reads as a shell alias, so it gets no GH_PATH, and ghShellStateHost gives it no token (2026120915392201).
+const ghAliasUnread = "!"
+
+// parseGhAliases reads what 'gh alias list' prints, one 'name: expansion' line each, as gh 2.96 writes them through yaml.v3. A value in a form it doesn't read, such as a block, is kept as ghAliasUnread.
 func parseGhAliases(out string) map[string]string {
 	aliases := map[string]string{}
 	for line := range strings.Lines(out) {
@@ -624,7 +627,7 @@ func parseGhAliases(out string) map[string]string {
 		}
 		value, after, ok := yamlScalarAt(strings.TrimLeft(rest, " "), false)
 		if !ok || after != "" {
-			value = "!"
+			value = ghAliasUnread
 		}
 		// gh splits a name as it does an alias, so 'pr c' and 'pr  c' are one name, and files a nested one under its group, so 'ext c' and 'extension c' are too. Two such names run either one as gh picks, so they count as a shell alias unless both say the same.
 		if words, ok := ghSplitWords(key); ok && len(words) > 0 {
@@ -633,7 +636,7 @@ func parseGhAliases(out string) map[string]string {
 			}
 			name := strings.Join(words, " ")
 			if had, twice := aliases[name]; twice && had != value {
-				value = "!"
+				value = ghAliasUnread
 			}
 			aliases[name] = value
 		}

@@ -11763,7 +11763,7 @@ GHEOF
 	## walkstore on the Enterprise host alone, and answers for GH_HOST's host when none is named.
 	local tw="${fg}/tokwalk"
 	mkdir -p "${tw}/home" "${tw}/bin" "${tw}/ghcfg"
-	## The fakes' helpers answer any host as gh 2.96 and glab 1.53 do: gh with GH_TOKEN for github.com and GH_ENTERPRISE_TOKEN for any other host, glab with GITLAB_TOKEN for every host. Each 'repo clone' starts a git that asks for TW_ASK's host, gh's with its own helper for the clone's host passed with -c, as gh does, and glab's and tea's with none (2026120313535843). gh's 'repo sync' passes its helper with no host, through GH_PATH, as gh 2.96's fetch, pull and push do (2026120317325583), and so does 'pr checkout' through gh's default alias 'co', which 'alias list' names (2026120419332699), with 'rc' for 'repo clone', whose host gitsby reads after the expansion (2026120818224971), and 'myclone', 'mk' and 'rv' as shell aliases for 'repo clone', 'repo create' and 'repo view' (2026120915011263), 'label lc' under label (2026120915011246), and 'sas' and 'sx' as shell aliases for 'auth status' and an unquoted 'repo clone $*' (2026120915174535, 2026120918121559). 'repo clone' names GH_PATH too, as gh 2.96 does, scoped to the URL's host. With no token for a host, the helper answers from gh's own login there, which TW_GHSTORE names (2026120718074366).
+	## The fakes' helpers answer any host as gh 2.96 and glab 1.53 do: gh with GH_TOKEN for github.com and GH_ENTERPRISE_TOKEN for any other host, glab with GITLAB_TOKEN for every host. Each 'repo clone' starts a git that asks for TW_ASK's host, gh's with its own helper for the clone's host passed with -c, as gh does, and glab's and tea's with none (2026120313535843). gh's 'repo sync' passes its helper with no host, through GH_PATH, as gh 2.96's fetch, pull and push do (2026120317325583), and so does 'pr checkout' through gh's default alias 'co', which 'alias list' names (2026120419332699), with 'rc' for 'repo clone', whose host gitsby reads after the expansion (2026120818224971), and 'myclone', 'mk' and 'rv' as shell aliases for 'repo clone', 'repo create' and 'repo view' (2026120915011263), 'label lc' under label (2026120915011246), and 'sas' and 'sx' as shell aliases for 'auth status' and an unquoted 'repo clone $*' (2026120915174535, 2026120918121559). 'ml' is a shell alias gh prints as a YAML block, and 'e1' to 'e3', 'sh1' and 'sh2' empty or remove GH_HOST, or shift the args, which gitsby doesn't follow (2026120915392201). 'repo clone' names GH_PATH too, as gh 2.96 does, scoped to the URL's host. With no token for a host, the helper answers from gh's own login there, which TW_GHSTORE names (2026120718074366).
 	fStub "${tw}/bin/gh" <<'GHEOF'
 #!/usr/bin/env bash
 if [[ " $* " == *" --user "* ]]; then
@@ -11774,7 +11774,7 @@ if [[ " $* " == *" --user "* ]]; then
 fi
 line="$* gh=${GH_TOKEN:-} ghe=${GH_ENTERPRISE_TOKEN:-}"
 [[ -n "${TW_LOG:-}" ]] && echo "${line}" >> "${TW_LOG}"
-[[ "$1 $2" == "alias list" ]] && { printf '%s\n' 'co: pr checkout' 'rc: repo clone' "myclone: '!gh repo clone \"\$@\"'" "mk: '!gh repo create \"\$@\"'" "rv: '!gh repo view \"\$@\"'" 'label lc: label clone' "sas: '!gh auth status'" "sx: '!gh repo clone \$*'"; exit 0; }
+[[ "$1 $2" == "alias list" ]] && { printf '%s\n' 'co: pr checkout' 'rc: repo clone' "myclone: '!gh repo clone \"\$@\"'" "mk: '!gh repo create \"\$@\"'" "rv: '!gh repo view \"\$@\"'" 'label lc: label clone' "sas: '!gh auth status'" "sx: '!gh repo clone \$*'" 'ml: |-' '    !gh auth status' '    echo done' "e1: '!GH_HOST= gh api user'" "e2: '!unset GH_HOST; gh api user'" "e3: '!env -u GH_HOST gh api user'" "sh1: '!shift; gh \"\$@\"'" "sh2: '!shift; gh api --hostname \"\$1\" user'"; exit 0; }
 [[ "$1" == co ]] && set -- pr checkout "${@:2}"
 ## As a Homebrew gh 2.96, built 'updateable', where TW_UPDATEABLE stands in for a terminal and a day-old check: gh asks api.github.com for its latest release with GH_TOKEN, unless GH_NO_UPDATE_NOTIFIER is set (2026120916290743).
 [[ -n "${TW_UPDATEABLE:-}" && -z "${GH_NO_UPDATE_NOTIFIER:-}" ]] && echo "to=api.github.com tok=${GH_TOKEN:-}"
@@ -11958,13 +11958,19 @@ FSEOF
 		"raw gh through a shell alias for auth status, which checks every host gh is logged in to, on Enterprise"
 		"raw gh through a shell alias with an unquoted \$*, given a word naming another host after a blank, on Enterprise"
 		"raw gh skill publish, which asks the host of the repo's first GitHub remote, in a github.com account's folder"
+		"raw gh through a shell alias gh prints as a YAML block, which runs auth status, on Enterprise"
+		"raw gh through a shell alias that empties GH_HOST, in a github.com account's folder"
+		"raw gh through a shell alias that unsets GH_HOST, in a github.com account's folder"
+		"raw gh through a shell alias that runs gh under env -u GH_HOST, in a github.com account's folder"
+		"raw gh through a shell alias that shifts its args ahead of gh \"\$@\", given auth status after the shift, on Enterprise"
+		"raw gh through a shell alias that shifts its args ahead of --hostname \"\$1\", given another host after the shift, in a github.com account's folder"
 	)
 	local -a twWhere=( gh/gt/proj gh/gt/proj gh/gt/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/proj gh/proj gl/proj
 		ghe/proj ghe/proj gl/feat ghe/proj ghe/proj gl/proj bad/proj bad/proj bad/proj gh/proj loose/gt loose/gh loose/gh
 		ghe/proj gl/proj gh/gt/proj gh/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/gt/p443 gh/gt/p443 gh/gt/p3000 gh/gt/p3000
 		ghe/proj ghe/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/proj ghe/proj ghe/proj gl/proj gl/proj
 		ghe/proj ghe/proj gh/proj gh/proj gh/proj ghe/proj ghe/proj ghe/proj ghe/proj ghe/proj
-		ghe/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/proj )
+		ghe/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/proj ghe/proj gh/proj gh/proj gh/proj ghe/proj gh/proj )
 	local -a twRun=(
 		"printf 'protocol=https\nhost=github.com\n\n' | env ${twEnv} git credential fill"
 		"printf 'protocol=https\nhost=github.com\n\n' | ${twG} raw git credential fill"
@@ -12028,6 +12034,12 @@ FSEOF
 		"${twGhe} ${twG} raw gh sas"
 		"${twGhe} ${twG} raw gh sx 'x intranet:acme/proj'"
 		"${twG} raw gh skill publish --dry-run"
+		"${twGhe} ${twG} raw gh ml"
+		"${twG} raw gh e1"
+		"${twG} raw gh e2"
+		"${twG} raw gh e3"
+		"${twGhe} ${twG} raw gh sh1 x auth status"
+		"${twG} raw gh sh2 github.com evil.walk.test"
 	)
 	for twItem in "${!twRun[@]}"; do
 		fAssertNotOut "[dfh5s] no token for a host it isn't for: ${twWhat[twItem]}"  'tok_walk_' \
@@ -12064,9 +12076,12 @@ FSEOF
 		"raw gh through a shell alias for repo create, with a flag value that looks like a label, on Enterprise"
 		"raw gh skill install --from-local, whose word is a folder, in a github.com account's folder"
 		"raw gh skill publish on Enterprise, since skills reach no Enterprise host"
+		"raw gh pr create with a joined title holding a capital R and a slash, on Enterprise"
+		"raw gh issue create with a joined body holding a capital R and 2 slashes, on Enterprise"
+		"raw gh api with a joined -f value holding a capital R and a slash, on Enterprise"
 	)
-	twWhere=( gh/gt/proj gh/proj gh/gt/proj ghe/proj ghe/proj ghe/proj gh/proj gl/proj gl/proj gh/gt/proj loose/gh ghe/proj gl/proj gh/gt/proj gh/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/gt/p443 gh/gt/p443 ghe/proj ghe/proj gl/proj gh/proj ghe/proj ghe/proj ghe/proj gh/proj ghe/proj )
-	local -a twWant=( gt gh gt ghe ghe ghe gh gl gl gt hand ghe gl gt gt ghe ghe ghe ghe gt gt ghe ghe gl gh ghe ghe ghe gh ghe )
+	twWhere=( gh/gt/proj gh/proj gh/gt/proj ghe/proj ghe/proj ghe/proj gh/proj gl/proj gl/proj gh/gt/proj loose/gh ghe/proj gl/proj gh/gt/proj gh/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/gt/p443 gh/gt/p443 ghe/proj ghe/proj gl/proj gh/proj ghe/proj ghe/proj ghe/proj gh/proj ghe/proj ghe/proj ghe/proj ghe/proj )
+	local -a twWant=( gt gh gt ghe ghe ghe gh gl gl gt hand ghe gl gt gt ghe ghe ghe ghe gt gt ghe ghe gl gh ghe ghe ghe gh ghe ghe ghe ghe )
 	twRun=(
 		"printf 'protocol=https\nhost=gitea.walk.test\n\n' | env ${twEnv} git credential fill"
 		"printf 'protocol=https\nhost=github.com\n\n' | env ${twEnv} git credential fill"
@@ -12098,6 +12113,9 @@ FSEOF
 		"${twGhe} ${twG} raw gh mk acme/new --private --description=priority:high"
 		"${twG} raw gh skill install --from-local skills/team/foo </dev/null"
 		"${twGhe} ${twG} raw gh skill publish --dry-run"
+		"${twGhe} ${twG} raw gh pr create '-tRevert docs/api/v2 change'"
+		"${twGhe} ${twG} raw gh issue create '-bSee Readme for a/b/c'"
+		"${twGhe} ${twG} raw gh api repos/o/r/git/refs -fRef=refs/heads/x"
 	)
 	for twItem in "${!twRun[@]}"; do
 		fAssertOut "[dfh5t] and the token still goes to its own host: ${twWhat[twItem]}"  "tok_walk_${twWant[twItem]}" \
