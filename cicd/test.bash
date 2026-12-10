@@ -10409,6 +10409,16 @@ sys.exit(0 if 0 < ms < 120000 else 1)' "${root}/assets/demo.gif"
 			bash -c "[[ '${gateRc}' == 0 ]] && grep -qE '^remote-tests\.bash .*--host b26 --host vm925w --host b29w\$' '${gateCalls}' && grep -qxF 'Remote tests ........: cicd/remote-tests.bash (only b26; first free of vm925w b29w, from --remote-host)' '${gateOut}'"
 		fAssert "[dgcbn] cicd.bash --help gives --remote-host as the arm64 way in for a plain run only, since --quick refuses it" \
 			bash -c "out=\$('${gateDir}/cicd/cicd.bash' --help) && grep -qF 'A plain or --quick run builds no arm64, except a plain run whose --remote-host names that box.' <<< \"\$out\" && ! grep -qF -- '--quick included' <<< \"\$out\""
+		## --list says 'only' for a --remote-host run alone, and names the boxes the plan line does.
+		fGateOnly remote --list
+		fAssert "[dgehs] --list on a plain run names the plan line's boxes, with no 'only'" \
+			bash -c "[[ '${gateRc}' == 0 ]] && grep -qE 'Remote tests: .* on b26 vmFreeBSD; first free of b29w vm925w\$' '${gateOut}' && ! grep -qE 'Remote tests: .* only\$' '${gateOut}'"
+		fGateOnly remote --list --long
+		fAssert "[dgeht] --list under --long names every box with the first free Windows one, with no 'only'" \
+			bash -c "[[ '${gateRc}' == 0 ]] && grep -qE 'Remote tests: .* on .*; first free of b29w vm925w\$' '${gateOut}' && ! grep -qE 'Remote tests: .* only\$' '${gateOut}' && ! grep -qF 'on every box' '${gateOut}'"
+		fGateOnly remote --list --remote-host b26 --remote-host vm925w --remote-host b29w
+		fAssert "[dgehv] --list with --remote-host says only, with the plan line's boxes" \
+			bash -c "[[ '${gateRc}' == 0 ]] && grep -qE 'Remote tests: .* on b26; first free of vm925w b29w only\$' '${gateOut}'"
 		fGateOnly remote --backlog-run-full
 		fAssert "[dgbzf] --backlog-run-full builds arm64 too, and hands the harness every box" \
 			bash -c "[[ '${gateRc}' == 0 ]] && grep -qF 'macho-universal.bash ${gateDir}/src-go/gitsby-darwin-universal ' '${gateCalls}' && grep -qxF 'remote-tests.bash --mac-bin ${gateDir}/src-go/gitsby-darwin-universal --bin freebsd/amd64 ${gateDir}/src-go/gitsby-freebsd-amd64 --bin linux/arm64 ${gateDir}/src-go/gitsby-linux-arm64' '${gateCalls}'"
@@ -12885,4 +12895,5 @@ fEcho_Clean "passed: ${pass}, failed: ${fail}, skipped: ${skips}"
 ##		- 20261208 JC: Checks of the merged stash restore skip on a git before 2.40, and [dgc8v] pins that git's answer with a staged edit and an untracked file in the way. [ddk6c] goes through fRefuses, and [dg5jg] reads a negated run behind env, PATH= or a group, and one turned around by exit 1, [dgc2q].
 ##		- 20261208 JC: A 2.x file kept for a value no quote fits keeps the quote Fix with a quoted name after it, and a '#' Fix names the line it changes, [dgc9v].
 ##		- 20261208 JC: Stage 7's plan names the first free Windows box when it skips arm64 or --remote-host names both, [dgbze] changed, [dgcbm], [dgcbn].
+##		- 20261210 JC: Stage 7's --list line names the plan line's boxes and says 'only' for --remote-host alone, [dgehs], [dgeht], [dgehv].
 ##		- 20261210 JC: [dg5jg] reads a run through a variable that holds one, such as glDRun or newBuild, [dgc2q]. [dcmk9] and [dgazc] go through fRefuses, and [dfjyt] runs under pipefail.

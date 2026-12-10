@@ -313,7 +313,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261209 item 8: cicd.bash --list says a plain run's stage 7 runs both Windows boxes 'only'
 	- ID: 2026120915011195
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261209-150111
@@ -327,11 +327,19 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Possible cause [Bug]: The line was written for --remote-host, and b6b55e9 made a plain run fill the host list too.
 	- Origin: fdb94b8 (2026-12-05), wrong since b6b55e9 (2026120814214302). Code Review 20261208 item 8's sweep missed it. Missed twin. No check pins this line.
 	- Sweep: both step lines at cicd.bash:1148 and :1149, through fRemotePlanBoxes.
+	- Closed reason: Done
+	- Actual cause [Bug]: The step line was written for --remote-host. A plain run fills the host list too, so it printed 'only' with every box, and the --long branch said 'on every box' without the Windows rule.
+	- Actual fix [Bug]: The line names the same boxes as the plan line, through fRemotePlanBoxes, and says 'only' just when --remote-host was given. The --long branch names the Mac and Unix boxes and the first free Windows one.
+	- Test case: test.bash [dgehs] (plain), [dgeht] (--long) and [dgehv] (--remote-host), all with --list.
+	- Verified: [dgehs], [dgeht] and [dgehv] fail on the old cicd.bash (suite 2676 passed, 3 failed) and pass after (2679/0). --backlog-run-quick lint suite passed.
+	- Swept: both step lines in cicd.bash's --list block, README.md, contributing.md and cicd/config.bash for 'only' and 'every box'. No other line has the claim.
+	- Acceptance signoff: Self-closed: its checks fail before the fix and pass after.
+	- Closed: 20261210-101846
 
 - Code Review 20261209 item 9: contributing.md says only a --long run gives the Mac suite a --mac-bin build
 	- ID: 2026120915011178
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261209-150111
@@ -343,6 +351,14 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: The doc says every run that asks for a Mac passes --mac-bin.
 	- Reproduced [Bug]: 2026-12-09 on b23, from cicd.bash's stage 7 and the passing [dgbze]. Confirmed.
 	- Origin: 104226e (Code Review 20261208 item 7), in the delta. The doc fix added a new wrong line.
+	- Closed reason: Done
+	- Actual cause [Bug]: The doc fix of 2026120818224858 wrote the Mac suite as a --long thing, but a plain run passes --mac-bin with an Intel-only build.
+	- Actual fix [Bug]: contributing.md says every run that asks for a Mac passes --mac-bin, universal under --long and Intel only on a plain run. remote-tests.bash's header and --mac-bin help say the same instead of 'the universal build'.
+	- Test case: none new. [dgbze] already pins the plain run's --mac-bin call. The rest is prose, which no check reads.
+	- Swept: README.md, contributing.md, cicd/config.bash and cicd/remote-tests.bash for 'universal' and --mac-bin. README and config.bash already say Intel only on a plain run.
+	- Verified: markdownlint and mdcheck clean on contributing.md. --backlog-run-quick lint suite passed.
+	- Acceptance signoff: Self-closed: mechanical doc fix to match the code.
+	- Closed: 20261210-101846
 
 - Code Review 20261209 enhancement 1: Nothing fails when moved2x's re-read loop stops early or always runs
 	- ID: 2026120915011160
