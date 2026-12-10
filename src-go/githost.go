@@ -21,6 +21,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"github.com/yottacore/gitsby/internal/kit/tty"
 )
 
 // remoteRef is a remote URL taken apart: where it lives and what it is called.
@@ -347,6 +349,33 @@ func ghNamedHosts(args []string) []string {
 	return hosts
 }
 
+// ghShellAliasHosts is every host raw gh's args name where gh can't expand them, as for a shell alias: each word, and each flag's value in '--x=value', '-xvalue' and '-x=value', read as gh reads a repo, both as repo clone does and as its other commands do, since what the alias runs may take any of them as one (2026120818224971, 2026120915011263). With no flag table, a joined short flag group such as '-cpHOST/a/b' reads with its letters on the front of the host, so it's refused. Then whatever ghNamedHosts reads, such as --hostname.
+func ghShellAliasHosts(args []string) []string {
+	var hosts []string
+	dash := false
+	for _, x := range args {
+		val := ""
+		switch {
+		case !dash && x == "--":
+			dash = true
+			continue
+		case dash || !strings.HasPrefix(x, "-") || x == "-":
+			val = x
+		case strings.HasPrefix(x, "--"):
+			_, val, _ = cutFlag(x)
+		case len(x) > 2:
+			val = strings.TrimPrefix(x[2:], "=")
+		}
+		// Both reads: repo clone's net/url one, and every other command's split on '/', which takes 'host:8443/a/b' with its port and 'host/a/b%zz:x' as host/owner/repo (2026120915011263).
+		for _, h := range []string{ghCloneHost(val), ghRepoHost(val)} {
+			if h != "" {
+				hosts = append(hosts, h)
+			}
+		}
+	}
+	return append(hosts, ghNamedHosts(args)...)
+}
+
 // cutFlag splits '--name=value'.
 func cutFlag(x string) (name, val string, hasVal bool) {
 	if n, v, ok := strings.Cut(x, "="); ok {
@@ -410,6 +439,75 @@ var (
 	ghSkillInstall = ghRepoPlace{firstOnly: true, valueFlags: []string{"--agent", "--scope", "--pin", "--dir"}}
 )
 
+// ghStateRow is one of gh 2.96's commands that asks a host it reads from its own files rather than from the command line, so raw gh can't tell where the token would go.
+type ghStateRow struct {
+	why         string   // what raw gh says in its "not acting as the account" line
+	ghTokenOnly bool     // only when the token goes in GH_TOKEN: skills reach only github.com and *.ghe.com, where gh never reads GH_ENTERPRISE_TOKEN
+	onFlag      string   // a bool flag the row needs on, or nothing for always
+	mayFollow   bool     // a skill install: onFlag, or a terminal gh can ask on, and no --from-local
+	valueFlags  []string // the command's flags that take a value, so their next word isn't read as a flag
+}
+
+// ghStateHosts are gh 2.96's commands that ask a host from gh's own files: an extension's manifest.yml or git origin, an installed skill's SKILL.md, or a published skill's upstream. gh sends the env token to any host its rule covers, whatever GH_HOST says, so gh gets no token for them (2026120915011280). design.md's second table under the credentials table has a row for each.
+var ghStateHosts = map[string]ghStateRow{
+	"extension upgrade": {why: "gh extension upgrade asks the host each extension came from"},
+	// With --force, gh upgrades an installed extension of the same name, whatever owner the repo names, from the host in that extension's manifest.
+	"extension install": {why: "gh extension install --force upgrades an installed extension from the host it came from", onFlag: "--force", valueFlags: []string{"--pin"}},
+	"skill update":      {why: "gh skill update asks the host each skill came from", ghTokenOnly: true},
+	"skill install":     ghSkillFollow,
+	"skill add":         ghSkillFollow,
+}
+
+var ghSkillFollow = ghStateRow{why: "gh skill install may follow a skill to the host it was first published on", ghTokenOnly: true, onFlag: "--upstream", mayFollow: true, valueFlags: ghSkillInstall.valueFlags}
+
+// ghStateHost is why gh mustn't hold the token for args, from ghStateHosts, or nothing. args are the ones gh runs, an alias expanded. ghToken is whether the token goes in GH_TOKEN. canPrompt is whether gh can ask on a terminal, read only for a row that needs it.
+func ghStateHost(args []string, ghToken bool, canPrompt func() bool) string {
+	at := ghCommandWords(args)
+	if len(at) < 2 {
+		return ""
+	}
+	row, ok := ghStateHosts[ghGroup(args[at[0]])+" "+args[at[1]]]
+	if !ok || row.ghTokenOnly && !ghToken {
+		return ""
+	}
+	if row.onFlag == "" {
+		return row.why
+	}
+	// Both are bools, so the last one given wins, and '--x=false' is off. A value flag's next word is its value, as cobra reads it.
+	on, local := false, false
+	for i := 0; i < len(args); i++ {
+		x := args[i]
+		if x == "--" {
+			break
+		}
+		if slices.Contains(at, i) {
+			continue
+		}
+		name, val, hasVal := cutFlag(x)
+		set, err := true, error(nil)
+		if hasVal {
+			set, err = strconv.ParseBool(val)
+		}
+		switch {
+		case name == row.onFlag:
+			on = set || err != nil
+		case row.mayFollow && name == "--from-local":
+			local = set && err == nil
+		case !hasVal && slices.Contains(row.valueFlags, name):
+			i++
+		}
+	}
+	if local || !on && (!row.mayFollow || !canPrompt()) {
+		return ""
+	}
+	return row.why
+}
+
+// ghCanPrompt is whether gh 2.96 can ask on a terminal, as its IOStreams.CanPrompt reads it: stdin and stdout are terminals, GH_FORCE_TTY counting for stdout, and GH_PROMPT_DISABLED isn't set. gh's 'prompt: disabled' setting isn't read, which costs only a refusal gh didn't need.
+func ghCanPrompt() bool {
+	return tty.IsTerminal(os.Stdin) && (tty.IsTerminal(os.Stdout) || os.Getenv("GH_FORCE_TTY") != "") && os.Getenv("GH_PROMPT_DISABLED") == ""
+}
+
 // ghRepoHost is the host in a repo as gh's ghrepo.FromFullName takes it: a URL, or the first of exactly 3 parts, dotted or not. Nothing for 'owner/repo'.
 func ghRepoHost(repo string) string {
 	if h := glabURLHost(repo); h != "" {
@@ -421,19 +519,22 @@ func ghRepoHost(repo string) string {
 	return ""
 }
 
-// ghCloneHost is the host in repo clone's repository. gh reads any word with a colon there as a URL, the scp-like 'host:owner/repo' included, dotted or not, so the drive in 'C:/x/y' is one too. Else as ghRepoHost.
+// ghCloneHost is the host in repo clone's repository. gh reads a word with a colon there as its git.ParseURL does, 'ssh://' and the word with its first colon made a slash, and asks that host only when an owner and a repo follow, dotted or not: 'host:owner/repo', and the drive in 'C:/x/y' too, but not 'fix: thing' or 'priority:high' (checked with gh 2.96, 2026120915011263). gh leaves a word starting with a scheme alone, so 'https:acme/proj' names host 'https' here, a refusal gh didn't need. Else as ghRepoHost.
 func ghCloneHost(repo string) string {
 	if h := glabURLHost(repo); h != "" {
 		return h
 	}
-	if strings.Contains(repo, ":") && !strings.Contains(repo, `\`) {
-		if host, _, _ := splitRemoteURL(repo); host != "" {
-			return host
-		}
-		host, _, _ := strings.Cut(repo, ":")
-		return host
+	if !strings.Contains(repo, ":") || strings.Contains(repo, `\`) {
+		return ghRepoHost(repo)
 	}
-	return ghRepoHost(repo)
+	u, err := neturl.Parse("ssh://" + strings.Replace(repo, ":", "/", 1))
+	if err != nil || u.Hostname() == "" {
+		return ""
+	}
+	if parts := strings.SplitN(strings.Trim(u.Path, "/"), "/", 3); len(parts) < 2 || parts[0] == "" || parts[1] == "" {
+		return ""
+	}
+	return u.Hostname()
 }
 
 // cliNamedHosts reads glab's spellings. cmd is the command word,
@@ -564,6 +665,47 @@ func glabScopeAuth(args []string, host string) []string {
 		}
 	}
 	return append(append([]string{}, args...), "--hostname", host)
+}
+
+// ghScopeAuth pins 'gh auth status' to the account's host, as glabScopeAuth does for glab. gh 2.96's auth status ignores GH_HOST and checks every host in hosts.yml with the token gh holds (2026120915011314). An alias is read through its expansion, and handed over expanded, which is what gh runs, so the host can't fill one of its $N. A shell alias is left alone, since what it runs can't be read (2026120915174535).
+// The host goes before a '--', past which gh reads no flag, and otherwise last, so it wins over a host gh reads from a word ghNamedHosts doesn't, such as '-th evil.test'.
+func ghScopeAuth(args []string, aliases map[string]string, host string) []string {
+	run := ghExpandAliases(args, aliases)
+	at := ghCommandWords(run)
+	if len(at) < 2 || run[at[0]] != "auth" || run[at[1]] != "status" {
+		return args
+	}
+	// gh's pflag takes the last host flag, and an empty one as none, so it checks every host in hosts.yml then. A flag's value is the next word, '--' included.
+	last, end := "", len(run)
+	for i := 0; i < end; i++ {
+		x := run[i]
+		switch {
+		case slices.Contains(at, i):
+		case x == "--":
+			end = i
+		case x == "--hostname" || x == "-h":
+			last = ""
+			if i++; i < end {
+				last = run[i]
+			}
+		case strings.HasPrefix(x, "--hostname="):
+			last = strings.TrimPrefix(x, "--hostname=")
+		case strings.HasPrefix(x, "-h="):
+			last = x[2:]
+			if len(x) > 3 {
+				last = x[3:]
+			}
+		case strings.HasPrefix(x, "-h"):
+			last = x[2:]
+		case x == "--jq" || x == "--json" || x == "--template":
+			i++
+		}
+	}
+	// ghNamedHosts read every non-empty one, so it names the account's host, or gh got no token. A joined form such as '-th x' isn't read here, and the added --hostname wins over it.
+	if sameService(last, host) {
+		return args
+	}
+	return slices.Concat(run[:end], []string{"--hostname", host}, run[end:])
 }
 
 // glabRemoteHost points glab at origin when origin is on the account host's ssh

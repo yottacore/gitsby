@@ -198,11 +198,12 @@ type account struct {
 	credHost  string
 	otherHost bool
 	// raw gh's args, gh's aliases once read for them, whether gh got the token in its own
-	// variable, and the host it's pointed at instead when it didn't.
+	// variable, and the host it's pointed at instead when it didn't, or why a command that asks a host from gh's own files didn't get it.
 	ghArgs      []string
 	ghAliases   map[string]string
 	ghToken     bool
 	ghElsewhere string
+	ghStateHost string
 }
 
 // app is one run. The command functions take it rather than reach for package
