@@ -414,20 +414,24 @@ var (
 
 // ghStateRow is one of gh 2.96's commands that asks a host it reads from its own files rather than from the command line, so raw gh can't tell where the token would go.
 type ghStateRow struct {
-	why         string // what raw gh says in its "not acting as the account" line
-	ghTokenOnly bool   // only when the token goes in GH_TOKEN: skills reach only github.com and *.ghe.com, where gh never reads GH_ENTERPRISE_TOKEN
-	mayFollow   bool   // only when gh may follow a skill to its upstream: --upstream, or a terminal gh can ask on, and no --from-local
+	why         string   // what raw gh says in its "not acting as the account" line
+	ghTokenOnly bool     // only when the token goes in GH_TOKEN: skills reach only github.com and *.ghe.com, where gh never reads GH_ENTERPRISE_TOKEN
+	onFlag      string   // a bool flag the row needs on, or nothing for always
+	mayFollow   bool     // a skill install: onFlag, or a terminal gh can ask on, and no --from-local
+	valueFlags  []string // the command's flags that take a value, so their next word isn't read as a flag
 }
 
 // ghStateHosts are gh 2.96's commands that ask a host from gh's own files: an extension's manifest.yml or git origin, an installed skill's SKILL.md, or a published skill's upstream. gh sends the env token to any host its rule covers, whatever GH_HOST says, so gh gets no token for them (2026120915011280). design.md's second table under the credentials table has a row for each.
 var ghStateHosts = map[string]ghStateRow{
 	"extension upgrade": {why: "gh extension upgrade asks the host each extension came from"},
+	// With --force, gh upgrades an installed extension of the same name, whatever owner the repo names, from the host in that extension's manifest.
+	"extension install": {why: "gh extension install --force upgrades an installed extension from the host it came from", onFlag: "--force", valueFlags: []string{"--pin"}},
 	"skill update":      {why: "gh skill update asks the host each skill came from", ghTokenOnly: true},
 	"skill install":     ghSkillFollow,
 	"skill add":         ghSkillFollow,
 }
 
-var ghSkillFollow = ghStateRow{why: "gh skill install may follow a skill to the host it was first published on", ghTokenOnly: true, mayFollow: true}
+var ghSkillFollow = ghStateRow{why: "gh skill install may follow a skill to the host it was first published on", ghTokenOnly: true, onFlag: "--upstream", mayFollow: true, valueFlags: ghSkillInstall.valueFlags}
 
 // ghStateHost is why gh mustn't hold the token for args, from ghStateHosts, or nothing. args are the ones gh runs, an alias expanded. ghToken is whether the token goes in GH_TOKEN. canPrompt is whether gh can ask on a terminal, read only for a row that needs it.
 func ghStateHost(args []string, ghToken bool, canPrompt func() bool) string {
@@ -439,11 +443,11 @@ func ghStateHost(args []string, ghToken bool, canPrompt func() bool) string {
 	if !ok || row.ghTokenOnly && !ghToken {
 		return ""
 	}
-	if !row.mayFollow {
+	if row.onFlag == "" {
 		return row.why
 	}
 	// Both are bools, so the last one given wins, and '--x=false' is off. A value flag's next word is its value, as cobra reads it.
-	upstream, local := false, false
+	on, local := false, false
 	for i := 0; i < len(args); i++ {
 		x := args[i]
 		if x == "--" {
@@ -453,20 +457,20 @@ func ghStateHost(args []string, ghToken bool, canPrompt func() bool) string {
 			continue
 		}
 		name, val, hasVal := cutFlag(x)
-		on, err := true, error(nil)
+		set, err := true, error(nil)
 		if hasVal {
-			on, err = strconv.ParseBool(val)
+			set, err = strconv.ParseBool(val)
 		}
 		switch {
-		case name == "--upstream":
-			upstream = on || err != nil
-		case name == "--from-local":
-			local = on && err == nil
-		case !hasVal && slices.Contains(ghSkillInstall.valueFlags, name):
+		case name == row.onFlag:
+			on = set || err != nil
+		case row.mayFollow && name == "--from-local":
+			local = set && err == nil
+		case !hasVal && slices.Contains(row.valueFlags, name):
 			i++
 		}
 	}
-	if local || !upstream && !canPrompt() {
+	if local || !on && (!row.mayFollow || !canPrompt()) {
 		return ""
 	}
 	return row.why
