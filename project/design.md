@@ -191,7 +191,7 @@ The rule for where `raw gh` reads a host, after gh's alias expansion. One row pe
 
 | Command | Where it takes a repo | Not read
 | :-- | :-- | :--
-| `repo clone` | the first bare word, where a colon also makes it a URL, so `host:owner/repo` names a host | the folder and git's flags after it
+| `repo clone` | the first bare word, where a colon also makes it a URL, so `host:owner/repo` names a host, with an owner and a repo after the colon | the folder and git's flags after it
 | `repo create`, `repo new` | the bare name, `--template`, `-p` | `--source` and the other values
 | `repo sync` | the bare destination, `--source`, `-s` | `--branch`
 | `repo fork`, `view`, `edit`, `set-default`, `archive`, `unarchive`, `delete`, `credits`, `garden` | the bare word | flag values
@@ -202,7 +202,7 @@ The rule for where `raw gh` reads a host, after gh's alias expansion. One row pe
 | `skill install`, `skill add`, `skill preview`, `skill show` | the first bare word | the skill's name after it
 | A command with no row that gh 2.96 doesn't have, such as an extension, and `repo`'s others | a bare word whose first of 3 parts has a dot | -
 | gh 2.96's other commands | nothing but the URLs, flags and variables above | bare words
-| A shell alias, or one gh won't expand | every word, as gh reads a repo | -
+| A shell alias, or one gh won't expand | every word and every flag's value, as `repo clone` reads a repo, `host:owner/repo` included | -
 
 A URL names the server it reaches: an https URL with a port other than 443 names that port, and a plain http URL is never the account's host, since the token would go in cleartext. An ssh URL's port isn't the API's, so it names the host (2026120818224952).
 

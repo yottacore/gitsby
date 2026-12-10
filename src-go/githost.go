@@ -349,6 +349,30 @@ func ghNamedHosts(args []string) []string {
 	return hosts
 }
 
+// ghShellAliasHosts is every host raw gh's args name where gh can't expand them, as for a shell alias: each word, and each flag's value in '--x=value', '-xvalue' and '-x=value', read as repo clone reads a repo, since what the alias runs may take any of them as one (2026120818224971, 2026120915011263). With no flag table, a joined short flag group such as '-cpHOST/a/b' reads with its letters on the front of the host, so it's refused. Then whatever ghNamedHosts reads, such as --hostname.
+func ghShellAliasHosts(args []string) []string {
+	var hosts []string
+	dash := false
+	for _, x := range args {
+		val := ""
+		switch {
+		case !dash && x == "--":
+			dash = true
+			continue
+		case dash || !strings.HasPrefix(x, "-") || x == "-":
+			val = x
+		case strings.HasPrefix(x, "--"):
+			_, val, _ = cutFlag(x)
+		case len(x) > 2:
+			val = strings.TrimPrefix(x[2:], "=")
+		}
+		if h := ghCloneHost(val); h != "" {
+			hosts = append(hosts, h)
+		}
+	}
+	return append(hosts, ghNamedHosts(args)...)
+}
+
 // cutFlag splits '--name=value'.
 func cutFlag(x string) (name, val string, hasVal bool) {
 	if n, v, ok := strings.Cut(x, "="); ok {
@@ -492,19 +516,22 @@ func ghRepoHost(repo string) string {
 	return ""
 }
 
-// ghCloneHost is the host in repo clone's repository. gh reads any word with a colon there as a URL, the scp-like 'host:owner/repo' included, dotted or not, so the drive in 'C:/x/y' is one too. Else as ghRepoHost.
+// ghCloneHost is the host in repo clone's repository. gh reads a word with a colon there as its git.ParseURL does, 'ssh://' and the word with its first colon made a slash, and asks that host only when an owner and a repo follow, dotted or not: 'host:owner/repo', and the drive in 'C:/x/y' too, but not 'fix: thing' or 'priority:high' (checked with gh 2.96, 2026120915011263). gh leaves a word starting with a scheme alone, so 'https:acme/proj' names host 'https' here, a refusal gh didn't need. Else as ghRepoHost.
 func ghCloneHost(repo string) string {
 	if h := glabURLHost(repo); h != "" {
 		return h
 	}
-	if strings.Contains(repo, ":") && !strings.Contains(repo, `\`) {
-		if host, _, _ := splitRemoteURL(repo); host != "" {
-			return host
-		}
-		host, _, _ := strings.Cut(repo, ":")
-		return host
+	if !strings.Contains(repo, ":") || strings.Contains(repo, `\`) {
+		return ghRepoHost(repo)
 	}
-	return ghRepoHost(repo)
+	u, err := neturl.Parse("ssh://" + strings.Replace(repo, ":", "/", 1))
+	if err != nil || u.Hostname() == "" {
+		return ""
+	}
+	if parts := strings.SplitN(strings.Trim(u.Path, "/"), "/", 3); len(parts) < 2 || parts[0] == "" || parts[1] == "" {
+		return ""
+	}
+	return u.Hostname()
 }
 
 // cliNamedHosts reads glab's spellings. cmd is the command word,
