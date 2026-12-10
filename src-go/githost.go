@@ -574,19 +574,35 @@ func ghScopeAuth(args []string, aliases map[string]string, host string) []string
 	if len(at) < 2 || run[at[0]] != "auth" || run[at[1]] != "status" {
 		return args
 	}
-	end := len(run)
+	// gh's pflag takes the last host flag, and an empty one as none, so it checks every host in hosts.yml then. A flag's value is the next word, '--' included.
+	last, end := "", len(run)
 	for i := 0; i < end; i++ {
 		x := run[i]
 		switch {
 		case slices.Contains(at, i):
 		case x == "--":
 			end = i
-		case x == "--hostname" || strings.HasPrefix(x, "--hostname=") || strings.HasPrefix(x, "-h"):
-			// ghNamedHosts read it, so it names the account's host, or gh got no token.
-			return args
+		case x == "--hostname" || x == "-h":
+			last = ""
+			if i++; i < end {
+				last = run[i]
+			}
+		case strings.HasPrefix(x, "--hostname="):
+			last = strings.TrimPrefix(x, "--hostname=")
+		case strings.HasPrefix(x, "-h="):
+			last = x[2:]
+			if len(x) > 3 {
+				last = x[3:]
+			}
+		case strings.HasPrefix(x, "-h"):
+			last = x[2:]
 		case x == "--jq" || x == "--json" || x == "--template":
 			i++
 		}
+	}
+	// ghNamedHosts read every non-empty one, so it names the account's host, or gh got no token. A joined form such as '-th x' isn't read here, and the added --hostname wins over it.
+	if sameService(last, host) {
+		return args
 	}
 	return slices.Concat(run[:end], []string{"--hostname", host}, run[end:])
 }
