@@ -21,6 +21,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"github.com/yottacore/gitsby/internal/kit/tty"
 )
 
 // remoteRef is a remote URL taken apart: where it lives and what it is called.
@@ -409,6 +411,71 @@ var (
 	ghRepoCreate   = ghRepoPlace{repoFlags: []string{"-p", "--template"}, valueFlags: []string{"-d", "--description", "--homepage", "-t", "--team", "-g", "--gitignore", "-l", "--license", "-s", "--source", "-r", "--remote"}}
 	ghSkillInstall = ghRepoPlace{firstOnly: true, valueFlags: []string{"--agent", "--scope", "--pin", "--dir"}}
 )
+
+// ghStateRow is one of gh 2.96's commands that asks a host it reads from its own files rather than from the command line, so raw gh can't tell where the token would go.
+type ghStateRow struct {
+	why         string // what raw gh says in its "not acting as the account" line
+	ghTokenOnly bool   // only when the token goes in GH_TOKEN: skills reach only github.com and *.ghe.com, where gh never reads GH_ENTERPRISE_TOKEN
+	mayFollow   bool   // only when gh may follow a skill to its upstream: --upstream, or a terminal gh can ask on, and no --from-local
+}
+
+// ghStateHosts are gh 2.96's commands that ask a host from gh's own files: an extension's manifest.yml or git origin, an installed skill's SKILL.md, or a published skill's upstream. gh sends the env token to any host its rule covers, whatever GH_HOST says, so gh gets no token for them (2026120915011280). design.md's second table under the credentials table has a row for each.
+var ghStateHosts = map[string]ghStateRow{
+	"extension upgrade": {why: "gh extension upgrade asks the host each extension came from"},
+	"skill update":      {why: "gh skill update asks the host each skill came from", ghTokenOnly: true},
+	"skill install":     ghSkillFollow,
+	"skill add":         ghSkillFollow,
+}
+
+var ghSkillFollow = ghStateRow{why: "gh skill install may follow a skill to the host it was first published on", ghTokenOnly: true, mayFollow: true}
+
+// ghStateHost is why gh mustn't hold the token for args, from ghStateHosts, or nothing. args are the ones gh runs, an alias expanded. ghToken is whether the token goes in GH_TOKEN. canPrompt is whether gh can ask on a terminal, read only for a row that needs it.
+func ghStateHost(args []string, ghToken bool, canPrompt func() bool) string {
+	at := ghCommandWords(args)
+	if len(at) < 2 {
+		return ""
+	}
+	row, ok := ghStateHosts[ghGroup(args[at[0]])+" "+args[at[1]]]
+	if !ok || row.ghTokenOnly && !ghToken {
+		return ""
+	}
+	if !row.mayFollow {
+		return row.why
+	}
+	// Both are bools, so the last one given wins, and '--x=false' is off. A value flag's next word is its value, as cobra reads it.
+	upstream, local := false, false
+	for i := 0; i < len(args); i++ {
+		x := args[i]
+		if x == "--" {
+			break
+		}
+		if slices.Contains(at, i) {
+			continue
+		}
+		name, val, hasVal := cutFlag(x)
+		on, err := true, error(nil)
+		if hasVal {
+			on, err = strconv.ParseBool(val)
+		}
+		switch {
+		case name == "--upstream":
+			upstream = on || err != nil
+		case name == "--from-local":
+			local = on && err == nil
+		case !hasVal && slices.Contains(ghSkillInstall.valueFlags, name):
+			i++
+		}
+	}
+	if local || !upstream && !canPrompt() {
+		return ""
+	}
+	return row.why
+}
+
+// ghCanPrompt is whether gh 2.96 can ask on a terminal, as its IOStreams.CanPrompt reads it: stdin and stdout are terminals, GH_FORCE_TTY counting for stdout, and GH_PROMPT_DISABLED isn't set. gh's 'prompt: disabled' setting isn't read, which costs only a refusal gh didn't need.
+func ghCanPrompt() bool {
+	return tty.IsTerminal(os.Stdin) && (tty.IsTerminal(os.Stdout) || os.Getenv("GH_FORCE_TTY") != "") && os.Getenv("GH_PROMPT_DISABLED") == ""
+}
 
 // ghRepoHost is the host in a repo as gh's ghrepo.FromFullName takes it: a URL, or the first of exactly 3 parts, dotted or not. Nothing for 'owner/repo'.
 func ghRepoHost(repo string) string {
