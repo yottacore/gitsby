@@ -33,24 +33,6 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
-- On a Homebrew gh, a *.ghe.com account's token goes to api.github.com in gh's own update check
-	- ID: 2026120916290743
-	- Type: Bug
-	- Status: Queued
-	- Target version: v3.0.0-rc.1
-	- Needs external testing: a Homebrew gh on a Mac, such as the macos.yml workflow's runner, with a dead proxy and GH_DEBUG=api.
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261209-162907
-	- Opened by:
-	- Related IDs: 2026120915011280
-	- Target OS: macOS, Linux with Homebrew
-	- Steps to reproduce [Bug]: With gh from Homebrew, in a *.ghe.com account's folder, run 'gitsby raw gh api user' on a terminal, once its last update check is a day old.
-	- Incorrect behavior [Bug]: gh asks api.github.com for its own latest release with the tenant's GH_TOKEN, since gh reads GH_TOKEN for github.com too.
-	- Expected behavior [Bug]: No token goes to a host the account isn't on.
-	- Reproduced [Bug]: Not run. b23's gh 2.96 is built without the 'updateable' tag that Homebrew's formula sets, so its update check is off. Read from gh 2.96's internal/ghcmd and internal/update.
-	- Possible cause [Bug]: gh's update check asks api.github.com on a terminal, with the token gh reads for github.com. grantGh doesn't set GH_NO_UPDATE_NOTIFIER.
-	- Origin: 5ad79da (round nov19b). Found sweeping 2026120915011280. Plausible.
-
 - raw gh skill publish gives the account's token to the host of the repo's upstream remote
 	- ID: 2026120916290111
 	- Type: Bug
@@ -107,46 +89,6 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Sweep: a gh extension or script that runs gh auth status.
 	- Sweep also a shell alias that runs gh extension upgrade or gh skill update, which 2026120915011280's state-host table can't see (2026-12-09).
 
-- Code Review 20261209 item 3: raw gh extension upgrade gives the Enterprise token to the host the extension came from
-	- ID: 2026120915011280
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
-	- Opened: 20261209-150112
-	- Opened by:
-	- Related IDs: 2026111910223233, 2026120915174535, 2026120915011212, 2026120916290111, 2026120916290743
-	- Target OS: All
-	- Steps to reproduce [Bug]: Install a binary extension gh-x whose manifest.yml names host evil.test. In an Enterprise account's folder with GH_HOST set, run 'gitsby raw gh extension upgrade x', or with --all.
-	- Incorrect behavior [Bug]: gh asks evil.test for the release with the account's token. Plain gh sends no token there.
-	- Expected behavior [Bug]: No token goes to a host the account isn't on.
-	- Reproduced [Bug]: 2026-12-09 on b23, real gh 2.96 through the built gitsby, with a fake token and a dead proxy. Confirmed.
-	- Possible cause [Bug]: gh reads the host from the extension's manifest, which gitsby's host read never sees.
-	- Origin: 5ad79da (round nov19b), older than the delta. No round saw it.
-	- Sweep: gh's update check for an extension on a terminal, skill update and skill install --upstream. None were run.
-	- Progress log:
-		- 2026-12-09: Design. Real gh 2.96 with a fake token and a dead proxy, without gitsby: binary extension upgrade, by name and --all, sends the account's token to the manifest's host, from an Enterprise account and from a github.com one to a `*.ghe.com` host. Running the extension on a terminal does the same in gh's update check, and GH_NO_EXTENSION_UPDATE_NOTIFIER=1 stops it. skill update --all from a github.com account sends GH_TOKEN to the `*.ghe.com` host a SKILL.md names. skill install --upstream, and the pick gh offers on a terminal, read from gh's source. Filed skill publish's upstream remote as 2026120916290111 and gh's own update check as 2026120916290743.
-		- 2026-12-09: Built per the plan, on dec09b-2026120915011280. Left at Testing for the verify pass.
-		- 2026-12-09: Verify failed on 6c01ff3. gh 2.96's extension install with --force upgrades an installed extension of the same name, whatever owner it names, and the upgrade asks the host in that extension's manifest with the env token. raw gh gives gh the token for it, so the Swept row's extension install is wrong. Go [dgdhq], [dgdh5]'s 3 install force cases, and test.bash [dfh5s]'s 'raw gh extension install --force' fail on it.
-		- 2026-12-09: Retry. ghStateHosts has an extension install row that applies with --force, so gh gets no token for it.
-		- 2026-12-09: Verify passed on c6ce2a4. [dgdhq], [dgdh5] with real gh 2.96 (its 3 install force cases included) and [dfh5s]'s install --force case pass. extension install has no short flags in gh 2.96, so --force and --pin are its only spellings. Quick gate passed, all areas: test.bash 2660/0, fuzz 310/0.
-	- Actual cause [Bug]: gh 2.96 reads the host for these commands from its own files: an extension's manifest.yml or git origin, an installed skill's SKILL.md, or a published skill's upstream. raw gh read only the command line, so gh held the token and sent it there by its own host rule, whatever GH_HOST said. gh's extension update check on a terminal did the same.
-	- Decisions: gh gets no token for a command in a table of gh 2.96 commands that ask a host from gh's own files (ghStateHosts), rather than raw gh reading those files, whose layout would go stale with no failure. Same rule as 2026111910223233: too many hosts means no token. Cost: raw gh extension upgrade, skill update, and skill install with --upstream or on a terminal run as gh's own login, so a private extension or skill on the account's own host needs gh logged in there, or plain gh.
-		- While gh holds the token it also gets GH_NO_EXTENSION_UPDATE_NOTIFIER=1, so running an extension on a terminal makes no update check. The extension keeps the token. The update notice no longer shows under raw gh.
-		- The skill rows apply only to a token in GH_TOKEN, since skills reach only github.com and *.ghe.com, where gh never reads GH_ENTERPRISE_TOKEN.
-		- Departures from the plan: the decision is its own method, ghMayHold, so a test can run it. The terminal is read through a func, only for skill install. GH_FORCE_TTY counts as a terminal stdout, on the side of no token. gh's 'prompt: disabled' setting isn't read, which costs only a refusal gh didn't need.
-		- A gh shell alias that runs one of these keeps the token, and is left to 2026120915174535.
-		- 2026-12-09: The cost covers extension install with --force too, which runs as gh's own login even when no extension of that name is installed, since raw gh can't see which are.
-	- Actual fix [Bug]: raw gh gives gh no token for extension upgrade and extension install --force, and under GH_TOKEN for skill update, and for skill install or add with --upstream or on a terminal, without --from-local (ghStateHosts and ghStateHost in githost.go, read after alias expansion through ghRunArgs). It says why on its 'not acting as the account' line. grantGh sets GH_NO_EXTENSION_UPDATE_NOTIFIER=1 beside the token. design.md has the table, and accounts.md and the changelog say so.
-	- Branch: dec09b-2026120915011280
-	- Test case: Go [dgdh3] TestGhStateHost, [dgdhq] TestGhStateHostInstallForce, [dgdh4] TestGhStateHostKeepsToken, [dgdh5] TestGhStateHostRealGh (real gh 2.96, skips in the gate's image), and [dgdet] TestGhGrantPinsHost for the variable. test.bash [dfh5s] 6 cases, [dfh5t] 2 cases, [dgdh6], and [dgdh7] on a pty.
-	- Verified: [dgdh4] and [dgdh5]'s 4 request cases fail with ghStateHost left out of the token decision, and pass after. [dgdet] and [dgdh5]'s terminal case fail without the variable in grantGh, and pass after. [dgdh5] ran real gh 2.96, not its skip. The 5 new [dfh5s] cases, [dgdh6] and [dgdh7] fail on a build with the decision term and the line taken out, and pass after. Quick gate passed, all areas: test.bash 2659/0, fuzz 310/0, parity 32/0. gosec 32.
-		- 2026-12-09 retry: [dgdhq] and [dgdh5]'s 3 install force cases, run on real gh 2.96, fail on 3f6c546's githost.go and pass after. [dfh5s]'s install --force case failed in the verify pass and passes now. Quick gate passed, all areas: test.bash 2660/0, fuzz 310/0, parity 32/0. gosec 32.
-	- Swept: gh's extension update check on a terminal, by GH_NO_EXTENSION_UPDATE_NOTIFIER. skill update, and skill install with --upstream or the pick gh offers on a terminal, by ghStateHosts. A git extension's upgrade asks its origin's host, by gh's source, and takes the same row. extension install with --force upgrades an installed extension of the same name from its manifest's host, by its own row. Without --force, extension install, skill preview and skill show take the repo from the command line, which ghRepoPlaces reads. skill publish's upstream remote is 2026120916290111, gh's own update check on a Homebrew build 2026120916290743, and a shell alias 2026120915174535.
-	- Closed reason: Done
-	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
-	- Closed: 20261209-172216
-
 - Code Review 20261209 item 4: Through a gh shell alias, a host after a colon or in a flag value still gets the token
 	- ID: 2026120915011263
 	- Type: Bug
@@ -200,6 +142,24 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Possible cause [Bug]: The lint matches only ${gitsby} and ${goBin}. 14 variables hold the gitsby command, and 2 of the runs through them are negated.
 	- Origin: [dcmk9] is d557d079 (2026-09-14), older. The lint is 2a9caf0 (Code Review 20261208 item 4), in the delta. Missed twin. [dcmk3] uses fAssertFail, but without XDG_CONFIG_HOME, so the XDG path has no check a panic fails.
 	- Sweep: [dcmk9] and [dgazc]. fuzz.bash and parity.bash negate none.
+
+- On a Homebrew gh, a *.ghe.com account's token goes to api.github.com in gh's own update check
+	- ID: 2026120916290743
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Needs external testing: a Homebrew gh on a Mac, such as the macos.yml workflow's runner, with a dead proxy and GH_DEBUG=api.
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261209-162907
+	- Opened by:
+	- Related IDs: 2026120915011280
+	- Target OS: macOS, Linux with Homebrew
+	- Steps to reproduce [Bug]: With gh from Homebrew, in a *.ghe.com account's folder, run 'gitsby raw gh api user' on a terminal, once its last update check is a day old.
+	- Incorrect behavior [Bug]: gh asks api.github.com for its own latest release with the tenant's GH_TOKEN, since gh reads GH_TOKEN for github.com too.
+	- Expected behavior [Bug]: No token goes to a host the account isn't on.
+	- Reproduced [Bug]: Not run. b23's gh 2.96 is built without the 'updateable' tag that Homebrew's formula sets, so its update check is off. Read from gh 2.96's internal/ghcmd and internal/update.
+	- Possible cause [Bug]: gh's update check asks api.github.com on a terminal, with the token gh reads for github.com. grantGh doesn't set GH_NO_UPDATE_NOTIFIER.
+	- Origin: 5ad79da (round nov19b). Found sweeping 2026120915011280. Plausible.
 
 - Code Review 20261209 item 7: raw gh skill install --from-local refuses a local folder as if it named a host
 	- ID: 2026120915011212
@@ -2287,6 +2247,47 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept (2026-10-05, `pr create` and `release`): every step after their commit. In release.go the pulls of `dev` and the default branch, both checkouts, the merge and its back-out, the tag, both pushes, and the fast-forward of `dev`. Its nothing-new check read the whole tree as work to release, and now reads the index under the flag. In pr.go the push and the `gh` or `tea` call. `pr ok` reads the whole tree to refuse, and refuses the flag. The line above about pr.go and release.go held only while they refused the flag.
 	- Acceptance signoff: 2026-10-05, all 3 choices answered.
 	- Closed: 2026-10-05
+
+- Code Review 20261209 item 3: raw gh extension upgrade gives the Enterprise token to the host the extension came from
+	- ID: 2026120915011280
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261209-150112
+	- Opened by:
+	- Related IDs: 2026111910223233, 2026120915174535, 2026120915011212, 2026120916290111, 2026120916290743
+	- Target OS: All
+	- Steps to reproduce [Bug]: Install a binary extension gh-x whose manifest.yml names host evil.test. In an Enterprise account's folder with GH_HOST set, run 'gitsby raw gh extension upgrade x', or with --all.
+	- Incorrect behavior [Bug]: gh asks evil.test for the release with the account's token. Plain gh sends no token there.
+	- Expected behavior [Bug]: No token goes to a host the account isn't on.
+	- Reproduced [Bug]: 2026-12-09 on b23, real gh 2.96 through the built gitsby, with a fake token and a dead proxy. Confirmed.
+	- Possible cause [Bug]: gh reads the host from the extension's manifest, which gitsby's host read never sees.
+	- Origin: 5ad79da (round nov19b), older than the delta. No round saw it.
+	- Sweep: gh's update check for an extension on a terminal, skill update and skill install --upstream. None were run.
+	- Progress log:
+		- 2026-12-09: Design. Real gh 2.96 with a fake token and a dead proxy, without gitsby: binary extension upgrade, by name and --all, sends the account's token to the manifest's host, from an Enterprise account and from a github.com one to a `*.ghe.com` host. Running the extension on a terminal does the same in gh's update check, and GH_NO_EXTENSION_UPDATE_NOTIFIER=1 stops it. skill update --all from a github.com account sends GH_TOKEN to the `*.ghe.com` host a SKILL.md names. skill install --upstream, and the pick gh offers on a terminal, read from gh's source. Filed skill publish's upstream remote as 2026120916290111 and gh's own update check as 2026120916290743.
+		- 2026-12-09: Built per the plan, on dec09b-2026120915011280. Left at Testing for the verify pass.
+		- 2026-12-09: Verify failed on 6c01ff3. gh 2.96's extension install with --force upgrades an installed extension of the same name, whatever owner it names, and the upgrade asks the host in that extension's manifest with the env token. raw gh gives gh the token for it, so the Swept row's extension install is wrong. Go [dgdhq], [dgdh5]'s 3 install force cases, and test.bash [dfh5s]'s 'raw gh extension install --force' fail on it.
+		- 2026-12-09: Retry. ghStateHosts has an extension install row that applies with --force, so gh gets no token for it.
+		- 2026-12-09: Verify passed on c6ce2a4. [dgdhq], [dgdh5] with real gh 2.96 (its 3 install force cases included) and [dfh5s]'s install --force case pass. extension install has no short flags in gh 2.96, so --force and --pin are its only spellings. Quick gate passed, all areas: test.bash 2660/0, fuzz 310/0.
+	- Actual cause [Bug]: gh 2.96 reads the host for these commands from its own files: an extension's manifest.yml or git origin, an installed skill's SKILL.md, or a published skill's upstream. raw gh read only the command line, so gh held the token and sent it there by its own host rule, whatever GH_HOST said. gh's extension update check on a terminal did the same.
+	- Decisions: gh gets no token for a command in a table of gh 2.96 commands that ask a host from gh's own files (ghStateHosts), rather than raw gh reading those files, whose layout would go stale with no failure. Same rule as 2026111910223233: too many hosts means no token. Cost: raw gh extension upgrade, skill update, and skill install with --upstream or on a terminal run as gh's own login, so a private extension or skill on the account's own host needs gh logged in there, or plain gh.
+		- While gh holds the token it also gets GH_NO_EXTENSION_UPDATE_NOTIFIER=1, so running an extension on a terminal makes no update check. The extension keeps the token. The update notice no longer shows under raw gh.
+		- The skill rows apply only to a token in GH_TOKEN, since skills reach only github.com and *.ghe.com, where gh never reads GH_ENTERPRISE_TOKEN.
+		- Departures from the plan: the decision is its own method, ghMayHold, so a test can run it. The terminal is read through a func, only for skill install. GH_FORCE_TTY counts as a terminal stdout, on the side of no token. gh's 'prompt: disabled' setting isn't read, which costs only a refusal gh didn't need.
+		- A gh shell alias that runs one of these keeps the token, and is left to 2026120915174535.
+		- 2026-12-09: The cost covers extension install with --force too, which runs as gh's own login even when no extension of that name is installed, since raw gh can't see which are.
+	- Actual fix [Bug]: raw gh gives gh no token for extension upgrade and extension install --force, and under GH_TOKEN for skill update, and for skill install or add with --upstream or on a terminal, without --from-local (ghStateHosts and ghStateHost in githost.go, read after alias expansion through ghRunArgs). It says why on its 'not acting as the account' line. grantGh sets GH_NO_EXTENSION_UPDATE_NOTIFIER=1 beside the token. design.md has the table, and accounts.md and the changelog say so.
+	- Branch: dec09b-2026120915011280
+	- Test case: Go [dgdh3] TestGhStateHost, [dgdhq] TestGhStateHostInstallForce, [dgdh4] TestGhStateHostKeepsToken, [dgdh5] TestGhStateHostRealGh (real gh 2.96, skips in the gate's image), and [dgdet] TestGhGrantPinsHost for the variable. test.bash [dfh5s] 6 cases, [dfh5t] 2 cases, [dgdh6], and [dgdh7] on a pty.
+	- Verified: [dgdh4] and [dgdh5]'s 4 request cases fail with ghStateHost left out of the token decision, and pass after. [dgdet] and [dgdh5]'s terminal case fail without the variable in grantGh, and pass after. [dgdh5] ran real gh 2.96, not its skip. The 5 new [dfh5s] cases, [dgdh6] and [dgdh7] fail on a build with the decision term and the line taken out, and pass after. Quick gate passed, all areas: test.bash 2659/0, fuzz 310/0, parity 32/0. gosec 32.
+		- 2026-12-09 retry: [dgdhq] and [dgdh5]'s 3 install force cases, run on real gh 2.96, fail on 3f6c546's githost.go and pass after. [dfh5s]'s install --force case failed in the verify pass and passes now. Quick gate passed, all areas: test.bash 2660/0, fuzz 310/0, parity 32/0. gosec 32.
+	- Swept: gh's extension update check on a terminal, by GH_NO_EXTENSION_UPDATE_NOTIFIER. skill update, and skill install with --upstream or the pick gh offers on a terminal, by ghStateHosts. A git extension's upgrade asks its origin's host, by gh's source, and takes the same row. extension install with --force upgrades an installed extension of the same name from its manifest's host, by its own row. Without --force, extension install, skill preview and skill show take the repo from the command line, which ghRepoPlaces reads. skill publish's upstream remote is 2026120916290111, gh's own update check on a Homebrew build 2026120916290743, and a shell alias 2026120915174535.
+	- Closed reason: Done
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261209-172216
+	- Commit: bfb4ca2 (merge of 6c01ff3, 3f6c546, c6ce2a4, c37edfa)
 
 - Code Review 20261209 item 2: A github.com account's token goes to a ghe.com tenant when that's the only host gh is logged in to
 	- ID: 2026120915011296
