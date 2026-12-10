@@ -840,8 +840,9 @@ func tokenEnvVar(host string) string {
 }
 
 // grantGh gives gh the token for host, and pins GH_HOST to host with it, in gh's environment alone. With no GH_HOST, gh 2.96 takes the only host in its hosts.yml as its default, which can be a ghe.com tenant that reads GH_TOKEN too (2026120915011296). Never called when the caller's GH_HOST names another host, since gh holds no token then.
+// No extension update check either: run on a terminal, gh 2.96 asks the host in the extension's manifest with the env token (2026120915011280).
 func grantGh(host, token string) {
-	grantFor("gh", tokenEnvVar(host)+"="+token, "GH_HOST="+strings.ToLower(host))
+	grantFor("gh", tokenEnvVar(host)+"="+token, "GH_HOST="+strings.ToLower(host), "GH_NO_EXTENSION_UPDATE_NOTIFIER=1")
 }
 
 // ghEnterpriseHost: gh reads GH_ENTERPRISE_TOKEN for this host rather than GH_TOKEN.
@@ -1091,8 +1092,7 @@ func (a *app) selectAccount(skipGhProbe bool) error {
 		// since gh hands that to every host its rule covers, whatever host the token
 		// came from. Backlog 2026111910223233. grantGh pins gh to the host with it.
 		if onGitHubHost {
-			a.acct.ghElsewhere = a.tokenElsewhere(a.ghPointedAt())
-			a.acct.ghToken = a.acct.ghElsewhere == ""
+			a.ghMayHold(credHost)
 		}
 		// Asked before the token is exported, or the API answers with that token's
 		// login. Display only, so skipped when no block prints. '?' means gh held no
@@ -1183,6 +1183,16 @@ func (a *app) selectAccount(skipGhProbe bool) error {
 	return nil
 }
 
+// ghMayHold settles whether gh gets the token for credHost: not while it's pointed at another host, nor for a command that asks a host only gh's own files name (2026120915011280). A shell alias is left to 2026120915174535.
+func (a *app) ghMayHold(credHost string) {
+	a.acct.ghElsewhere = a.tokenElsewhere(a.ghPointedAt())
+	a.acct.ghStateHost = ""
+	if run, ok := a.ghRunArgs(); ok && a.acct.ghElsewhere == "" {
+		a.acct.ghStateHost = ghStateHost(run, tokenEnvVar(credHost) == "GH_TOKEN", ghCanPrompt)
+	}
+	a.acct.ghToken = a.acct.ghElsewhere == "" && a.acct.ghStateHost == ""
+}
+
 // ghPointedAt is every host gh would be sent to other than through the repo's remotes,
 // which GH_HOST already pins: the caller's GH_HOST and GH_REPO, and for raw gh, the
 // hosts its command line names.
@@ -1199,9 +1209,23 @@ func (a *app) ghPointedAt() []string {
 
 // ghArgHosts is every host raw gh's args name, read after gh's alias expansion, as gh runs them (2026120818224971). gh's aliases are read once, and only when a command word isn't one of gh's own, so a built-in command costs no extra start of gh. A shell alias, or one gh won't expand, has each of its words read as gh reads a repo, dotted or not, since what it runs may take any of them as one.
 func (a *app) ghArgHosts() []string {
+	if run, ok := a.ghRunArgs(); ok {
+		return ghNamedHosts(run)
+	}
+	var hosts []string
+	for _, x := range a.acct.ghArgs {
+		if h := ghRepoHost(x); h != "" && !strings.HasPrefix(x, "-") {
+			hosts = append(hosts, h)
+		}
+	}
+	return append(hosts, ghNamedHosts(a.acct.ghArgs)...)
+}
+
+// ghRunArgs is raw gh's args with gh's aliases expanded, as gh runs them, and false for a shell alias or one gh won't expand. gh's aliases are read once, and only when a command word isn't one of gh's own.
+func (a *app) ghRunArgs() ([]string, bool) {
 	args := a.acct.ghArgs
 	if !ghMayBeAlias(args) {
-		return ghNamedHosts(args)
+		return args, true
 	}
 	if a.acct.ghAliases == nil {
 		a.acct.ghAliases = map[string]string{}
@@ -1209,16 +1233,8 @@ func (a *app) ghArgHosts() []string {
 			a.acct.ghAliases = parseGhAliases(out)
 		}
 	}
-	if run := ghExpandAliases(args, a.acct.ghAliases); run != nil {
-		return ghNamedHosts(run)
-	}
-	var hosts []string
-	for _, x := range args {
-		if h := ghRepoHost(x); h != "" && !strings.HasPrefix(x, "-") {
-			hosts = append(hosts, h)
-		}
-	}
-	return append(hosts, ghNamedHosts(args)...)
+	run := ghExpandAliases(args, a.acct.ghAliases)
+	return run, run != nil
 }
 
 // localIdentityKeys names which of the two identity keys THIS repo sets for

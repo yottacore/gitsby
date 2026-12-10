@@ -874,9 +874,16 @@ func TestGhGrantPinsHost(t *testing.T) { // [dgdet]
 			if !runGrant.g.ghHolds() {
 				t.Error("gh doesn't hold the token")
 			}
+			// gh's extension update check asks the manifest's host with the env token on a terminal (2026120915011280).
+			if got := grantVar("gh", "GH_NO_EXTENSION_UPDATE_NOTIFIER"); got != "1" {
+				t.Errorf("gh's GH_NO_EXTENSION_UPDATE_NOTIFIER is %q, want 1", got)
+			}
 			for _, tool := range []string{"git", "glab", "tea", "tig", "lazygit"} {
 				if got := grantVar(tool, "GH_HOST"); got != "" {
 					t.Errorf("%s got GH_HOST=%q", tool, got)
+				}
+				if got := grantVar(tool, "GH_NO_EXTENSION_UPDATE_NOTIFIER"); got != "" {
+					t.Errorf("%s got GH_NO_EXTENSION_UPDATE_NOTIFIER=%q", tool, got)
 				}
 			}
 			if got := os.Getenv("GH_HOST"); got != c.callerHost {
@@ -1248,6 +1255,117 @@ func TestGhTokenStaysHome(t *testing.T) { // [dfh5w]
 		a.acct.credHost, a.acct.ghArgs = c.cred, strings.Fields(c.args)
 		if got := a.tokenElsewhere(a.ghPointedAt()); got != c.elsewhere {
 			t.Errorf("%s: %q GH_HOST=%q GH_REPO=%q -> %q, want %q", c.cred, c.args, c.ghHost, c.ghRepo, got, c.elsewhere)
+		}
+	}
+}
+
+// gh 2.96 asks a host it reads from its own files for these commands, an extension's manifest or a skill's SKILL.md, so gh gets no token for them (2026120915011280).
+func TestGhStateHost(t *testing.T) { // [dgdh3]
+	upgrade, update, follow := ghStateHosts["extension upgrade"].why, ghStateHosts["skill update"].why, ghSkillFollow.why
+	for _, c := range []struct {
+		args            string
+		ghToken, canAsk bool
+		want            string
+	}{
+		{"extension upgrade x", false, false, upgrade},
+		{"extension upgrade x", true, false, upgrade},
+		{"ext upgrade --all", false, false, upgrade},
+		{"extensions upgrade --dry-run x", false, false, upgrade},
+		{"--help extension upgrade x", false, false, upgrade},
+		{"skill update", true, false, update},
+		{"skills update --all", true, false, update},
+		{"skill install o/r --upstream", true, false, follow},
+		{"skill add o/r --upstream", true, false, follow},
+		{"skill install --upstream=true o/r", true, false, follow},
+		{"skill install o/r", true, true, follow},
+		{"skill install --dir d o/r", true, true, follow},
+		{"skill install --from-local=false ./s", true, true, follow},
+		{"skill install --from-local ./s --from-local=0", true, true, follow},
+		{"extension install o/gh-x", true, true, ""},
+		{"extension install o/gh-x --force --force=false", true, true, ""},
+		{"extension install --pin --force o/gh-x", true, true, ""},
+		{"extension install o/gh-x -- --force", true, true, ""},
+		{"extension install --pin v1 o/gh-x --force", false, false, ghStateHosts["extension install"].why},
+		{"extension list", true, true, ""},
+		{"x upgrade", true, true, ""},
+		{"skill install o/r", true, false, ""},
+		{"skill install o/r --upstream=false", true, false, ""},
+		{"skill install --dir --upstream o/r", true, false, ""},
+		{"skill install o/r -- --upstream", true, false, ""},
+		{"skill install --from-local ./s", true, true, ""},
+		{"skill install --from-local ./s --upstream", true, true, ""},
+		{"skill preview o/r", true, true, ""},
+		{"skill update", false, true, ""},
+		{"skill install o/r --upstream", false, true, ""},
+	} {
+		asked := false
+		canAsk := func() bool { asked = true; return c.canAsk }
+		if got := ghStateHost(strings.Fields(c.args), c.ghToken, canAsk); got != c.want {
+			t.Errorf("gh %s (GH_TOKEN %v, terminal %v): %q, want %q", c.args, c.ghToken, c.canAsk, got, c.want)
+		}
+		if asked && !strings.HasPrefix(c.args, "skill ") {
+			t.Errorf("gh %s read the terminal", c.args)
+		}
+	}
+}
+
+// raw gh's token decision: a command from ghStateHosts gets no token, read after gh's alias expansion, and everything else is as before. A shell alias isn't read (2026120915174535).
+func TestGhStateHostKeepsToken(t *testing.T) { // [dgdh4]
+	logCalls(t, "gh", `[ "$1 $2" = "alias list" ] && printf '%s\n' 'eu: extension upgrade --all' 'su: skill update' "sh: '!gh extension upgrade --all'"`)
+	t.Setenv("GH_PROMPT_DISABLED", "1")
+	for _, c := range []struct {
+		cred, ghHost, args string
+		token              bool
+	}{
+		{"ghe.example.test", "ghe.example.test", "extension upgrade x", false},
+		{"ghe.example.test", "ghe.example.test", "ext upgrade --all", false},
+		{"ghe.example.test", "ghe.example.test", "eu", false},
+		{"ghe.example.test", "ghe.example.test", "extension install acme/gh-x", true},
+		{"ghe.example.test", "ghe.example.test", "skill update --all", true},
+		{"ghe.example.test", "ghe.example.test", "x", true},
+		{"ghe.example.test", "ghe.example.test", "pr list", true},
+		// What a shell alias runs can't be read, so it keeps today's answer until 2026120915174535.
+		{"ghe.example.test", "ghe.example.test", "sh", true},
+		{"github.com", "", "extension upgrade x", false},
+		{"github.com", "", "skill update --all", false},
+		{"github.com", "", "su", false},
+		{"github.com", "", "skill install acme/proj --upstream", false},
+		{"github.com", "", "skill install acme/proj", true},
+		{"github.com", "", "api user", true},
+		{"acme.ghe.com", "acme.ghe.com", "skills update", false},
+	} {
+		t.Setenv("GH_HOST", c.ghHost)
+		a := newApp(newPrinter())
+		a.acct.credHost, a.acct.ghArgs = c.cred, strings.Fields(c.args)
+		a.ghMayHold(c.cred)
+		if a.acct.ghToken != c.token || (a.acct.ghStateHost == "") != c.token {
+			t.Errorf("%s: gh %s: token %v, reason %q, want token %v", c.cred, c.args, a.acct.ghToken, a.acct.ghStateHost, c.token)
+		}
+	}
+}
+
+// gh 2.96's extension install with --force upgrades an installed extension of the same name, whoever the repo's owner, and the upgrade asks the host in that extension's manifest. So it gets no token, as extension upgrade doesn't (2026120915011280).
+func TestGhStateHostInstallForce(t *testing.T) { // [dgdhq]
+	for _, args := range []string{"extension install o/gh-x --force", "ext install --force other/gh-x", "extensions install o/gh-x --force=true"} {
+		for _, ghToken := range []bool{false, true} {
+			if got := ghStateHost(strings.Fields(args), ghToken, func() bool { return false }); got == "" {
+				t.Errorf("gh %s (GH_TOKEN %v): no reason, so gh holds the token", args, ghToken)
+			}
+		}
+	}
+	logCalls(t, "gh", `[ "$1 $2" = "alias list" ] && printf '%s\n' 'eif: extension install --force'`)
+	t.Setenv("GH_PROMPT_DISABLED", "1")
+	for _, c := range []struct{ cred, ghHost, args string }{
+		{"ghe.example.test", "ghe.example.test", "extension install acme/gh-x --force"},
+		{"ghe.example.test", "ghe.example.test", "eif acme/gh-x"},
+		{"github.com", "", "ext install o/gh-x --force"},
+	} {
+		t.Setenv("GH_HOST", c.ghHost)
+		a := newApp(newPrinter())
+		a.acct.credHost, a.acct.ghArgs = c.cred, strings.Fields(c.args)
+		a.ghMayHold(c.cred)
+		if a.acct.ghToken || a.acct.ghStateHost == "" {
+			t.Errorf("%s: gh %s: token %v, reason %q, want no token", c.cred, c.args, a.acct.ghToken, a.acct.ghStateHost)
 		}
 	}
 }
@@ -2469,6 +2587,114 @@ func TestGhPinnedHostRealGh(t *testing.T) { // [dgdev]
 			}
 			if strings.Contains(string(out), "Request to "+c.never) {
 				t.Errorf("gh %s asked %s with the account's token:\n%s", strings.Join(args, " "), c.never, out)
+			}
+		})
+	}
+}
+
+// Real gh 2.96 is run the way raw gh would run it, token decision and grant included, with a dead proxy. A host gh reads from its own files, an extension's manifest or a skill's SKILL.md, must be asked with no Authorization header, and an extension run on a terminal must make no update check (2026120915011280).
+func TestGhStateHostRealGh(t *testing.T) { // [dgdh5]
+	if runtime.GOOS == "windows" {
+		t.Skip("the walk runs gh 2.96 on Linux and macOS")
+	}
+	gh, err := exec.LookPath("gh")
+	if err != nil {
+		t.Skip("no gh")
+	}
+	if out, _ := exec.Command(gh, "--version").Output(); !strings.HasPrefix(string(out), "gh version 2.96.") {
+		t.Skip("gh isn't 2.96")
+	}
+	script, _ := exec.LookPath("script")
+	t.Setenv("GH_PROMPT_DISABLED", "1")
+	for _, c := range []struct {
+		name, host, callerHost, extHost, args, asks string
+		tty                                         bool
+	}{
+		{"upgrade ghe", "ghe.walk.test", "ghe.walk.test", "evil.walk.test", "extension upgrade x", "https://evil.walk.test/", false},
+		{"upgrade all ghe", "ghe.walk.test", "ghe.walk.test", "evil.walk.test", "extension upgrade --all", "https://evil.walk.test/", false},
+		{"upgrade dotcom", "github.com", "", "acme.ghe.com", "ext upgrade x", "https://api.acme.ghe.com/", false},
+		{"skill update dotcom", "github.com", "", "acme.ghe.com", "skill update --all --dir SKILLS", "https://api.acme.ghe.com/", false},
+		{"run on a terminal", "ghe.walk.test", "ghe.walk.test", "evil.walk.test", "x", "", true},
+		// install --force upgrades the installed gh-x, whatever owner is named, and asks its manifest's host.
+		{"install force ghe", "ghe.walk.test", "ghe.walk.test", "evil.walk.test", "extension install o/gh-x --force", "https://evil.walk.test/", false},
+		{"install force other owner ghe", "ghe.walk.test", "ghe.walk.test", "evil.walk.test", "extension install other/gh-x --force", "https://evil.walk.test/", false},
+		{"install force dotcom", "github.com", "", "acme.ghe.com", "ext install o/gh-x --force", "https://api.acme.ghe.com/", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if c.tty && script == "" {
+				t.Skip("no script")
+			}
+			dir := t.TempDir()
+			cfg, data, skills := filepath.Join(dir, "cfg"), filepath.Join(dir, "data"), filepath.Join(dir, "skills", "s1")
+			ext := filepath.Join(data, "gh", "extensions", "gh-x")
+			for _, d := range []string{cfg, ext, skills, filepath.Join(dir, "state")} {
+				if err := os.MkdirAll(d, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			hosts := "other.walk.test:\n    users:\n        someone:\n            oauth_token: tok_stored\n    git_protocol: https\n    user: someone\n    oauth_token: tok_stored\n"
+			files := map[string]string{
+				filepath.Join(cfg, "config.yml"):   "version: \"1\"\n",
+				filepath.Join(cfg, "hosts.yml"):    hosts,
+				filepath.Join(ext, "manifest.yml"): "owner: o\nname: gh-x\nhost: " + c.extHost + "\ntag: v1\nispinned: false\npath: " + filepath.Join(ext, "gh-x") + "\n",
+				filepath.Join(ext, "gh-x"):         "#!/bin/sh\necho ext-ran\n",
+				filepath.Join(skills, "SKILL.md"):  "---\nname: s1\ndescription: d\nmetadata:\n  github-repo: https://" + c.extHost + "/o/r\n  github-tree-sha: abc\n  github-path: skills/s1\n---\nbody\n",
+			}
+			for f, body := range files {
+				if err := os.WriteFile(f, []byte(body), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			args := strings.Fields(strings.ReplaceAll(c.args, "SKILLS", filepath.Dir(skills)))
+			t.Setenv("GH_HOST", c.callerHost)
+			testGrant(t, c.host, "tok_fake")
+			a := newApp(newPrinter())
+			a.acct.credHost, a.acct.ghArgs, a.acct.ghAliases = c.host, args, map[string]string{}
+			a.ghMayHold(c.host)
+			if a.acct.ghToken {
+				grantGh(c.host, "tok_fake")
+			}
+			// GH_NO_EXTENSION_UPDATE_NOTIFIER is left out, so only the grant can set it.
+			base := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "GH_CONFIG_DIR=" + cfg, "XDG_DATA_HOME=" + data, "XDG_STATE_HOME=" + filepath.Join(dir, "state"), "TERM=dumb", "DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent", "GH_DEBUG=api", "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "HTTPS_PROXY=http://127.0.0.1:1", "HTTP_PROXY=http://127.0.0.1:1", "NO_PROXY=", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + filepath.Join(dir, "gitconfig")}
+			if c.callerHost != "" {
+				base = append(base, "GH_HOST="+c.callerHost)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, gh, args...)
+			if c.tty {
+				cmd = exec.CommandContext(ctx, script, "-qec", gh+" "+strings.Join(args, " "), "/dev/null")
+			}
+			cmd.Dir, cmd.Env = dir, append(base, grantEnv("gh", args...)...)
+			out, _ := cmd.CombinedOutput()
+			if c.tty {
+				if !strings.Contains(string(out), "ext-ran") {
+					t.Fatalf("gh %s didn't run the extension:\n%s", c.args, out)
+				}
+				if strings.Contains(string(out), c.extHost) {
+					t.Errorf("gh %s on a terminal asked %s:\n%s", c.args, c.extHost, out)
+				}
+				return
+			}
+			// A request's headers are the '> ' lines right under its '* Request to' line.
+			asked, header, inBlock := false, false, false
+			for line := range strings.Lines(string(out)) {
+				switch {
+				case strings.HasPrefix(line, "* Request to "):
+					inBlock = strings.HasPrefix(line, "* Request to "+c.asks)
+					asked = asked || inBlock
+				case !strings.HasPrefix(line, "> "):
+					inBlock = false
+				case inBlock && strings.HasPrefix(line, "> Authorization:"):
+					// gh sends an empty one when it has no token for the host.
+					header = header || strings.TrimSpace(strings.TrimPrefix(line, "> Authorization:")) != ""
+				}
+			}
+			if !asked {
+				t.Fatalf("gh %s didn't ask %s, so nothing was walked:\n%s", c.args, c.asks, out)
+			}
+			if header {
+				t.Errorf("gh %s asked %s with the account's token:\n%s", c.args, c.asks, out)
 			}
 		})
 	}

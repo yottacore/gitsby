@@ -1004,6 +1004,10 @@ func (a *app) cmdPassthrough(tool string, args []string) error {
 				a.out.errorf("not acting as the account: gh is pointed at %s, and the account's token is for %s", printable(a.acct.ghElsewhere), a.acct.credHost)
 				warned = true
 			}
+			if a.acct.ghStateHost != "" && !a.opt.quiet {
+				a.out.errorf("not acting as the account: %s, and the account's token is for %s", a.acct.ghStateHost, a.acct.credHost)
+				warned = true
+			}
 			if a.acct.ghToken {
 				args = ghScopeAuth(args, a.acct.ghAliases, strings.ToLower(a.acct.credHost))
 			}
