@@ -72,7 +72,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Code Review 20261209 item 1: raw gh auth status gives the account's token to every other host gh is logged in to
 	- ID: 2026120915011314
 	- Type: Bug
-	- Status: Testing
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: High
 	- Opened: 20261209-150113
@@ -92,17 +92,22 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Actual cause [Bug]: gh 2.96's auth status ignores GH_HOST and checks every host in hosts.yml with the token in its environment. raw gh gave it no --hostname, as glabScopeAuth does for glab.
 	- Actual fix [Bug]: raw gh runs auth status with --hostname and the account's host whenever gh holds the token and the last host flag given is empty or missing (ghScopeAuth, githost.go). An alias is read as gh expands it, and handed over expanded. gh also gets GH_HOST on the account's host with the token, per 2026120915011296. design.md, accounts.md and the changelog say so.
 	- Branch: dec09b-2026120915011314
-	- Test case: Go [dgdes] TestGhScopeAuth, [dgdfg] TestGhScopeAuthEmptyHost, [dgdev] TestGhPinnedHostRealGh and [dgdfj] TestGhScopeAuthEmptyHostRealGh (real gh 2.96, skip in the gate's image). test.bash [dgdew], [dgdex] and [dgdfh].
+	- Test case: Go [dgdes] TestGhScopeAuth, [dgdfg] TestGhScopeAuthEmptyHost, [dgdgb] TestGhScopeAuthJoinedHost, [dgdev] TestGhPinnedHostRealGh, [dgdfj] TestGhScopeAuthEmptyHostRealGh and [dgdgc] TestGhScopeAuthHostSpellingRealGh (real gh 2.96, skip in the gate's image). test.bash [dgdew], [dgdex] and [dgdfh].
 	- Verified: [dgdes] and [dgdev]'s auth status cases fail with ghScopeAuth returning its args and the GH_HOST pin taken out, and pass after. test.bash [dgdew]'s 2 auth status cases fail on a build without the ghScopeAuth call and the pin (suite area, on the box), and pass after. Quick gate passed, all areas. gosec 32, under dev's 34.
 		- 2026-12-09: [dgdfg] and [dgdfj] fail with ghScopeAuth as at 25a030f, and pass after. [dgdfj] ran real gh 2.96, not its skip.
+		- 2026-12-09: [dgdgb] and [dgdgc] fail with ghScopeAuth as at 25a030f, and pass after. [dgdgc] ran real gh 2.96, not its skip. Quick gate passed, all areas: test.bash 2650/0, fuzz 310/0, parity 32/0. gosec 32.
 	- Swept: auth refresh, logout, switch and setup-git, with real gh 2.96 off a terminal, 2 hosts in hosts.yml and a token in the environment: none made a request. On a terminal the first 3 ask which host. A gh shell alias that runs auth status is 2026120915174535. The empty host: glabScopeAuth needs no change, by reading. glab gets GITLAB_HOST with its token (hostTokenEnv), and glab 1.53's auth status with GITLAB_HOST set checks only that host, even with an empty --hostname (checked 2026-12-09). Every other ghScopeAuth caller is main.go's raw handover alone.
 	- Progress log:
 		- 2026-12-09: Verify failed on 25a030f. ghScopeAuth takes an empty --hostname, as in --hostname '' or --hostname=, as a host already named, so it adds none. gh 2.96 reads the last --hostname, takes an empty one as none, and checks every host in hosts.yml with the token. [dgdfg], [dgdfj] and [dgdfh] fail on it.
+		- 2026-12-09: Verify passed on ccc0e3a. A spelling of the account's host that gitsby takes as it, such as upper case, a URL, 'www.' or 'ssh.', is left as given, and gh 2.96 asks no host for it. Left open: with '--hostname <account host> -th ""', gitsby keeps the earlier host while gh reads the joined '-h ""' as none and checks every host. That is the joined short flag class of 2026120915392201.
+	- Closed reason: Done
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261209-161917
 
 - Code Review 20261209 item 2: A github.com account's token goes to a ghe.com tenant when that's the only host gh is logged in to
 	- ID: 2026120915011296
 	- Type: Bug
-	- Status: Testing
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
 	- Opened: 20261209-150112
@@ -124,7 +129,11 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Branch: dec09b-2026120915011314
 	- Test case: Go [dgdet] TestGhGrantPinsHost, [dgdev] TestGhPinnedHostRealGh (real gh 2.96, skips in the gate's image). test.bash [dgdew] and [dgdex].
 	- Verified: [dgdet] and [dgdev]'s api user case fail with GH_HOST taken out of grantGh, and pass after. test.bash [dgdew]'s api user and whoami cases fail on that build (suite area, on the box), and pass after. Quick gate passed, all areas.
+		- 2026-12-09: Verify passed on ccc0e3a, with [dgdet], [dgdev], [dgdew] and [dgdex] passing. [dgdev] ran real gh 2.96, not its skip. Quick gate passed, all areas.
 	- Swept: every gh child starts through toolCmd's named(), which puts gh's grant after os.Environ(): raw gh, whoami's probeGhLogin and askGhLoginAhead, pr's gh calls, ghRepoState and ghTelemetry. gh alias list, gh config get and probeGhToken run before the grant or hold no account token, and probeGhToken names --hostname. ghLogin and showGhLine run gh as its own login with no grant, so they were left alone.
+	- Closed reason: Done
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261209-161917
 
 - Code Review 20261209 item 3: raw gh extension upgrade gives the Enterprise token to the host the extension came from
 	- ID: 2026120915011280
