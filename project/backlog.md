@@ -103,6 +103,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
 	- Closed reason: Done
 	- Closed: 20261210-094000
+	- Commit: 32a2fcb
 
 - raw gh reads no host from gh's combined short flags, so '-dR host/a/b' gives gh the token for that host
 	- ID: 2026120915392201
@@ -267,6 +268,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
 	- Closed reason: Done
 	- Closed: 20261210-094000
+	- Commit: 32a2fcb
 
 - Code Review 20261209 item 7: raw gh skill install --from-local refuses a local folder as if it named a host
 	- ID: 2026120915011212
