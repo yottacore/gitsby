@@ -50,6 +50,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Progress log:
 		- 2026-12-10: Read from gh 2.96's source: an extension's gh inherits the token variable, GH_HOST and both update-check variables, and no variable limits auth status's walk of hosts.yml. The question in questions.md weighs no token for any extension, keeping it as a known limit, and a gh shim on PATH.
 		- 2026-12-12: Answered A: no token for any extension. Back to Queued for the fix.
+		- 2026-12-12: Next step: in ghMayHold (account.go), give no token when the command resolves to a gh extension, with a reason on raw gh's 'not acting as the account' line, plus a fake-gh case in the test.bash token walk and a Go test. Run in a small round on dev: quick gate, adversarial pass, PR. It's the last open rc.1 item.
 	- Decisions: No token for any gh extension under raw gh (answered 2026-12-12, option A in questions.md). gitsby can't read what an extension runs, so the extension runs as gh's own login, and raw gh says why on its 'not acting as the account' line. Keeping the token as a known limit (option B) and a gitsby gh first on PATH (option C) were the other options.
 
 - Code Review 20261203 enhancement 5: Drop net/url from the URL host read, which adds 98 KB to the release binary
