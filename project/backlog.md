@@ -36,8 +36,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - A gh extension that runs gh auth status, extension upgrade or skill update gets the account's token
 	- ID: 2026121009154056
 	- Type: Bug
-	- Status: Waiting for answers
-		- Waits on the 2026121009154056 question in questions.md: keep the token for an extension, or not.
+	- Status: Queued
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261210-091540
@@ -50,6 +49,8 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Origin: 5ad79da (round nov19b). Found in round dec10 sweeping 2026120915174535, whose Sweep row names it. Plausible: read only. raw gh can't read what an extension runs, so a fix is either no token for any extension, or none.
 	- Progress log:
 		- 2026-12-10: Read from gh 2.96's source: an extension's gh inherits the token variable, GH_HOST and both update-check variables, and no variable limits auth status's walk of hosts.yml. The question in questions.md weighs no token for any extension, keeping it as a known limit, and a gh shim on PATH.
+		- 2026-12-12: Answered A: no token for any extension. Back to Queued for the fix.
+	- Decisions: No token for any gh extension under raw gh (answered 2026-12-12, option A in questions.md). gitsby can't read what an extension runs, so the extension runs as gh's own login, and raw gh says why on its 'not acting as the account' line. Keeping the token as a known limit (option B) and a gitsby gh first on PATH (option C) were the other options.
 
 - Code Review 20261203 enhancement 5: Drop net/url from the URL host read, which adds 98 KB to the release binary
 	- ID: 2026120313540504
@@ -2167,6 +2168,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 		- 20261210: ghShellLines is the only reader of a shell alias's text, and ghShellStateHost its only caller. ghShellAliasHosts reads the words given to the alias, not its text, and is unchanged. ghAliasUnread replaces both places parseGhAliases kept a bare '!'. A chain of plain aliases past 8 now gets no token too.
 	- Progress log:
 		- 2026-12-10: Review of round dec10, findings 1 to 3, fixed: a shell alias 'gh alias list' prints as a YAML block was read as empty, an empty, unset or env -u GH_HOST in the text went unread, and shift or set moved the args gitsby put in for $1 and $@. All kept the token. The text is now read fail closed, per Decisions. Finding 4 is under 2026120915392201.
+		- 2026-12-12: Check answered: keep the command list as it is for now. Widening it is logged as deferred item 2026121206175440.
 	- Branch: dec10-2026120915392201
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
 	- Closed: 20261210-092520
@@ -14316,6 +14318,19 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Test case: TestFragmentNames, plus two apply checks in test.bash.
 	- Acceptance signoff: Closed by hand, 2026-09-30, before the standing close rule was given.
 	- Closed: 2026-09-30
+
+- Widen the commands a gh shell alias may run and still keep the token, such as git
+	- ID: 2026121206175440
+	- Type: Enhancement
+	- Status: Deferred
+	- Target version: Post-v3.0.0
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261212-061754
+	- Opened by:
+	- Related IDs: 2026120915174535, 2026121009154056
+	- Progress log:
+		- 2026-12-12: Under the fail-closed read, a shell alias keeps the token only when it runs gh or one of cat, cut, echo, grep, head, jq, printf, tail, tr and wc. So '!git push && gh pr create --fill' runs as gh's own login. Options: add git, sort, uniq, less or fzf, or allow a ~ path. Each command added needs its own leak tests, since git keeps gh's token variable and its hooks, aliases and credential helper may run gh with it.
+	- Origin: answer to the Check on 2026120915174535 (2026-12-12): keep the list as it is for now, and log the alternative as deferred.
 
 - The full run and merge gate pass while the hosted macOS run failed or never ran
 	- ID: 2026113014130556
