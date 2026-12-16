@@ -117,7 +117,8 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - design.md says a raw glab first word that's neither a command nor an alias gets no token, but a flag there keeps it
 	- ID: 2026121610194684
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
+	- Closed reason: Done
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261216-101946
@@ -129,6 +130,11 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Estimated effort: Low
 	- Origin: 617deff (2026121520333401), found by its verify pass. Confirmed by reading design.md against glabRunWhy and [dgpzf]'s '--version' and '-R a/b mr list' cases.
 	- Note: Findings ledger F4.
+	- Actual fix [Bug]: design.md's raw glab credentials row now names the flag first word that isn't an alias, which keeps the token.
+	- Test case: n/a, a docs line. Checked against [dgpzf]'s '--version' and '-R a/b mr list' cases by reading.
+	- Acceptance signoff: Self-closed: mechanical docs fix.
+	- Branch: dec16-2026121610194684
+	- Closed: 20261216-131800
 
 - Code Review 20261215 item 6: The blind-check lint misses runs held in multi-line arrays, mapfile, printf -v and read
 	- ID: 2026121520333407
