@@ -215,7 +215,7 @@ func hostTokenEnv(tool, tokenVar, hostVar string) bool {
 
 // glabTokenEnv is hostTokenEnv for glab, which sends GITLAB_TOKEN to every host it
 // talks to. GITLAB_API_HOST wins over any host glab is told, so pinning it keeps the
-// token on the account's host. A run pointed at some other host gets nothing and
+// token on the account's host, and API_PROTOCOL keeps it on https. A run pointed at some other host gets nothing and
 // runs as plain glab would; that host comes back so the caller can say so. A run
 // through an alias that names another host, or one gitsby can't read, gets nothing
 // either, and a.acct.glabWhy says why.
@@ -227,6 +227,10 @@ func (a *app) glabTokenEnv(args []string) (gave bool, elsewhere string) {
 	named := glabNamedHosts(args)
 	if api := os.Getenv("GITLAB_API_HOST"); api != "" {
 		named = append(named, api)
+	}
+	// glab 1.53 takes its API scheme from API_PROTOCOL, over its api_protocol setting, so anything but https there is the host over http (2026121609434224).
+	if p := os.Getenv("API_PROTOCOL"); p != "" && !strings.EqualFold(p, "https") {
+		named = append(named, "http://"+host)
 	}
 	if x := a.tokenElsewhere(named); x != "" {
 		return false, x
@@ -247,7 +251,8 @@ func (a *app) glabTokenEnv(args []string) (gave bool, elsewhere string) {
 	if !hostTokenEnv("glab", "GITLAB_TOKEN", "GITLAB_HOST") {
 		return false, ""
 	}
-	grantFor("glab", "GITLAB_API_HOST="+host)
+	// The pinned scheme beats a per-host api_protocol of http in glab's config.
+	grantFor("glab", "GITLAB_API_HOST="+host, "API_PROTOCOL=https")
 	return true, ""
 }
 

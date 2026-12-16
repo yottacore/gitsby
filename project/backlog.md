@@ -67,7 +67,8 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - raw glab and pr on GitLab send the account's token over plain http when API_PROTOCOL or glab's api_protocol setting says http
 	- ID: 2026121609434224
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
+	- Closed reason: Done
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
 	- Opened: 20261216-094342
@@ -83,6 +84,15 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Probable fix [Bug]: Give glab API_PROTOCOL=https beside GITLAB_API_HOST wherever it gets the token. A caller's API_PROTOCOL=http counts as the host over http, so glab gets no token and raw glab gives the usual warning.
 	- Origin: 58a3654 and 20e7cae (the GITLAB_API_HOST pin). Found designing 2026121520333401, whose alias sets API_PROTOCOL=http. Confirmed for glab alone, Plausible through gitsby.
 	- Note: Findings ledger F1.
+	- Actual cause [Bug]: glabTokenEnv pinned glab's API host but not its scheme. glab 1.53 takes the scheme from API_PROTOCOL, then from the host's api_protocol in its config, so either one set to http sent the token in clear text to the account's host.
+	- Actual fix [Bug]: glabTokenEnv gives glab API_PROTOCOL=https beside GITLAB_API_HOST whenever it gets the token, which beats the config setting. A caller's API_PROTOCOL other than https counts as the account's host over http, so glab gets no token and raw glab says it's pointed at http://<host>. pr goes through the same call. design.md, accounts.md and the changelog say so.
+	- Decisions: A caller's API_PROTOCOL of https in any case keeps the token, since glab gets https from the pin anyway. Any other value, such as ftp, gets none, since glab's handling of an odd scheme wasn't checked. glabRemoteHost needs no pin of its own, since it runs only after glabTokenEnv gave the token and pinned it.
+	- Test case: Go [df4w5] TestGlabTokenEnvStaysHome, 5 new cases and the API_PROTOCOL pin, and [dgq5h] TestGlabPinnedHTTPSRealGlab (real glab 1.53, api_protocol http in its config). test.bash [dfh5s] 'raw glab api with API_PROTOCOL=http in the environment'.
+	- Verified: [df4w5] and [dgq5h] fail with the fix taken out and pass after. [dgq5h] ran real glab 1.53, not its skip, and without the pin glab sent its request over plain http.
+	- Swept: every grant of glab's token is glabTokenEnv, from raw glab in main.go and pr's settlePrTool. glabRemoteHost runs only after it gave the token. A shell alias's own API_PROTOCOL= already gets no token (glabShell), and an alias that runs 'glab config set api_protocol http' is beaten by the pin in the environment. tea and gh read no protocol setting of this kind.
+	- Acceptance signoff: Self-closed: reproduced with real glab, its tests failed before the fix and pass after.
+	- Branch: dec16-2026121609434224
+	- Closed: 20261216-130655
 
 - The image's shellcheck and CodeQL files are owned by uid 1001, the run's uid on b23
 	- ID: 2026121611272870
