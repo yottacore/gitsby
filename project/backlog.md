@@ -135,6 +135,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Acceptance signoff: Self-closed: mechanical docs fix.
 	- Branch: dec16-2026121610194684
 	- Closed: 20261216-131800
+	- Commit: 465376a
 
 - Code Review 20261215 item 6: The blind-check lint misses runs held in multi-line arrays, mapfile, printf -v and read
 	- ID: 2026121520333407
