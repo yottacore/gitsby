@@ -36,7 +36,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - A gh or glab shell alias keeps the token when one of its lines runs a plain alias that changes another alias
 	- ID: 2026121612194946
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
 	- Opened: 20261216-121949
@@ -52,6 +52,16 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Origin: Code review of round rc1-1 (rc1..rc1-1). glab: ffad7ed, glabRunWhy. gh: dbd8eef (2026-12-10), ghShellStateHostAt, not seen by an earlier round. Confirmed in the unit read and with real glab, not run end to end. Findings ledger F10.
 	- Sweep: glabRunWhy, and ghShellStateHostAt's loop over a shell alias's lines.
 	- Note: It needs the user's own aliases to rewrite each other, so it's rare. A fix could check the line after plain-alias expansion, or refuse any line whose expansion starts with alias.
+	- Closed reason: Done
+	- Actual cause [Bug]: glabRunWhy and ghShellStateHostAt checked a shell alias line for an alias change only in its own words. A line that runs a plain alias, such as 'glab sa' with sa for 'alias set z ...', changed glab's or gh's aliases, and the lines after it ran ones gitsby had read before the change.
+	- Actual fix [Bug]: The alias-change check also reads the line after the plain alias is expanded. ghShellStateHostAt's loop reads it through ghExpandAliases, and glabRunWhy asks glabAliasChangeWhy of the expanded words as well as of the line. design.md's shell-alias table says so.
+	- Decisions: No changelog line. The alias-change refusal is part of the unreleased shell-alias read, which the changelog doesn't list on its own. 'raw glab sa' run directly still keeps the token, as a written-out 'raw glab alias set' does, since nothing after it runs.
+	- Test case: Go [dgek5] TestGhShellAliasFailsClosed, 2 cases (sah, and sap through a second plain alias). Go [dgq06] TestGlabShellAliasReadsEveryPart, 2 cases (sh refused, sa run directly keeps the token).
+	- Verified: [dgek5]'s 2 and [dgq06]'s refused case fail on the unfixed code, and pass after. Quick gate passed, all areas: test.bash 2705/0, fuzz 310/0, parity 32/0, with [dgeg8], [dgpzg], [dgpzh] and [dgq07] run against real gh and glab. gosec 32, as before.
+	- Swept: glabRunWhy and ghShellStateHostAt are the only readers of a shell alias's lines, and the only alias-change checks (grep for 'alias " + printable'). glab's check now goes through glabAliasChangeWhy for the line and its expansion. gh's reads the line through ghExpandAliases, which leaves a built-in line as it is, and a line that ends in a shell alias is read in that alias's own loop.
+	- Branch: dec16-2026121612194946
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261216-130319
 
 - raw glab and pr on GitLab send the account's token over plain http when API_PROTOCOL or glab's api_protocol setting says http
 	- ID: 2026121609434224

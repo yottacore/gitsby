@@ -290,9 +290,8 @@ func glabRunWhy(args []string, aliases map[string]string, host string, depth int
 	if x := hostElsewhere(glabNamedHosts(args), host); x != "" {
 		return "glab is pointed at " + printable(x)
 	}
-	// A line that changes glab's aliases leaves the ones read for the lines after it stale.
-	if at := glabCommandWords(args); depth > 0 && len(at) == 2 && args[at[0]] == "alias" && args[at[1]] != "list" {
-		return "gitsby can't follow 'glab alias " + printable(args[at[1]]) + "'"
+	if why := glabAliasChangeWhy(args, depth); why != "" {
+		return why
 	}
 	if len(args) == 0 || slices.Contains(glabBuiltins, args[0]) {
 		return ""
@@ -314,6 +313,9 @@ func glabRunWhy(args []string, aliases map[string]string, host string, depth int
 		if x := hostElsewhere(glabNamedHosts(run), host); x != "" {
 			return "glab is pointed at " + printable(x) + ", through the glab alias " + printable(name)
 		}
+		if why := glabAliasChangeWhy(run, depth); why != "" {
+			return why + ", through the glab alias " + printable(name)
+		}
 		return ""
 	case depth == 8:
 		return "a glab shell alias runs too many others to read"
@@ -330,6 +332,14 @@ func glabRunWhy(args []string, aliases map[string]string, host string, depth int
 		if why := glabRunWhy(line, aliases, host, depth+1); why != "" {
 			return why + through
 		}
+	}
+	return ""
+}
+
+// glabAliasChangeWhy is why a glab line in a shell alias, depth above 0, can't be followed when it changes glab's aliases, since the lines after it would run ones gitsby didn't read. Asked of a line as written and after a plain alias's expansion (2026121612194946).
+func glabAliasChangeWhy(args []string, depth int) string {
+	if at := glabCommandWords(args); depth > 0 && len(at) == 2 && args[at[0]] == "alias" && args[at[1]] != "list" {
+		return "gitsby can't follow 'glab alias " + printable(args[at[1]]) + "'"
 	}
 	return ""
 }
@@ -764,9 +774,13 @@ func ghShellStateHostAt(args []string, aliases map[string]string, host string, g
 				return "gh is pointed at " + printable(x) + ", through the gh shell alias " + name
 			}
 			for _, line := range lines {
-				// A line that changes gh's aliases leaves the ones read for the lines after it stale.
-				if at := ghCommandWords(line); len(at) == 2 && line[at[0]] == "alias" && line[at[1]] != "list" && line[at[1]] != "ls" {
-					return "gitsby can't follow 'gh alias " + printable(line[at[1]]) + "' in the gh shell alias " + name
+				// A line that changes gh's aliases leaves the ones read for the lines after it stale. Read after gh's expansion, since a plain alias can run alias set too (2026121612194946).
+				run := line
+				if x := ghExpandAliases(line, aliases); x != nil {
+					run = x
+				}
+				if at := ghCommandWords(run); len(at) == 2 && run[at[0]] == "alias" && run[at[1]] != "list" && run[at[1]] != "ls" {
+					return "gitsby can't follow 'gh alias " + printable(run[at[1]]) + "' in the gh shell alias " + name
 				}
 				if why := ghShellStateHostAt(line, aliases, host, ghToken, canPrompt, depth+1); why != "" {
 					return why + ", through the gh shell alias " + name

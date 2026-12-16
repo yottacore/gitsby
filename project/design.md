@@ -230,7 +230,7 @@ The rule for a gh or glab shell alias's text, which `raw gh` and `raw glab` read
 | A redirect to a file or a descriptor, as `2>/dev/null` or `>&2`, but not under `/dev/tcp` or `/dev/udp` | nothing, since gh never sees it
 | A `#` comment | nothing
 | `GH_HOST=` or `GH_REPO=` ahead of a command, not empty, and for glab `GITLAB_HOST=` or `GITLAB_API_HOST=` | the host it names, which has to be the account's. glab's are read as a whole value, so one that starts with `http://` counts as another host
-| `gh` as the command, by name or path, and `glab` in a glab alias | its line, read as `raw gh` or `raw glab` reads the tool's args, aliases followed 8 deep. A `gh alias` or `glab alias` other than `list` is refused, since the lines after it would run aliases gitsby didn't read
+| `gh` as the command, by name or path, and `glab` in a glab alias | its line, read as `raw gh` or `raw glab` reads the tool's args, aliases followed 8 deep. A `gh alias` or `glab alias` other than `list` is refused, written out or through a plain alias that expands to one, since the lines after it would run aliases gitsby didn't read (2026121612194946)
 | `cat`, `cut`, `echo`, `grep`, `head`, `jq`, `printf`, `tail`, `tr` or `wc` as the command | nothing, since none takes a host or starts gh
 | Anything else, such as another command, `shift`, `set`, `unset`, `env`, `eval`, `exec`, `.`, a function, `$(...)`, a backquote, `$NAME`, a glob, a here-document, a redirect that bash opens as a socket, to `/dev/tcp/<host>/<port>` or `/dev/udp/...` (2026121520333404), an empty `GH_HOST=`, glab's `API_PROTOCOL=`, or a value `gh alias list` prints as a YAML block | no token
 
