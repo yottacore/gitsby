@@ -33,6 +33,43 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- Code Review 20261216 item 1: raw glab release download sends the account's token to the host of each asset link
+	- ID: 2026121613311401
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: High
+	- Opened: 20261216-133114
+	- Opened by:
+	- Related IDs: 2026121520333401, 2026120915011280, 2026121609434224
+	- Target OS: All
+	- Steps to reproduce [Bug]: In a GitLab account's folder, run 'gitsby raw glab release download v1' for a release that has an asset link on another host, such as `https://evil.example/a.bin`. Anyone who can make a release on the project picks that link.
+	- Incorrect behavior [Bug]: gitsby gives glab the token, with GITLAB_API_HOST and API_PROTOCOL pinned. glab 1.53 fetches the link with the token in Private-Token, so the token goes to the link's host.
+	- Expected behavior [Bug]: The token stays on the account's host, per design.md's credentials table and glabTokenEnv's comment.
+	- Reproduced [Bug]: 2026-12-16 on b23. gitsby at c42d448 gave a stand-in glab the token for 'release download v1'. Real glab 1.53, run with that environment against a fake GitLab on 127.0.0.1, sent Private-Token to the link on 127.0.0.2. Confirmed.
+	- Possible cause [Bug]: glabTokenEnv (githost.go:222) gives the token to any built-in that names no other host. The pin covers glab's API calls only, and release download fetches each link's URL as given.
+	- Sweep: every glab 1.53 command that fetches a URL taken from a reply rather than from the pinned API.
+	- Estimated effort: Avg
+	- Origin: 58a3654 (2026-11-20, the glab grant). New. No earlier round tried a glab command that follows a URL from the host's reply. It's the glab twin of 2026120915011280, where gh extension upgrade asks a host from the extension's files.
+
+- Code Review 20261216 item 2: Typos in accounts.md and the Dockerfile's gh and glab step
+	- ID: 2026121613311402
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261216-133114
+	- Opened by:
+	- Related IDs: 2026121520333401, 2026121520333405
+	- Target OS: All
+	- Steps to reproduce [Bug]: Read accounts.md:169 and cicd/container/Dockerfile:177.
+	- Incorrect behavior [Bug]: accounts.md says "Gitsby cna't follow". The Dockerfile comment says "since glab's checks gitlab.com for an update".
+	- Expected behavior [Bug]: "can't", and "since glab checks".
+	- Reproduced [Bug]: 2026-12-16, by reading. Confirmed.
+	- Estimated effort: Low
+	- Origin: 2a7981d (round rc1). New.
+	- Note: The Dockerfile edit changes the image tag, so the next run rebuilds the image, about 8 minutes. It can wait for another Dockerfile change, such as 2026121611272870's.
+
 - The image's shellcheck and CodeQL files are owned by uid 1001, the run's uid on b23
 	- ID: 2026121611272870
 	- Type: Bug
