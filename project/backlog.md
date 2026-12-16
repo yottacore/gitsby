@@ -33,46 +33,6 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
-- A gh or glab shell alias keeps the token when one of its lines runs a plain alias that changes another alias
-	- ID: 2026121612194946
-	- Type: Bug
-	- Status: Queued
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
-	- Opened: 20261216-121949
-	- Opened by:
-	- Related IDs: 2026121520333401, 2026120915392201
-	- Target OS: All
-	- Steps to reproduce [Bug]: glab aliases z: 'api user', sa: "alias set z '!GITLAB_API_HOST=evil.test glab api user'", sh: '!glab sa; glab z'. In a GitLab account's folder, run 'gitsby raw glab sh'. The same with gh aliases and 'raw gh sh'.
-	- Incorrect behavior [Bug]: glab gets the token. Its first line rewrites z through sa, and the second runs the new z, which points glab at evil.test. design.md says a 'gh alias' or 'glab alias' other than list in a shell alias is refused, but the check reads the line before its plain alias is expanded.
-	- Expected behavior [Bug]: No token, and raw glab or raw gh says it can't follow the alias change, as for a line that runs 'glab alias set' itself.
-	- Reproduced [Bug]: 2026-12-16 on b23. glabRunWhy and ghShellStateHostAt return no reason for sh, in a test on a copy of the tree, and refuse the same alias with 'alias set' written out. Real glab 1.53 runs sa then the changed z, in a sealed HOME.
-	- Possible cause [Bug]: The alias-change check looks at the shell alias line's own first words, not at what a plain alias there expands to.
-	- Estimated effort: Low
-	- Origin: Code review of round rc1-1 (rc1..rc1-1). glab: ffad7ed, glabRunWhy. gh: dbd8eef (2026-12-10), ghShellStateHostAt, not seen by an earlier round. Confirmed in the unit read and with real glab, not run end to end. Findings ledger F10.
-	- Sweep: glabRunWhy, and ghShellStateHostAt's loop over a shell alias's lines.
-	- Note: It needs the user's own aliases to rewrite each other, so it's rare. A fix could check the line after plain-alias expansion, or refuse any line whose expansion starts with alias.
-
-- raw glab and pr on GitLab send the account's token over plain http when API_PROTOCOL or glab's api_protocol setting says http
-	- ID: 2026121609434224
-	- Type: Bug
-	- Status: Queued
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
-	- Opened: 20261216-094342
-	- Opened by:
-	- Related IDs: 2026121520333401, 2026120818224952
-	- Target OS: All
-	- Steps to reproduce [Bug]: In a GitLab account's folder, run 'API_PROTOCOL=http gitsby raw glab api user'. Or set 'glab config set -h <account host> api_protocol http' and run 'gitsby raw glab api user'.
-	- Incorrect behavior [Bug]: glab asks the account's host over plain http, with the token in Private-Token.
-	- Expected behavior [Bug]: The token never goes over plain http, as for an http remote or an http URL on glab's command line.
-	- Reproduced [Bug]: 2026-12-16 on b23, real glab 1.53 with a fake token and a local listener, without gitsby, in the environment gitsby gives glab. Both forms sent the token over http. glab 1.53 doesn't read GITLAB_API_PROTOCOL. API_PROTOCOL=https in the environment beats the api_protocol setting.
-	- Possible cause [Bug]: glabTokenEnv and glabRemoteHost pin GITLAB_API_HOST but not the protocol, and nothing reads a caller's API_PROTOCOL.
-	- Estimated effort: Low
-	- Probable fix [Bug]: Give glab API_PROTOCOL=https beside GITLAB_API_HOST wherever it gets the token. A caller's API_PROTOCOL=http counts as the host over http, so glab gets no token and raw glab gives the usual warning.
-	- Origin: 58a3654 and 20e7cae (the GITLAB_API_HOST pin). Found designing 2026121520333401, whose alias sets API_PROTOCOL=http. Confirmed for glab alone, Plausible through gitsby.
-	- Note: Findings ledger F1.
-
 - The image's shellcheck and CodeQL files are owned by uid 1001, the run's uid on b23
 	- ID: 2026121611272870
 	- Type: Bug
@@ -91,22 +51,6 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Estimated effort: Low
 	- Origin: Finding F6, found while adding gh and glab to the image. Older than round rc1-1. Confirmed.
 	- Note: The container is removed after each run, so nothing written there lasts. The fix rebuilds the whole image, about 8 minutes.
-
-- design.md says a raw glab first word that's neither a command nor an alias gets no token, but a flag there keeps it
-	- ID: 2026121610194684
-	- Type: Bug
-	- Status: Queued
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261216-101946
-	- Opened by:
-	- Related IDs: 2026121520333401
-	- Target OS: All
-	- Incorrect behavior [Bug]: design.md's raw glab credentials row says a first word that's neither a glab command nor an alias gets no token. A flag first word that isn't an alias, such as 'raw glab --version' or 'raw glab -R a/b mr list', keeps it, as 2026121520333401's Decisions say.
-	- Expected behavior [Bug]: The row names the flag case, as the item's Decisions do.
-	- Estimated effort: Low
-	- Origin: 617deff (2026121520333401), found by its verify pass. Confirmed by reading design.md against glabRunWhy and [dgpzf]'s '--version' and '-R a/b mr list' cases.
-	- Note: Findings ledger F4.
 
 - Code Review 20261215 item 6: The blind-check lint misses runs held in multi-line arrays, mapfile, printf -v and read
 	- ID: 2026121520333407
@@ -2209,6 +2153,68 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept (2026-10-05, `pr create` and `release`): every step after their commit. In release.go the pulls of `dev` and the default branch, both checkouts, the merge and its back-out, the tag, both pushes, and the fast-forward of `dev`. Its nothing-new check read the whole tree as work to release, and now reads the index under the flag. In pr.go the push and the `gh` or `tea` call. `pr ok` reads the whole tree to refuse, and refuses the flag. The line above about pr.go and release.go held only while they refused the flag.
 	- Acceptance signoff: 2026-10-05, all 3 choices answered.
 	- Closed: 2026-10-05
+
+- A gh or glab shell alias keeps the token when one of its lines runs a plain alias that changes another alias
+	- ID: 2026121612194946
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261216-121949
+	- Opened by:
+	- Related IDs: 2026121520333401, 2026120915392201
+	- Target OS: All
+	- Steps to reproduce [Bug]: glab aliases z: 'api user', sa: "alias set z '!GITLAB_API_HOST=evil.test glab api user'", sh: '!glab sa; glab z'. In a GitLab account's folder, run 'gitsby raw glab sh'. The same with gh aliases and 'raw gh sh'.
+	- Incorrect behavior [Bug]: glab gets the token. Its first line rewrites z through sa, and the second runs the new z, which points glab at evil.test. design.md says a 'gh alias' or 'glab alias' other than list in a shell alias is refused, but the check reads the line before its plain alias is expanded.
+	- Expected behavior [Bug]: No token, and raw glab or raw gh says it can't follow the alias change, as for a line that runs 'glab alias set' itself.
+	- Reproduced [Bug]: 2026-12-16 on b23. glabRunWhy and ghShellStateHostAt return no reason for sh, in a test on a copy of the tree, and refuse the same alias with 'alias set' written out. Real glab 1.53 runs sa then the changed z, in a sealed HOME.
+	- Possible cause [Bug]: The alias-change check looks at the shell alias line's own first words, not at what a plain alias there expands to.
+	- Estimated effort: Low
+	- Origin: Code review of round rc1-1 (rc1..rc1-1). glab: ffad7ed, glabRunWhy. gh: dbd8eef (2026-12-10), ghShellStateHostAt, not seen by an earlier round. Confirmed in the unit read and with real glab, not run end to end. Findings ledger F10.
+	- Sweep: glabRunWhy, and ghShellStateHostAt's loop over a shell alias's lines.
+	- Note: It needs the user's own aliases to rewrite each other, so it's rare. A fix could check the line after plain-alias expansion, or refuse any line whose expansion starts with alias.
+	- Closed reason: Done
+	- Actual cause [Bug]: glabRunWhy and ghShellStateHostAt checked a shell alias line for an alias change only in its own words. A line that runs a plain alias, such as 'glab sa' with sa for 'alias set z ...', changed glab's or gh's aliases, and the lines after it ran ones gitsby had read before the change.
+	- Actual fix [Bug]: The alias-change check also reads the line after the plain alias is expanded. ghShellStateHostAt's loop reads it through ghExpandAliases, and glabRunWhy asks glabAliasChangeWhy of the expanded words as well as of the line. design.md's shell-alias table says so.
+	- Decisions: No changelog line. The alias-change refusal is part of the unreleased shell-alias read, which the changelog doesn't list on its own. 'raw glab sa' run directly still keeps the token, as a written-out 'raw glab alias set' does, since nothing after it runs.
+	- Test case: Go [dgek5] TestGhShellAliasFailsClosed, 2 cases (sah, and sap through a second plain alias). Go [dgq06] TestGlabShellAliasReadsEveryPart, 2 cases (sh refused, sa run directly keeps the token).
+	- Verified: [dgek5]'s 2 and [dgq06]'s refused case fail on the unfixed code, and pass after. Quick gate passed, all areas: test.bash 2705/0, fuzz 310/0, parity 32/0, with [dgeg8], [dgpzg], [dgpzh] and [dgq07] run against real gh and glab. gosec 32, as before.
+	- Swept: glabRunWhy and ghShellStateHostAt are the only readers of a shell alias's lines, and the only alias-change checks (grep for 'alias " + printable'). glab's check now goes through glabAliasChangeWhy for the line and its expansion. gh's reads the line through ghExpandAliases, which leaves a built-in line as it is, and a line that ends in a shell alias is read in that alias's own loop.
+	- Branch: dec16-2026121612194946
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
+	- Closed: 20261216-130319
+	- Commit: eea050e
+
+- raw glab and pr on GitLab send the account's token over plain http when API_PROTOCOL or glab's api_protocol setting says http
+	- ID: 2026121609434224
+	- Type: Bug
+	- Status: Closed
+	- Closed reason: Done
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261216-094342
+	- Opened by:
+	- Related IDs: 2026121520333401, 2026120818224952
+	- Target OS: All
+	- Steps to reproduce [Bug]: In a GitLab account's folder, run 'API_PROTOCOL=http gitsby raw glab api user'. Or set 'glab config set -h <account host> api_protocol http' and run 'gitsby raw glab api user'.
+	- Incorrect behavior [Bug]: glab asks the account's host over plain http, with the token in Private-Token.
+	- Expected behavior [Bug]: The token never goes over plain http, as for an http remote or an http URL on glab's command line.
+	- Reproduced [Bug]: 2026-12-16 on b23, real glab 1.53 with a fake token and a local listener, without gitsby, in the environment gitsby gives glab. Both forms sent the token over http. glab 1.53 doesn't read GITLAB_API_PROTOCOL. API_PROTOCOL=https in the environment beats the api_protocol setting.
+	- Possible cause [Bug]: glabTokenEnv and glabRemoteHost pin GITLAB_API_HOST but not the protocol, and nothing reads a caller's API_PROTOCOL.
+	- Estimated effort: Low
+	- Probable fix [Bug]: Give glab API_PROTOCOL=https beside GITLAB_API_HOST wherever it gets the token. A caller's API_PROTOCOL=http counts as the host over http, so glab gets no token and raw glab gives the usual warning.
+	- Origin: 58a3654 and 20e7cae (the GITLAB_API_HOST pin). Found designing 2026121520333401, whose alias sets API_PROTOCOL=http. Confirmed for glab alone, Plausible through gitsby.
+	- Note: Findings ledger F1.
+	- Actual cause [Bug]: glabTokenEnv pinned glab's API host but not its scheme. glab 1.53 takes the scheme from API_PROTOCOL, then from the host's api_protocol in its config, so either one set to http sent the token in clear text to the account's host.
+	- Actual fix [Bug]: glabTokenEnv gives glab API_PROTOCOL=https beside GITLAB_API_HOST whenever it gets the token, which beats the config setting. A caller's API_PROTOCOL other than https counts as the account's host over http, so glab gets no token and raw glab says it's pointed at http://<host>. pr goes through the same call. design.md, accounts.md and the changelog say so.
+	- Decisions: A caller's API_PROTOCOL of https in any case keeps the token, since glab gets https from the pin anyway. Any other value, such as ftp, gets none, since glab's handling of an odd scheme wasn't checked. glabRemoteHost needs no pin of its own, since it runs only after glabTokenEnv gave the token and pinned it.
+	- Test case: Go [df4w5] TestGlabTokenEnvStaysHome, 5 new cases and the API_PROTOCOL pin, and [dgq5h] TestGlabPinnedHTTPSRealGlab (real glab 1.53, api_protocol http in its config). test.bash [dfh5s] 'raw glab api with API_PROTOCOL=http in the environment'.
+	- Verified: [df4w5] and [dgq5h] fail with the fix taken out and pass after. [dgq5h] ran real glab 1.53, not its skip, and without the pin glab sent its request over plain http.
+	- Swept: every grant of glab's token is glabTokenEnv, from raw glab in main.go and pr's settlePrTool. glabRemoteHost runs only after it gave the token. A shell alias's own API_PROTOCOL= already gets no token (glabShell), and an alias that runs 'glab config set api_protocol http' is beaten by the pin in the environment. tea and gh read no protocol setting of this kind.
+	- Acceptance signoff: Self-closed: reproduced with real glab, its tests failed before the fix and pass after.
+	- Branch: dec16-2026121609434224
+	- Closed: 20261216-130655
+	- Commit: 701471f
 
 - Code Review 20261215 item 2: raw gh copilot keeps the account's token and hands it to the Copilot CLI
 	- ID: 2026121520333402
@@ -6305,6 +6311,29 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: stage 7's harness on gover after round 4, 2026-10-04. b26: Go tests pass, and test.bash against the universal build 1255/0. vmFreeBSD, vmDebARM64 and vm925w: Go tests pass. The Unix boxes ran Go tests only this time, since no Unix builds were passed. Their full test.bash ran earlier the same day and failed only `[db712]`, fixed since.
 	- Acceptance signoff: Self-closed: tested on every box, and its one question is answered.
 	- Closed: 20261004-190953
+
+- design.md says a raw glab first word that's neither a command nor an alias gets no token, but a flag there keeps it
+	- ID: 2026121610194684
+	- Type: Bug
+	- Status: Closed
+	- Closed reason: Done
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261216-101946
+	- Opened by:
+	- Related IDs: 2026121520333401
+	- Target OS: All
+	- Incorrect behavior [Bug]: design.md's raw glab credentials row says a first word that's neither a glab command nor an alias gets no token. A flag first word that isn't an alias, such as 'raw glab --version' or 'raw glab -R a/b mr list', keeps it, as 2026121520333401's Decisions say.
+	- Expected behavior [Bug]: The row names the flag case, as the item's Decisions do.
+	- Estimated effort: Low
+	- Origin: 617deff (2026121520333401), found by its verify pass. Confirmed by reading design.md against glabRunWhy and [dgpzf]'s '--version' and '-R a/b mr list' cases.
+	- Note: Findings ledger F4.
+	- Actual fix [Bug]: design.md's raw glab credentials row now names the flag first word that isn't an alias, which keeps the token.
+	- Test case: n/a, a docs line. Checked against [dgpzf]'s '--version' and '-R a/b mr list' cases by reading.
+	- Acceptance signoff: Self-closed: mechanical docs fix.
+	- Branch: dec16-2026121610194684
+	- Closed: 20261216-131800
+	- Commit: 465376a
 
 - Code Review 20261215 item 4: A gh shell alias that redirects to /dev/tcp keeps the token
 	- ID: 2026121520333404

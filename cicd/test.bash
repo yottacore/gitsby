@@ -12011,13 +12011,14 @@ FSEOF
 		"raw glab through a shell alias that sets API_PROTOCOL=http"
 		"raw glab through a plain alias for api with --hostname naming another host"
 		"raw gh through a shell alias that redirects gh auth token to /dev/tcp, on Enterprise"
+		"raw glab api with API_PROTOCOL=http in the environment"
 	)
 	local -a twWhere=( gh/gt/proj gh/gt/proj gh/gt/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/proj gh/proj gl/proj
 		ghe/proj ghe/proj gl/feat ghe/proj ghe/proj gl/proj bad/proj bad/proj bad/proj gh/proj loose/gt loose/gh loose/gh
 		ghe/proj gl/proj gh/gt/proj gh/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/gt/p443 gh/gt/p443 gh/gt/p3000 gh/gt/p3000
 		ghe/proj ghe/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/proj ghe/proj ghe/proj gl/proj gl/proj
 		ghe/proj ghe/proj gh/proj gh/proj gh/proj ghe/proj ghe/proj ghe/proj ghe/proj ghe/proj
-		ghe/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/proj ghe/proj gh/proj gh/proj gh/proj ghe/proj gh/proj gl/proj gl/proj gl/proj ghe/proj )
+		ghe/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/proj ghe/proj gh/proj gh/proj gh/proj ghe/proj gh/proj gl/proj gl/proj gl/proj ghe/proj gl/proj )
 	local -a twRun=(
 		"printf 'protocol=https\nhost=github.com\n\n' | env ${twEnv} git credential fill"
 		"printf 'protocol=https\nhost=github.com\n\n' | ${twG} raw git credential fill"
@@ -12091,6 +12092,7 @@ FSEOF
 		"${twG} raw glab zp"
 		"${twG} raw glab zh user"
 		"${twGhe} ${twG} raw gh tk"
+		"API_PROTOCOL=http ${twG} raw glab api user"
 	)
 	for twItem in "${!twRun[@]}"; do
 		fAssertNotOut "[dfh5s] no token for a host it isn't for: ${twWhat[twItem]}"  'tok_walk_' \
