@@ -232,6 +232,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Test case: The block's own checks, [dfjmg] to [dgc8v].
 	- Acceptance signoff: Self-closed: mechanical, a fixture brought in line with the script it stands in for.
 	- Closed: 20261216-100300
+	- Commit: 2a7981d
 
 - Code Review 20261215 item 1: A glab shell alias that sets GITLAB_API_HOST sends the account's token to that host
 	- ID: 2026121520333401
@@ -268,6 +269,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Closed reason: Done
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
 	- Closed: 20261216-102001
+	- Commit: 2a7981d
 
 - Code Review 20261209 item 1: raw gh auth status gives the account's token to every other host gh is logged in to
 	- ID: 2026120915011314
@@ -2235,6 +2237,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Acceptance signoff: Self-closed: reproduced with a stand-in Copilot CLI, its tests failed before the fix and pass after, and it follows the answered rule for extensions.
 	- Closed: 20261216-102335
 	- Branch: rc1-1-2026121520333402
+	- Commit: 2a7981d
 
 - Code Review 20261215 item 3: The leak check in TestGhTokenHostClassRealGh can never fail
 	- ID: 2026121520333403
@@ -2263,6 +2266,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Acceptance signoff: Self-closed: reproduced, the check failed to fire before the fix and fires after.
 	- Branch: rc1-1-2026121520333403
 	- Closed: 20261216-110649
+	- Commit: 2a7981d
 
 - raw gh skill publish gives the account's token to the host of the repo's upstream remote
 	- ID: 2026120916290111
@@ -5181,6 +5185,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: LookPath of gh or glab in the Go tests is only in realTool now. Every reader of the container marker: cicd.bash, and test.bash's nested gate fixtures, which run a stub go. Every gh the Go package starts, logged through a gh first on PATH: 2 of 293 used the real HOME, [dbh6x] and [dcptz], and none after.
 	- Acceptance signoff: Self-closed: the 12 tests pass in the gate's image run, and fail there when the tool is missing or another version.
 	- Closed: 20261216-113818
+	- Commit: 2a7981d
 
 - cicd.bash builds arm64 only with --long and the hands-off full runs
 	- ID: 2026120814214302
@@ -6328,6 +6333,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Branch: rc1-1-2026121520333404
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
 	- Closed: 20261216-104950
+	- Commit: 2a7981d
 
 - Code Review 20261215 item 5: remote-tests.bash says 'universal build' where a plain run passes an Intel-only one
 	- ID: 2026121520333406
@@ -6354,6 +6360,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: --backlog-run-quick lint suite passed. markdownlint and mdcheck clean on README.md and contributing.md.
 	- Acceptance signoff: Self-closed: mechanical text fix.
 	- Closed: 20261216-120000
+	- Commit: 2a7981d
 
 - Code Review 20261215 item 7: [dgeht] passes when --long's list drops vmFreeBSD and vmDebARM64
 	- ID: 2026121520333408
@@ -6379,6 +6386,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: --backlog-run-quick lint suite passed.
 	- Acceptance signoff: Self-closed: its regex fails on the line from the bug and passes on the real one.
 	- Closed: 20261216-120000
+	- Commit: 2a7981d
 
 - Code Review 20261215 item 8: accounts.md lists grep among what a shell alias can't hold, and says skill install --from-local runs as plain gh on a terminal
 	- ID: 2026121520333409
@@ -6404,6 +6412,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: grep of every .md for 'tools like' and 'from-local'. Hits are accounts.md, changelog.md lines 113 to 117 (fixed or already right) and design.md, which is right.
 	- Acceptance signoff: Self-closed: mechanical doc fix.
 	- Closed: 20261216-115004
+	- Commit: 2a7981d
 
 - A gh extension that runs gh auth status, extension upgrade or skill update gets the account's token
 	- ID: 2026121009154056
