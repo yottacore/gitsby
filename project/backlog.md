@@ -62,6 +62,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Branch: dec16-2026121612194946
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after.
 	- Closed: 20261216-130319
+	- Commit: eea050e
 
 - raw glab and pr on GitLab send the account's token over plain http when API_PROTOCOL or glab's api_protocol setting says http
 	- ID: 2026121609434224
