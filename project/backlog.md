@@ -36,7 +36,8 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - A gh extension that runs gh auth status, extension upgrade or skill update gets the account's token
 	- ID: 2026121009154056
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
+	- Closed reason: Done
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261210-091540
@@ -52,6 +53,18 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 		- 2026-12-12: Answered A: no token for any extension. Back to Queued for the fix.
 		- 2026-12-12: Next step: in ghMayHold (account.go), give no token when the command resolves to a gh extension, with a reason on raw gh's 'not acting as the account' line, plus a fake-gh case in the test.bash token walk and a Go test. Run in a small round on dev: quick gate, adversarial pass, PR. It's the last open rc.1 item.
 	- Decisions: No token for any gh extension under raw gh (answered 2026-12-12, option A in questions.md). gitsby can't read what an extension runs, so the extension runs as gh's own login, and raw gh says why on its 'not acting as the account' line. Keeping the token as a known limit (option B) and a gitsby gh first on PATH (option C) were the other options.
+		- Departure (20261215): a first command word gh 2.96 doesn't have counts as an extension, with no read of gh's extensions folder. gh only fails on a word that names none, so it costs nothing, and ghBuiltins is already checked against real gh by [dgeg4]. A command gh adds later runs with no token until it's listed.
+		- Without the token, gitsby no longer sets GH_NO_EXTENSION_UPDATE_NOTIFIER for an extension, so gh's own update check runs as under plain gh, with gh's own login.
+	- Actual cause [Bug]: ghStateHost read only the commands in ghStateHosts, so gh kept the token for an extension, which gets gh's whole environment and may run anything, such as auth status.
+	- Actual fix [Bug]: ghExtensionWhy (githost.go), called first in ghStateHost: a first command word gh 2.96 doesn't have, or extension exec, gets no token, and raw gh says "gitsby can't read what the gh extension <name> runs" on its 'not acting as the account' line. It covers plain and shell aliases, since both reach ghStateHost after expansion. design.md's table and the changelog say so.
+	- Test case: Go [dgp4h] TestGhExtensionGetsNoToken. test.bash [dgp4j] (4 cases: by name, extension exec, an alias, a shell alias, each an extension that runs auth status with a second host in hosts.yml) and [dgp4k] (the 'not acting as the account' line).
+		- 20261215: 3 asserts changed for the new behavior. [dgdh3] TestGhStateHost 'x upgrade' wanted no reason, and now wants the extension's. [dgdh4] TestGhStateHostKeepsToken 'x' wanted the token, and now wants none. [dgdh5] TestGhStateHostRealGh 'run on a terminal' wanted no request to the extension's host, and now wants none with the account's token, since gh's own update check runs there now.
+	- Verified: [dgp4h] failed on the unfixed code (9 cases) and passes after. [dgp4j] and [dgp4k] failed on the unfixed build in the token walk and pass after. Quick gate passed (suite 2693/0, Go 310/0, parity 32/0). [dgdh5] and [dgeg4], which the image skips without gh 2.96, pass on b23's gh 2.96.
+	- Swept: every path raw gh takes to the token decision, plain args, a gh alias, and each line of a shell alias, goes through ghStateHost. whoami and pr run only gh's own commands. glab and tea have no extensions.
+	- Acceptance signoff: Self-closed: reproduced with a fake extension, its tests failed before the fix and pass after, and the fix is the answered option A.
+	- Closed: 20261215-194016
+	- Branch: ghext
+	- Commit: 8737d00
 
 - Code Review 20261203 enhancement 5: Drop net/url from the URL host read, which adds 98 KB to the release binary
 	- ID: 2026120313540504

@@ -1299,7 +1299,7 @@ func TestGhStateHost(t *testing.T) { // [dgdh3]
 		{"extension install o/gh-x -- --force", true, true, ""},
 		{"extension install --pin v1 o/gh-x --force", false, false, ghStateHosts["extension install"].why},
 		{"extension list", true, true, ""},
-		{"x upgrade", true, true, ""},
+		{"x upgrade", true, true, "gitsby can't read what the gh extension x runs"},
 		{"skill install o/r", true, false, ""},
 		{"skill install o/r --upstream=false", true, false, ""},
 		{"skill install --dir --upstream o/r", true, false, ""},
@@ -1335,7 +1335,7 @@ func TestGhStateHostKeepsToken(t *testing.T) { // [dgdh4]
 		{"ghe.example.test", "ghe.example.test", "eu", false},
 		{"ghe.example.test", "ghe.example.test", "extension install acme/gh-x", true},
 		{"ghe.example.test", "ghe.example.test", "skill update --all", true},
-		{"ghe.example.test", "ghe.example.test", "x", true},
+		{"ghe.example.test", "ghe.example.test", "x", false},
 		{"ghe.example.test", "ghe.example.test", "pr list", true},
 		// A shell alias whose text runs one gets none either (2026120915174535).
 		{"ghe.example.test", "ghe.example.test", "sh", false},
@@ -1382,6 +1382,43 @@ func TestGhStateHostInstallForce(t *testing.T) { // [dgdhq]
 		a.ghMayHold(c.cred)
 		if a.acct.ghToken || a.acct.ghStateHost == "" {
 			t.Errorf("%s: gh %s: token %v, reason %q, want no token", c.cred, c.args, a.acct.ghToken, a.acct.ghStateHost)
+		}
+	}
+}
+
+// gh hands an extension its whole environment, and the extension may run gh auth status or anything else gitsby can't read, so a command that runs one gets no token, and raw gh says which (2026121009154056).
+func TestGhExtensionGetsNoToken(t *testing.T) { // [dgp4h]
+	logCalls(t, "gh", `[ "$1 $2" = "alias list" ] && printf '%s\n' 'xa: x status' "xs: '!gh x'" 'ls: pr list'`)
+	t.Setenv("GH_PROMPT_DISABLED", "1")
+	for _, c := range []struct {
+		cred, ghHost, args, ext string
+	}{
+		{"ghe.example.test", "ghe.example.test", "x", "x"},
+		{"ghe.example.test", "ghe.example.test", "x auth status", "x"},
+		{"ghe.example.test", "ghe.example.test", "--help x", "x"},
+		{"ghe.example.test", "ghe.example.test", "extension exec x", "x"},
+		{"ghe.example.test", "ghe.example.test", "ext exec x --flag", "x"},
+		{"ghe.example.test", "ghe.example.test", "xa", "x"},
+		{"ghe.example.test", "ghe.example.test", "xs", "x"},
+		{"github.com", "", "dash", "dash"},
+		{"github.com", "", "extensions exec dash", "dash"},
+	} {
+		t.Setenv("GH_HOST", c.ghHost)
+		a := newApp(newPrinter())
+		a.acct.credHost, a.acct.ghArgs = c.cred, strings.Fields(c.args)
+		a.ghMayHold(c.cred)
+		if a.acct.ghToken || !strings.Contains(a.acct.ghStateHost, "gh extension "+c.ext+" ") {
+			t.Errorf("%s: gh %s: token %v, reason %q, want no token and the extension %s named", c.cred, c.args, a.acct.ghToken, a.acct.ghStateHost, c.ext)
+		}
+	}
+	// gh's own commands, and aliases for them, keep it.
+	for _, args := range []string{"pr list", "ls", "extension list", "ext install o/gh-x", "help", "--version", ""} {
+		t.Setenv("GH_HOST", "ghe.example.test")
+		a := newApp(newPrinter())
+		a.acct.credHost, a.acct.ghArgs = "ghe.example.test", strings.Fields(args)
+		a.ghMayHold("ghe.example.test")
+		if !a.acct.ghToken {
+			t.Errorf("gh %s: no token, reason %q", args, a.acct.ghStateHost)
 		}
 	}
 }
@@ -2901,10 +2938,11 @@ func TestGhStateHostRealGh(t *testing.T) { // [dgdh5]
 				if !strings.Contains(string(out), "ext-ran") {
 					t.Fatalf("gh %s didn't run the extension:\n%s", c.args, out)
 				}
-				if strings.Contains(string(out), c.extHost) {
-					t.Errorf("gh %s on a terminal asked %s:\n%s", c.args, c.extHost, out)
+				// The extension gets no token since 2026121009154056, so gh's own update check may ask its host, as under plain gh, with no token of ours.
+				if a.acct.ghToken {
+					t.Errorf("gh %s gave the extension the token", c.args)
 				}
-				return
+				c.asks = "https://" + c.extHost + "/"
 			}
 			// A request's headers are the '> ' lines right under its '* Request to' line.
 			asked, header, inBlock := false, false, false
@@ -2920,7 +2958,7 @@ func TestGhStateHostRealGh(t *testing.T) { // [dgdh5]
 					header = header || strings.TrimSpace(strings.TrimPrefix(line, "> Authorization:")) != ""
 				}
 			}
-			if !asked {
+			if !asked && !c.tty {
 				t.Fatalf("gh %s didn't ask %s, so nothing was walked:\n%s", c.args, c.asks, out)
 			}
 			if header {

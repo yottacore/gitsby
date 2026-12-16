@@ -564,9 +564,12 @@ var ghStateHosts = map[string]ghStateRow{
 
 var ghSkillFollow = ghStateRow{why: "gh skill install may follow a skill to the host it was first published on", ghTokenOnly: true, onFlag: "--upstream", mayFollow: true, valueFlags: ghSkillInstall.valueFlags}
 
-// ghStateHost is why gh mustn't hold the token for args, from ghStateHosts, or nothing. args are the ones gh runs, an alias expanded. ghToken is whether the token goes in GH_TOKEN. canPrompt is whether gh can ask on a terminal, read only for a row that needs it.
+// ghStateHost is why gh mustn't hold the token for args, from ghExtensionWhy or ghStateHosts, or nothing. args are the ones gh runs, an alias expanded. ghToken is whether the token goes in GH_TOKEN. canPrompt is whether gh can ask on a terminal, read only for a row that needs it.
 func ghStateHost(args []string, ghToken bool, canPrompt func() bool) string {
 	at := ghCommandWords(args)
+	if why := ghExtensionWhy(args, at); why != "" {
+		return why
+	}
 	if len(at) < 2 {
 		return ""
 	}
@@ -589,6 +592,27 @@ func ghStateHost(args []string, ghToken bool, canPrompt func() bool) string {
 		return ""
 	}
 	return row.why
+}
+
+// ghExtensionWhy is raw gh's reason when args run a gh extension, by a first command word gh 2.96 doesn't have or through extension exec, or nothing. gh hands an extension its whole environment, the token included, and gitsby can't read what it runs, such as auth status (2026121009154056). A word that names no extension only makes gh fail, so it costs nothing.
+func ghExtensionWhy(args []string, at []int) string {
+	name := ""
+	switch {
+	case len(at) == 0:
+		return ""
+	case !slices.Contains(ghBuiltins[""], args[at[0]]):
+		name = args[at[0]]
+	case len(at) == 2 && ghGroup(args[at[0]]) == "extension" && args[at[1]] == "exec":
+		if i := cobraNextWord(args, at, "--help"); i >= 0 {
+			name = args[i]
+		}
+	default:
+		return ""
+	}
+	if name == "" {
+		return "gitsby can't read what a gh extension runs"
+	}
+	return "gitsby can't read what the gh extension " + printable(name) + " runs"
 }
 
 // ghAuthWalkWhy is raw gh's reason when a gh it can't scope runs auth status, which checks every host in hosts.yml with the token it holds.

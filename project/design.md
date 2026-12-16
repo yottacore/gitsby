@@ -215,11 +215,9 @@ The rule for gh 2.96 commands that ask a host gh reads from its own files or the
 | `skill update` | each installed skill's `SKILL.md`, or github.com | none under `GH_TOKEN`. Skills reach only github.com and `*.ghe.com`, so an Enterprise token is never sent
 | `skill install`, `skill add`, with `--upstream`, or on a terminal where gh can ask | the upstream a published skill's `SKILL.md` names | none under `GH_TOKEN`, and none with `--from-local`
 | `skill publish` | the first remote on github.com or a `*.ghe.com` host, in the order `upstream`, `github`, `origin`, then the rest | none under `GH_TOKEN` (2026120916290111)
-| Running an extension | its manifest, in gh's update check on a terminal | kept, with `GH_NO_EXTENSION_UPDATE_NOTIFIER=1` so there is no check
+| Running an extension, by name or through `extension exec` | whatever the extension runs, such as `auth status`, which `raw gh` can't read | none (2026121009154056)
 | Any command, on a gh built with its own update check, such as Homebrew's | api.github.com, for gh's latest release, on a terminal | kept, with `GH_NO_UPDATE_NOTIFIER=1` where the token is in `GH_TOKEN` for a host other than github.com, so there is no check (2026120916290743)
 | A gh shell alias whose text runs one of these, or `auth status` without `--hostname` on the account's host, or names another host in a gh line's flags, `GH_HOST=` or `GH_REPO=`, or has any part the table below doesn't list | the alias's text, read as sh reads it, with its args in for `$@`, `$*` and `$1` to `$9` | none (2026120915174535, 2026120915392201)
-
-Left to another item: an extension that runs gh itself keeps the token, and so does a gh it runs, such as `gh auth status`, which checks every host gh is logged in to (2026121009154056).
 
 The rule for a gh shell alias's text, which `raw gh` reads in `ghShellLines` (githost.go). A shell alias keeps the token only when every part of its text is one of these. Anything else gets no token, and `raw gh` names the part. The list stays short on purpose. The loose read before it let through whatever it didn't know, and each fix of one form was followed by a review that found another (2026120915392201).
 

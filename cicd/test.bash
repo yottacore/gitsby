@@ -11806,7 +11806,10 @@ if [[ " $* " == *" --user "* ]]; then
 fi
 line="$* gh=${GH_TOKEN:-} ghe=${GH_ENTERPRISE_TOKEN:-}"
 [[ -n "${TW_LOG:-}" ]] && echo "${line}" >> "${TW_LOG}"
-[[ "$1 $2" == "alias list" ]] && { printf '%s\n' 'co: pr checkout' 'rc: repo clone' "myclone: '!gh repo clone \"\$@\"'" "mk: '!gh repo create \"\$@\"'" "rv: '!gh repo view \"\$@\"'" 'label lc: label clone' "sas: '!gh auth status'" "sx: '!gh repo clone \$*'" 'ml: |-' '    !gh auth status' '    echo done' "e1: '!GH_HOST= gh api user'" "e2: '!unset GH_HOST; gh api user'" "e3: '!env -u GH_HOST gh api user'" "sh1: '!shift; gh \"\$@\"'" "sh2: '!shift; gh api --hostname \"\$1\" user'"; exit 0; }
+[[ "$1 $2" == "alias list" ]] && { printf '%s\n' 'co: pr checkout' 'rc: repo clone' "myclone: '!gh repo clone \"\$@\"'" "mk: '!gh repo create \"\$@\"'" "rv: '!gh repo view \"\$@\"'" 'label lc: label clone' "sas: '!gh auth status'" "sx: '!gh repo clone \$*'" 'ml: |-' '    !gh auth status' '    echo done' "e1: '!GH_HOST= gh api user'" "e2: '!unset GH_HOST; gh api user'" "e3: '!env -u GH_HOST gh api user'" "sh1: '!shift; gh \"\$@\"'" "sh2: '!shift; gh api --hostname \"\$1\" user'" 'xa: x' "xs: '!gh x'"; exit 0; }
+## An installed extension gh-x whose script runs gh auth status, with the environment gh hands it, run by name or through extension exec (2026121009154056).
+[[ "$1" == x ]] && exec "$0" auth status
+[[ "$1 $2" == "extension exec" ]] && exec "$0" "${@:3}"
 [[ "$1" == co ]] && set -- pr checkout "${@:2}"
 ## As a Homebrew gh 2.96, built 'updateable', where TW_UPDATEABLE stands in for a terminal and a day-old check: gh asks api.github.com for its latest release with GH_TOKEN, unless GH_NO_UPDATE_NOTIFIER is set (2026120916290743).
 [[ -n "${TW_UPDATEABLE:-}" && -z "${GH_NO_UPDATE_NOTIFIER:-}" ]] && echo "to=api.github.com tok=${GH_TOKEN:-}"
@@ -12212,6 +12215,13 @@ FSEOF
 	## gh asks a host it reads from its own files for these, which raw gh can't see, so gh gets no token, and raw gh says why (2026120915011280).
 	fAssertOut    "[dgdh6] raw gh extension upgrade says it isn't acting as the account"  'not acting as the account: gh extension upgrade asks the host each extension came from, and the account.s token is for ghe\.walk\.test' \
 		bash -c "cd '${tw}/trees/ghe/proj' && ${twGhe} env ${twEnv} '${gitsby}' -NoFetch --config '${tw}/walk.shcl' raw gh extension upgrade x 2>&1 >/dev/null"
+	## gh hands an extension its whole environment, and gitsby can't read what it runs, so an extension gets no token, and raw gh says which (2026121009154056).
+	for twItem in x "extension exec x" xa xs; do
+		fAssertNotOut "[dgp4j] raw gh ${twItem}, an extension that runs gh auth status, gets no token on Enterprise"  'tok_walk_' \
+			bash -c "cd '${tw}/trees/ghe/proj' && ${twGhe} TW_GHHOSTS=ghe2.walk.test ${twG} raw gh ${twItem}"
+	done
+	fAssertOut    "[dgp4k] raw gh running an extension says it isn't acting as the account"  'not acting as the account: gitsby can.t read what the gh extension x runs, and the account.s token is for ghe\.walk\.test' \
+		bash -c "cd '${tw}/trees/ghe/proj' && ${twGhe} env ${twEnv} '${gitsby}' -NoFetch --config '${tw}/walk.shcl' raw gh x 2>&1 >/dev/null"
 	if ((hasPty)); then
 		fAssertOut "[dgdh7] raw gh skill install on a terminal, where gh may ask to follow a skill to its upstream, gets no token"  'skill install acme/proj gh= ghe=[[:space:]]*$' \
 			fAnswerPrompt n "cd '${tw}/trees/gh/proj' && GH_PROMPT_DISABLED= ${twG} raw gh skill install acme/proj"
@@ -12948,3 +12958,4 @@ fEcho_Clean "passed: ${pass}, failed: ${fail}, skipped: ${skips}"
 ##		- 20261210 JC: Stage 7's --list line names the plan line's boxes and says 'only' for --remote-host alone, [dgehs], [dgeht], [dgehv].
 ##		- 20261210 JC: [dg5jg] reads a run through a variable that holds one, such as glDRun or newBuild, [dgc2q]. [dcmk9] and [dgazc] go through fRefuses, and [dfjyt] runs under pipefail.
 ##		- 20261210 JC: [dg5jg] counts a run's name only in the function that sets it, or file-wide when set at the top level, and reads unquoted values, += and a value continued with a backslash. A git key such as alias.w= names no variable, [dgc2q].
+##		- 20261215 JC: raw gh gives a gh extension no token, run by name, through extension exec or through an alias, and says why, [dgp4j] [dgp4k].
