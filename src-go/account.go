@@ -420,7 +420,7 @@ func cobraNextWord(args []string, gone []int, bools ...string) int {
 	return -1
 }
 
-// ghBuiltins are gh 2.96's own command words with cobra's aliases for them: the top level under "", and the subcommands of every group gh takes a nested alias under, each under the name ghGroup gives it, from 'gh reference', each command's ALIASES, and the hidden ones gh refuses an alias for. 'repo autolink' and the like are groups one level down. agent-task and 'codespace ports' run by themselves, so gh takes no alias under them. gh refuses an alias that a built-in has the name of, so a word here is never one, and raw gh reads gh's aliases only for a word that isn't here. A command gh adds later costs that one read and nothing else. [dgeg4] checks the lists against gh's own.
+// ghBuiltins are gh 2.96's own command words with cobra's aliases for them: the top level under "", and the subcommands of every group gh takes a nested alias under, each under the name ghGroup gives it, from 'gh reference', each command's ALIASES, and the hidden ones gh refuses an alias for. 'repo autolink' and the like are groups one level down. agent-task and 'codespace ports' run by themselves, so gh takes no alias under them. gh refuses an alias that a built-in has the name of, so a word here is never one, and raw gh reads gh's aliases only for a word that isn't here. A command gh adds later costs that one read, and runs with no token, as an extension does (2026121009154056). [dgeg4] checks the lists against gh's own.
 var ghBuiltins = map[string][]string{
 	"":                {"accessibility", "actions", "agent", "agent-task", "agent-tasks", "agents", "alias", "api", "at", "attestation", "auth", "browse", "cache", "codespace", "completion", "config", "copilot", "cs", "discussion", "environment", "exit-codes", "ext", "extension", "extensions", "formatting", "gist", "gpg-key", "help", "issue", "label", "licenses", "mintty", "org", "pr", "preview", "project", "reference", "release", "repo", "rs", "ruleset", "run", "search", "secret", "skill", "skills", "ssh-key", "status", "telemetry", "variable", "version", "workflow"},
 	"alias":           {"delete", "import", "list", "ls", "set"},
@@ -1224,7 +1224,7 @@ func (a *app) selectAccount(skipGhProbe bool) error {
 	return nil
 }
 
-// ghMayHold settles whether gh gets the token for credHost: not while it's pointed at another host, nor for a command that asks a host only gh's own files name (2026120915011280), nor for a shell alias whose text runs one, or runs auth status, which ghScopeAuth can't reach there (2026120915174535).
+// ghMayHold settles whether gh gets the token for credHost: not while it's pointed at another host, nor for a command that asks a host only gh's own files name (2026120915011280), nor for a gh extension, whose text gitsby can't read (2026121009154056), nor for a shell alias whose text runs one of these, or runs auth status, which ghScopeAuth can't reach there (2026120915174535).
 func (a *app) ghMayHold(credHost string) {
 	a.acct.ghElsewhere = a.tokenElsewhere(a.ghPointedAt())
 	a.acct.ghStateHost = ""
