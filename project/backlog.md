@@ -93,6 +93,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Acceptance signoff: Self-closed: reproduced with real glab, its tests failed before the fix and pass after.
 	- Branch: dec16-2026121609434224
 	- Closed: 20261216-130655
+	- Commit: 701471f
 
 - The image's shellcheck and CodeQL files are owned by uid 1001, the run's uid on b23
 	- ID: 2026121611272870
