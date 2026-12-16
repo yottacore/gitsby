@@ -15,6 +15,7 @@ import (
 	"net"
 	neturl "net/url"
 	"os"
+	"path"
 	"regexp"
 	"runtime"
 	"slices"
@@ -215,7 +216,9 @@ func hostTokenEnv(tool, tokenVar, hostVar string) bool {
 // glabTokenEnv is hostTokenEnv for glab, which sends GITLAB_TOKEN to every host it
 // talks to. GITLAB_API_HOST wins over any host glab is told, so pinning it keeps the
 // token on the account's host. A run pointed at some other host gets nothing and
-// runs as plain glab would; that host comes back so the caller can say so.
+// runs as plain glab would; that host comes back so the caller can say so. A run
+// through an alias that names another host, or one gitsby can't read, gets nothing
+// either, and a.acct.glabWhy says why.
 func (a *app) glabTokenEnv(args []string) (gave bool, elsewhere string) {
 	host, token := granted()
 	if token == "" || isGitHubHost(host) {
@@ -228,11 +231,107 @@ func (a *app) glabTokenEnv(args []string) (gave bool, elsewhere string) {
 	if x := a.tokenElsewhere(named); x != "" {
 		return false, x
 	}
+	// Only a first word that isn't a glab command can be an alias, so a built-in doesn't start glab.
+	if len(args) > 0 && !slices.Contains(glabBuiltins, args[0]) {
+		if a.acct.glabAliases == nil {
+			out, ok := runOutOK("glab", "alias", "list")
+			if a.acct.glabAliases, ok = parseGlabAliases(out, ok); !ok {
+				a.acct.glabWhy = "gitsby can't read glab's aliases"
+				return false, ""
+			}
+		}
+		if a.acct.glabWhy = glabRunWhy(args, a.acct.glabAliases, a.acct.credHost, 0); a.acct.glabWhy != "" {
+			return false, ""
+		}
+	}
 	if !hostTokenEnv("glab", "GITLAB_TOKEN", "GITLAB_HOST") {
 		return false, ""
 	}
 	grantFor("glab", "GITLAB_API_HOST="+host)
 	return true, ""
+}
+
+// glabBuiltins are glab 1.53's top-level commands and their other names, cobra's hidden completion ones included. glab looks up an alias only for a first word it doesn't find here, and [dgpzg] checks the list against real glab.
+var glabBuiltins = []string{"alias", "api", "auth", "changelog", "check-update", "update", "ci", "pipe", "pipeline", "cluster", "completion", "config", "conf", "duo", "help", "incident", "issue", "job", "label", "mr", "release", "repo", "project", "schedule", "sched", "skd", "snippet", "ssh-key", "stack", "stacks", "token", "user", "variable", "var", "version", "v", "__complete", "__completeNoDesc"}
+
+// glabAliasUnread is the value parseGlabAliases stores for an alias whose value spreads over more than one line, or for a name listed twice with 2 values. glabRunWhy refuses the token for it.
+const glabAliasUnread = "!"
+
+// parseGlabAliases reads the output of 'glab alias list', one 'name<TAB>value' a line. A line that starts with a blank continues the value above it, as in a YAML block. False when the list failed or has a line it can't read, and then no alias gets the token.
+func parseGlabAliases(out string, listed bool) (map[string]string, bool) {
+	if !listed {
+		return nil, false
+	}
+	aliases := map[string]string{}
+	last := ""
+	for line := range strings.Lines(out) {
+		line = strings.TrimRight(line, "\r\n")
+		switch name, value, ok := strings.Cut(line, "\t"); {
+		case line == "":
+		case line[0] == ' ' || line[0] == '\t':
+			if last == "" {
+				return nil, false
+			}
+			aliases[last] = glabAliasUnread
+		case !ok:
+			return nil, false
+		default:
+			if had, twice := aliases[name]; twice && had != value {
+				value = glabAliasUnread
+			}
+			aliases[name], last = value, name
+		}
+	}
+	return aliases, true
+}
+
+// glabRunWhy returns why glab mustn't get the token for args, or "" when it may. Args are refused when they name another host, start with an alias that does as glab 1.53 expands it, or start with a word glab has no command or alias for, which only makes glab fail. glab expands only the first word, one level. A shell alias runs its text through sh, so the text goes through shellLines as a gh one's does. Each glab line there is read the same way, up to 8 deep, since that glab expands its own first word again (2026121520333401).
+func glabRunWhy(args []string, aliases map[string]string, host string, depth int) string {
+	if x := hostElsewhere(glabNamedHosts(args), host); x != "" {
+		return "glab is pointed at " + printable(x)
+	}
+	// A line that changes glab's aliases leaves the ones read for the lines after it stale.
+	if at := glabCommandWords(args); depth > 0 && len(at) == 2 && args[at[0]] == "alias" && args[at[1]] != "list" {
+		return "gitsby can't follow 'glab alias " + printable(args[at[1]]) + "'"
+	}
+	if len(args) == 0 || slices.Contains(glabBuiltins, args[0]) {
+		return ""
+	}
+	name := args[0]
+	text, ok := aliases[name]
+	switch {
+	case !ok && strings.HasPrefix(name, "-"):
+		return ""
+	case !ok:
+		return "glab has no command " + printable(name)
+	case text == glabAliasUnread:
+		return "gitsby can't read the glab alias " + printable(name)
+	case !strings.HasPrefix(text, "!"):
+		run := expandAliasOnce(text, args[1:])
+		if run == nil {
+			return "gitsby can't read the glab alias " + printable(name)
+		}
+		if x := hostElsewhere(glabNamedHosts(run), host); x != "" {
+			return "glab is pointed at " + printable(x) + ", through the glab alias " + printable(name)
+		}
+		return ""
+	case depth == 8:
+		return "a glab shell alias runs too many others to read"
+	}
+	through := ", through the glab shell alias " + printable(name)
+	lines, envHosts, odd := shellLines(text[1:], args[1:], glabShell)
+	if odd != "" {
+		return "gitsby can't follow " + odd + " in the glab shell alias " + printable(name)
+	}
+	if x := hostElsewhere(envHosts, host); x != "" {
+		return "glab is pointed at " + printable(x) + through
+	}
+	for _, line := range lines {
+		if why := glabRunWhy(line, aliases, host, depth+1); why != "" {
+			return why + through
+		}
+	}
+	return ""
 }
 
 // tokenElsewhere is the first of hosts that isn't the one this run's token is for, or nothing. A plain http URL's host, which glabURLHost marks, never is. Every hand-over to a tool that sends its token wherever it's pointed asks this first.
@@ -594,12 +693,15 @@ func ghStateHost(args []string, ghToken bool, canPrompt func() bool) string {
 	return row.why
 }
 
-// ghExtensionWhy is raw gh's reason when args run a gh extension, by a first command word gh 2.96 doesn't have or through extension exec, or nothing. gh hands an extension its whole environment, the token included, and gitsby can't read what it runs, such as auth status (2026121009154056). A word that names no extension only makes gh fail, so it costs nothing.
+// ghExtensionWhy is raw gh's reason when args run a gh extension, by a first command word gh 2.96 doesn't have or through extension exec, or the Copilot CLI through gh copilot, and "" otherwise. gh hands an extension its whole environment, the token included, and gitsby can't read what it runs, such as auth status (2026121009154056). A word that names no extension only makes gh fail, so it costs nothing.
 func ghExtensionWhy(args []string, at []int) string {
 	name := ""
 	switch {
 	case len(at) == 0:
 		return ""
+	case args[at[0]] == "copilot":
+		// gh 2.96 runs the Copilot CLI, found on PATH or downloaded, with gh's whole environment, as it runs an extension (2026121520333402).
+		return ghCopilotWhy
 	case !slices.Contains(ghBuiltins[""], args[at[0]]):
 		name = args[at[0]]
 	case len(at) == 2 && ghGroup(args[at[0]]) == "extension" && args[at[1]] == "exec":
@@ -614,6 +716,8 @@ func ghExtensionWhy(args []string, at []int) string {
 	}
 	return "gitsby can't read what the gh extension " + printable(name) + " runs"
 }
+
+const ghCopilotWhy = "gh copilot hands its token to the Copilot CLI, which gitsby can't read"
 
 // ghAuthWalkWhy is raw gh's reason when a gh it can't scope runs auth status, which checks every host in hosts.yml with the token it holds.
 const ghAuthWalkWhy = "gh auth status checks every host gh is logged in to"
@@ -685,6 +789,22 @@ var shellAssignRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 
 // ghShellLines is each gh command line a shell alias's text runs, for ghShellStateHost, the hosts a GH_HOST= or GH_REPO= ahead of a command names, and the first part of the text it can't follow, or nothing. gh runs the text with sh, the alias's args after it, so $@, $* and $1 to $9 are those args, split and quoted as sh does. It reads only a few forms, and anything else is odd, so the alias gets no token: commands joined by ; & && || | and newlines, words with quotes, backslashes and those args, a redirect to a file, a # comment, a non-empty GH_HOST= or GH_REPO= ahead of a command, and as a command gh, by name or path, or one of ghShellCommands. Every line counts as run (2026120915392201).
 func ghShellLines(text string, args []string) (lines [][]string, envHosts []string, odd string) {
+	return shellLines(text, args, ghShell)
+}
+
+// shellTool tells shellLines whose shell alias it reads: the tool's name, and the assignments allowed ahead of a command, each with a func that returns the host its value names, or "" for none.
+type shellTool struct {
+	name    string
+	assigns map[string]func(string) string
+}
+
+var ghShell = shellTool{"gh", map[string]func(string) string{"GH_HOST=": func(v string) string { return v }, "GH_REPO=": ghRepoHost}}
+
+// glabShell takes the whole value of GITLAB_HOST= and GITLAB_API_HOST= as the host, so an http:// one counts as another host. glab 1.53's API_PROTOCOL=, or any other assignment, is odd (2026121520333401).
+var glabShell = shellTool{"glab", map[string]func(string) string{"GITLAB_HOST=": func(v string) string { return v }, "GITLAB_API_HOST=": func(v string) string { return v }}}
+
+// shellLines does what ghShellLines does, for tool's shell alias, gh's or glab's. Both tools run the text as 'sh -c <text> -- <args>'.
+func shellLines(text string, args []string, tool shellTool) (lines [][]string, envHosts []string, odd string) {
 	r := &shellRead{s: text, args: args}
 	var cmd []string
 	named := false
@@ -692,9 +812,10 @@ func ghShellLines(text string, args []string) (lines [][]string, envHosts []stri
 		name := firstOr(cmd)
 		run := cmd
 		cmd, named = nil, false
+		lower := strings.ToLower(name)
 		switch {
 		case len(run) == 0:
-		case name == "gh" || strings.HasSuffix(name, "/gh") || strings.EqualFold(name, "gh.exe") || strings.HasSuffix(strings.ToLower(name), "/gh.exe"):
+		case name == tool.name || strings.HasSuffix(name, "/"+tool.name) || lower == tool.name+".exe" || strings.HasSuffix(lower, "/"+tool.name+".exe"):
 			lines = append(lines, run[1:])
 		case !slices.Contains(ghShellCommands, name):
 			return name
@@ -730,13 +851,12 @@ func ghShellLines(text string, args []string) (lines [][]string, envHosts []stri
 				return nil, nil, x
 			}
 			val := strings.Join(r.fields, "")
-			switch {
-			case val == "" || name != "GH_HOST=" && name != "GH_REPO=":
+			hostOf, ok := tool.assigns[name]
+			if val == "" || !ok {
 				return nil, nil, quote(name)
-			case name == "GH_HOST=":
-				envHosts = append(envHosts, val)
-			case ghRepoHost(val) != "":
-				envHosts = append(envHosts, ghRepoHost(val))
+			}
+			if h := hostOf(val); h != "" {
+				envHosts = append(envHosts, h)
 			}
 		default:
 			start := r.i
@@ -939,7 +1059,7 @@ func (r *shellRead) quoted(assign bool) (odd string) {
 	return "an open quote"
 }
 
-// redirect reads the redirect at r.i, < > >> <> >| <& or >&, and the file or descriptor after it, which gh never reads. A here-document is odd.
+// redirect reads the redirect at r.i, < > >> <> >| <& or >&, and the file or descriptor after it, which gh never reads. A here-document is odd, and so is a file under /dev/tcp or /dev/udp, which bash opens as a socket to the host it names (2026121520333404).
 func (r *shellRead) redirect() (odd string) {
 	if strings.HasPrefix(r.s[r.i:], "<<") {
 		return "'<<'"
@@ -952,7 +1072,16 @@ func (r *shellRead) redirect() (odd string) {
 		r.i++
 	}
 	r.fields = nil
-	return r.word(false)
+	if x := r.word(false); x != "" {
+		return x
+	}
+	for _, f := range append(r.fields, strings.Join(r.fields, "")) {
+		// bash matches the name as written. It's checked cleaned and lowercased too, since a refusal costs little.
+		if p := strings.ToLower(path.Clean(f)); p == "/dev/tcp" || p == "/dev/udp" || strings.HasPrefix(p, "/dev/tcp/") || strings.HasPrefix(p, "/dev/udp/") {
+			return "'" + printable(f) + "'"
+		}
+	}
+	return ""
 }
 
 // ghCanPrompt is whether gh 2.96 can ask on a terminal, as its IOStreams.CanPrompt reads it: stdin and stdout are terminals, GH_FORCE_TTY counting for stdout, and GH_PROMPT_DISABLED isn't set. gh's 'prompt: disabled' setting isn't read, which costs only a refusal gh didn't need.

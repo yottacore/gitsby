@@ -1022,6 +1022,10 @@ func (a *app) cmdPassthrough(tool string, args []string) error {
 				a.out.errorf("not acting as the account: glab is pointed at %s, and the account's token is for %s", printable(elsewhere), a.acct.credHost)
 				warned = true
 			}
+			if a.acct.glabWhy != "" && !a.opt.quiet {
+				a.out.errorf("not acting as the account: %s, and the account's token is for %s", a.acct.glabWhy, a.acct.credHost)
+				warned = true
+			}
 			if gave {
 				args = glabScopeAuth(args, a.acct.credHost)
 				a.glabRemoteHost()

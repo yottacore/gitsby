@@ -179,7 +179,7 @@ The rule for every path that hands out a token. The token goes only to the host 
 | Plain git after `account apply` | the fragment's helper | the host the innermost fragment's `gitsby.host` names, read from your global config
 | gitsby's own runs, `raw git`, `raw tig`, `raw lazygit` | git, through the helper gitsby sets | the host the run works with, `origin`'s or a clone's, and only when the account's `host` is that one
 | `raw gh`, and gitsby's own `gh` calls | gh, from `GH_TOKEN` or `GH_ENTERPRISE_TOKEN` in its own environment | that same host, with `GH_HOST` pinned to it and `--hostname` added to `auth status`, and only while no `--hostname`, `-R`, URL, repo where gh takes one (the table below), `GH_HOST` or `GH_REPO` names another, and not for a command that asks a host from gh's own files (the second table below)
-| `raw glab`, and `pr` on GitLab | glab, from `GITLAB_TOKEN` in its own environment | that same host, with `GITLAB_API_HOST` pinned to it, and only while nothing names another
+| `raw glab`, and `pr` on GitLab | glab, from `GITLAB_TOKEN` in its own environment | that same host, with `GITLAB_API_HOST` pinned to it, and only while nothing names another. glab 1.53 looks up an alias only for a first word that isn't one of its commands, and expands it one level. A plain alias is read after it's expanded. A shell alias's text is read by the rule below, and a first word that's neither a command nor an alias gets no token (2026121520333401)
 | `raw tea` | tea, from `GITEA_TOKEN` in its own environment | the host `GITEA_INSTANCE_URL` names, which is that same host
 | A `gh` or `glab` helper git starts, from `gh auth setup-git` or glab | nothing from gitsby, since no `gh` or `glab` variable is in git's environment | only what plain git would send
 | A git that `raw gh`, `raw glab`, `raw tea` or gitsby's own `gh`, `glab` or `tea` call starts | gitsby's helper, and a helper the tool passes with `-c`. The empty `credential.helper` in the tool's environment drops every other one | the run's host. Any other host gets nothing, except from a fetch that a gh shell alias or extension starts, which gets no `GH_PATH`. gh's own helper on its fetch, pull and push names no host, so there `GH_PATH` makes it gitsby, which checks the scheme and host as its own helper does
@@ -216,22 +216,23 @@ The rule for gh 2.96 commands that ask a host gh reads from its own files or the
 | `skill install`, `skill add`, with `--upstream`, or on a terminal where gh can ask | the upstream a published skill's `SKILL.md` names | none under `GH_TOKEN`, and none with `--from-local`
 | `skill publish` | the first remote on github.com or a `*.ghe.com` host, in the order `upstream`, `github`, `origin`, then the rest | none under `GH_TOKEN` (2026120916290111)
 | Running an extension, by name or through `extension exec` | whatever the extension runs, such as `auth status`, which `raw gh` can't read | none (2026121009154056)
+| `copilot` | whatever the Copilot CLI runs or asks, since gh runs it with gh's whole environment, the same way it runs an extension | none (2026121520333402)
 | Any command, on a gh built with its own update check, such as Homebrew's | api.github.com, for gh's latest release, on a terminal | kept, with `GH_NO_UPDATE_NOTIFIER=1` where the token is in `GH_TOKEN` for a host other than github.com, so there is no check (2026120916290743)
 | A gh shell alias whose text runs one of these, or `auth status` without `--hostname` on the account's host, or names another host in a gh line's flags, `GH_HOST=` or `GH_REPO=`, or has any part the table below doesn't list | the alias's text, read as sh reads it, with its args in for `$@`, `$*` and `$1` to `$9` | none (2026120915174535, 2026120915392201)
 
-The rule for a gh shell alias's text, which `raw gh` reads in `ghShellLines` (githost.go). A shell alias keeps the token only when every part of its text is one of these. Anything else gets no token, and `raw gh` names the part. The list stays short on purpose. The loose read before it let through whatever it didn't know, and each fix of one form was followed by a review that found another (2026120915392201).
+The rule for a gh or glab shell alias's text, which `raw gh` and `raw glab` read in `shellLines` (githost.go). A shell alias keeps the token only when every part of its text is one of these. Anything else gets no token, and `raw gh` or `raw glab` names the part. The list stays short on purpose. The loose read before it let through whatever it didn't know, and each fix of one form was followed by a review that found another (2026120915392201).
 
 | Part of the text | Read as
 | :-- | :--
 | `;`, `&`, `&&`, `\|\|`, `\|` and a newline between commands | every command counts as run
 | A word, with `'...'`, `"..."`, `\` and a placeholder such as gh api's `{owner}` | as sh quotes it
 | `$1` to `$9`, `$@` and `$*`, braced or not | the alias's args, split on blanks where sh splits them
-| A redirect to a file or a descriptor, as `2>/dev/null` or `>&2` | nothing, since gh never sees it
+| A redirect to a file or a descriptor, as `2>/dev/null` or `>&2`, but not under `/dev/tcp` or `/dev/udp` | nothing, since gh never sees it
 | A `#` comment | nothing
-| `GH_HOST=` or `GH_REPO=` ahead of a command, not empty | the host it names, which has to be the account's
-| `gh` as the command, by name or path | its line, read as `raw gh` reads gh's args, aliases followed 8 deep. A `gh alias` other than `list` is refused, since the lines after it would run aliases gitsby didn't read
+| `GH_HOST=` or `GH_REPO=` ahead of a command, not empty, and for glab `GITLAB_HOST=` or `GITLAB_API_HOST=` | the host it names, which has to be the account's. glab's are read as a whole value, so one that starts with `http://` counts as another host
+| `gh` as the command, by name or path, and `glab` in a glab alias | its line, read as `raw gh` or `raw glab` reads the tool's args, aliases followed 8 deep. A `gh alias` or `glab alias` other than `list` is refused, since the lines after it would run aliases gitsby didn't read
 | `cat`, `cut`, `echo`, `grep`, `head`, `jq`, `printf`, `tail`, `tr` or `wc` as the command | nothing, since none takes a host or starts gh
-| Anything else, such as another command, `shift`, `set`, `unset`, `env`, `eval`, `exec`, `.`, a function, `$(...)`, a backquote, `$NAME`, a glob, a here-document, an empty `GH_HOST=`, or a value `gh alias list` prints as a YAML block | no token
+| Anything else, such as another command, `shift`, `set`, `unset`, `env`, `eval`, `exec`, `.`, a function, `$(...)`, a backquote, `$NAME`, a glob, a here-document, a redirect that bash opens as a socket, to `/dev/tcp/<host>/<port>` or `/dev/udp/...` (2026121520333404), an empty `GH_HOST=`, glab's `API_PROTOCOL=`, or a value `gh alias list` prints as a YAML block | no token
 
 - There is no bare `commit`, and no bare `pull` that skips the commit. Both were escape hatches around the workflow the tool exists to enforce.
 	- `commit` alone produces exactly the state gitsby was written to prevent: work committed locally that never reaches the remote, diverging quietly until the merge is painful.

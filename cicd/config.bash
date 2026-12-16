@@ -70,6 +70,8 @@ TOOL_VERSIONS=(
 	"ruff=0.15.22"
 	"pip-audit=2.10.1"
 	"codeql=2.27.2"
+	"gh=2.96.0"
+	"glab=1.53.0"
 )
 
 ## The core budget, per 'Machine use' in the shared CICD rules: BUILD_JOBS half the cores, a
@@ -412,3 +414,4 @@ PUBLISH_AUTO_MESSAGE=""
 ##		- 2026-11-24 JC: REMOTE_GO_TEST_TIMEOUT_WINE, its own limit for the run under Wine.
 ##		- 2026-12-01 JC: Go 1.26.11, for GO-2026-4971 in 1.26.2's net.
 ##		- 2026-12-08 JC: The Mac dogfood slot is universal only on --long and the full runs. A plain run builds the amd64 half.
+##		- 2026-12-16 JC: TOOL_VERSIONS records gh and glab, which the image now has for the Go tests that run them.

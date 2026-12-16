@@ -173,6 +173,25 @@ RUN : "${VER_codeql:?}${CODEQL_SHA256:?}${CODEQL_PY_SHA256:?}" \
 	&& codeql version --format=terse | awk -v want="${VER_codeql}" 'NR==1 { v = $1 } END { if (v != want) { print "codeql " v; exit 1 } }' \
 	&& cd / && . /usr/local/lib/gitsby/safe-rm.sh && fSafeRm /tmp/gitsby/cq && rmdir /tmp/gitsby
 
+# The real gh and glab the Go tests check gitsby's command lists against. Without them those tests skipped in every automated run (2026121520333405).
+# The version checks get a throwaway HOME and a dead proxy, since glab's checks gitlab.com for an update and writes its config.
+ARG VER_gh
+ARG VER_glab
+ARG GH_SHA256=83d5c2ccad5498f58bf6368acb1ab32588cf43ab3a4b1c301bf36328b1c8bd60
+ARG GLAB_SHA256=e6b8bf7144cf4215a7a3e208ba049c27fb444d23aa28d738cc7ee990058cbb2f
+WORKDIR /tmp/gitsby/gh
+RUN : "${VER_gh:?}${VER_glab:?}" \
+	&& curl -fsSLo gh.tgz "https://github.com/cli/cli/releases/download/v${VER_gh}/gh_${VER_gh}_linux_amd64.tar.gz" \
+	&& curl -fsSLo glab.tgz "https://gitlab.com/gitlab-org/cli/-/releases/v${VER_glab}/downloads/glab_${VER_glab}_linux_amd64.tar.gz" \
+	&& echo "${GH_SHA256}  gh.tgz" | sha256sum -c - \
+	&& echo "${GLAB_SHA256}  glab.tgz" | sha256sum -c - \
+	&& tar -C /usr/local/bin --no-same-owner --strip-components=2 -xzf gh.tgz "gh_${VER_gh}_linux_amd64/bin/gh" \
+	&& tar -C /usr/local/bin --no-same-owner --strip-components=1 -xzf glab.tgz bin/glab \
+	&& mkdir home && export HOME=/tmp/gitsby/gh/home GH_CONFIG_DIR=/tmp/gitsby/gh/home GLAB_CONFIG_DIR=/tmp/gitsby/gh/home HTTPS_PROXY=http://127.0.0.1:1 NO_PROXY= \
+	&& gh --version | awk -v want="${VER_gh}" 'NR==1 { v = $3 } END { if (v != want) { print "gh " v; exit 1 } }' \
+	&& glab --version | awk -v want="${VER_glab}" 'NR==1 { v = $NF } END { if (v != want) { print "glab " v; exit 1 } }' \
+	&& cd / && . /usr/local/lib/gitsby/safe-rm.sh && fSafeRm /tmp/gitsby/gh && rmdir /tmp/gitsby
+
 # Out of the last step's folder first, or the build makes it again.
 WORKDIR /
 

@@ -333,6 +333,7 @@ account.solo.path = /srv/mine
 // credentials below it apply at all, so leaving it off the listing meant the
 // command that always says was silent about the only field that had refused.
 func TestAccountListNamesTheHost(t *testing.T) { // [dbh6x]
+	sealGh(t)
 	a := newApp(newPrinter())
 	var buf strings.Builder
 	a.out.out = &buf
@@ -365,6 +366,7 @@ account.hub.ghAccount = hublogin
 // before the key existed - the same rule the Account status line follows, which
 // stays quiet unless an account was explicitly selected.
 func TestAccountListHidesTheHostWithOneGitHost(t *testing.T) { // [dcptz]
+	sealGh(t)
 	a := newApp(newPrinter())
 	var buf strings.Builder
 	a.out.out = &buf

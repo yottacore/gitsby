@@ -511,27 +511,33 @@ func ghExpandAliases(args []string, aliases map[string]string) []string {
 		if strings.HasPrefix(expansion, "!") {
 			return nil
 		}
-		// As gh's expandAlias: while a $ is left, each word after the alias goes in for its $N, and the words after that go on the end.
-		var extra []string
-		for i, a := range rest {
-			if !strings.Contains(expansion, "$") {
-				extra = append(extra, a)
-			} else {
-				expansion = strings.ReplaceAll(expansion, "$"+strconv.Itoa(i+1), a)
-			}
-		}
-		for i := 0; i+1 < len(expansion); i++ {
-			if expansion[i] == '$' && expansion[i+1] >= '0' && expansion[i+1] <= '9' {
-				return nil
-			}
-		}
-		words, ok := ghSplitWords(expansion)
-		if !ok || len(words) == 0 {
+		if args = expandAliasOnce(expansion, rest); args == nil {
 			return nil
 		}
-		args = append(words, extra...)
 	}
 	return nil
+}
+
+// expandAliasOnce expands a plain alias with rest, the words given after it, as gh 2.96's and glab 1.53's expandAlias do. While a $ is left, each word replaces its $N, and the words after those go on the end. Nil where gh and glab refuse it, with a $N left over or words shlex can't split.
+func expandAliasOnce(expansion string, rest []string) []string {
+	var extra []string
+	for i, a := range rest {
+		if !strings.Contains(expansion, "$") {
+			extra = append(extra, a)
+		} else {
+			expansion = strings.ReplaceAll(expansion, "$"+strconv.Itoa(i+1), a)
+		}
+	}
+	for i := 0; i+1 < len(expansion); i++ {
+		if expansion[i] == '$' && expansion[i+1] >= '0' && expansion[i+1] <= '9' {
+			return nil
+		}
+	}
+	words, ok := ghSplitWords(expansion)
+	if !ok || len(words) == 0 {
+		return nil
+	}
+	return append(words, extra...)
 }
 
 // ghSplitWords splits an alias the way gh's shlex does: blanks part words, single quotes keep anything, double quotes keep anything a backslash doesn't escape, a backslash outside them escapes the next character, and a # that starts a word starts a comment to the end of the line. False on an open quote or a trailing backslash, which gh refuses.
