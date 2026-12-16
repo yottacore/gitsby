@@ -511,7 +511,13 @@ fToolVersion(){
 		ruff)             ruff --version 2>/dev/null | awk '{print $2}' ;;
 		pip-audit)        pip-audit --version 2>/dev/null | awk '{print $2}' ;;
 		codeql)           codeql version --format=terse 2>/dev/null ;;
+		gh)               fToolSealed gh --version 2>/dev/null | awk 'NR==1{print $3}' ;;
+		glab)             fToolSealed glab --version 2>/dev/null | awk 'NR==1{print $NF}' ;;
 	esac
+}
+## A throwaway HOME, a dead proxy and no D-Bus, since glab's version check calls gitlab.com and rewrites the user's glab config, and gh writes a device-id.
+fToolSealed(){ local d="${TMPDIR:-/tmp}/tool-home"
+	mkdir -p "${d}" && env -u XDG_RUNTIME_DIR HOME="${d}" XDG_CONFIG_HOME="${d}" XDG_STATE_HOME="${d}" XDG_CACHE_HOME="${d}" XDG_DATA_HOME="${d}" GH_CONFIG_DIR="${d}" GLAB_CONFIG_DIR="${d}" GLAB_CHECK_UPDATE=false GH_NO_UPDATE_NOTIFIER=1 HTTPS_PROXY=http://127.0.0.1:1 HTTP_PROXY=http://127.0.0.1:1 NO_PROXY= DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent "$@"
 }
 ## "name have (recorded want)" for each tool named that isn't at its version in TOOL_VERSIONS. A
 ## missing one isn't listed, since the step that needs it says so.
@@ -1656,3 +1662,4 @@ fEcho_Clean
 ##		- 2026-12-05 JC: --remote-host runs stage 7 on the boxes it names only, with only the builds they use.
 ##		- 2026-12-08 JC: arm64 builds only with --long, --slow, --backlog-run-full, --merge-gate, or a --remote-host naming the arm64 box. A plain or --quick run dogfoods an amd64 Mac build and leaves that box out.
 ##		- 2026-12-08 JC: The plan says only the first free Windows box runs, and --help no longer offers --remote-host to --quick.
+##		- 2026-12-16 JC: Stage 1 asks gh's and glab's versions too, with a throwaway HOME and a dead proxy.

@@ -204,6 +204,9 @@ type account struct {
 	ghToken     bool
 	ghElsewhere string
 	ghStateHost string
+	// glab's aliases, read once for raw glab's args, and why glab didn't get the token for what they run (2026121520333401).
+	glabAliases map[string]string
+	glabWhy     string
 }
 
 // app is one run. The command functions take it rather than reach for package

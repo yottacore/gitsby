@@ -310,7 +310,7 @@ cd gitsby/src-go && go build -o gitsby .
 2. Builds, runs the unit tests under the race detector, and runs the regression suite of over 1000 checks against the binary it just built. A goroutine still running when the unit tests end fails them.
 3. Runs about 300 fuzz vectors and the native Go fuzz targets, checks the standard library and the Go and Python libraries it uses for known problems, and counts the processes each command spawns. Then the leak checks: a soak test, the everyday commands in a loop that fails if the heap or the goroutine count keeps growing, and CodeQL over the Go code, the pipeline's Python, and the libraries both use.
 4. Compares the build against the frozen v2.1.0 one across a few dozen checks, for backwards compatibility.
-5. Cross-builds every target and installs each to its own tool directory. A plain run builds no arm64, so its Mac build is Intel only. `--long` builds the universal one.
+5. Cross-builds every target and installs each to its own tool directory. A plain run builds no arm64, so its Mac build is Intel only. `--long`, `--slow`, `--backlog-run-full`, and `--merge-gate` build the universal one.
 6. Rebuilds the demo gif, if it changed.
 7. Runs the Go tests on two Macs, a Windows box, a FreeBSD box and a Linux arm64 box over ssh, and the regression suite on all but Windows. The Linux arm64 box also runs the windows/arm64 Go tests under Wine. A plain run leaves that box out, and `--long`, `--slow`, `--backlog-run-full` and `--merge-gate` include it.
 8. **Commits and pushes.** It ends by publishing - worth knowing before you run it on a fork. It commits only the tracked files the run itself changed, which is the demo gif, so other edits in the tree stay as they are.

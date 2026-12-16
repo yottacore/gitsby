@@ -10148,6 +10148,7 @@ sys.exit(0 if 0 < ms < 120000 else 1)' "${root}/assets/demo.gif"
 		mkdir -p "${pubDir}/bin"
 		fStub "${pubDir}/bin/gitsby" <<-'EOF'
 			#!/usr/bin/env bash
+			[[ "${1:-}" != -q ]] || shift
 			[[ "${1:-} ${2:-}" != "raw git" ]] || shift 2
 			exec git "$@"
 		EOF
@@ -10447,7 +10448,7 @@ sys.exit(0 if 0 < ms < 120000 else 1)' "${root}/assets/demo.gif"
 			bash -c "[[ '${gateRc}' == 0 ]] && grep -qE 'Remote tests: .* on b26 vmFreeBSD; first free of b29w vm925w\$' '${gateOut}' && ! grep -qE 'Remote tests: .* only\$' '${gateOut}'"
 		fGateOnly remote --list --long
 		fAssert "[dgeht] --list under --long names every box with the first free Windows one, with no 'only'" \
-			bash -c "[[ '${gateRc}' == 0 ]] && grep -qE 'Remote tests: .* on .*; first free of b29w vm925w\$' '${gateOut}' && ! grep -qE 'Remote tests: .* only\$' '${gateOut}' && ! grep -qF 'on every box' '${gateOut}'"
+			bash -c "[[ '${gateRc}' == 0 ]] && grep -qE 'Remote tests: .* on b26 vmFreeBSD vmDebARM64; first free of b29w vm925w\$' '${gateOut}' && ! grep -qE 'Remote tests: .* only\$' '${gateOut}' && ! grep -qF 'on every box' '${gateOut}'"
 		fGateOnly remote --list --remote-host b26 --remote-host vm925w --remote-host b29w
 		fAssert "[dgehv] --list with --remote-host says only, with the plan line's boxes" \
 			bash -c "[[ '${gateRc}' == 0 ]] && grep -qE 'Remote tests: .* on b26; first free of vm925w b29w only\$' '${gateOut}'"
@@ -11009,7 +11010,7 @@ sys.exit(0 if 0 < ms < 120000 else 1)' "${root}/assets/demo.gif"
 		fAssert "[ddg8m] a box that drops mid-run is skipped, not failed" \
 			bash -c "[[ '${rtRc}' == 0 ]] && grep -qF 'SKIP: b26, lost the connection during go test' '${rtOut}'"
 		fRemoteRun
-		fAssert "[ddg8n] with no universal build the Mac runs the Go tests only, and says so" \
+		fAssert "[ddg8n] with no Mac build the Mac runs the Go tests only, and says so" \
 			bash -c "[[ '${rtRc}' == 0 ]] && grep -qF 'SKIP: test.bash on b26' '${rtOut}' && ! grep -qF 'cicd/test.bash' '${rtLog}' && grep -q '^ssh b26 .*-test\.v' '${rtLog}'"
 		echo 'go ' > "${rtFail}/lacks-b26"
 		fRemoteRun --mac-bin "${rtMacBin}"
@@ -11021,7 +11022,7 @@ sys.exit(0 if 0 < ms < 120000 else 1)' "${root}/assets/demo.gif"
 		fRemoteRun --mac-bin "${rtMacBin}"
 		rm -f -- "${rtFail:?}/brewgo-b26"; echo 'REMOTE_MAC_BASH="/usr/local/bin/bash"' >> "${rt}/cicd/config.bash"
 		fAssert "[dedtn] a Mac whose go sits beside its Homebrew bash fetches the modules with that folder first on PATH, and runs the suite" \
-			bash -c "[[ '${rtRc}' == 0 ]] && grep -qxF 'go mod download' '${rtLog}' && grep -qxF '  b26: test.bash against the universal build' '${rtOut}' && grep -qxF '  passed on: b26 b29w' '${rtOut}'"
+			bash -c "[[ '${rtRc}' == 0 ]] && grep -qxF 'go mod download' '${rtLog}' && grep -qxF '  b26: test.bash against the Mac build' '${rtOut}' && grep -qxF '  passed on: b26 b29w' '${rtOut}'"
 		: > "${rtFail}/nomkdir-b29w"
 		fRemoteRun
 		rm -f -- "${rtFail:?}/nomkdir-b29w"
@@ -11795,7 +11796,7 @@ GHEOF
 	## walkstore on the Enterprise host alone, and answers for GH_HOST's host when none is named.
 	local tw="${fg}/tokwalk"
 	mkdir -p "${tw}/home" "${tw}/bin" "${tw}/ghcfg"
-	## The fakes' helpers answer any host as gh 2.96 and glab 1.53 do: gh with GH_TOKEN for github.com and GH_ENTERPRISE_TOKEN for any other host, glab with GITLAB_TOKEN for every host. Each 'repo clone' starts a git that asks for TW_ASK's host, gh's with its own helper for the clone's host passed with -c, as gh does, and glab's and tea's with none (2026120313535843). gh's 'repo sync' passes its helper with no host, through GH_PATH, as gh 2.96's fetch, pull and push do (2026120317325583), and so does 'pr checkout' through gh's default alias 'co', which 'alias list' names (2026120419332699), with 'rc' for 'repo clone', whose host gitsby reads after the expansion (2026120818224971), and 'myclone', 'mk' and 'rv' as shell aliases for 'repo clone', 'repo create' and 'repo view' (2026120915011263), 'label lc' under label (2026120915011246), and 'sas' and 'sx' as shell aliases for 'auth status' and an unquoted 'repo clone $*' (2026120915174535, 2026120918121559). 'ml' is a shell alias gh prints as a YAML block, and 'e1' to 'e3', 'sh1' and 'sh2' empty or remove GH_HOST, or shift the args, which gitsby doesn't follow (2026120915392201). 'repo clone' names GH_PATH too, as gh 2.96 does, scoped to the URL's host. With no token for a host, the helper answers from gh's own login there, which TW_GHSTORE names (2026120718074366).
+	## The fakes' helpers answer any host as gh 2.96 and glab 1.53 do: gh with GH_TOKEN for github.com and GH_ENTERPRISE_TOKEN for any other host, glab with GITLAB_TOKEN for every host. Each 'repo clone' starts a git that asks for TW_ASK's host, gh's with its own helper for the clone's host passed with -c, as gh does, and glab's and tea's with none (2026120313535843). gh's 'repo sync' passes its helper with no host, through GH_PATH, as gh 2.96's fetch, pull and push do (2026120317325583), and so does 'pr checkout' through gh's default alias 'co', which 'alias list' names (2026120419332699), with 'rc' for 'repo clone', whose host gitsby reads after the expansion (2026120818224971), and 'myclone', 'mk' and 'rv' as shell aliases for 'repo clone', 'repo create' and 'repo view' (2026120915011263), 'label lc' under label (2026120915011246), and 'sas' and 'sx' as shell aliases for 'auth status' and an unquoted 'repo clone $*' (2026120915174535, 2026120918121559). 'ml' is a shell alias gh prints as a YAML block, and 'e1' to 'e3', 'sh1' and 'sh2' empty or remove GH_HOST, or shift the args, which gitsby doesn't follow (2026120915392201). 'tk' writes gh auth token to a /dev/tcp socket, which bash opens (2026121520333404). 'repo clone' names GH_PATH too, as gh 2.96 does, scoped to the URL's host. With no token for a host, the helper answers from gh's own login there, which TW_GHSTORE names (2026120718074366).
 	fStub "${tw}/bin/gh" <<'GHEOF'
 #!/usr/bin/env bash
 if [[ " $* " == *" --user "* ]]; then
@@ -11806,10 +11807,12 @@ if [[ " $* " == *" --user "* ]]; then
 fi
 line="$* gh=${GH_TOKEN:-} ghe=${GH_ENTERPRISE_TOKEN:-}"
 [[ -n "${TW_LOG:-}" ]] && echo "${line}" >> "${TW_LOG}"
-[[ "$1 $2" == "alias list" ]] && { printf '%s\n' 'co: pr checkout' 'rc: repo clone' "myclone: '!gh repo clone \"\$@\"'" "mk: '!gh repo create \"\$@\"'" "rv: '!gh repo view \"\$@\"'" 'label lc: label clone' "sas: '!gh auth status'" "sx: '!gh repo clone \$*'" 'ml: |-' '    !gh auth status' '    echo done' "e1: '!GH_HOST= gh api user'" "e2: '!unset GH_HOST; gh api user'" "e3: '!env -u GH_HOST gh api user'" "sh1: '!shift; gh \"\$@\"'" "sh2: '!shift; gh api --hostname \"\$1\" user'" 'xa: x' "xs: '!gh x'"; exit 0; }
+[[ "$1 $2" == "alias list" ]] && { printf '%s\n' 'co: pr checkout' 'rc: repo clone' "myclone: '!gh repo clone \"\$@\"'" "mk: '!gh repo create \"\$@\"'" "rv: '!gh repo view \"\$@\"'" 'label lc: label clone' "sas: '!gh auth status'" "sx: '!gh repo clone \$*'" 'ml: |-' '    !gh auth status' '    echo done' "e1: '!GH_HOST= gh api user'" "e2: '!unset GH_HOST; gh api user'" "e3: '!env -u GH_HOST gh api user'" "sh1: '!shift; gh \"\$@\"'" "sh2: '!shift; gh api --hostname \"\$1\" user'" 'xa: x' "xs: '!gh x'" 'cpa: copilot --' "cps: '!gh copilot'" "tk: '!gh auth token > /dev/tcp/127.0.0.1/18778'"; exit 0; }
 ## An installed extension gh-x whose script runs gh auth status, with the environment gh hands it, run by name or through extension exec (2026121009154056).
 [[ "$1" == x ]] && exec "$0" auth status
 [[ "$1 $2" == "extension exec" ]] && exec "$0" "${@:3}"
+## Stands in for gh 2.96's copilot, which runs the Copilot CLI with gh's environment. This Copilot CLI runs gh auth status (2026121520333402).
+[[ "$1" == copilot ]] && exec "$0" auth status
 [[ "$1" == co ]] && set -- pr checkout "${@:2}"
 ## As a Homebrew gh 2.96, built 'updateable', where TW_UPDATEABLE stands in for a terminal and a day-old check: gh asks api.github.com for its latest release with GH_TOKEN, unless GH_NO_UPDATE_NOTIFIER is set (2026120916290743).
 [[ -n "${TW_UPDATEABLE:-}" && -z "${GH_NO_UPDATE_NOTIFIER:-}" ]] && echo "to=api.github.com tok=${GH_TOKEN:-}"
@@ -11861,6 +11864,11 @@ if [[ "$1 $2 $3" == "auth git-credential get" ]]; then
 fi
 if [[ "$1 $2" == "repo clone" ]]; then
 	printf 'protocol=https\nhost=%s\n\n' "${TW_ASK}" | git credential fill
+	exit 0
+fi
+## As glab 1.53 lists them, 'name<TAB>value'.
+if [[ "$1 $2" == "alias list" ]]; then
+	printf 'co\tmr checkout\nz\t!GITLAB_API_HOST=evil.walk.test glab api user\nzp\t!API_PROTOCOL=http glab api user\nzh\tapi --hostname gitlab.com\nzk\t!glab api user | cat\n'
 	exit 0
 fi
 echo "${line}"
@@ -11999,13 +12007,17 @@ FSEOF
 		"raw gh through a shell alias that runs gh under env -u GH_HOST, in a github.com account's folder"
 		"raw gh through a shell alias that shifts its args ahead of gh \"\$@\", given auth status after the shift, on Enterprise"
 		"raw gh through a shell alias that shifts its args ahead of --hostname \"\$1\", given another host after the shift, in a github.com account's folder"
+		"raw glab through a shell alias that sets GITLAB_API_HOST to another host"
+		"raw glab through a shell alias that sets API_PROTOCOL=http"
+		"raw glab through a plain alias for api with --hostname naming another host"
+		"raw gh through a shell alias that redirects gh auth token to /dev/tcp, on Enterprise"
 	)
 	local -a twWhere=( gh/gt/proj gh/gt/proj gh/gt/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/proj gh/proj gl/proj
 		ghe/proj ghe/proj gl/feat ghe/proj ghe/proj gl/proj bad/proj bad/proj bad/proj gh/proj loose/gt loose/gh loose/gh
 		ghe/proj gl/proj gh/gt/proj gh/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/gt/p443 gh/gt/p443 gh/gt/p3000 gh/gt/p3000
 		ghe/proj ghe/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/proj ghe/proj ghe/proj gl/proj gl/proj
 		ghe/proj ghe/proj gh/proj gh/proj gh/proj ghe/proj ghe/proj ghe/proj ghe/proj ghe/proj
-		ghe/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/proj ghe/proj gh/proj gh/proj gh/proj ghe/proj gh/proj )
+		ghe/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/proj ghe/proj gh/proj gh/proj gh/proj ghe/proj gh/proj gl/proj gl/proj gl/proj ghe/proj )
 	local -a twRun=(
 		"printf 'protocol=https\nhost=github.com\n\n' | env ${twEnv} git credential fill"
 		"printf 'protocol=https\nhost=github.com\n\n' | ${twG} raw git credential fill"
@@ -12075,6 +12087,10 @@ FSEOF
 		"${twG} raw gh e3"
 		"${twGhe} ${twG} raw gh sh1 x auth status"
 		"${twG} raw gh sh2 github.com evil.walk.test"
+		"${twG} raw glab z"
+		"${twG} raw glab zp"
+		"${twG} raw glab zh user"
+		"${twGhe} ${twG} raw gh tk"
 	)
 	for twItem in "${!twRun[@]}"; do
 		fAssertNotOut "[dfh5s] no token for a host it isn't for: ${twWhat[twItem]}"  'tok_walk_' \
@@ -12114,9 +12130,10 @@ FSEOF
 		"raw gh pr create with a joined title holding a capital R and a slash, on Enterprise"
 		"raw gh issue create with a joined body holding a capital R and 2 slashes, on Enterprise"
 		"raw gh api with a joined -f value holding a capital R and a slash, on Enterprise"
+		"raw glab through a shell alias whose glab stays on the account's host"
 	)
-	twWhere=( gh/gt/proj gh/proj gh/gt/proj ghe/proj ghe/proj ghe/proj gh/proj gl/proj gl/proj gh/gt/proj loose/gh ghe/proj gl/proj gh/gt/proj gh/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/gt/p443 gh/gt/p443 ghe/proj ghe/proj gl/proj gh/proj ghe/proj ghe/proj ghe/proj gh/proj ghe/proj ghe/proj ghe/proj ghe/proj )
-	local -a twWant=( gt gh gt ghe ghe ghe gh gl gl gt hand ghe gl gt gt ghe ghe ghe ghe gt gt ghe ghe gl gh ghe ghe ghe gh ghe ghe ghe ghe )
+	twWhere=( gh/gt/proj gh/proj gh/gt/proj ghe/proj ghe/proj ghe/proj gh/proj gl/proj gl/proj gh/gt/proj loose/gh ghe/proj gl/proj gh/gt/proj gh/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/gt/p443 gh/gt/p443 ghe/proj ghe/proj gl/proj gh/proj ghe/proj ghe/proj ghe/proj gh/proj ghe/proj ghe/proj ghe/proj ghe/proj gl/proj )
+	local -a twWant=( gt gh gt ghe ghe ghe gh gl gl gt hand ghe gl gt gt ghe ghe ghe ghe gt gt ghe ghe gl gh ghe ghe ghe gh ghe ghe ghe ghe gl )
 	twRun=(
 		"printf 'protocol=https\nhost=gitea.walk.test\n\n' | env ${twEnv} git credential fill"
 		"printf 'protocol=https\nhost=github.com\n\n' | env ${twEnv} git credential fill"
@@ -12151,6 +12168,7 @@ FSEOF
 		"${twGhe} ${twG} raw gh pr create '-tRevert docs/api/v2 change'"
 		"${twGhe} ${twG} raw gh issue create '-bSee Readme for a/b/c'"
 		"${twGhe} ${twG} raw gh api repos/o/r/git/refs -fRef=refs/heads/x"
+		"${twG} raw glab zk"
 	)
 	for twItem in "${!twRun[@]}"; do
 		fAssertOut "[dfh5t] and the token still goes to its own host: ${twWhat[twItem]}"  "tok_walk_${twWant[twItem]}" \
@@ -12212,6 +12230,9 @@ FSEOF
 		bash -c "cd '${tw}/trees/ghe/proj' && ${twGhe} env ${twEnv} '${gitsby}' -NoFetch --config '${tw}/walk.shcl' raw gh auth token --hostname evil.walk.test 2>&1 >/dev/null"
 	fAssertNotOut "[dfngh] and pointed at its own host it doesn't"  'not acting as the account' \
 		bash -c "cd '${tw}/trees/ghe/proj' && ${twGhe} env ${twEnv} '${gitsby}' -NoFetch --config '${tw}/walk.shcl' raw gh auth token 2>&1 >/dev/null"
+	## A glab shell alias's own GITLAB_API_HOST= beats the pin, so raw glab reads what the alias runs and says why glab got no token (2026121520333401).
+	fAssertOut    "[dgpzk] raw glab through a shell alias pointed at another host says it isn't acting as the account"  'not acting as the account: glab is pointed at evil\.walk\.test, through the glab shell alias z, and the account.s token is for gitlab\.walk\.test' \
+		bash -c "cd '${tw}/trees/gl/proj' && env ${twEnv} '${gitsby}' -NoFetch --config '${tw}/walk.shcl' raw glab z 2>&1 >/dev/null"
 	## gh asks a host it reads from its own files for these, which raw gh can't see, so gh gets no token, and raw gh says why (2026120915011280).
 	fAssertOut    "[dgdh6] raw gh extension upgrade says it isn't acting as the account"  'not acting as the account: gh extension upgrade asks the host each extension came from, and the account.s token is for ghe\.walk\.test' \
 		bash -c "cd '${tw}/trees/ghe/proj' && ${twGhe} env ${twEnv} '${gitsby}' -NoFetch --config '${tw}/walk.shcl' raw gh extension upgrade x 2>&1 >/dev/null"
@@ -12222,6 +12243,21 @@ FSEOF
 	done
 	fAssertOut    "[dgp4k] raw gh running an extension says it isn't acting as the account"  'not acting as the account: gitsby can.t read what the gh extension x runs, and the account.s token is for ghe\.walk\.test' \
 		bash -c "cd '${tw}/trees/ghe/proj' && ${twGhe} env ${twEnv} '${gitsby}' -NoFetch --config '${tw}/walk.shcl' raw gh x 2>&1 >/dev/null"
+	## gh copilot runs the Copilot CLI with gh's whole environment, as gh runs an extension, so it gets no token, and raw gh says why (2026121520333402).
+	twWhere=( ghe/proj ghe/proj ghe/proj ten/proj gh/proj )
+	twRun=(
+		"${twGhe} TW_GHHOSTS=ghe2.walk.test ${twG} raw gh copilot -- -p hi"
+		"${twGhe} TW_GHHOSTS=ghe2.walk.test ${twG} raw gh cpa -p hi"
+		"${twGhe} TW_GHHOSTS=ghe2.walk.test ${twG} raw gh cps"
+		"GH_HOST=acme.ghe.com TW_GHHOSTS=ghe2.walk.test ${twG} raw gh copilot -- -p hi"
+		"TW_GHHOSTS=ghe2.walk.test ${twG} raw gh copilot -- -p hi"
+	)
+	for twItem in "${!twRun[@]}"; do
+		fAssertNotOut "[dgq0f] raw gh copilot, whose Copilot CLI runs gh auth status, gets no token: ${twRun[twItem]#*raw gh }, in ${twWhere[twItem]}"  'tok_walk_' \
+			bash -c "cd '${tw}/trees/${twWhere[twItem]}' && ${twRun[twItem]}"
+	done
+	fAssertOut    "[dgq0g] raw gh copilot says it isn't acting as the account"  'not acting as the account: gh copilot hands its token to the Copilot CLI, which gitsby can.t read, and the account.s token is for ghe\.walk\.test' \
+		bash -c "cd '${tw}/trees/ghe/proj' && ${twGhe} env ${twEnv} '${gitsby}' -NoFetch --config '${tw}/walk.shcl' raw gh copilot -- -p hi 2>&1 >/dev/null"
 	if ((hasPty)); then
 		fAssertOut "[dgdh7] raw gh skill install on a terminal, where gh may ask to follow a skill to its upstream, gets no token"  'skill install acme/proj gh= ghe=[[:space:]]*$' \
 			fAnswerPrompt n "cd '${tw}/trees/gh/proj' && GH_PROMPT_DISABLED= ${twG} raw gh skill install acme/proj"

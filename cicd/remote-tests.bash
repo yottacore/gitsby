@@ -34,8 +34,8 @@
 ##		- The boxes, the lock and the paths are in config.bash, under stage 7. --host runs only the boxes it names, so one skipped as held can be run again alone.
 ##	Syntax:
 ##		cicd/remote-tests.bash [--mac-bin FILE] [--bin GOOS/GOARCH FILE]... [--host NAME]...
-##		  --mac-bin FILE  the Mac build (universal under --long, Intel only otherwise) test.bash runs against on each Mac. Without it the
-##		                  Macs run the Go tests only.
+##		  --mac-bin FILE  the Mac build test.bash runs against on each Mac: universal under --long, --slow, --backlog-run-full and --merge-gate, Intel only
+##		                  otherwise. Without it the Macs run the Go tests only.
 ##		  --bin T FILE    the same for the Unix boxes whose target is T, such as freebsd/amd64.
 ##		  --host NAME     only the box of that name in config.bash, in any case, such as vmDebARM64.
 ##		                  Give it again for more. Of the Windows boxes named, the first free one runs.
@@ -198,7 +198,7 @@ fRunPosix(){
 	sshName="$(fReachable "${lockName}:$3")"
 	if [[ -z "${sshName}" ]]; then fEcho_Clean "  SKIP: ${lockName}, not reachable over ssh (tried $3)"; fResult "${lockName}" lost; return 0; fi
 	if [[ "${kind}" == mac ]]; then
-		target="darwin/${REMOTE_MAC_GOARCH}" tarFile="${work}/mac.tar" hasBin="${work}/mac-has-bin" binName="the universal build"
+		target="darwin/${REMOTE_MAC_GOARCH}" tarFile="${work}/mac.tar" hasBin="${work}/mac-has-bin" binName="the Mac build"
 		printf -v dir '%q' "${REMOTE_MAC_DIR}"
 		## Homebrew's bash first, so the scripts the suite starts by their shebang get it too.
 		printf -v bashDir '%q' "$(dirname "${REMOTE_MAC_BASH}")"
@@ -282,7 +282,7 @@ fRunPosix(){
 	fi
 
 	if [[ ! -f "${hasBin}" ]]; then
-		if [[ "${kind}" == mac ]]; then fEcho_Clean "  SKIP: test.bash on ${lockName}, since no universal build was given (--mac-bin)"
+		if [[ "${kind}" == mac ]]; then fEcho_Clean "  SKIP: test.bash on ${lockName}, since no Mac build was given (--mac-bin)"
 		else fEcho_Clean "  SKIP: test.bash on ${lockName}, since no ${target} build was given (--bin)"; fi
 	elif [[ -n "${missing}" ]]; then
 		fEcho_Clean "  SKIP: test.bash on ${lockName}, which lacks: ${missing}"
