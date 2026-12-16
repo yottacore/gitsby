@@ -16,26 +16,30 @@
 ##		https://mit-license.org/
 ##	SPDX-License-Identifier: MIT
 
+## Through gitsby when it is installed, so the calls run as the account the folder belongs to. Plain git without it.
+fStashPopGit(){ if command -v gitsby >/dev/null 2>&1; then gitsby -q raw git "$@"; else git "$@"; fi; }
+
 fStashPopIndex(){
 	local idx="" rc=0
 	local -a quiet=()
 	[[ "${1:-}" == -q ]] && quiet=(--quiet)
 	## Nothing staged, so nothing for --index to patch.
-	if [[ "$(git rev-parse 'stash@{0}^1^{tree}')" == "$(git rev-parse 'stash@{0}^2^{tree}')" ]]; then git stash pop "${quiet[@]}" --index; return; fi
-	idx="$(git merge-tree --write-tree --merge-base='stash@{0}^1' HEAD 'stash@{0}^2' 2>/dev/null)" || rc=$?
+	if [[ "$(fStashPopGit rev-parse 'stash@{0}^1^{tree}')" == "$(fStashPopGit rev-parse 'stash@{0}^2^{tree}')" ]]; then fStashPopGit stash pop "${quiet[@]}" --index; return; fi
+	idx="$(fStashPopGit merge-tree --write-tree --merge-base='stash@{0}^1' HEAD 'stash@{0}^2' 2>/dev/null)" || rc=$?
 	case "${rc}" in
 		0) ;;
 		1) return 1 ;;
-		*) git stash pop "${quiet[@]}" --index; return ;;
+		*) fStashPopGit stash pop "${quiet[@]}" --index; return ;;
 	esac
-	git stash apply "${quiet[@]}" || return 1
+	fStashPopGit stash apply "${quiet[@]}" || return 1
 	## -m keeps each entry the merge didn't change, skip-worktree bit and all, so a sparse checkout's files outside it don't show as deleted. -i, since the tree holds the unstaged edits.
-	git read-tree -m -i "${idx%%$'\n'*}" || return 1
-	git update-index -q --refresh >/dev/null || true
-	git stash drop "${quiet[@]}"
+	fStashPopGit read-tree -m -i "${idx%%$'\n'*}" || return 1
+	fStashPopGit update-index -q --refresh >/dev/null || true
+	fStashPopGit stash drop "${quiet[@]}"
 }
 
 
 ##	History:
 ##		- 2026-12-04 JC: Created, one stash restore for stage 0 and the publisher, so a staged edit near a pulled change comes back rather than stopping the run.
 ##		- 2026-12-05 JC: Index set with a one-tree merge, so a sparse checkout keeps its skip-worktree bits.
+##		- 2026-12-15 JC: Every git call goes through fStashPopGit, which runs 'gitsby raw git' when gitsby is in PATH.
