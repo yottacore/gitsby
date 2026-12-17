@@ -169,7 +169,7 @@ gfs_rotate(){
 	local -A role; role["${items[0]}"]="first"
 	local spec rn cnt nk i
 	for spec in "year perYear ${kYear}" "month perMonth ${kMonth}" "week perWeek ${kWeek}" "day perDay ${kDay}" "hour perHour ${kHour}"; do
-		# shellcheck disable=SC2086
+		# shellcheck disable=SC2086  ## splits the spec into its 3 words.
 		set -- ${spec}; rn="$1"; cnt="$3"; local -n arr="$2"
 		local -a keys=("${!arr[@]}")
 		if ((${#keys[@]})); then
