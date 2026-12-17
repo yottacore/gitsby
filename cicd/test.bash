@@ -12013,13 +12013,15 @@ FSEOF
 		"raw gh through a shell alias that redirects gh auth token to /dev/tcp, on Enterprise"
 		"raw glab api with API_PROTOCOL=http in the environment"
 		"raw glab release download, which fetches each asset from the host its link names"
+		"raw glab api on a release asset's permanent link, which GitLab redirects to where the link points"
+		"raw glab job artifact, which follows GitLab's redirect to where it stores artifacts"
 	)
 	local -a twWhere=( gh/gt/proj gh/gt/proj gh/gt/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/proj gh/proj gl/proj
 		ghe/proj ghe/proj gl/feat ghe/proj ghe/proj gl/proj bad/proj bad/proj bad/proj gh/proj loose/gt loose/gh loose/gh
 		ghe/proj gl/proj gh/gt/proj gh/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/gt/p443 gh/gt/p443 gh/gt/p3000 gh/gt/p3000
 		ghe/proj ghe/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/proj ghe/proj ghe/proj gl/proj gl/proj
 		ghe/proj ghe/proj gh/proj gh/proj gh/proj ghe/proj ghe/proj ghe/proj ghe/proj ghe/proj
-		ghe/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/proj ghe/proj gh/proj gh/proj gh/proj ghe/proj gh/proj gl/proj gl/proj gl/proj ghe/proj gl/proj gl/proj )
+		ghe/proj ghe/proj ghe/proj ghe/proj ghe/proj gh/proj ghe/proj gh/proj gh/proj gh/proj ghe/proj gh/proj gl/proj gl/proj gl/proj ghe/proj gl/proj gl/proj gl/proj gl/proj )
 	local -a twRun=(
 		"printf 'protocol=https\nhost=github.com\n\n' | env ${twEnv} git credential fill"
 		"printf 'protocol=https\nhost=github.com\n\n' | ${twG} raw git credential fill"
@@ -12095,6 +12097,8 @@ FSEOF
 		"${twGhe} ${twG} raw gh tk"
 		"API_PROTOCOL=http ${twG} raw glab api user"
 		"${twG} raw glab release download v1"
+		"${twG} raw glab api projects/1/releases/v1/downloads/a.bin"
+		"${twG} raw glab job artifact main build"
 	)
 	for twItem in "${!twRun[@]}"; do
 		fAssertNotOut "[dfh5s] no token for a host it isn't for: ${twWhat[twItem]}"  'tok_walk_' \
@@ -12240,6 +12244,11 @@ FSEOF
 	## glab fetches each asset link as the release gives it, with the token set, so raw glab gives it none and says why (2026121613311401).
 	fAssertOut    "[dgq95] raw glab release download says it isn't acting as the account"  'not acting as the account: glab release download fetches each asset from the host its link names, and the account.s token is for gitlab\.walk\.test' \
 		bash -c "cd '${tw}/trees/gl/proj' && env ${twEnv} '${gitsby}' -NoFetch --config '${tw}/walk.shcl' raw glab release download v1 2>&1 >/dev/null"
+	## GitLab can redirect these to another host, and glab keeps the token through a redirect (2026121615153544).
+	fAssertOut    "[dgqcg] raw glab api on a downloads path says it isn't acting as the account"  'not acting as the account: glab api keeps the token through a redirect, and GitLab can redirect its .downloads. paths to another host, and the account.s token is for gitlab\.walk\.test' \
+		bash -c "cd '${tw}/trees/gl/proj' && env ${twEnv} '${gitsby}' -NoFetch --config '${tw}/walk.shcl' raw glab api projects/1/releases/v1/downloads/a.bin 2>&1 >/dev/null"
+	fAssertOut    "[dgqch] raw glab job artifact says it isn't acting as the account"  'not acting as the account: glab.s artifact download keeps the token through GitLab.s redirect to where it stores artifacts, and the account.s token is for gitlab\.walk\.test' \
+		bash -c "cd '${tw}/trees/gl/proj' && env ${twEnv} '${gitsby}' -NoFetch --config '${tw}/walk.shcl' raw glab job artifact main build 2>&1 >/dev/null"
 	## gh asks a host it reads from its own files for these, which raw gh can't see, so gh gets no token, and raw gh says why (2026120915011280).
 	fAssertOut    "[dgdh6] raw gh extension upgrade says it isn't acting as the account"  'not acting as the account: gh extension upgrade asks the host each extension came from, and the account.s token is for ghe\.walk\.test' \
 		bash -c "cd '${tw}/trees/ghe/proj' && ${twGhe} env ${twEnv} '${gitsby}' -NoFetch --config '${tw}/walk.shcl' raw gh extension upgrade x 2>&1 >/dev/null"
