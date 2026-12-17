@@ -303,3 +303,4 @@ esac
 ##		  plain run, and an older one keeps --gate. A push that changes only the paths its
 ##		  config.bash lists in MERGE_GATE_SKIP goes out ungated.
 ##		- 20261107 JC: The shellcheck disable says why.
+##		- 20261124 JC: Its messages start with a capital.

@@ -52,3 +52,4 @@ fi
 ##		- 20260818: Checksums the directory it is run in rather than a hard-coded bin/ holding two scripts. A release is now one binary per platform, and the set changes with the target list.
 ##		- 20261004 JC: fEcho prints with printf. Every expansion braced, and shellcheck enforces it.
 ##		- 20261107 JC: The error prints with printf.
+##		- 20261124 JC: The bash version error starts with a capital.

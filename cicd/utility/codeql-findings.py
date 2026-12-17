@@ -123,3 +123,4 @@ if __name__ == "__main__":
 ##		- 20261019: Created, for cicd.bash --leakcheck.
 ##		- 20261019: Reads Python reports too. Third-party Python is held to security findings only.
 ##		- 20261107: 4-space indent, type hints, one import per line.
+##		- 20261124: Errors start with a capital.

@@ -110,3 +110,4 @@ esac
 ##		- 20261004 JC: fDie prints with printf. Every expansion braced, and shellcheck enforces it.
 ##		- 20261106 JC: Its scratch folder goes through fSafeRm.
 ##		- 20261107 JC: --list shows the first line of --version that isn't blank. It took the second, which went blank once --version was one line.
+##		- 20261124 JC: Errors start with a capital.
