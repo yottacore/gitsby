@@ -39,3 +39,4 @@ fSafeRm(){
 ##		- 2026-11-06 JC: Created, from safe-rm.bash, for stage 7's old trees on the Mac and Unix boxes.
 ##		- 2026-11-06 JC: The image build's folders go through it too.
 ##		- 2026-11-07 JC: Header with copyright and license.
+##		- 2026-11-24 JC: Errors start with a capital after the safe-rm label.

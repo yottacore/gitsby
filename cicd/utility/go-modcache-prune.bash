@@ -95,3 +95,4 @@ echo "${#gone[@]}"
 
 ##	History:
 ##		- 2026-11-06 JC: Created.
+##		- 2026-11-24 JC: Errors start with a capital.

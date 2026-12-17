@@ -92,3 +92,4 @@ fSafeRm_Tmp(){
 ##		- 2026-11-06 JC: No realpath, and rm's -x where it has no --one-file-system, so the harnesses can use it on the Mac and BSD boxes. fSafeRm_IfThere, fSafeRm_Init and fSafeRm_Tmp for the harnesses and utilities. Refuses HOST_TEMP and a project's whole folder under it, as the shared guard has since 2026-10-28.
 ##		- 2026-11-06 JC: fSafeRm_Under, for the Go module cache in the cache volume.
 ##		- 2026-11-07 JC: Header with copyright and license.
+##		- 2026-11-24 JC: Errors start with a capital after the safe-rm label.
