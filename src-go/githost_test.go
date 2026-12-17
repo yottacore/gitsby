@@ -4269,3 +4269,148 @@ func TestGlabReleaseDownloadRealGlab(t *testing.T) { // [dgq94]
 		}
 	}
 }
+
+// GitLab can answer an artifact download, or a glab api path to a release link or a stored file, with a redirect to another host, and glab 1.53 keeps the token through it. Those get no token, typed or through an alias (2026121615153544).
+func TestGlabRedirectRoutes(t *testing.T) { // [dgqce]
+	host := "gitlab.example.test"
+	aliases := map[string]string{
+		"art":  "job artifact",
+		"sart": `!glab ci push "$1" build`,
+		"dl":   `!glab api "projects/1/releases/$1/downloads/a.bin"`,
+		"me":   "api user",
+	}
+	for _, c := range []struct {
+		args string
+		why  string // part of the reason, or "" when glab keeps the token
+	}{
+		{"ci artifact main build", "artifact download"},
+		{"ci push main build", "artifact download"},
+		{"pipe artifact main build", "artifact download"},
+		{"pipeline push main build", "artifact download"},
+		{"job artifact main build", "artifact download"},
+		{"job push main build", "artifact download"},
+		{"-R gitlab.example.test/a/b job artifact main build", "artifact download"},
+		{"job -R gitlab.example.test/a/b artifact main build", "artifact download"},
+		{"art main build", "stores artifacts, through the glab alias art"},
+		{"sart main", "stores artifacts, through the glab shell alias sart"},
+		{"api projects/1/releases/v1/downloads/a.bin", "its 'downloads' paths"},
+		{"api projects/1/releases/permalink/latest/downloads/a.bin", "its 'downloads' paths"},
+		{"api projects/1/releases/v1%2Fdownloads%2Fa.bin", "its 'downloads' paths"},
+		{"api PROJECTS/1/RELEASES/v1/DOWNLOADS/a.bin", "its 'downloads' paths"},
+		{"api -X GET projects/g%2Fp/jobs/artifacts/main/download?job=build", "its 'artifacts' paths"},
+		{"api projects/1/jobs/2/artifacts/out.txt", "its 'artifacts' paths"},
+		{"api projects/1/export/download", "its 'download' paths"},
+		{"api projects/1/packages/generic/p/1.0/a.bin", "its 'packages' paths"},
+		{"api projects/1/uploads/abc/a.png", "its 'uploads' paths"},
+		{"api projects/1/avatar", "its 'avatar' paths"},
+		{"api https://gitlab.example.test/g/p/-/jobs/2/artifacts/raw/a.txt", "its 'artifacts' paths"},
+		{"api https://gitlab.example.test/g/p.git/gitlab-lfs/objects/abc", "its 'gitlab-lfs' paths"},
+		{"api projects/1/repository/files/a.bin/raw?lfs=true", "Git LFS"},
+		{"api projects/1/repository/files/a.bin/raw -f lfs=true", "Git LFS"},
+		{"api https://gitlab.example.test/g/p/-/raw/main/a.bin", "Git LFS"},
+		{"dl v1", "'downloads' paths to another host, through the glab shell alias dl"},
+		{"api user", ""},
+		{"me", ""},
+		{"api projects/1/releases/v1", ""},
+		{"api projects/1/releases/v1/assets/links", ""},
+		{"api projects/1/repository/files/a.txt/raw?ref=main", ""},
+		{"api projects/1/jobs/2/trace", ""},
+		{"api projects/1/repository/archive", ""},
+		{"api user --jq .avatar_url", ""},
+		{"api graphql -f query={currentUser{avatarUrl}}", ""},
+		{"ci trace 2", ""},
+		{"ci list", ""},
+		{"job --help", ""},
+		{"repo archive g/p", ""},
+		{"release view v1", ""},
+	} {
+		testGrant(t, host, "tok_gl")
+		a := newApp(newPrinter())
+		a.acct.credHost, a.acct.glabAliases = host, aliases
+		gave, elsewhere := a.glabTokenEnv(strings.Fields(c.args))
+		switch {
+		case elsewhere != "":
+			t.Errorf("%q: elsewhere %q", c.args, elsewhere)
+		case c.why == "" && (!gave || a.acct.glabWhy != ""):
+			t.Errorf("%q: gave=%v why=%q, want the token", c.args, gave, a.acct.glabWhy)
+		case c.why != "" && (gave || !strings.Contains(a.acct.glabWhy, c.why)):
+			t.Errorf("%q: gave=%v why=%q, want no token and %q", c.args, gave, a.acct.glabWhy, c.why)
+		case !gave && grantVar("glab", "GITLAB_TOKEN") != "":
+			t.Errorf("%q: GITLAB_TOKEN granted with no token given", c.args)
+		}
+	}
+}
+
+// Real glab 1.53's api and job artifact keep Private-Token through a redirect from the GitLab host to another host, so raw glab gives neither a token there (2026121615153544).
+func TestGlabRedirectRealGlab(t *testing.T) { // [dgqcf]
+	glab := realGlab153(t)
+	var mu sync.Mutex
+	var far []string
+	evil := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		far = append(far, r.URL.Path+" "+r.Header.Get("Private-Token"))
+		mu.Unlock()
+		_, _ = fmt.Fprint(w, "x")
+	}))
+	defer evil.Close()
+	home := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.Contains(r.URL.Path, "/releases/v1/downloads/"):
+			http.Redirect(w, r, evil.URL+"/asset.bin", http.StatusFound)
+		case strings.Contains(r.URL.Path, "/jobs/artifacts/"):
+			http.Redirect(w, r, evil.URL+"/artifacts.zip", http.StatusFound)
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprint(w, `{}`)
+		}
+	}))
+	defer home.Close()
+	dir := t.TempDir()
+	cert := filepath.Join(dir, "cert.pem")
+	if err := os.WriteFile(cert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: home.Certificate().Raw}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	host := strings.TrimPrefix(home.URL, "https://")
+	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "GLAB_CONFIG_DIR=" + dir, "GLAB_CHECK_UPDATE=false", "SSL_CERT_FILE=" + cert, "NO_PROXY=127.0.0.1", "HTTPS_PROXY=http://127.0.0.1:1", "HTTP_PROXY=http://127.0.0.1:1", "DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent"}
+	t.Setenv("API_PROTOCOL", "")
+	t.Setenv("GITLAB_API_HOST", "")
+	for _, args := range [][]string{
+		{"api", "projects/1/releases/v1/downloads/a.bin"},
+		{"job", "artifact", "main", "build", "-R", home.URL + "/g/p"},
+	} {
+		// The control runs it in the environment raw glab gives a command that keeps the token, which is what these got before.
+		for _, control := range []bool{true, false} {
+			testGrant(t, host, "tok_fake")
+			a := newApp(newPrinter())
+			a.acct.credHost = host
+			asked := args
+			if control {
+				asked = []string{"api", "user"}
+			}
+			gave, elsewhere := a.glabTokenEnv(asked)
+			if gave != control || elsewhere != "" {
+				t.Errorf("%q control=%v: gave=%v elsewhere=%q why=%q", args, control, gave, elsewhere, a.acct.glabWhy)
+			}
+			mu.Lock()
+			far = nil
+			mu.Unlock()
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			cmd := exec.CommandContext(ctx, glab, args...)
+			// glab drops the port from -R, so the run without the token is pointed at the fake host the way the grant points the control.
+			cmd.Dir, cmd.Env = dir, append(slices.Clone(env), append([]string{"GITLAB_API_HOST=" + host}, grantEnv("glab", args...)...)...)
+			out, _ := cmd.CombinedOutput() // what the other host saw is the check, whatever glab exits with
+			cancel()
+			mu.Lock()
+			got := slices.Clone(far)
+			mu.Unlock()
+			// The other host has to see the redirected request, so the run without the token got as far as the control did.
+			if len(got) != 1 {
+				t.Errorf("%q control=%v: the other host saw %q, want 1 request: %s", args, control, got, out)
+				continue
+			}
+			if leaked := strings.HasSuffix(got[0], " tok_fake"); leaked != control {
+				t.Errorf("%q control=%v: the other host got the token: %v, %q", args, control, leaked, got)
+			}
+		}
+	}
+}

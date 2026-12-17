@@ -218,7 +218,7 @@ func hostTokenEnv(tool, tokenVar, hostVar string) bool {
 // token on the account's host, and API_PROTOCOL keeps it on https. A run pointed at some other host gets nothing and
 // runs as plain glab would; that host comes back so the caller can say so. A run
 // through an alias that names another host, or one gitsby can't read, gets nothing
-// either, and so does a glabReplyHosts command. a.acct.glabWhy says why.
+// either, and so does a glabReplyHosts command or a glab api path that GitLab can redirect. a.acct.glabWhy says why.
 func (a *app) glabTokenEnv(args []string) (gave bool, elsewhere string) {
 	host, token := granted()
 	if token == "" || isGitHubHost(host) {
@@ -333,7 +333,7 @@ func glabRunWhy(args []string, aliases map[string]string, host string, depth int
 	return ""
 }
 
-// glabLineWhy returns why glab mustn't get the token for one glab line, after any alias is expanded: the line names another host, changes glab's aliases inside a shell alias, or runs a glabReplyHosts command.
+// glabLineWhy returns why glab mustn't get the token for one glab line, after any alias is expanded: the line names another host, changes glab's aliases inside a shell alias, runs a glabReplyHosts command, or asks glab api for a path GitLab can redirect to another host.
 func glabLineWhy(args []string, host string, depth int) string {
 	if x := hostElsewhere(glabNamedHosts(args), host); x != "" {
 		return "glab is pointed at " + printable(x)
@@ -341,15 +341,54 @@ func glabLineWhy(args []string, host string, depth int) string {
 	if why := glabAliasChangeWhy(args, depth); why != "" {
 		return why
 	}
-	if at := glabCommandWords(args); len(at) == 2 {
-		return glabReplyHosts[args[at[0]]+" "+args[at[1]]]
+	at := glabCommandWords(args)
+	if len(at) == 2 {
+		if why := glabReplyHosts[args[at[0]]+" "+args[at[1]]]; why != "" {
+			return why
+		}
+	}
+	if len(at) > 0 && args[at[0]] == "api" {
+		return glabAPIRedirectWhy(args[at[0]+1:])
 	}
 	return ""
 }
 
-// glabReplyHosts lists glab 1.53's commands that fetch a URL named in the host's reply, with the token set whatever host that URL is on. Go keeps glab's Private-Token header on a redirect, so a link on the account's own host can still pass the token on to another host, and checking the links first doesn't help. glab gets no token for these, as gh doesn't for ghStateHosts (2026121613311401).
+// glabReplyHosts lists glab 1.53's commands that fetch a URL named in the host's reply, or follow the host's redirect to another host, with the token set whatever host that is. Go keeps glab's Private-Token header on a redirect, so a link on the account's own host can still pass the token on to another host, and checking the links first doesn't help. glab gets no token for these, as gh doesn't for ghStateHosts (2026121613311401). GitLab redirects an artifact download to object storage when it keeps artifacts there. 'push' is artifact's other name, and 'pipe' and 'pipeline' are ci's (2026121615153544).
 var glabReplyHosts = map[string]string{
-	"release download": "glab release download fetches each asset from the host its link names",
+	"release download":  "glab release download fetches each asset from the host its link names",
+	"ci artifact":       glabArtifactWhy,
+	"ci push":           glabArtifactWhy,
+	"pipe artifact":     glabArtifactWhy,
+	"pipe push":         glabArtifactWhy,
+	"pipeline artifact": glabArtifactWhy,
+	"pipeline push":     glabArtifactWhy,
+	"job artifact":      glabArtifactWhy,
+	"job push":          glabArtifactWhy,
+}
+
+const glabArtifactWhy = "glab's artifact download keeps the token through GitLab's redirect to where it stores artifacts"
+
+// glabAPIRedirectRoutes are the path words of GitLab's routes that can answer with a redirect to another host: a release link's permanent URL, which goes where the link points, and files GitLab may keep in object storage. Any word of glab api's args counts, flags and fields too, so too many means no token (2026121615153544).
+var glabAPIRedirectRoutes = []string{"artifacts", "avatar", "download", "downloads", "gitlab-lfs", "packages", "uploads"}
+
+// glabAPIRedirectWhy is why glab api mustn't get the token for rest, the words after api, since it keeps the token through a redirect: a path word in glabAPIRedirectRoutes, or 'raw' with lfs asked for or on a web route ('/-/'), where GitLab sends a Git LFS file from object storage.
+func glabAPIRedirectWhy(rest []string) string {
+	raw, mayLFS := false, false
+	for _, x := range rest {
+		low := strings.ToLower(x)
+		mayLFS = mayLFS || strings.Contains(low, "lfs")
+		for _, w := range strings.FieldsFunc(strings.ReplaceAll(low, "%2f", "/"), func(r rune) bool { return r == '/' || r == '?' || r == '#' || r == '&' }) {
+			if slices.Contains(glabAPIRedirectRoutes, w) {
+				return "glab api keeps the token through a redirect, and GitLab can redirect its '" + w + "' paths to another host"
+			}
+			raw = raw || w == "raw"
+			mayLFS = mayLFS || w == "-"
+		}
+	}
+	if raw && mayLFS {
+		return "glab api keeps the token through a redirect, and GitLab can redirect its 'raw' paths for a Git LFS file to another host"
+	}
+	return ""
 }
 
 // glabAliasChangeWhy is why a glab line in a shell alias, depth above 0, can't be followed when it changes glab's aliases, since the lines after it would run ones gitsby didn't read. Asked of a line as written and after a plain alias's expansion (2026121612194946).

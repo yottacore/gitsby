@@ -33,10 +33,28 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- [df033] fails on dev, since gfs-rotate.bash has a shellcheck disable with no reason
+	- ID: 2026121616582201
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261216-165822
+	- Opened by:
+	- Target OS: All
+	- Steps to reproduce [Bug]: Run the quick gate's suite on dev at 0b26a30.
+	- Incorrect behavior [Bug]: [df033] fails, and the run stops before fuzz and parity. cicd/utility/include/gfs-rotate.bash:172 is '# shellcheck disable=SC2086' with no reason after it.
+	- Expected behavior [Bug]: Every shellcheck disable says why.
+	- Reproduced [Bug]: 2026-12-16 on b23, in the image and on the box. Confirmed.
+	- Possible cause [Bug]: 0438743 added it, in an update to gfs-rotate.bash, stash-pop.bash and n8git_backup-and-publish.
+	- Estimated effort: Low
+	- Note: Left alone on glab-redirect, since 0438743 looks like a helper update that came from somewhere else.
+
 - raw glab sends the account's token on through a redirect from the GitLab host to another host, such as with api on a release asset's permanent link, or job artifact where artifacts are kept in object storage
 	- ID: 2026121615153544
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
+	- Closed reason: Done
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
 	- Opened: 20261216-151535
@@ -48,12 +66,27 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior [Bug]: The token stays on the account's host.
 	- Reproduced [Bug]: 2026-12-16 on b23. Real glab 1.53 ran in the environment raw glab gives it, against a fake GitLab whose downloads and artifacts paths redirect to a second local server. That server got the token for both. It was confirmed for glab, but it wasn't run through gitsby end to end.
 	- Possible cause [Bug]: glab's http clients keep custom headers on a redirect, the same as in release download (2026121613311401). That item's table lists only commands that fetch a URL named in a reply body, rather than one in a redirect.
+	- Actual cause [Bug]: glab 1.53 sends a personal token in PRIVATE-TOKEN, and none of its http clients checks a redirect. Go drops only Authorization and cookies on a redirect to another host, so the token goes on. GitLab redirects a release link's permanent URL to wherever the link points, and a stored file, such as artifacts, an upload, a package or an LFS object, to object storage. glab's artifact commands and api reach those. Its other file reads, the job trace and repo archive, come back in the body.
 	- Estimated effort: Avg
 	- Origin: Found in the verify of 2026121613311401, in round rel16-1. The path dates from 58a3654. The release asset permalink is picked by whoever can make a release. The storage host is picked by the GitLab admin, so that case is less serious.
 	- Reopens: 2026121520333401
 	- Note: Findings ledger row F12. The ledger counts it under F2's rule.
 	- Sweep: Every glab 1.53 command whose request can get a redirect from GitLab, such as api, job artifact, ci artifact, and repo archive.
-	- Decisions: Kept in v3.0.0-rc.1 (answered 2026-12-16).
+	- Progress log:
+		- 2026-12-16: Read glab 1.53's source. Setting is_oauth2 would move the token into Authorization, which Go drops, but it makes glab try a token refresh, so it's no fix. Fixed on glab-redirect.
+	- Decisions:
+		- Kept in v3.0.0-rc.1 (answered 2026-12-16).
+		- job artifact and ci artifact are rows in glabReplyHosts, with their 'push' alias and ci's 'pipe' and 'pipeline'. They lose the token on a GitLab without object storage too.
+		- api is refused by the path words in glabAPIRedirectRoutes, rather than as a whole command, since it's the general one. Any word of api's args counts, so 'api projects/1/packages', a plain list, loses the token too. 'raw' counts only with lfs named or on a web route, since a plain repository file read comes back in the body.
+		- repo archive and the job trace keep the token. GitLab sends both in the body.
+	- Actual fix [Bug]: glabLineWhy in githost.go checks the glabReplyHosts rows for the artifact commands, and glabAPIRedirectWhy for api's args. Both run on a typed line, a plain alias's expansion, and each glab line in a shell alias. raw glab says why.
+	- Branch: glab-redirect
+	- Test case: Go [dgqce] TestGlabRedirectRoutes, 40 cases with aliases, and [dgqcf] TestGlabRedirectRealGlab (real glab 1.53). test.bash [dfh5s], 2 new rows, [dgqcg] and [dgqch].
+	- Verified: [dgqce] fails with the api check, an artifact row, the LFS check or the %2F decoding taken out. [dgqcf] fails with the api check or the artifact rows taken out, and its control run leaks the token to the other host for both commands. The 4 test.bash checks fail on dev's build and pass on the fix. The quick gate passed lint, unit, fuzz and parity, and suite but for [df033], which fails on dev too (2026121616582201). gosec: 32, under dev's 34.
+	- Swept: Every glab 1.53 call that reads a stored file: DownloadArtifactsFile (ci and job artifact), GetTraceFile (trace, ci view), Repositories.Archive (repo archive), and GetRawFile on the agent config with no lfs. pr runs only mr commands. Every other glab request can still be redirected by the GitLab host itself, which already has the token.
+	- Acceptance signoff: Self-closed: Real glab 1.53 leaked the token in the control and not under the fix, and each check fails with its part of the fix taken out.
+	- Closed: 20261216-171500
+	- Commit: b639857
 
 - The image's shellcheck and CodeQL files are owned by uid 1001, the run's uid on b23
 	- ID: 2026121611272870

@@ -120,6 +120,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `raw glab release download` no longer sends the account's token to the host of each asset link. glab fetches every link with the token set, and the link is picked by anyone who can make a release on the project. So a link to another host got the token, and so did a link on the GitLab host that redirects there. It now runs with glab's own login.
 
+- `raw glab job artifact` and `raw glab ci artifact` no longer send the account's token on to where GitLab stores artifacts, and `raw glab api` no longer sends it on through a release asset's permanent link or a stored file's download path. GitLab answers these with a redirect to another host, and glab keeps the token through it. They now run with glab's own login, and `raw glab` says why.
+
 - `raw gh skill publish` no longer sends a github.com or `*.ghe.com` account's token to the host of the repo's `upstream` remote, which gh picks ahead of `origin`. It runs as gh's own login now.
 
 - On a `*.ghe.com` account, a gh built with its own update check, such as Homebrew's, no longer sends the account's token to api.github.com when it looks for a newer gh. gh makes no update check there under Gitsby.
