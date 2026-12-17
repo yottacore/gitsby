@@ -53,6 +53,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Reopens: 2026121520333401
 	- Note: Findings ledger row F12. The ledger counts it under F2's rule.
 	- Sweep: Every glab 1.53 command whose request can get a redirect from GitLab, such as api, job artifact, ci artifact, and repo archive.
+	- Decisions: Kept in v3.0.0-rc.1 (answered 2026-12-16).
 
 - The image's shellcheck and CodeQL files are owned by uid 1001, the run's uid on b23
 	- ID: 2026121611272870
