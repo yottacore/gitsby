@@ -106,9 +106,9 @@ ARG VER_golangci_lint
 ARG VER_govulncheck
 ARG VER_goversioninfo
 
-# For the versions in config.bash on 20261201. Upstream shellcheck and PSGallery
+# For the versions in config.bash on 20261216. Upstream shellcheck and PSGallery
 # post no checksums, so those two are from the download.
-ARG GO_SHA256=9849f4e04ee35303714e34fbc3ac8ab44ea3e448a95aa182f91e3b9b79c710ec
+ARG GO_SHA256=625e6b3f7170876645a980a9c5813c1bba8b3182ba2d06f002b8dcbb599b9f1f
 ARG SC_SHA256=8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198
 ARG PSA_SHA256=14e634c828eb98efb9f40b2918ba90f139ed5eccdf663a2a747736d996995d60
 # Only here for markdownlint-cli, which wants node 22.

@@ -37,7 +37,7 @@ GO_BUILD_FLAGS=(-trimpath -buildvcs=false)
 GO_LDFLAGS_COMMON="-s -w -buildid="
 ## The toolchain that builds the published assets. Two compiler versions produce different bytes from the same source, so reproducing a release means naming the one that cut it - and go.mod's 'go' line is a minimum, not a pin. Release builds only: a dev build should follow whatever is installed.
 ## The image installs this one, with its checksum in the Dockerfile's GO_SHA256. go.mod's go line moves with it, so the hosted Macs and a box's own Go don't test on an older one.
-GO_RELEASE_TOOLCHAIN="go1.26.11"
+GO_RELEASE_TOOLCHAIN="go1.26.12"
 ## Stages 1-4 and the demo run in the image from cicd/container/Dockerfile unless this is 0
 ## or the run says --no-container. A box without a working docker runs them here, with a warning.
 CICD_CONTAINER=1
@@ -415,3 +415,4 @@ PUBLISH_AUTO_MESSAGE=""
 ##		- 2026-12-01 JC: Go 1.26.11, for GO-2026-4971 in 1.26.2's net.
 ##		- 2026-12-08 JC: The Mac dogfood slot is universal only on --long and the full runs. A plain run builds the amd64 half.
 ##		- 2026-12-16 JC: TOOL_VERSIONS records gh and glab, which the image now has for the Go tests that run them.
+##		- 2026-12-16 JC: Go 1.26.12, for GO-2026-7049, 7051 and 7052 in net/http.
