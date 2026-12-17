@@ -214,6 +214,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 		- A redirect is the other way a reply can name a URL. glab 1.53's api and job artifact commands keep the token through a redirect, which was checked with real glab. That's filed as 2026121615153544.
 	- Acceptance signoff: Self-closed: The bug was reproduced with real glab, and its tests fail with the row taken out and pass with it.
 	- Closed: 20261216-152144
+	- Commit: 567ed0e
 
 - test.bash's real-publisher block fails from [dfjmg] on, and the suite stops there
 	- ID: 2026121610020686
@@ -6398,6 +6399,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: The quick gate passed with every area. markdownlint and mdcheck don't show anything new for accounts.md.
 	- Acceptance signoff: Self-closed: mechanical.
 	- Closed: 20261216-152900
+	- Commit: 567ed0e
 
 - design.md says a raw glab first word that's neither a command nor an alias gets no token, but a flag there keeps it
 	- ID: 2026121610194684
