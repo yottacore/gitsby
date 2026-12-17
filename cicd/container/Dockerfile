@@ -174,7 +174,7 @@ RUN : "${VER_codeql:?}${CODEQL_SHA256:?}${CODEQL_PY_SHA256:?}" \
 	&& cd / && . /usr/local/lib/gitsby/safe-rm.sh && fSafeRm /tmp/gitsby/cq && rmdir /tmp/gitsby
 
 # The real gh and glab the Go tests check gitsby's command lists against. Without them those tests skipped in every automated run (2026121520333405).
-# The version checks get a throwaway HOME and a dead proxy, since glab's checks gitlab.com for an update and writes its config.
+# The version checks get a throwaway HOME and a dead proxy, since glab checks gitlab.com for an update and writes its config.
 ARG VER_gh
 ARG VER_glab
 ARG GH_SHA256=83d5c2ccad5498f58bf6368acb1ab32588cf43ab3a4b1c301bf36328b1c8bd60

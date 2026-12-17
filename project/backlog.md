@@ -33,42 +33,26 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
-- Code Review 20261216 item 1: raw glab release download sends the account's token to the host of each asset link
-	- ID: 2026121613311401
+- raw glab sends the account's token on through a redirect from the GitLab host to another host, such as with api on a release asset's permanent link, or job artifact where artifacts are kept in object storage
+	- ID: 2026121615153544
 	- Type: Bug
 	- Status: Queued
 	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: High
-	- Opened: 20261216-133114
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261216-151535
 	- Opened by:
-	- Related IDs: 2026121520333401, 2026120915011280, 2026121609434224
+	- Related IDs: 2026121613311401
 	- Target OS: All
-	- Steps to reproduce [Bug]: In a GitLab account's folder, run 'gitsby raw glab release download v1' for a release that has an asset link on another host, such as `https://evil.example/a.bin`. Anyone who can make a release on the project picks that link.
-	- Incorrect behavior [Bug]: gitsby gives glab the token, with GITLAB_API_HOST and API_PROTOCOL pinned. glab 1.53 fetches the link with the token in Private-Token, so the token goes to the link's host.
-	- Expected behavior [Bug]: The token stays on the account's host, per design.md's credentials table and glabTokenEnv's comment.
-	- Reproduced [Bug]: 2026-12-16 on b23. gitsby at c42d448 gave a stand-in glab the token for 'release download v1'. Real glab 1.53, run with that environment against a fake GitLab on 127.0.0.1, sent Private-Token to the link on 127.0.0.2. Confirmed.
-	- Possible cause [Bug]: glabTokenEnv (githost.go:222) gives the token to any built-in that names no other host. The pin covers glab's API calls only, and release download fetches each link's URL as given.
-	- Sweep: every glab 1.53 command that fetches a URL taken from a reply rather than from the pinned API.
+	- Steps to reproduce [Bug]: In a GitLab account's folder, run 'gitsby raw glab api projects/<id>/releases/v1/downloads/a.bin' for a release whose a.bin link points at another host. Or run 'gitsby raw glab job artifact main build' on a GitLab server that keeps artifacts in object storage and redirects there.
+	- Incorrect behavior [Bug]: glab follows the GitLab host's redirect with the token still in Private-Token, so the link's host or the storage host gets it.
+	- Expected behavior [Bug]: The token stays on the account's host.
+	- Reproduced [Bug]: 2026-12-16 on b23. Real glab 1.53 ran in the environment raw glab gives it, against a fake GitLab whose downloads and artifacts paths redirect to a second local server. That server got the token for both. It was confirmed for glab, but it wasn't run through gitsby end to end.
+	- Possible cause [Bug]: glab's http clients keep custom headers on a redirect, the same as in release download (2026121613311401). That item's table lists only commands that fetch a URL named in a reply body, rather than one in a redirect.
 	- Estimated effort: Avg
-	- Origin: 58a3654 (2026-11-20, the glab grant). New. No earlier round tried a glab command that follows a URL from the host's reply. It's the glab twin of 2026120915011280, where gh extension upgrade asks a host from the extension's files.
-
-- Code Review 20261216 item 2: Typos in accounts.md and the Dockerfile's gh and glab step
-	- ID: 2026121613311402
-	- Type: Bug
-	- Status: Queued
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261216-133114
-	- Opened by:
-	- Related IDs: 2026121520333401, 2026121520333405
-	- Target OS: All
-	- Steps to reproduce [Bug]: Read accounts.md:169 and cicd/container/Dockerfile:177.
-	- Incorrect behavior [Bug]: accounts.md says "Gitsby cna't follow". The Dockerfile comment says "since glab's checks gitlab.com for an update".
-	- Expected behavior [Bug]: "can't", and "since glab checks".
-	- Reproduced [Bug]: 2026-12-16, by reading. Confirmed.
-	- Estimated effort: Low
-	- Origin: 2a7981d (round rc1). New.
-	- Note: The Dockerfile edit changes the image tag, so the next run rebuilds the image, about 8 minutes. It can wait for another Dockerfile change, such as 2026121611272870's.
+	- Origin: Found in the verify of 2026121613311401, in round rel16-1. The path dates from 58a3654. The release asset permalink is picked by whoever can make a release. The storage host is picked by the GitLab admin, so that case is less serious.
+	- Reopens: 2026121520333401
+	- Note: Findings ledger row F12. The ledger counts it under F2's rule.
+	- Sweep: Every glab 1.53 command whose request can get a redirect from GitLab, such as api, job artifact, ci artifact, and repo archive.
 
 - The image's shellcheck and CodeQL files are owned by uid 1001, the run's uid on b23
 	- ID: 2026121611272870
@@ -189,6 +173,47 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: every `raw` tool shares `cmdPassthrough`, git included. 2026-10-22: `rawActive` has one reader, `cmdPassthrough`, and the variable is unset in all 4 hermetic suites. Other commands still run gh and tea by bare name, so a gh link to gitsby gives a confusing error there; logged as 2026102111572785. Not a loop, since only `raw` hands over.
 	- Acceptance signoff: Hand test on b28l, run in the 2026-10-23 round as asked.
 	- Closed: 20261023-195424
+
+- Code Review 20261216 item 1: raw glab release download sends the account's token to the host of each asset link
+	- ID: 2026121613311401
+	- Type: Bug
+	- Status: Closed
+	- Closed reason: Done
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: High
+	- Opened: 20261216-133114
+	- Opened by:
+	- Related IDs: 2026121520333401, 2026120915011280, 2026121609434224
+	- Target OS: All
+	- Steps to reproduce [Bug]: In a GitLab account's folder, run 'gitsby raw glab release download v1' for a release that has an asset link on another host, such as `https://evil.example/a.bin`. Anyone who can make a release on the project picks that link.
+	- Incorrect behavior [Bug]: gitsby gives glab the token, with GITLAB_API_HOST and API_PROTOCOL pinned. glab 1.53 fetches the link with the token in Private-Token, so the token goes to the link's host.
+	- Expected behavior [Bug]: The token stays on the account's host, per design.md's credentials table and glabTokenEnv's comment.
+	- Reproduced [Bug]: 2026-12-16 on b23. gitsby at c42d448 gave a stand-in glab the token for 'release download v1'. Real glab 1.53, run with that environment against a fake GitLab on 127.0.0.1, sent Private-Token to the link on 127.0.0.2. Confirmed.
+	- Possible cause [Bug]: glabTokenEnv (githost.go:222) gives the token to any built-in that names no other host. The pin covers glab's API calls only, and release download fetches each link's URL as given.
+	- Actual cause [Bug]: glabTokenEnv read only the hosts glab's command line and environment name. glab 1.53's release download fetches every asset link in the release with the token set, whatever host the link is on, and Go keeps that header through a redirect. So the GITLAB_API_HOST pin never applied to those requests.
+	- Sweep: every glab 1.53 command that fetches a URL taken from a reply rather than from the pinned API.
+	- Estimated effort: Avg
+	- Origin: 58a3654 (2026-11-20, the glab grant). New. No earlier round tried a glab command that follows a URL from the host's reply. It's the glab twin of 2026120915011280, where gh extension upgrade asks a host from the extension's files.
+	- Reopens: 2026121520333401
+	- Note: Findings ledger row F11. The ledger counts it as another break of F2's rule, which says glab gets no token while anything points it at another host, this time at glabTokenEnv. The path itself dates from 58a3654, rather than from the fix for 2026121520333401.
+	- Progress log:
+		- 2026-12-16, design step: glab 1.53's release download fetches each link's URL with PRIVATE-TOKEN set, and Go keeps that header on a redirect. Real glab 1.53 in gitsby's environment sent the token to a link on another host, and through a link on the account's host that redirected there. So checking the links can't keep the token on the account's host. The plan is to give glab no token for release download, typed or through an alias, by listing it in a table like gh's ghStateHosts. glab's source doesn't show any other 1.53 command that fetches a URL from a reply on another host. Plan: private/claude_simple/designs/design_2026121613311401.md.
+		- 2026-12-16: The fix was built per the plan on rel16-1-2026121613311401, and left at Testing for the verify pass.
+		- 2026-12-16: The verify passed on e825afc. Real glab 1.53 refuses 'release -- download'. It runs download after a root '-R', and that run gets no token. The verify added cases for a tagless download, a root -R, a plain alias for release alone, and a shell alias that passes "$@". glab's api and job artifact commands follow a redirect from the GitLab host with the token still set. That's filed as 2026121615153544.
+	- Decisions:
+		- glab's release download gets no token from a row in the glabReplyHosts table, rather than from a check of the release's links first. A link on the account's host can redirect anywhere, and the release can change between the 2 reads. Cost: On a private project, raw glab release download needs glab's own login there, or plain glab.
+		- glabRunWhy now runs for a built-in first word too, so the table is read there. glab's alias list is still read only for a word that isn't a built-in.
+		- The row is matched where cobra finds the command words, so 'glab --help release download' and 'release download --help' get no token either. They only print help, so the refusal costs nothing.
+		- Departure from the plan: The real-glab test gives glab GITLAB_API_HOST in the run without the token too, since glab drops the port from -R and otherwise never connects to the fake host. That run also has to fetch both links, so the test can't pass because glab stopped early.
+	- Actual fix [Bug]: Every glab line is now checked by glabLineWhy in githost.go, whether it's typed, the expansion of a plain alias, or a glab line in a shell alias. glabLineWhy returns a reason for a line that names another host, changes glab's aliases inside a shell alias, or matches a glabReplyHosts row. The table's only row is release download, so glab gets no token for that command, and raw glab says why on its 'not acting as the account' line. design.md, accounts.md, and the changelog say so.
+	- Branch: rel16-1-2026121613311401
+	- Test case: Go [df4w5] TestGlabTokenEnvStaysHome, 9 new cases, [dgpzf] TestGlabAliasGetsNoToken, 6 new cases, [dgpzj] TestGlabAliasListRead, 1 new case, and [dgq94] TestGlabReleaseDownloadRealGlab (real glab 1.53). test.bash [dfh5s] 'raw glab release download, which fetches each asset from the host its link names', and [dgq95] for its 'not acting as the account' line.
+	- Verified: [df4w5], [dgpzf], [dgpzj], and [dgq94] fail with the row taken out and pass with it. [dgq94] ran real glab 1.53 on b23, rather than skipping. Without the row, the other host got the token on both links, direct and through the redirect. With the row, it got both requests without any token. [dfh5s]'s new case and [dgq95] fail on a build without the row and pass on the fixed build. gosec reports 32 issues, the same as before.
+		- The 2 [df4w5] cases and 2 of the 3 [dgpzf] cases that the verify added fail with the row taken out and pass with it. The quick gate passed with lint, unit, and suite. [dgq94] passed in the image, and [dfh5s] and [dgq95] passed in the suite.
+	- Swept: Every raw glab grant goes through glabTokenEnv, from main.go. In pr.go, glabTokenEnv(nil) is used only for glab commands that pr picks, and release download isn't one of them. Every glab line is checked by glabLineWhy, which is called at the top of glabRunWhy and in its plain-alias branch, and runs for each shell-alias line through glabRunWhy. glab's source, read in the design step, doesn't show any other 1.53 command that fetches a URL from a reply on another host. That part wasn't run.
+		- A redirect is the other way a reply can name a URL. glab 1.53's api and job artifact commands keep the token through a redirect, which was checked with real glab. That's filed as 2026121615153544.
+	- Acceptance signoff: Self-closed: The bug was reproduced with real glab, and its tests fail with the row taken out and pass with it.
+	- Closed: 20261216-152144
 
 - test.bash's real-publisher block fails from [dfjmg] on, and the suite stops there
 	- ID: 2026121610020686
@@ -6348,6 +6373,31 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: stage 7's harness on gover after round 4, 2026-10-04. b26: Go tests pass, and test.bash against the universal build 1255/0. vmFreeBSD, vmDebARM64 and vm925w: Go tests pass. The Unix boxes ran Go tests only this time, since no Unix builds were passed. Their full test.bash ran earlier the same day and failed only `[db712]`, fixed since.
 	- Acceptance signoff: Self-closed: tested on every box, and its one question is answered.
 	- Closed: 20261004-190953
+
+- Code Review 20261216 item 2: Typos in accounts.md and the Dockerfile's gh and glab step
+	- ID: 2026121613311402
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261216-133114
+	- Opened by:
+	- Related IDs: 2026121520333401, 2026121520333405
+	- Target OS: All
+	- Steps to reproduce [Bug]: Read accounts.md:169 and cicd/container/Dockerfile:177.
+	- Incorrect behavior [Bug]: accounts.md says "Gitsby cna't follow". The Dockerfile comment says "since glab's checks gitlab.com for an update".
+	- Expected behavior [Bug]: "can't", and "since glab checks".
+	- Reproduced [Bug]: 2026-12-16, by reading. Confirmed.
+	- Estimated effort: Low
+	- Origin: 2a7981d (round rc1). New.
+	- Note: The Dockerfile edit changes the image tag, so the next run rebuilds the image, about 8 minutes. It can wait for another Dockerfile change, such as 2026121611272870's.
+	- Closed reason: Done
+	- Actual cause [Bug]: accounts.md and a Dockerfile comment had typos.
+	- Actual fix [Bug]: accounts.md line 169 now says 'can't', and the Dockerfile comment now says 'since glab checks'.
+	- Test case: None, since the change is text only. Lint checks the markdown.
+	- Verified: The quick gate passed with every area. markdownlint and mdcheck don't show anything new for accounts.md.
+	- Acceptance signoff: Self-closed: mechanical.
+	- Closed: 20261216-152900
 
 - design.md says a raw glab first word that's neither a command nor an alias gets no token, but a flag there keeps it
 	- ID: 2026121610194684

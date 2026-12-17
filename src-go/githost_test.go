@@ -1190,6 +1190,16 @@ func TestGlabTokenEnvStaysHome(t *testing.T) { // [df4w5]
 		{"api user API_PROTOCOL=ftp", "", false, "http://" + host},
 		{"api user API_PROTOCOL=https", "", true, ""},
 		{"api user API_PROTOCOL=HTTPS", "", true, ""},
+		// glab fetches each asset link wherever it points (2026121613311401).
+		{"release download v1", "", false, ""},
+		{"release download", "", false, ""},
+		{"-R gitlab.example.test/a/b release download v1", "", false, ""},
+		{"release download v1 -R gitlab.example.test/a/b", "", false, ""},
+		{"release -R gitlab.example.test/a/b download v1", "", false, ""},
+		{"--help release download", "", false, ""},
+		{"release view v1", "", true, ""},
+		{"release list", "", true, ""},
+		{"release upload v1 a.bin", "", true, ""},
 	} {
 		args, proto, _ := strings.Cut(c.args, " API_PROTOCOL=")
 		t.Setenv("GITLAB_API_HOST", c.callerAPI)
@@ -1201,6 +1211,9 @@ func TestGlabTokenEnvStaysHome(t *testing.T) { // [df4w5]
 		if gave != c.gave || elsewhere != c.elsewhere {
 			t.Errorf("%q api=%q: gave=%v elsewhere=%q, want %v %q", c.args, c.callerAPI, gave, elsewhere, c.gave, c.elsewhere)
 			continue
+		}
+		if why := a.acct.glabWhy; (!gave && elsewhere == "" && !strings.Contains(why, "release download fetches each asset")) || (gave && why != "") {
+			t.Errorf("%q: why=%q", c.args, why)
 		}
 		tok, gl, api, scheme := grantVar("glab", "GITLAB_TOKEN"), grantVar("glab", "GITLAB_HOST"), grantVar("glab", "GITLAB_API_HOST"), grantVar("glab", "API_PROTOCOL")
 		if gave && (tok != "tok_gl" || gl != "https://"+host || api != host || scheme != "https") {
@@ -3747,6 +3760,10 @@ func TestGlabAliasGetsNoToken(t *testing.T) { // [dgpzf]
 		"home":     "!GITLAB_API_HOST=gitlab.example.test glab api user",
 		"co":       "mr checkout",
 		"exp":      "!export GITLAB_API_HOST=evil.walk.test; glab api user",
+		"rd":       "release download",
+		"srd":      `!glab release download "$1"`,
+		"srv":      "!glab release view v1",
+		"rel":      "release",
 	}
 	for _, c := range []struct {
 		args string
@@ -3770,6 +3787,12 @@ func TestGlabAliasGetsNoToken(t *testing.T) { // [dgpzf]
 		{"unread", "can't read the glab alias unread"},
 		{"nosuch", "glab has no command nosuch"},
 		{"exp", "'export'"},
+		{"rd v1", "glab release download fetches each asset from the host its link names, through the glab alias rd"},
+		{"srd v1", "glab release download fetches each asset from the host its link names, through the glab shell alias srd"},
+		{"rel download v1", "glab release download fetches each asset from the host its link names, through the glab alias rel"},
+		{"pass release download v1", "glab release download fetches each asset from the host its link names, through the glab shell alias pass"},
+		{"rel view v1", ""},
+		{"srv", ""},
 		{"pass api user", ""},
 		{"jq", ""},
 		{"home", ""},
@@ -3811,6 +3834,7 @@ func TestGlabAliasListRead(t *testing.T) { // [dgpzj]
 		{"z", "", false, 1},
 		{"co 1", "", true, 1},
 		{"co 1", "1", false, 1},
+		{"release download v1", "", false, 0},
 	} {
 		t.Setenv("GLAB_FAIL", c.fail)
 		_ = os.Remove(count) // not there yet on the first case
@@ -4157,6 +4181,91 @@ func TestGlabExpandsAsGitsbyReadsRealGlab(t *testing.T) { // [dgq07]
 	for _, args := range [][]string{{"-R", "a/b", "z"}, {"--help", "z"}} {
 		if why := glabRunWhy(args, aliases, "gitlab.example.test", 0); why != "" {
 			t.Errorf("%q: %q, though glab doesn't expand z there", args, why)
+		}
+	}
+}
+
+// glab 1.53's release download fetches each asset link with the token set, whatever host the link names, and keeps the token through a redirect from the account's own host. So raw glab doesn't give glab a token for that command (2026121613311401).
+func TestGlabReleaseDownloadRealGlab(t *testing.T) { // [dgq94]
+	glab := realGlab153(t)
+	var mu sync.Mutex
+	var far []string
+	evil := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		far = append(far, r.URL.Path+" "+r.Header.Get("Private-Token"))
+		mu.Unlock()
+		_, _ = fmt.Fprint(w, "x")
+	}))
+	defer evil.Close()
+	var home *httptest.Server
+	home = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/redir":
+			http.Redirect(w, r, evil.URL+"/via-redirect.bin", http.StatusFound)
+		case strings.Contains(r.URL.Path, "/releases/"):
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"tag_name":"v1","name":"v1","assets":{"links":[{"id":1,"name":"direct.bin","url":%q},{"id":2,"name":"redir.bin","url":%q}],"sources":[]}}`, evil.URL+"/direct.bin", home.URL+"/redir")
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprint(w, `{}`)
+		}
+	}))
+	defer home.Close()
+	dir := t.TempDir()
+	cert := filepath.Join(dir, "cert.pem")
+	if err := os.WriteFile(cert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: home.Certificate().Raw}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	host := strings.TrimPrefix(home.URL, "https://")
+	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "GLAB_CONFIG_DIR=" + dir, "GLAB_CHECK_UPDATE=false", "SSL_CERT_FILE=" + cert, "NO_PROXY=127.0.0.1", "HTTPS_PROXY=http://127.0.0.1:1", "HTTP_PROXY=http://127.0.0.1:1", "DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent"}
+	t.Setenv("API_PROTOCOL", "")
+	t.Setenv("GITLAB_API_HOST", "")
+	args := []string{"release", "download", "v1", "-R", home.URL + "/g/p"}
+	// The control runs it in the environment raw glab gives any other command, which is what release download got before.
+	for _, control := range []bool{true, false} {
+		testGrant(t, host, "tok_fake")
+		a := newApp(newPrinter())
+		a.acct.credHost = host
+		asked := args
+		if control {
+			asked = []string{"release", "view", "v1", "-R", home.URL + "/g/p"}
+		}
+		gave, elsewhere := a.glabTokenEnv(asked)
+		if gave != control || elsewhere != "" {
+			t.Errorf("control=%v: gave=%v elsewhere=%q why=%q", control, gave, elsewhere, a.acct.glabWhy)
+		}
+		mu.Lock()
+		far = nil
+		mu.Unlock()
+		outDir, err := os.MkdirTemp(dir, "out")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		cmd := exec.CommandContext(ctx, glab, append(slices.Clone(args), "-D", outDir)...)
+		// glab drops the port from -R, so the run without the token is pointed at the fake host the way the grant points the control.
+		cmd.Dir, cmd.Env = dir, append(slices.Clone(env), append([]string{"GITLAB_API_HOST=" + host}, grantEnv("glab", args...)...)...)
+		out, _ := cmd.CombinedOutput() // what the other host saw is the check, whatever glab exits with
+		cancel()
+		mu.Lock()
+		got := slices.Clone(far)
+		mu.Unlock()
+		leaked := 0
+		for _, f := range got {
+			if strings.HasSuffix(f, " tok_fake") {
+				leaked++
+			}
+		}
+		// The other host has to see a request for both links, one direct and one through the redirect, so the run without the token got as far as the control did.
+		if len(got) != 2 {
+			t.Errorf("control=%v: the other host saw %q, want both links: %s", control, got, out)
+		}
+		want := 0
+		if control {
+			want = 2
+		}
+		if leaked != want {
+			t.Errorf("control=%v: the other host got the token %d times, want %d: %q", control, leaked, want, got)
 		}
 	}
 }
