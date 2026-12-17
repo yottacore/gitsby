@@ -1206,7 +1206,8 @@ func TestGlabTokenEnvStaysHome(t *testing.T) { // [df4w5]
 		t.Setenv("API_PROTOCOL", proto)
 		testGrant(t, host, "tok_gl")
 		a := newApp(newPrinter())
-		a.acct.credHost = host
+		// No aliases, so a leading flag doesn't run whatever glab the box has, or none.
+		a.acct.credHost, a.acct.glabAliases = host, map[string]string{}
 		gave, elsewhere := a.glabTokenEnv(strings.Fields(args))
 		if gave != c.gave || elsewhere != c.elsewhere {
 			t.Errorf("%q api=%q: gave=%v elsewhere=%q, want %v %q", c.args, c.callerAPI, gave, elsewhere, c.gave, c.elsewhere)
