@@ -95,7 +95,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- ID: 2026120313540504
 	- Type: Enhancement
 	- Status: Queued
-	- Target version: Post-v3.0.0
+	- Target version: v3.0.0
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261203-135405
 	- Opened by:

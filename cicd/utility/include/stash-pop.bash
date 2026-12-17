@@ -2,21 +2,21 @@
 
 #  shellcheck enable=require-variable-braces  ## Every expansion braced: "${var}", not "$var".
 
-## fStashPopIndex [-q]: 'git stash pop --index' for stash@{0} after a pull, that merges the staged part in rather than patching it.
+## fStashPopIndex [-q]: Like 'git stash pop --index' for stash@{0} after a pull, but it merges the staged part in rather than patching it.
 ## 'stash pop --index' applies the staged part as a patch, so it refused an edit within 3 lines of a pulled change, not just on the same line.
-## Here the staged part is merged 3 ways from where the stash was made, and only when that's clean does a plain apply put the tree back, with the index then set to the merge, as --index sets it to the patched one.
-## Returns nonzero with the stash kept: with nothing touched when the staged part clashes, or as git's own pop leaves it otherwise.
+## Here the staged part is merged 3 ways from where the stash was made. Only when that's clean does a plain apply put the tree back. The index is then set to the merge, as --index sets it to the patched one.
+## Returns nonzero with the stash kept. Nothing is touched when the staged part clashes, and otherwise the tree is as git's own pop leaves it.
 ## git before 2.40 has no 'merge-tree --merge-base', so there it's git's own pop with --index.
 ##
 ## Stage 0 of cicd.bash and n8git_backup-and-publish both put their stash back with it.
 ##	History: At bottom of script.
 
-##	Copyright © 2026 Jim Collier [ID: 2უNაɘ«҂թȹɤξπ๙¿ձϖ]
+##	Copyright (c) 2026 Bubbles
 ##	Licensed under The MIT License (MIT). Full text at:
 ##		https://mit-license.org/
 ##	SPDX-License-Identifier: MIT
 
-## Through gitsby when it is installed, so the calls run as the account the folder belongs to. Plain git without it.
+## The calls go through gitsby when it's installed, so they run as the account the folder belongs to. Without it they use plain git.
 fStashPopGit(){ if command -v gitsby >/dev/null 2>&1; then gitsby -q raw git "$@"; else git "$@"; fi; }
 
 fStashPopIndex(){
@@ -32,7 +32,7 @@ fStashPopIndex(){
 		*) fStashPopGit stash pop "${quiet[@]}" --index; return ;;
 	esac
 	fStashPopGit stash apply "${quiet[@]}" || return 1
-	## -m keeps each entry the merge didn't change, skip-worktree bit and all, so a sparse checkout's files outside it don't show as deleted. -i, since the tree holds the unstaged edits.
+	## -m leaves each entry the merge didn't change as it is, skip-worktree bit and all, so a sparse checkout's files outside it don't show as deleted. -i is there because the tree has the unstaged edits.
 	fStashPopGit read-tree -m -i "${idx%%$'\n'*}" || return 1
 	fStashPopGit update-index -q --refresh >/dev/null || true
 	fStashPopGit stash drop "${quiet[@]}"
