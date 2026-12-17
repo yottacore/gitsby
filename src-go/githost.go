@@ -368,16 +368,26 @@ var glabReplyHosts = map[string]string{
 
 const glabArtifactWhy = "glab's artifact download keeps the token through GitLab's redirect to where it stores artifacts"
 
-// glabAPIRedirectRoutes are the path words of GitLab's routes that can answer with a redirect to another host: a release link's permanent URL, which goes where the link points, and files GitLab may keep in object storage. Any word of glab api's args counts, flags and fields too, so too many means no token (2026121615153544).
+// glabAPIRedirectRoutes are the path words of GitLab's routes that can answer with a redirect to another host: a release link's permanent URL, which goes where the link points, and files GitLab may keep in object storage. Any word of glab api's args counts, flags and fields too, so too many means no token, except a package's own JSON paths (2026121615153544).
 var glabAPIRedirectRoutes = []string{"artifacts", "avatar", "download", "downloads", "gitlab-lfs", "packages", "uploads"}
 
 // glabAPIRedirectWhy is why glab api mustn't get the token for rest, the words after api, since it keeps the token through a redirect: a path word in glabAPIRedirectRoutes, or 'raw' with lfs asked for or on a web route ('/-/'), where GitLab sends a Git LFS file from object storage.
 func glabAPIRedirectWhy(rest []string) string {
 	raw, mayLFS := false, false
 	for _, x := range rest {
-		low := strings.ToLower(x)
+		low := strings.ReplaceAll(strings.ToLower(x), "%2f", "/")
 		mayLFS = mayLFS || strings.Contains(low, "lfs")
-		for _, w := range strings.FieldsFunc(strings.ReplaceAll(low, "%2f", "/"), func(r rune) bool { return r == '/' || r == '?' || r == '#' || r == '&' }) {
+		path, query := low, ""
+		if i := strings.IndexAny(low, "?#"); i >= 0 {
+			path, query = low[:i], low[i:]
+		}
+		segs := strings.FieldsFunc(path, func(r rune) bool { return r == '/' })
+		words := slices.Concat(segs, strings.FieldsFunc(query, func(r rune) bool { return r == '?' || r == '#' || r == '&' }))
+		for i, w := range words {
+			// 'packages' last in the path or before a package id is JSON. Package files are only under a format word, such as packages/npm.
+			if w == "packages" && i < len(segs) && (i+1 == len(segs) || strings.Trim(segs[i+1], "0123456789") == "") {
+				continue
+			}
 			if slices.Contains(glabAPIRedirectRoutes, w) {
 				return "glab api keeps the token through a redirect, and GitLab can redirect its '" + w + "' paths to another host"
 			}
