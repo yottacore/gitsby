@@ -36,7 +36,8 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - [df033] fails on dev, since gfs-rotate.bash has a shellcheck disable with no reason
 	- ID: 2026121616582201
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
+	- Closed reason: Done
 	- Target version: v3.0.0-rc.1
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261216-165822
@@ -49,6 +50,13 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Possible cause [Bug]: 0438743 added it, in an update to gfs-rotate.bash, stash-pop.bash and n8git_backup-and-publish.
 	- Estimated effort: Low
 	- Note: Left alone on glab-redirect, since 0438743 looks like a helper update that came from somewhere else.
+	- Decisions: The disable stays, since '${spec}' is split on purpose. It gets a reason (answered 2026-12-16: my call).
+	- Actual fix [Bug]: The disable now says it splits the spec into its 3 words.
+	- Branch: api-packages
+	- Test case: [df033], which failed on dev at 648110f and passes on the fix.
+	- Acceptance signoff: Self-closed: [df033] passes, and lint is clean.
+	- Closed: 20261216-173300
+	- Commit: 0f3556d
 
 - raw glab sends the account's token on through a redirect from the GitLab host to another host, such as with api on a release asset's permanent link, or job artifact where artifacts are kept in object storage
 	- ID: 2026121615153544
@@ -77,8 +85,9 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Decisions:
 		- Kept in v3.0.0-rc.1 (answered 2026-12-16).
 		- job artifact and ci artifact are rows in glabReplyHosts, with their 'push' alias and ci's 'pipe' and 'pipeline'. They lose the token on a GitLab without object storage too.
-		- api is refused by the path words in glabAPIRedirectRoutes, rather than as a whole command, since it's the general one. Any word of api's args counts, so 'api projects/1/packages', a plain list, loses the token too. 'raw' counts only with lfs named or on a web route, since a plain repository file read comes back in the body.
+		- api is refused by the path words in glabAPIRedirectRoutes, rather than as a whole command, since it's the general one. Any word of api's args counts, so a few paths that don't redirect lose the token too. 'raw' counts only with lfs named or on a web route, since a plain repository file read comes back in the body.
 		- repo archive and the job trace keep the token. GitLab sends both in the body.
+		- A package's own JSON paths keep the token: 'packages' last in the path, or before a package id. GitLab's Packages API docs list only JSON GETs there, and package files are only under a format word, such as packages/npm, which a new format also gets (asked for 2026-12-16 if it's a sure fix, done on api-packages, [dgqce] 9 new cases).
 	- Actual fix [Bug]: glabLineWhy in githost.go checks the glabReplyHosts rows for the artifact commands, and glabAPIRedirectWhy for api's args. Both run on a typed line, a plain alias's expansion, and each glab line in a shell alias. raw glab says why.
 	- Branch: glab-redirect
 	- Test case: Go [dgqce] TestGlabRedirectRoutes, 40 cases with aliases, and [dgqcf] TestGlabRedirectRealGlab (real glab 1.53). test.bash [dfh5s], 2 new rows, [dgqcg] and [dgqch].
