@@ -10,10 +10,16 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"os"
 	"regexp"
+	"runtime"
+	"slices"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // origin's url, asked once. A preview alone wanted it half a dozen times, and it
@@ -34,11 +40,8 @@ func (a *app) coreSSHCommand() string {
 	return a.git.coreSSHCommand.get(func() string { return runOut("git", "config", "--get", "core.sshCommand") })
 }
 
-// identityMismatchText says why the two identities disagree, or nothing. Only a
-// mismatch both sides KNOW about counts: '?' on either side means we couldn't
-// tell, which is not the same as being wrong. The tool is named rather than
-// assumed - a message about what 'gh' is doing, printed for a run going through
-// tea, sends you to check an account that had nothing to do with it.
+// identityMismatchText says why the 2 identities disagree, or nothing. '?' on either
+// side is unknown, not wrong. The tool is named, since it may be tea.
 func identityMismatchText(cli, cliWho, sshWho string) string {
 	if cli == "" {
 		cli = "the host's CLI"
@@ -55,37 +58,145 @@ func identityMismatchText(cli, cliWho, sshWho string) string {
 	return cli + " acts as '" + cliWho + "', but this remote's key authenticates as '" + sshWho + "'."
 }
 
+// sshRemote reads an ssh remote the way git's connect.c does, so every ssh gitsby runs about it goes where git's own ssh goes: the user, the host and the port. Nothing for a remote that isn't ssh. git keeps everything up to the first '/' of an ssh URL, or the first ':' of an scp-like one, past any '[...]' starting the host or right after its '@'.
+func sshRemote(url string) (user, host, port string) {
+	var hostPort string
+	switch {
+	case isSSHURL(url):
+		hostPort, _ = sshURLParts(url)
+	case strings.Contains(url, "://"): // https/git/file: no ssh identity involved
+		return "", "", ""
+	case isDrivePath(url): // a Windows drive path, not 'host:path'
+		return "", "", ""
+	default: // scp-like: [user@]host:path, a colon at position zero being no host
+		end := sshHostEnd(url, ':')
+		if end < 1 {
+			return "", "", ""
+		}
+		hostPort = url[:end]
+	}
+	return splitSSHHostPort(hostPort)
+}
+
+// sshSchemes are the URL schemes git's transport.c and connect.c read as ssh, case and all: git+ssh and ssh+git are old spellings git still takes (2026120518363525).
+var sshSchemes = []string{"ssh://", "git+ssh://", "ssh+git://"}
+
+// isSSHURL says whether url is a URL git reaches over ssh, in any of sshSchemes.
+func isSSHURL(url string) bool {
+	return slices.ContainsFunc(sshSchemes, func(scheme string) bool { return strings.HasPrefix(url, scheme) })
+}
+
+// sshURLParts splits an ssh URL in any of sshSchemes as git's connect.c does: its %XX escapes decoded first, then the '[user@]host[:port]' part up to the first '/' past any bracketed host, and the path from that '/' on. A '?' or '#' ends neither, so 'ssh://git@host.test?@github.com/o/r' connects to github.com (2026120414055627).
+func sshURLParts(url string) (hostPort, path string) {
+	_, rest, _ := strings.Cut(url, "://")
+	rest = gitURLDecode(rest)
+	if end := sshHostEnd(rest, '/'); end >= 0 {
+		return rest[:end], rest[end:]
+	}
+	return rest, ""
+}
+
+// gitURLDecode is git's url_decode: each '%' and 2 hex digits is that byte, except '%00', and anything else stays as written.
+func gitURLDecode(s string) string {
+	if !strings.Contains(s, "%") {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '%' && i+2 < len(s) && isHexDigit(s[i+1]) && isHexDigit(s[i+2]) {
+			if v := hexValue(s[i+1])<<4 | hexValue(s[i+2]); v != 0 {
+				b.WriteByte(v)
+				i += 2
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+func isHexDigit(c byte) bool {
+	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+}
+
+func hexValue(c byte) byte {
+	switch {
+	case c >= 'a':
+		return c - 'a' + 10
+	case c >= 'A':
+		return c - 'A' + 10
+	}
+	return c - '0'
+}
+
+// sshHostEnd is where git ends an ssh remote's host and port: the first sep after the ']' of a bracketed host, as git's host_end finds one, or the first sep at all. -1 for none.
+func sshHostEnd(s string, sep byte) int {
+	from := 0
+	if open := sshBracket(s); open >= 0 {
+		if end := strings.IndexByte(s[open+1:], ']'); end >= 0 {
+			from = open + 1 + end
+		}
+	}
+	end := strings.IndexByte(s[from:], sep)
+	if end < 0 {
+		return -1
+	}
+	return from + end
+}
+
+// sshBracket is where git's host_end looks for a '[': right after the first "@[", or at the start. -1 for no bracket.
+func sshBracket(s string) int {
+	if at := strings.Index(s, "@["); at >= 0 {
+		return at + 1
+	}
+	if strings.HasPrefix(s, "[") {
+		return 0
+	}
+	return -1
+}
+
+// splitSSHHostPort is git's get_host_and_port and get_port over '[user@]host[:port]'. The brackets go, and anything after the ']' but a port with them. With no port after the ']', a ':' and a port inside them name one, so '[git@host:2222]' and 'git@[host:2222]' connect to host with -p 2222, as git does, and '[::1]' keeps its colons. ssh splits the user off at the last '@'.
+func splitSSHHostPort(hostPort string) (user, host, port string) {
+	s := hostPort
+	bracketed := false
+	if open := sshBracket(s); open >= 0 {
+		if end := strings.IndexByte(s[open+1:], ']'); end >= 0 {
+			end += open + 1
+			if _, after, found := strings.Cut(s[end+1:], ":"); found && isSSHPort(after) {
+				port = after
+			}
+			s, bracketed = s[:open]+s[open+1:end], true
+		}
+	}
+	if port == "" {
+		at := strings.LastIndexByte(s, '@')
+		if bracketed {
+			at = -1 // git's get_port reads the first ':' of the whole name
+		}
+		if colon := strings.IndexByte(s[at+1:], ':'); colon >= 0 {
+			colon += at + 1
+			if p := s[colon+1:]; isSSHPort(p) || !bracketed {
+				port, s = p, s[:colon]
+			}
+		}
+	}
+	if at := strings.LastIndexByte(s, '@'); at >= 0 {
+		user, s = s[:at], s[at+1:]
+	}
+	return user, s, port
+}
+
+// isSSHPort is a port git hands ssh: digits only, under 65536, since git can't connect with anything else.
+func isSSHPort(p string) bool {
+	n, err := strconv.Atoi(p)
+	return err == nil && strings.Trim(p, "0123456789") == "" && n < 65536
+}
+
 // sshTarget is the host to ask ssh about, pulled out of a remote URL. Empty for
 // https and local-path remotes - and for a Windows drive path, which is not
 // 'host:path' however much it looks like one.
 func sshTarget(url string) string {
-	switch {
-	case strings.HasPrefix(url, "ssh://"):
-		host := url[len("ssh://"):]
-		if i := strings.Index(host, "/"); i >= 0 {
-			host = host[:i]
-		}
-		if at := strings.LastIndex(host, "@"); at >= 0 {
-			host = host[at+1:]
-		}
-		if c := strings.Index(host, ":"); c >= 0 {
-			host = host[:c]
-		}
-		return host
-	case strings.Contains(url, "://"): // https/git/file: no ssh identity involved
-		return ""
-	case isDrivePath(url):
-		return ""
-	}
-	// scp-like: [user@]host:path.
-	c := strings.Index(url, ":")
-	if c < 1 {
-		return ""
-	}
-	host := url[:c]
-	if at := strings.LastIndex(host, "@"); at >= 0 {
-		host = host[at+1:]
-	}
+	_, host, _ := sshRemote(url)
 	return host
 }
 
@@ -93,47 +204,89 @@ func sshTarget(url string) string {
 // user in the remote URL is honored. sshTarget returns the bare host, which is
 // the alias to name in the display.
 func sshConnectTarget(url string) string {
-	host := sshTarget(url)
-	if host == "" {
-		return ""
-	}
-	user := ""
+	user, host, _ := sshRemote(url)
 	switch {
-	case strings.HasPrefix(url, "ssh://"):
-		// The user part ends at the authority; an '@' in the path is just a path.
-		authority := url[len("ssh://"):]
-		if slash := strings.IndexByte(authority, '/'); slash >= 0 {
-			authority = authority[:slash]
-		}
-		if at := strings.LastIndexByte(authority, '@'); at >= 0 {
-			user = authority[:at]
-		}
-	case strings.Contains(url, "://"):
-	default:
-		if at := strings.Index(url, "@"); at >= 0 && strings.Contains(url[at:], ":") {
-			user = url[:at]
-		}
-	}
-	if user != "" {
+	case host == "":
+		return ""
+	case user != "":
 		return user + "@" + host
 	}
 	return host
 }
 
-// gitSSHCommand is the ssh command git itself would run, so probes ask as the key
-// git actually pushes with. Without this a per-repo 'core.sshCommand' (the usual
-// way to hold two GitHub accounts on one box) is invisible: the probe answers
-// with the default key's account while git pushes as someone else - and two wrong
-// halves that happen to agree read as a clean bill of health. Precedence is git's
-// own: GIT_SSH_COMMAND beats core.sshCommand. Split, never shelled - a config
-// value is not a place to run shell - so a quoted path degrades to a plain 'ssh'
-// probe (which answers for the default key, and a wrong '?' is safer than a wrong
-// name) rather than misparse.
+// sshPort is the port an ssh remote names, or nothing. git hands it to ssh as '-p', after the ssh command's own words, and so does every ssh gitsby runs about that remote. An scp-like remote names one only inside brackets, as in '[host:2222]:o/r'.
+func sshPort(url string) string {
+	_, host, port := sshRemote(url)
+	if host == "" || !isSSHPort(port) {
+		return ""
+	}
+	return port
+}
+
+// sshDest ends every ssh call about a remote: the port, if the URL names one, then
+// '--' and the connect target. Nothing for a remote that isn't ssh. One helper, so
+// the login probe and the ssh -G read can't disagree about where they connect.
+func sshDest(url string) []string {
+	target := sshConnectTarget(url)
+	if target == "" {
+		return nil
+	}
+	if port := sshPort(url); port != "" {
+		return []string{"-p", port, "--", target}
+	}
+	return []string{"--", target}
+}
+
+// sshConfigArgs is the 'ssh -G' read about dest, with the ssh command's own words less those that only pick a key (sshConfigWords), such as -F and -o, so they shape the answer as they shape git's connection. The program is PATH's ssh, since one named in GIT_SSH or the command may not answer -G, as git's own probe of an unknown program allows. The words only when the command's program is ssh by name: a wrapper's are its own, so 'tsh ssh' read as host 'ssh' and 'autossh -M 0' as 0.0.0.0 (2026120718074308). Nor for PuTTY's, which reads no ssh_config anyway. Nothing when dest is nothing.
+func sshConfigArgs(sshCmd, dest []string) []string {
+	if len(dest) == 0 {
+		return nil
+	}
+	if len(sshCmd) == 0 || !sshTakesOptions(sshCmd[0]) || sshProgram(sshCmd[0]) != "ssh" {
+		sshCmd = []string{"ssh"}
+	}
+	return slices.Concat([]string{"ssh"}, sshConfigWords(sshCmd[1:]), []string{"-G"}, dest)
+}
+
+// sshArgOptions are the ssh options that take the next word as their argument.
+const sshArgOptions = "BbcDEeFIiJLlmOoPpQRSWw"
+
+// sshConfigWords is an ssh command's words less '-i <file>' and '-o IdentitiesOnly=...', which change nothing an 'ssh -G' read is for: the host, the user, and a key the SSH line takes from '-i' itself. An account's sshKey adds both once the account is picked, so the alias lookup that picks it and the SSH line after it each ran 'ssh -G'.
+func sshConfigWords(words []string) []string {
+	var out []string
+	for i := 0; i < len(words); i++ {
+		word, next := words[i], ""
+		if i+1 < len(words) {
+			next = words[i+1]
+		}
+		switch {
+		case word == "-i" && next != "", word == "-o" && identitiesOnlyOption(next):
+			i++
+		case strings.HasPrefix(word, "-o") && identitiesOnlyOption(word[2:]):
+		case len(word) == 2 && word[0] == '-' && strings.IndexByte(sshArgOptions, word[1]) >= 0 && next != "":
+			out = append(out, word, next)
+			i++
+		default:
+			out = append(out, word)
+		}
+	}
+	return out
+}
+
+// identitiesOnlyOption: an '-o' argument that sets IdentitiesOnly, whose name ssh reads in any case.
+func identitiesOnlyOption(arg string) bool {
+	name, _, _ := strings.Cut(arg, "=")
+	return strings.EqualFold(name, "IdentitiesOnly")
+}
+
+// gitSSHCommand is the ssh command git would run, so probes ask as the key git pushes
+// with. GIT_SSH_COMMAND beats core.sshCommand. Split, never shelled, so one only a
+// shell could read gives plain 'ssh'.
 func (a *app) gitSSHCommand() string {
 	cmd := a.rawSSHCommand()
 	// Blank is as good as unset. A lone space split into nothing, and reading the
 	// command's first word killed every push compared against an account.
-	if strings.TrimSpace(cmd) == "" || strings.ContainsAny(cmd, `"'`) {
+	if _, ok := sshWords(cmd); !ok {
 		return "ssh"
 	}
 	return cmd
@@ -146,22 +299,117 @@ func (a *app) rawSSHCommand() string {
 	return a.coreSSHCommand()
 }
 
-// remoteEnv is the environment every command that reaches origin runs under: no
-// auth prompts (this happens before our own checks, so an https remote we can't
-// authenticate to would stop and ask for a username mid-command), and a connect
-// timeout on the ssh side so a dead remote can't hang for minutes. The timeout
-// composes onto whatever ssh command git would use, INCLUDING the one the account
-// selector set from a config sshKey - gating on the variable merely being present
-// dropped the timeout for exactly the multi-account setups it was written for.
-// A GIT_SSH_COMMAND the caller chose is left alone. So is a quoted one: the plain
-// 'ssh' the probe falls back to would outrank it and drop its key, so git runs
-// its own, without the timeout.
-func (a *app) remoteEnv() []string {
-	env := append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-	if !a.userSSHCommand && !strings.ContainsAny(a.rawSSHCommand(), `"'`) {
-		env = append(env, "GIT_SSH_COMMAND="+a.gitSSHCommand()+" -o ConnectTimeout=3")
+// sshArgv is the program and leading arguments a probe runs. With neither command
+// set, git runs GIT_SSH, one program named by its path, spaces and all.
+func (a *app) sshArgv() []string {
+	if strings.TrimSpace(a.rawSSHCommand()) == "" {
+		if program := os.Getenv("GIT_SSH"); program != "" {
+			return []string{program}
+		}
 	}
-	return env
+	words, _ := sshWords(a.gitSSHCommand())
+	return shellTilde(words)
+}
+
+// shellTilde expands a word that is '~' or starts with '~/' to the home folder, as git's shell does before ssh sees it. ssh expands '~' in -i but not in -F, so a -F path read as typed named no file, and a program named '~/bin/ssh' was never found. Only at the start of a word: the shell leaves '-F~/x' and 'X=~/x' alone. Left as typed with no home to give.
+func shellTilde(words []string) []string {
+	out := slices.Clone(words)
+	for i, word := range out {
+		if word == "~" || strings.HasPrefix(word, "~/") {
+			out[i] = pathSpelling(word)
+		}
+	}
+	return out
+}
+
+// sshWords is an ssh command split the way git's shell would split it, or false when that shell would do more than split it on blanks and expand a leading '~/' (shellTilde): a quote, a variable, a backtick, '~user'.
+func sshWords(cmd string) ([]string, bool) {
+	if strings.ContainsAny(cmd, "\"'\\$`;&|<>()\n") {
+		return nil, false
+	}
+	words := strings.Fields(cmd)
+	for _, word := range words {
+		if strings.HasPrefix(word, "#") || (strings.HasPrefix(word, "~") && word != "~" && !strings.HasPrefix(word, "~/")) {
+			return nil, false
+		}
+	}
+	return words, len(words) > 0
+}
+
+// sshTakesOptions: the program takes OpenSSH's '-o' options, by git's own reading of
+// it. GIT_SSH_VARIANT says outright; otherwise PuTTY's programs are known by name.
+// plink takes no '-o', and won't connect at all when handed one.
+func sshTakesOptions(program string) bool {
+	switch strings.ToLower(os.Getenv("GIT_SSH_VARIANT")) {
+	case "ssh":
+		return true
+	case "plink", "putty", "tortoiseplink", "simple":
+		return false
+	}
+	base := sshProgram(program)
+	return base != "plink" && base != "tortoiseplink"
+}
+
+// sshProgram is a program's file name as git reads it to tell ssh from plink: lower case, less any '.exe'.
+func sshProgram(program string) string {
+	return strings.TrimSuffix(strings.ToLower(program[strings.LastIndexAny(program, `/\`)+1:]), ".exe")
+}
+
+// remoteEnv is the environment every command that reaches origin runs under: no auth
+// prompts, an http low-speed limit, and ssh's time limits added to whatever ssh
+// command git would use. Whatever can't take them is left for git to run as it
+// stands: a GIT_SSH_COMMAND the caller chose, one only a shell can read, PuTTY's,
+// and GIT_SSH, which any GIT_SSH_COMMAND would outrank.
+func (a *app) remoteEnv() []string {
+	env := append(toolEnv("git"), "GIT_TERMINAL_PROMPT=0")
+	env = append(env, httpStallEnv()...)
+	if a.userSSHCommand {
+		return env
+	}
+	cmd := a.rawSSHCommand()
+	if strings.TrimSpace(cmd) == "" {
+		if os.Getenv("GIT_SSH") != "" {
+			return env
+		}
+		cmd = "ssh"
+	}
+	if words, ok := sshWords(cmd); !ok || !sshTakesOptions(words[0]) {
+		return env
+	}
+	return append(env, "GIT_SSH_COMMAND="+cmd+" "+strings.Join(sshStallOptions(), " "))
+}
+
+// A remote that takes the connection and then goes quiet holds git with no limit of
+// its own, since git sets none, over http or ssh. This long without an answer gives
+// up. A server busy packing sends a keepalive every 5 s over http, and sshd answers
+// ssh's own keepalives while git packs, so this only trips on one that has gone
+// quiet. A var only so a test can wait less.
+var stallSeconds = 30
+
+// httpStallEnv is the low-speed limit for the commands that reach origin unseen:
+// under a byte a second for stallSeconds. Either variable set by the caller leaves
+// both as they are. git reads them over http.lowSpeedLimit and http.lowSpeedTime,
+// so a config value is outranked, the way ssh's options below outrank ssh_config.
+// curl's own 300 s connect limit is all that bounds a TLS handshake that never
+// finishes: the low-speed check starts after it.
+func httpStallEnv() []string {
+	if os.Getenv("GIT_HTTP_LOW_SPEED_LIMIT") != "" || os.Getenv("GIT_HTTP_LOW_SPEED_TIME") != "" {
+		return nil
+	}
+	return []string{"GIT_HTTP_LOW_SPEED_LIMIT=1", "GIT_HTTP_LOW_SPEED_TIME=" + strconv.Itoa(stallSeconds)}
+}
+
+// ssh's ConnectTimeout, which the login probe's own limit counts in too.
+const sshConnectSeconds = 3
+
+// sshStallOptions are ssh's time limits for the fetch and the probes. ConnectTimeout
+// bounds only the connect and the server's banner. A server that stops after its
+// banner held the fetch until killed: the ServerAlive pair bounds every read after
+// it, the key exchange included, at their product, and after login ends a session
+// whose keepalives go unanswered. They go after the command's own words, since ssh
+// keeps the first value it reads for each option, so a command's own -o wins.
+func sshStallOptions() []string {
+	return []string{"-o", "ConnectTimeout=" + strconv.Itoa(sshConnectSeconds), "-o", "ServerAliveInterval=" + strconv.Itoa(max(1, stallSeconds/3)), "-o", "ServerAliveCountMax=3"}
 }
 
 // The greeting each git host answers an ssh -T with. GitHub says 'Hi <user>!';
@@ -173,11 +421,8 @@ var sshGreetingREs = []*regexp.Regexp{
 	regexp.MustCompile(`^Hi there, ([A-Za-z0-9_.-]+)!`),
 }
 
-// sshLogin names the account this remote's ssh key authenticates as. GitHub
-// answers 'Hi <user>!' and always exits 1, so parse the greeting, not the status.
-// BatchMode + a connect timeout: never prompt, never hang. '?' for https/local
-// remotes, no agent, or anything else unresolvable - and a deploy key answers
-// with a repo name, which simply won't match any login. Unknown is not wrong.
+// sshLogin names the account this remote's ssh key authenticates as, from GitHub's
+// greeting, since it always exits 1. '?' for anything unresolvable. Unknown isn't wrong.
 func (a *app) sshLogin(url string) string {
 	if who, asked := a.remote.sshLogins[url]; asked {
 		return who
@@ -187,7 +432,7 @@ func (a *app) sshLogin(url string) string {
 		delete(a.remote.sshAhead, url)
 		who = pending.wait()
 	} else {
-		who = probeSSHLogin(context.Background(), os.Environ(), url, a.gitSSHCommand())
+		who = probeSSHLogin(context.Background(), os.Environ(), url, a.sshArgv(), sshStallOptions(), sshProbeWait())
 	}
 	if a.remote.sshLogins == nil {
 		a.remote.sshLogins = map[string]string{}
@@ -202,30 +447,45 @@ func (a *app) askSSHLoginAhead(url string) {
 	if _, asked := a.remote.sshLogins[url]; asked || a.remote.sshAhead[url] != nil {
 		return
 	}
-	ctx, env, sshCommand := a.probeContext(), os.Environ(), a.gitSSHCommand()
+	ctx, env, sshCmd, limits, wait := a.probeContext(), os.Environ(), a.sshArgv(), sshStallOptions(), sshProbeWait()
 	if a.remote.sshAhead == nil {
 		a.remote.sshAhead = map[string]*ahead[string]{}
 	}
-	a.remote.sshAhead[url] = startAhead(func() string { return probeSSHLogin(ctx, env, url, sshCommand) })
+	a.remote.sshAhead[url] = startAhead(func() string { return probeSSHLogin(ctx, env, url, sshCmd, limits, wait) })
 }
 
-func probeSSHLogin(ctx context.Context, env []string, url, sshCommand string) string {
-	target := sshConnectTarget(url)
-	if target == "" || !inPath("ssh") {
+// sshProbeWait is all the time the login probe gets. Windows' own OpenSSH (9.5p2)
+// never exits once it has written to a stderr that is a pipe, which errSink keeps
+// it from. Any ssh that ignores its limits some other way, the probe ends itself,
+// a little past ssh's own limits, and an ssh that keeps them ends first.
+func sshProbeWait() time.Duration {
+	return time.Duration(sshConnectSeconds+stallSeconds+5) * time.Second
+}
+
+func probeSSHLogin(ctx context.Context, env []string, url string, sshCmd, limits []string, wait time.Duration) string {
+	dest := sshDest(url)
+	// PuTTY's programs take none of the options below, so the answer stays unknown.
+	// Asking plain ssh instead could name an account git never pushes as.
+	if len(dest) == 0 || !inPath("ssh") || len(sshCmd) == 0 || !sshTakesOptions(sshCmd[0]) {
 		return "?"
 	}
-	sshCmd := strings.Fields(sshCommand)
-	if len(sshCmd) == 0 {
-		sshCmd = []string{"ssh"}
-	}
-	args := append(sshCmd[1:], "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=3", "--", target)
+	// A copy, since this runs on a look-ahead goroutine and append could write into the caller's array.
+	args := slices.Concat(sshCmd[1:], []string{"-T", "-o", "BatchMode=yes"}, limits, dest)
+	ctx, stop := context.WithTimeout(ctx, wait)
+	defer stop()
 	// Both streams: ssh writes host-key and missing-identity warnings ahead of the
 	// greeting, so it is not reliably the first line - anchoring to the whole output
 	// answered '?' for exactly the multi-key setups this exists for.
 	probe := toolCmdContext(ctx, sshCmd[0], args...)
 	probe.Env = env
-	out, _ := probe.CombinedOutput()
-	for _, line := range splitLines(string(out)) {
+	// What the ssh command started, such as a ProxyCommand, can hold the output open past the kill.
+	probe.WaitDelay = time.Second
+	said := newErrSink()
+	defer said.close()
+	probe.Stdout, probe.Stderr = said.writer(), said.writer()
+	// No exit code to read: github.com says hello and then exits 1.
+	_ = probe.Run()
+	for _, line := range splitLines(said.text()) {
 		for _, greeting := range sshGreetingREs {
 			if m := greeting.FindStringSubmatch(line); m != nil {
 				return m[1]
@@ -235,13 +495,68 @@ func probeSSHLogin(ctx context.Context, env []string, url, sshCommand string) st
 	return "?"
 }
 
-// fetchRemote fetches with --prune (stale origin/* refs would fool the existence
-// checks) and heals origin/HEAD (missing on git < 2.47, stale after an upstream
-// default-branch rename). ssh gets a connect timeout so a dead remote can't hang
-// every command for minutes; https relies on git's own timeouts. Never clobbers a
-// user-set GIT_SSH_COMMAND, and never prompts for auth - this runs before any of
-// our own checks, so an https remote we can't authenticate to would stop and ask
-// for a username mid-command.
+// Windows' own OpenSSH (9.5p2) never exits once it has written a line to a stderr
+// that is a pipe, whatever the server does next: Win32-OpenSSH#1427, an async write
+// that never completes. To NUL or a file it exits as it should. git hands ssh its
+// own stderr, so where gitsby reads what a remote reach said, on Windows it reads it
+// back from a temp file rather than a pipe. One gitsby passes its own stderr to gets
+// what git would get run by hand.
+// A var so a test can take the file path anywhere.
+var errToFile = runtime.GOOS == "windows"
+
+// errSink is where a command that reaches a remote writes what it says.
+type errSink struct {
+	buf  bytes.Buffer
+	file *os.File
+}
+
+// newErrSink makes the temp file under errToFile. Without one it falls back to the pipe.
+func newErrSink() *errSink {
+	sink := &errSink{}
+	if errToFile {
+		sink.file, _ = os.CreateTemp("", "gitsby-said-*.txt")
+	}
+	return sink
+}
+
+// newErrFile is an errSink that is a temp file on every system, for the
+// pre-command fetch, whose stderr was NUL before it was read. A pipe would make
+// the run wait on anything the fetch left running that holds it open, such as a
+// ProxyCommand, and NUL never did.
+func newErrFile() *errSink {
+	sink := &errSink{}
+	sink.file, _ = os.CreateTemp("", "gitsby-said-*.txt") // without one it falls back to the pipe
+	return sink
+}
+
+func (sink *errSink) writer() io.Writer {
+	if sink.file != nil {
+		return sink.file
+	}
+	return &sink.buf
+}
+
+// text is what the command said, read once it has ended.
+func (sink *errSink) text() string {
+	if sink.file == nil {
+		return sink.buf.String()
+	}
+	if _, err := sink.file.Seek(0, io.SeekStart); err != nil {
+		return ""
+	}
+	said, _ := io.ReadAll(sink.file) // what was read so far is all there is to go on
+	return string(said)
+}
+
+func (sink *errSink) close() {
+	if sink.file != nil {
+		_ = sink.file.Close()
+		_ = os.Remove(sink.file.Name()) // a child the kill missed can hold it on Windows; the temp folder keeps it then
+	}
+}
+
+// fetchRemote fetches with --prune and heals origin/HEAD, missing on git < 2.47 or stale
+// after a rename. Runs under remoteEnv, so no auth prompt and no hang.
 func (a *app) fetchRemote() {
 	// The one thing that moves a ref without being a step, so the runners' own
 	// invalidation never covers it. Only what reads origin/*: ahead-behind, the
@@ -254,11 +569,22 @@ func (a *app) fetchRemote() {
 	// Named, not implied: a bare 'git fetch' follows the current branch's own
 	// tracking remote, and every existence check afterwards reads origin.
 	fetch := toolCmd("git", "fetch", "--quiet", "--prune", "origin")
-	fetch.Env = env
+	// LC_ALL=C so submoduleFetchFailed can read what it said.
+	fetch.Env = append(slices.Clip(env), "LC_ALL=C")
+	said := newErrFile()
+	defer said.close()
+	fetch.Stderr = said.writer()
 	if fetch.Run() != nil {
-		a.remote.offline = true
-		a.out.status("WARNING: git fetch failed (offline?); remote info may be stale.")
-		return
+		// fetch.recurseSubmodules defaults to on-demand, so a submodule whose own
+		// remote is gone fails the fetch after origin's refs are in. git fetches
+		// submodules only once origin's fetch has worked, so that failure isn't
+		// offline, and the pull still has what it needs.
+		if !submoduleFetchFailed(said.text()) {
+			a.remote.offline = true
+			a.out.status("WARNING: git fetch failed (offline?); remote info may be stale.")
+			return
+		}
+		a.out.status("WARNING: origin was fetched, but fetching a submodule failed, so it may lack the commits origin's branches point at. 'git submodule update' fetches them once its remote answers.")
 	}
 	// Healing queries the remote again, so only when there is nothing to read:
 	// git < 2.47 never wrote one. A ref left stale by an upstream rename survives,
@@ -272,13 +598,15 @@ func (a *app) fetchRemote() {
 	}
 }
 
-// askOriginHeads asks origin itself where its branches point, for br prune's
-// delete-time check. Every branch in one answer rather than a pattern per
-// candidate: git matches patterns on this side, after origin has sent every ref
-// anyway, and a long list of them can pass Windows' command-line limit. Same
-// environment as the fetch, so no credential prompt and a connect timeout, and
-// git's own reason goes to the terminal. false means origin was not asked, which
-// says nothing about any branch.
+// submoduleFetchFailed: whether a failed fetch got as far as the submodules, from
+// the heading git prints, under LC_ALL=C, over the ones whose fetch failed.
+func submoduleFetchFailed(said string) bool {
+	return slices.Contains(splitLines(said), "Errors during submodule fetch:")
+}
+
+// askOriginHeads asks origin where its branches point, for br prune's delete check. One
+// answer for all, since a pattern list can pass Windows' command-line limit. false: not
+// asked.
 func (a *app) askOriginHeads() (map[string]string, bool) {
 	ask := toolCmd("git", "ls-remote", "--heads", "origin")
 	ask.Env = a.remoteEnv()
@@ -296,11 +624,8 @@ func (a *app) askOriginHeads() (map[string]string, bool) {
 // and pushes still go out.
 func (a *app) isOffline() bool { return a.remote.offline }
 
-// ghProtocol: which transport gh hands to git for github.com ('ssh' or 'https').
-// Host-specific, not the global default - they can disagree, and the host one is
-// what github.com operations use. Only asked for a host gh actually serves: gh's
-// preference says nothing about somebody else's git host, and asking it anyway spends
-// a process to mis-answer a question about a machine gh has never heard of.
+// ghProtocol: the transport gh hands git for this host, from the host setting, not the
+// global one. Only for a host gh serves.
 func (a *app) ghProtocol(host string) string {
 	if !isGitHubHost(host) {
 		return "https"
@@ -313,11 +638,8 @@ func (a *app) ghProtocol(host string) string {
 	})
 }
 
-// preferredProtocol: which transport a remote we set should use. The config file
-// wins because that is where the accounts live, and choosing https there is what
-// makes a second account work with no ssh key at all; gh's own setting is the
-// answer when nothing says otherwise, so an unconfigured machine behaves exactly
-// as it did before any of this existed.
+// preferredProtocol: which transport a remote we set should use. The config file wins,
+// then gh's own setting.
 func (a *app) preferredProtocol() string {
 	return a.protocolFor(a.originHost())
 }

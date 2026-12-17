@@ -1,8 +1,5 @@
-// Argument parsing: the option vocabulary, the positional slots, the grouped-noun
-// collapse, and the 'raw' passthrough prescan. Options are lowercased FIRST, then
-// the dashes stripped, so no two entry points can accept different spellings of
-// the same option. Nothing here touches the repo, so all of it can be exercised
-// on its own.
+// Argument parsing. Options are lowercased first, then the dashes stripped, so no 2
+// entry points take different spellings. Nothing here touches the repo.
 
 // Copyright © 2026 Jim Collier [ID: 2უNაɘ«҂թȹɤξπ๙¿ձϖ]
 // Licensed under The MIT License (MIT). Full text at:
@@ -21,6 +18,107 @@ func defaultOptions() options {
 	return options{fetch: true, visibility: "private"}
 }
 
+// optSpec is one of gitsby's own options. parseArgs and scanPassthrough both read
+// optSpecs, so they can't take different ones. An option with cmds is refused on any
+// other command rather than dropped. Without cmds it means something everywhere, or
+// asks for nothing a command could fail to do, like --no-fetch where nothing fetches.
+type optSpec struct {
+	shown     string   // as messages print it
+	spellings []string // lowercased, dashes stripped
+	value     bool     // takes a value, joined by '=' or as the next argument
+	cmds      []string // the commands that read it, as typed
+	set       func(o *options, v string)
+}
+
+// stagedCmds commit before they move, so --staged has something to narrow.
+var stagedCmds = []string{"pullcom", "sync", "br create", "br hotfix", "br switch", "br merge", "pr create", "release"}
+
+var optSpecs = []optSpec{
+	{shown: "-q", spellings: []string{"q", "quiet", "y", "yes"}, set: func(o *options, _ string) { o.quiet = true }},
+	{shown: "--no-fetch", spellings: []string{"no-fetch", "nofetch"}, set: func(o *options, _ string) { o.fetch = false }},
+	{shown: "--any-identity", spellings: []string{"any-identity", "anyidentity"}, set: func(o *options, _ string) { o.anyIdentity = true }},
+	{shown: "--config", spellings: []string{"config"}, value: true, set: func(o *options, v string) { o.configFile, o.configGiven = v, true }},
+	{shown: "--public", spellings: []string{"public"}, cmds: []string{"repo create"}, set: func(o *options, _ string) { o.visibility, o.sawPublic = "public", true }},
+	{shown: "--private", spellings: []string{"private"}, cmds: []string{"repo create"}, set: func(o *options, _ string) { o.visibility, o.sawPrivate = "private", true }},
+	{shown: "--direct", spellings: []string{"direct"}, cmds: []string{"sync", "br switch"}, set: func(o *options, _ string) { o.direct = true }},
+	{shown: "--staged", spellings: []string{"staged"}, cmds: stagedCmds, set: func(o *options, _ string) { o.staged = true }},
+	// The commands that commit, which is the --staged list plus the 2 that publish a
+	// directory.
+	{shown: "-m", spellings: []string{"m", "message", "msg"}, value: true, cmds: append(slices.Clone(stagedCmds), "repo create", "repo connect"),
+		set: func(o *options, v string) { o.message, o.messages = v, append(o.messages, v) }},
+}
+
+// lookupOption finds the option a lowercased, dash-stripped argument names, and
+// whether its value was joined on with '='.
+func lookupOption(t string) (spec *optSpec, joined bool) {
+	for i := range optSpecs {
+		for _, s := range optSpecs[i].spellings {
+			if t == s {
+				return &optSpecs[i], false
+			}
+			if optSpecs[i].value && strings.HasPrefix(t, s+"=") {
+				return &optSpecs[i], true
+			}
+		}
+	}
+	return nil, false
+}
+
+func (o *options) apply(spec *optSpec, v string) {
+	spec.set(o, v)
+	if o.typed == nil {
+		o.typed = map[string]bool{}
+	}
+	o.typed[spec.shown] = true
+}
+
+// checkOptionsUsed refuses an option typed for a command that doesn't read it.
+// Dropping it would make a typo look like it did what was meant, and for --staged it
+// would sweep in the edits it was typed to keep out. 'cmd' is as typed, such as
+// "br create" or "raw".
+func checkOptionsUsed(cmd string, opt options) error {
+	for _, spec := range optSpecs {
+		if spec.cmds == nil || !opt.typed[spec.shown] || slices.Contains(spec.cmds, cmd) {
+			continue
+		}
+		return usagef("%s works with %s.", spec.shown, andList(spec.cmds))
+	}
+	// Checked after the loop, so -m on a command that takes none gets that answer.
+	// git joins repeated -m as paragraphs, but here each one is a whole message or
+	// title, so all but the last would be dropped.
+	if n := len(opt.messages); n > 1 {
+		what := "commit message"
+		if cmd == "pr create" {
+			what = "title"
+		}
+		quoted := make([]string, n)
+		for i, m := range opt.messages {
+			quoted[i] = "'" + m + "'"
+		}
+		return usagef("-m given %d times: %s. Give one %s.", n, andList(quoted), what)
+	}
+	return nil
+}
+
+// andList joins words as a sentence does: "a, b and c".
+func andList(words []string) string {
+	if len(words) < 2 {
+		return strings.Join(words, "")
+	}
+	return strings.Join(words[:len(words)-1], ", ") + " and " + words[len(words)-1]
+}
+
+// typedName is the command as a person types it, for messages and the option check.
+func typedName(cmd command) string {
+	if cmd.name == "pr" {
+		if sub := strings.ToLower(cmd.arg); sub == "create" || sub == "new" || sub == "ok" {
+			return "pr " + strings.Replace(sub, "new", "create", 1)
+		}
+		return "pr"
+	}
+	return strings.Replace(cmd.name, "-", " ", 1)
+}
+
 var switchRegex = regexp.MustCompile(`^--?[^ -]`)
 
 func stripDashes(s string) string {
@@ -34,68 +132,48 @@ func stripDashes(s string) string {
 // normalized copy is for matching only, a file name or message keeps its case.
 func afterEq(arg string) string { return arg[strings.Index(arg, "=")+1:] }
 
-// parseArgs fills the option and positional state. 'info' names an information
-// option - help, version, about or donate - asked for from any position: '<noun>
-// <verb> --help' is the reflex every git user has, and slot 1 always holds a real
-// command, so nothing can be shadowed. -v is deliberately not an option here - it
-// must not turn a mutating command into a silent no-op.
+// parseArgs fills the option and positional state. 'info' is help, version, about or
+// donate, from any position. -v is no option here, so it can't make a mutating command a
+// no-op.
 func parseArgs(argv []string) (opt options, cmd command, info string, err error) {
 	const maxPositional = 5
 	opt = defaultOptions()
 	cmd = command{mutating: true}
-	lastSwitch := ""
-	expectingValue := false
+	lastSwitch := ""     // as typed, for the missing-value refusal
+	var pending *optSpec // an option still waiting for its value
+	endOpts := false     // past '--', where everything is positional
 	positional := 0
 	for _, arg := range argv {
 		switch {
-		case expectingValue:
+		case pending != nil:
 			// A value we are already waiting for wins over the option test:
-			// '-m -Wall added' is a commit message, and there is no other way to
-			// write one starting with '-'.
-			switch lastSwitch {
-			case "m", "message", "msg":
-				opt.message = arg
-			case "config":
-				opt.configFile, opt.configGiven = arg, true
-			}
-			expectingValue = false
-		case switchRegex.MatchString(arg):
+			// '-m -Wall added' is a commit message.
+			opt.apply(pending, arg)
+			pending = nil
+		case arg == "--" && !endOpts:
+			endOpts = true
+		case !endOpts && switchRegex.MatchString(arg):
 			t := stripDashes(strings.ToLower(arg))
-			lastSwitch = t
-			switch {
-			case t == "h" || t == "help":
+			lastSwitch = arg
+			switch t {
+			case "h", "help":
 				return opt, cmd, "help", nil
-			case t == "version" || t == "ver":
+			case "version", "ver":
 				return opt, cmd, "version", nil
-			case t == "about" || t == "donate":
+			case "about", "donate":
 				return opt, cmd, t, nil
-			case t == "q" || t == "quiet" || t == "y" || t == "yes":
-				opt.quiet = true
-			case t == "no-fetch" || t == "nofetch":
-				opt.fetch = false
-			case t == "offline":
+			case "offline":
 				// Old spelling of --no-fetch, and a lie: it never stopped a push.
 				return opt, cmd, "", usagef("There is no --offline option. Offline is a state gitsby finds by trying, not one you declare; use --no-fetch to skip the pre-command fetch (pushes still go out).")
-			case t == "public":
-				opt.visibility, opt.sawPublic = "public", true
-			case t == "private":
-				opt.visibility, opt.sawPrivate = "private", true
-			case t == "any-identity" || t == "anyidentity":
-				opt.anyIdentity = true
-			case t == "direct":
-				opt.direct = true
-			case t == "staged":
-				opt.staged = true
-			case strings.HasPrefix(t, "m=") || strings.HasPrefix(t, "message=") || strings.HasPrefix(t, "msg="):
-				opt.message = afterEq(arg)
-			case strings.HasPrefix(t, "config="):
-				opt.configFile, opt.configGiven = afterEq(arg), true
-			case t == "m" || t == "message" || t == "msg":
-				expectingValue = true
-			case t == "config":
-				expectingValue = true
-			default:
+			}
+			spec, joined := lookupOption(t)
+			switch {
+			case spec == nil:
 				return opt, cmd, "", usagef("Unexpected option in this context: '%s'.", arg)
+			case spec.value && !joined:
+				pending = spec
+			default:
+				opt.apply(spec, afterEq(arg))
 			}
 		default:
 			positional++
@@ -116,10 +194,15 @@ func parseArgs(argv []string) (opt options, cmd command, info string, err error)
 			}
 		}
 	}
-	if expectingValue {
-		return opt, cmd, "", usagef("Never received a parameter for switch '--%s'.", lastSwitch)
+	if pending != nil {
+		return opt, cmd, "", usagef("%s needs a value.", lastSwitch)
 	}
 	return opt, cmd, "", nil
+}
+
+// twoMessages refuses a typed message beside -m, since one of the 2 would be dropped.
+func twoMessages(what, typed, flag string) error {
+	return usagef("Two %ss given: '%s', and -m '%s'. Give one.", what, typed, flag)
 }
 
 // collapseCommand folds '<noun> <verb>' to one internal token and shifts the
@@ -130,11 +213,9 @@ func collapseCommand(cmd command) (command, error) {
 	if strings.Contains(cmd.name, "-") {
 		return cmd, usagef("Unknown command '%s'. Run '%s' with no arguments for a list.", cmd.name, meName)
 	}
-	// The one prefix ladder in the tool, and deliberately so: this is the command
-	// you type all day, and its tail is the half nobody recalls exactly. Nothing
-	// else here is prefix-tolerant - don't spread it for consistency. 'update' is
-	// the 2.1.0 name; 'pull' is safe because the bare pull command is gone, and an
-	// alias onto this one cannot skip the commit the way that one could.
+	// The one prefix ladder in the tool, since this is the command typed all day. Don't
+	// spread it. 'update' is the 2.1.0 name; 'pull' is safe, since the bare pull is
+	// gone.
 	switch cmd.name {
 	case "update", "pull", "pullc", "pullco", "pullcom", "pullcomm", "pullcommi", "pullcommit":
 		cmd.name = "pullcom"
@@ -156,13 +237,25 @@ func collapseCommand(cmd command) (command, error) {
 		case "url":
 			cmd.name = "repo-url"
 		case "":
-			return cmd, syntaxUsage("", "repo <clone <url> [directory] | create <owner/name> | connect [url | owner/name] | url [https|ssh]>",
-				repoURLDef("<url>"),
-				repoDirDef(),
-				repoOwnerNameDef(),
-				placeholder{"[https|ssh]", "Switches origin to that kind of address. Without it, 'repo url' shows which one origin uses."})
+			return cmd, nounRefusal("repo")
 		default:
 			return cmd, usagef("Unknown 'repo' subcommand '%s'. One of: clone, create, connect, url.", cmd.arg)
+		}
+	case "pr":
+		// The flat name stays 'pr', since the rest reads the verb from pr.sub. Only the
+		// word is settled here, so an unknown one is refused the way the other nouns'
+		// are.
+		shift = false
+		switch sub := strings.ToLower(cmd.arg); {
+		case sub == "" || sub == "list":
+			cmd.arg = ""
+		case sub == "create" || sub == "new":
+			cmd.arg = "create"
+		case sub == "ok":
+			cmd.arg = "ok"
+		case prNumRE.MatchString(sub):
+		default:
+			return cmd, usagef("Unknown 'pr' subcommand '%s'. One of: list, create, ok, or a pull request number.", cmd.arg)
 		}
 	case "account", "acct":
 		switch strings.ToLower(cmd.arg) {
@@ -209,7 +302,7 @@ func collapseCommand(cmd command) (command, error) {
 func sortCommand(cmd command, opt *options) (command, error) {
 	switch cmd.name {
 	case "status", "whoami", "br-list":
-		// br list's extra lands in cmd.arg too, after the noun shift, so one test
+		// br list's extra goes in cmd.arg too, after the noun shift, so one test
 		// covers both.
 		cmd.mutating = false
 		if cmd.arg != "" {
@@ -249,6 +342,9 @@ func sortCommand(cmd command, opt *options) (command, error) {
 			if cmd.arg3 != "" {
 				return cmd, usagef("Unexpected extra argument '%s'; quote your title.", cmd.arg3)
 			}
+			if opt.message != "" && cmd.arg2 != "" {
+				return cmd, twoMessages("title", cmd.arg2, opt.message)
+			}
 		case "ok":
 		default:
 			// A number, or nothing. Either way there is no third word.
@@ -258,6 +354,9 @@ func sortCommand(cmd command, opt *options) (command, error) {
 			}
 		}
 	case "pullcom", "sync", "br-merge":
+		if opt.message != "" && cmd.arg != "" {
+			return cmd, twoMessages("commit message", cmd.arg, opt.message)
+		}
 		if opt.message == "" {
 			opt.message = cmd.arg
 		}
@@ -274,6 +373,16 @@ func sortCommand(cmd command, opt *options) (command, error) {
 	case "br-create", "br-hotfix", "br-switch", "release", "repo-create", "repo-connect":
 		if cmd.arg2 != "" {
 			return cmd, usagef("Unexpected extra argument '%s'.", cmd.arg2)
+		}
+		// After '--' the target can start with a dash. The account lookup and the probe
+		// both hand it to git or gh, which would take it as an option, so it goes here,
+		// ahead of all of them.
+		switch {
+		case !strings.HasPrefix(cmd.arg, "-"):
+		case cmd.name == "repo-create":
+			return cmd, usagef("'%s' starts with a dash, and a GitHub 'owner/name' can't, so gh would read it as an option.", cmd.arg)
+		case cmd.name == "repo-connect":
+			return cmd, usagef("'%s' starts with a dash, so git would read it as an option rather than a remote. A folder by that name can be given as ./%s.", cmd.arg, cmd.arg)
 		}
 	case "repo-url":
 		// Bare is the read-only "what is it now"; naming a transport is what makes
@@ -296,65 +405,62 @@ func sortCommand(cmd command, opt *options) (command, error) {
 	return cmd, nil
 }
 
-// scanPassthrough spots 'raw <tool>' ahead of the main parser, because past the
-// tool name the arguments belong to the tool: a '-q' there is its own flag, not
-// ours. Ours come first. The whole option vocabulary is taken here, spelled and
-// normalized the same way as the main parser; the ones with nothing to act on in
-// a passthrough are inert. -h and -v fall through on purpose - they mean show
-// help or the version, which is the main parser's job.
+// scanPassthrough spots 'raw <tool>' ahead of the main parser, since past the tool name
+// the arguments are the tool's. -h and -v fall through to the main parser.
 func scanPassthrough(argv []string, opt *options) (string, []string, error) {
 	tool := ""
 	var ptArgs []string
-	wantConfig, wantTool, wantValue := false, false, false
+	var pending *optSpec
+	wantTool, endOpts := false, false
 scan:
 	for _, arg := range argv {
 		switch {
 		case tool != "":
 			ptArgs = append(ptArgs, arg)
-		case wantConfig:
-			opt.configFile, opt.configGiven = arg, true
-			wantConfig = false
-		case wantValue:
-			wantValue = false
+		case pending != nil:
+			opt.apply(pending, arg)
+			pending = nil
 		case wantTool:
+			// 'raw --help' is a question about raw, for the main parser to answer.
+			if t := stripDashes(strings.ToLower(arg)); t == "h" || t == "help" {
+				wantTool = false
+				break scan
+			}
 			// Past the tool name every option is the tool's, so one typed here is
 			// ours arriving too late - not a subcommand nobody has heard of.
 			if strings.HasPrefix(arg, "-") {
-				return "", nil, syntaxUsage("'"+arg+"' is an option, and "+meName+"'s own options come before 'raw'.", rawSyntax, rawDefs()...)
+				return "", nil, usageOf("raw").refuse("'" + arg + "' is an option, and " + meName + "'s own options come before 'raw'.")
 			}
 			if !slices.Contains(rawTools, arg) && arg != "tea-cli" {
 				return "", nil, usagef("Unknown 'raw' subcommand '%s'. One of: %s.", arg, strings.Join(rawTools, ", "))
 			}
 			tool, wantTool = arg, false
+		case arg == "--" && !endOpts:
+			endOpts = true
 		case arg == "raw":
 			wantTool = true
-		case !strings.HasPrefix(arg, "-"):
+		case !strings.HasPrefix(arg, "-") || endOpts:
 			break scan
 		default:
-			o := stripDashes(strings.ToLower(arg))
+			// Anything not in the table, -h and -v among them, is the main parser's.
+			spec, joined := lookupOption(stripDashes(strings.ToLower(arg)))
 			switch {
-			case o == "q" || o == "quiet" || o == "y" || o == "yes":
-				opt.quiet = true
-			case o == "config":
-				wantConfig = true
-			case strings.HasPrefix(o, "config="):
-				opt.configFile, opt.configGiven = afterEq(arg), true
-			case o == "no-fetch" || o == "nofetch":
-			case o == "any-identity" || o == "anyidentity":
-				opt.anyIdentity = true
-			case o == "direct":
-			case o == "public" || o == "private":
-			case o == "staged":
-			case o == "m" || o == "message" || o == "msg":
-				wantValue = true
-			case strings.HasPrefix(o, "m=") || strings.HasPrefix(o, "message=") || strings.HasPrefix(o, "msg="):
-			default:
+			case spec == nil:
 				break scan
+			case spec.value && !joined:
+				pending = spec
+			default:
+				opt.apply(spec, afterEq(arg))
 			}
 		}
 	}
 	if wantTool {
-		return "", nil, syntaxUsage("", rawSyntax, rawDefs()...)
+		return "", nil, usageOf("raw").refuse("")
+	}
+	if tool != "" {
+		if err := checkOptionsUsed("raw", *opt); err != nil {
+			return "", nil, err
+		}
 	}
 	return tool, ptArgs, nil
 }
@@ -364,12 +470,3 @@ scan:
 // which never reads the GIT_CONFIG_* the account is applied through. tea is also
 // taken as 'tea-cli', Debian's name for it.
 var rawTools = []string{"git", "gh", "tea", "glab", "lazygit", "tig"}
-
-const rawSyntax = "raw <tool> <arguments ...>"
-
-func rawDefs() []placeholder {
-	return []placeholder{
-		{"<tool>", "One of " + strings.Join(rawTools, ", ") + ", run as the account this folder belongs to."},
-		{"<arguments ...>", "Handed to that tool unchanged."},
-	}
-}

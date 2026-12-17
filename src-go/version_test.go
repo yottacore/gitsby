@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/yottacore/gitsby/internal/kit/buildinfo"
 )
 
 func TestCrockfordBase32(t *testing.T) { // [dbshz]
@@ -33,15 +35,26 @@ func TestCrockfordBase32(t *testing.T) { // [dbshz]
 		{52596000, "1j5390"}, // year 2100
 	}
 	for _, tc := range tests {
-		if got := crockfordBase32(tc.n); got != tc.want {
-			t.Errorf("crockfordBase32(%d) = %q, want %q", tc.n, got, tc.want)
+		if got := buildinfo.BuildNumber(time.Unix(946684800+tc.n*60, 0)); got != tc.want {
+			t.Errorf("buildinfo.BuildNumber(minute %d) = %q, want %q", tc.n, got, tc.want)
 		}
 	}
 }
 
 func TestCrockfordAlphabetOmitsAmbiguousLetters(t *testing.T) { // [dbsj0]
-	if len(crockford32) != 32 {
-		t.Fatalf("alphabet is %d characters, want 32", len(crockford32))
+	// Kit's alphabet is private. Minutes 32 to 63 are "1" then each of its letters, in order, if the base is 32.
+	var b strings.Builder
+	for n := int64(32); n < 64; n++ {
+		s := buildinfo.BuildNumber(time.Unix(946684800+n*60, 0))
+		if len(s) != 2 || s[0] != '1' {
+			t.Fatalf("buildinfo.BuildNumber(minute %d) = %q, want \"1\" and one letter", n, s)
+		}
+		b.WriteString(s[1:])
+	}
+	crockford32 := b.String()
+	// The test IDs, past build numbers and test-id.bash all use this exact order, so a swap breaks them.
+	if want := "0123456789abcdefghjkmnpqrstvwxyz"; crockford32 != want {
+		t.Errorf("alphabet is %q, want %q", crockford32, want)
 	}
 	for _, c := range "ilou" {
 		if strings.ContainsRune(crockford32, c) {
@@ -69,8 +82,12 @@ func TestBuildNumber(t *testing.T) { // [dbsj1]
 	defer func() { buildEpoch = saved }()
 	for _, tc := range tests {
 		buildEpoch = tc.stamp
-		if got := buildNumber(); got != tc.want {
-			t.Errorf("buildNumber() with stamp %q = %q, want %q", tc.stamp, got, tc.want)
+		at, ok := buildinfo.Epoch(buildEpoch)
+		if ok != (tc.want != "") {
+			t.Errorf("buildinfo.Epoch(%q) ok = %v, want %v", tc.stamp, ok, tc.want != "")
+		}
+		if got := buildinfo.BuildNumber(at); got != tc.want {
+			t.Errorf("buildinfo.BuildNumber(buildinfo.Epoch(%q)) = %q, want %q", tc.stamp, got, tc.want)
 		}
 	}
 }
@@ -87,6 +104,28 @@ func TestVersionTextOmitsAnUnstampedBuild(t *testing.T) { // [dbsj2]
 	buildEpoch = "1787000000"
 	if got := versionText(); got != "v2.1.0 build dbd05" {
 		t.Errorf("stamped versionText() = %q, want %q", got, "v2.1.0 build dbd05")
+	}
+}
+
+// A stamp that isn't a commit time shows no build number, and no date, rather than
+// "0" or one from a time before 2000. cicd.bash stamps 0 when git log fails, and the
+// kit's own tests of this never run here (2026112820235332).
+func TestVersionTextOmitsAnUnreadableStamp(t *testing.T) { // [dg0n6]
+	savedEpoch, savedVer := buildEpoch, version
+	defer func() { buildEpoch, version = savedEpoch, savedVer }()
+	for _, ver := range []string{"2.1.0", "2.1.0-12-ga12019f"} {
+		version = ver
+		for _, stamp := range []string{"0", "-1", "abc", "17x", "1787000000.5", " 1787000000", "946684799", "315532800"} {
+			buildEpoch = stamp
+			if got := versionText(); got != "v"+ver {
+				t.Errorf("versionText() with stamp %q at %q = %q, want %q", stamp, ver, got, "v"+ver)
+			}
+		}
+	}
+	// 2000-01-01 itself is minute 0, a real build number, so the cutoff is there and no later.
+	version, buildEpoch = "2.1.0", "946684800"
+	if got := versionText(); got != "v2.1.0 build 0" {
+		t.Errorf("versionText() at 2000-01-01 = %q, want %q", got, "v2.1.0 build 0")
 	}
 }
 

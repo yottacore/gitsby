@@ -7,7 +7,7 @@
 
 Canonical coding style for this project's Go, Bash, and PowerShell. For contribution process, see [contributing.md](contributing.md).
 
-Scope: the product itself is Go now. Go's *formatting* is `gofmt` - the lint stage runs it in list mode and gates on any file it would reformat, so layout is not written down here - but the conventions the formatter can't see are, below. The Bash and PowerShell sections govern the frozen, read-only scripts in `legacy/` and the pipeline's own scripts under `cicd/`.
+Scope: The product itself is Go now. Go's *formatting* is `gofmt` - the lint stage runs it in list mode and gates on any file it would reformat, so layout is not written down here - but the conventions the formatter can't see are, below. The Bash and PowerShell sections govern the frozen, read-only scripts in `legacy/` and the pipeline's own scripts under `cicd/`.
 
 <!-- TOC ignore:true -->
 ## Table of contents
@@ -44,6 +44,8 @@ Scope: the product itself is Go now. Go's *formatting* is `gofmt` - the lint sta
 
 - Terse. Explain *why*, not *what*. Don't restate the next line of code.
 
+- No line length limit, for code or comments. A long comment may be wrapped where it reads best, never at a fixed column, so its lines come out uneven. A comment wrapped at a fixed column gets rewrapped when it is next edited, not in a sweep.
+
 - No decorative flair or banner dividers. (The one exception: full-width section-rule comments between major blocks.)
 
 - The file header carries purpose, copyright, and license, in the existing format: `©` copyright line, license name and URL, SPDX identifier.
@@ -72,7 +74,7 @@ Scope: the product itself is Go now. Go's *formatting* is `gofmt` - the lint sta
 
 - No goroutines or channels without a measured reason. This program's life is spent waiting on `git`; concurrency here buys latency bugs, not speed. Where a measurement does call for it, as with the account probes that each wait on the network, guard shared state with a `sync.Mutex` rather than a channel. Every goroutine gets a clear way out, through a `context.Context` where it can be cancelled, and the tests run with `-race` and fail on one still running when they end.
 
-- Package-level variables are for what Go can't make a constant: compiled regexps, `errors.New` sentinels, read-only lookup tables, and strings the linker sets with `-X`. Nothing at package level changes after startup. Run state lives on the struct that owns the run.
+- Package-level variables are for what Go can't make a constant: compiled regexps, `errors.New` sentinels, read-only lookup tables, and strings the linker sets with `-X`. Nothing at package level changes after startup, except a cache of a pure lookup, such as `toolCache` and `sshConfigCache`. It is keyed on all its inputs, filled lazily, guarded by a `sync.Mutex`, and never read as repo state. Run state lives on the struct that owns the run.
 
 - Keep interfaces small and define them where they are consumed. Accept an interface, return a concrete type. Don't introduce one until a second implementation exists or a test needs a seam.
 
@@ -158,11 +160,11 @@ Each of these has cost this pipeline or a sister one a silent failure.
 
 - Prefer the pipeline and cmdlets over manual loops when readable. Use `foreach ($x in $y) {}` for complex per-item logic. Avoid array `+=` in loops (O(n^2) recopy); use a `List[T]` or collect pipeline output.
 
-- Quote deliberately: single quotes for literals, double quotes only when interpolating. Brace variables in strings when ambiguous: `"${name}"`.
+- Quote deliberately: Single quotes for literals, double quotes only when interpolating. Brace variables in strings when ambiguous: `"${name}"`.
 
 - Comment-based help (`.SYNOPSIS`/`.PARAMETER`/`.EXAMPLE`) at script level, and on exported/public functions. Private helpers inside a script take a terse `##` comment instead - full help blocks on every internal function would bury the code.
 
-- Cross-platform: target PowerShell 7+ (`pwsh`). Don't assume Windows-only cmdlets or paths. Use `Join-Path` and `$PSScriptRoot`, not hardcoded separators.
+- Cross-platform: Target PowerShell 7+ (`pwsh`). Don't assume Windows-only cmdlets or paths. Use `Join-Path` and `$PSScriptRoot`, not hardcoded separators.
 
 - Must pass PSScriptAnalyzer clean (settings, if any, live in `PSScriptAnalyzerSettings.psd1`).
 

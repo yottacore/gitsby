@@ -3,27 +3,29 @@
 #  shellcheck enable=require-variable-braces  ## Every expansion braced: "${var}", not "$var".
 
 ##	Purpose:
-##		- Mints the ID a new test carries, and checks that every test has one.
+##		- Mints the ID a new test gets, and checks that every test has one.
 ##		- An ID is the whole minutes from 2000-01-01 UTC to when the test was written,
 ##		  in lowercase Crockford base 32 (0-9, a-z less i, l, o, u). Five characters
 ##		  until 2063, and IDs of one length sort by age in a plain byte sort. A minute
 ##		  another test already has goes to the next free one.
-##		- A suite check carries it at the front of its label, as "[<id>] label". A
+##		- A suite check has it at the front of its label, as "[<id>] label". A
 ##		  pass/fail pair written out by hand is one check, so its fOk and fFail
-##		  (fBad in parity) share one. A Go test carries it on its func line, as a
-##		  trailing "// [<id>]". A spawn-count measure carries it like a suite check.
+##		  (fBad in parity) share one. A Go test has it on its func line, as a
+##		  trailing "// [<id>]". A spawn-count measure has it like a suite check.
 ##		- A check inside a loop is one test, so every pass of the loop reports the
 ##		  same ID.
 ##	Syntax:
 ##		test-id.bash [--at DATE] [-n COUNT] [--root DIR]
 ##		test-id.bash --check [-q] [--root DIR]
-##		test-id.bash --list [--root DIR] WHAT...
+##		test-id.bash --list [--root DIR] [--rev REV] WHAT...
 ##		  --at DATE   mint for DATE instead of now, in any form 'date -d' reads
 ##		  -n COUNT    mint COUNT IDs, each the next free minute after the last
 ##		  --check     fail on a test with no ID, or an ID used twice
 ##		  --list      print "<id> <label>" for each test in WHAT, once each: a suite script's
 ##		              path from the repo root, 'go' for the Go tests and fuzz targets, or
 ##		              'gofuzz' for the fuzz targets alone
+##		  --rev REV   with --list, read the suite scripts as they are at the git revision
+##		              REV, leaving out one that isn't there
 ##		  -q          print findings only
 ##		  --root DIR  tree to check (default: the repo this script sits in)
 ##	Exit: 0 clean, 1 findings, 2 bad usage.
@@ -36,14 +38,14 @@
 
 
 if (( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] < 404 )); then
-	printf '%s\n' "${0##*/}: needs bash 4.4 or newer, and this is bash ${BASH_VERSION}. On macOS, install one with 'brew install bash' and put it first on PATH." >&2; exit 1
+	printf '%s\n' "${0##*/}: Needs bash 4.4 or newer, and this is bash ${BASH_VERSION}. On macOS, install one with 'brew install bash' and put it first on PATH." >&2; exit 1
 fi
 set -Eeuo pipefail
 
 meDir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd -- "${meDir}/../.." && pwd)"
 fUsage(){ printf '%s\n' "$*" >&2; exit 2; }
-at=""; check=0; quiet=0; list=0; listWhat=(); count=1
+at=""; rev=""; check=0; quiet=0; list=0; listWhat=(); count=1
 suites=(cicd/test.bash cicd/fuzz.bash cicd/parity.bash cicd/utility/spawn-count.bash)
 while [[ $# -gt 0 ]]; do
 	case "$1" in
@@ -53,6 +55,7 @@ while [[ $# -gt 0 ]]; do
 		-q)        quiet=1 ;;
 		-n)        count="${2:?-n needs a count}"; shift ;;
 		--root)    root="${2:?--root needs a directory}"; shift ;;
+		--rev)     rev="${2:?--rev needs a revision}"; shift ;;
 		-h|--help) grep -E '^##' "$0" | sed 's/^##\t\?//'; exit 0 ;;
 		-*)        fUsage "Unknown option: $1 (try --help)" ;;
 		*)         ((list)) || fUsage "Unknown option: $1 (try --help)"; listWhat+=("$1") ;;
@@ -70,6 +73,7 @@ fBase32(){
 
 if ((check && list)); then fUsage "test-id: --check and --list are separate runs; give one."; fi
 if ((list && ! ${#listWhat[@]})); then fUsage "test-id: --list needs a suite, 'go' or 'gofuzz'"; fi
+if [[ -n "${rev}" ]] && ((! list)); then fUsage "test-id: --rev goes with --list"; fi
 
 ## One line per test: "<id or -> <kind> <file>:<line>", then a tab and its label. Kind is ok or
 ## fail for the two halves of a hand-written pair, and check for everything else. A label that
@@ -85,6 +89,7 @@ fSites(){
 			gofuzz) goPat='^func Fuzz[A-Za-z0-9_]*[(]' ;;
 			*)      goPat="" ;;
 		esac
+		if [[ -n "${goPat}" && -n "${rev}" ]]; then fUsage "test-id: --rev reads suite scripts only, not '${f}'"; fi
 		if [[ -n "${goPat}" ]]; then
 			[[ -d "${root}/src-go" ]] || continue
 			while IFS= read -r f; do
@@ -99,8 +104,12 @@ fSites(){
 			continue
 		fi
 		f="${f#"${root}/"}"
-		[[ -f "${root}/${f}" ]] || { ((! list)) || { printf '%s\n' "test-id: no suite at ${f}" >&2; return 2; }; continue; }
-		FILE="${f}" awk '
+		if [[ -n "${rev}" ]]; then
+			git -C "${root}" cat-file -e "${rev}:${f}" 2>/dev/null || continue
+		else
+			[[ -f "${root}/${f}" ]] || { ((! list)) || { printf '%s\n' "test-id: No suite at ${f}" >&2; return 2; }; continue; }
+		fi
+		fSuiteText "${f}" | FILE="${f}" awk '
 			/^[[:space:]]*#/ { next }
 			{
 				s = $0
@@ -118,9 +127,10 @@ fSites(){
 					if (match(label, /^([^"\\]|\\.)*/)) label = substr(label, 1, RLENGTH)
 					print id, kind, ENVIRON["FILE"] ":" NR "\t" label
 				}
-			}' "${root}/${f}"
+			}'
 	done
 }
+fSuiteText(){ if [[ -n "${rev}" ]]; then git -C "${root}" show "${rev}:$1"; else cat -- "${root}/$1"; fi ;}
 
 if ((! check && ! list)); then
 	[[ "${count}" =~ ^[1-9][0-9]*$ ]] || fUsage "test-id: -n takes a count of 1 or more"
@@ -151,10 +161,10 @@ if ((list)); then
 fi
 
 sites="$(fSites)"
-if [[ -z "${sites}" ]]; then echo "test-id: found no tests under ${root}"; exit 1; fi
+if [[ -z "${sites}" ]]; then echo "test-id: Found no tests under ${root}"; exit 1; fi
 findings=""
 missing="$(awk '$1 == "-" { print "  " $3 }' <<< "${sites}")"
-if [[ -n "${missing}" ]]; then findings+="test-id: tests with no ID (mint one with cicd/utility/test-id.bash):"$'\n'"${missing}"$'\n'; fi
+if [[ -n "${missing}" ]]; then findings+="test-id: Tests with no ID (mint one with cicd/utility/test-id.bash):"$'\n'"${missing}"$'\n'; fi
 badForm="$(awk '$1 != "-" && $1 !~ /^[0-9abcdefghjkmnpqrstvwxyz]{5}$/ { print "  " $3 ": [" $1 "]" }' <<< "${sites}")"
 if [[ -n "${badForm}" ]]; then findings+="test-id: IDs that are not five lowercase Crockford base-32 characters:"$'\n'"${badForm}"$'\n'; fi
 ## An ID may appear twice only as an fOk and the fFail right after it, in the same file.
@@ -172,7 +182,7 @@ dupes="$(awk '$1 != "-" { n[$1]++; k[$1] = k[$1] " " $2; w[$1] = w[$1] " " $3 }
 if [[ -n "${dupes}" ]]; then findings+="test-id: IDs used by more than one test:"$'\n'"${dupes}"$'\n'; fi
 
 if [[ -n "${findings}" ]]; then printf '%s' "${findings}"; exit 1; fi
-((quiet)) || echo "test-id: every test has its own ID ($(awk '{ print $1 }' <<< "${sites}" | LC_ALL=C sort -u | grep -c .) tests)"
+((quiet)) || echo "test-id: Every test has its own ID ($(awk '{ print $1 }' <<< "${sites}" | LC_ALL=C sort -u | grep -c .) tests)"
 exit 0
 
 
@@ -184,3 +194,4 @@ exit 0
 ##		- 20261025 JC: --list prints each test's ID and label for the suites named, so cicd.bash --list can say what a run would check.
 ##		- 20261026 JC: IDs are minutes since 2000 in Crockford base 32, and every old one was converted from the time it held. A taken minute goes to the next free one. -n mints several.
 ##		- 20261107 JC: Errors go through fUsage.
+##		- 20261111 JC: --rev lists the tests a suite had at a git revision, for backlog-check.bash.

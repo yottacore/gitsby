@@ -12,6 +12,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -36,16 +37,19 @@ type acctRule struct {
 type config struct {
 	loaded   bool
 	values   map[string]string
-	paths    []acctRule     // 'path' rules: absolute folder claims only; anything else is in unknown
-	segments []acctRule     // 'pathContains' rules: machine-free folder-name runs
-	unknown  []string       // named but not understood - reported, never silent
-	order    []string       // accounts in declaration order, for ones with keys but no folder rule
-	file     string         // named by the identity block when the file held keys nothing reads
-	doc      *shcl.Document // the file as parsed, for 'account set' to edit; nil for a flat file or none
-	flat     bool           // the old 'key = value' layout: read as it always was, rewritten by the first edit
-	raw      string         // the file as read, so an edit can tell it changed since
+	paths    []acctRule      // 'path' rules: absolute folder claims only; anything else is in unknown
+	segments []acctRule      // 'pathContains' rules: machine-free folder-name runs
+	unknown  []string        // named but not understood - reported, never silent
+	badHost  map[string]bool // accounts whose 'host' was ignored, which then bank nowhere
+	order    []string        // accounts in declaration order, for ones with keys but no folder rule
+	file     string          // named by the identity block when the file held keys nothing reads
+	doc      *shcl.Document  // the file as parsed, for 'account set' to edit; nil for a flat file or none
+	flat     bool            // the old 'key = value' layout: read as it always was, rewritten by the first edit
+	raw      string          // the file as read, so an edit can tell it changed since
 
 	migration *formatMigration // set when the file was in an older SHCL format
+	newer     int              // the SHCL format the file names, when newer than this build's; 0 otherwise
+	newerSaid bool
 }
 
 func isWindows() bool { return runtime.GOOS == "windows" }
@@ -118,7 +122,7 @@ func sshKeyArg(value string) string {
 
 // sshKeyCommand is the ssh command for an account's key, for GIT_SSH_COMMAND and
 // for core.sshCommand alike. IdentitiesOnly, or ssh offers every key the agent
-// holds and the server picks the first that authenticates - on a two-account
+// has and the server picks the first that authenticates - on a two-account
 // machine a coin toss.
 func sshKeyCommand(value string) string {
 	return "ssh -i " + sshKeyArg(value) + " -o IdentitiesOnly=yes"
@@ -163,12 +167,9 @@ func isAbsFolderFor(goos, p string) bool {
 	return strings.HasPrefix(p, "/")
 }
 
-// folderRuleProblem says why a 'path' value cannot be a folder rule, or "" when it
-// can. A relative value has nothing to be relative to once it sits in a file:
-// gitsby measured one from wherever a command ran, and git measures './' from the
-// folder holding its config - home - so 'path: .' bound every repo under home.
-// String work only, never canonPath's output: resolveLinks asks the disk about a
-// relative value from the current directory, and the answer changes with it.
+// folderRuleProblem says why a 'path' value can't be a folder rule, or "". A relative
+// one has nothing to be relative to in a file. String work only, since resolveLinks
+// reads the disk.
 func folderRuleProblem(value string) string {
 	// Slashes folded again after the '~': a native Windows home comes back as
 	// 'C:\Users\x', which the drive test would otherwise read as no drive at all.
@@ -225,16 +226,10 @@ func canonPath(p string) string {
 	return p
 }
 
-// resolveLinks settles symlink and junction spellings through the nearest
-// ancestor that exists, then puts the rest of the path back on - a clone target
-// need not exist yet, which is why it can't just resolve the whole thing.
-//
-// Every platform, not just Windows. 'git rev-parse --show-toplevel' answers with
-// the tree's real path, so a rule written the way you type it - through a
-// symlinked home, a synced folder, a stable name pointing at a dated one - was
-// compared against the resolved spelling and never matched. Nothing said so
-// either: the folder is real, so the "this rule can never match" note stayed
-// quiet, and a run acted as the wrong account while the listing looked right.
+// resolveLinks settles symlink and junction spellings through the nearest ancestor that
+// exists, since a clone target need not exist. Every platform, since rev-parse answers
+// with the real path and a rule typed through a link never matched. Junctions only
+// resolve because of the godebug pair in go.mod.
 func resolveLinks(p string) string {
 	head, tail := p, ""
 	for head != "" && strings.Contains(head, "/") {
@@ -268,23 +263,23 @@ func resolveLinks(p string) string {
 	return strings.TrimRight(resolved, "/") + "/" + tail
 }
 
-// absDir puts a relative path on the current directory, so a folder rule sees the
-// same spelling it would for a folder we were standing in. Folded first, because
-// '/c/x' is already absolute on Windows and joining it to the cwd would bury it.
+// absDir is a typed folder in full as a folder rule sees it, from the same typedAbs the clone's File line uses, so the account and the clone agree on where it goes.
 func absDir(p string) string {
-	if p = canonPath(p); p == "" {
+	if p == "" {
 		return ""
 	}
-	if !filepath.IsAbs(p) {
-		wd, err := os.Getwd()
-		if err != nil {
-			return p
-		}
-		p = wd + "/" + p
+	full, err := typedAbs(p)
+	if err != nil {
+		return canonPath(p)
 	}
-	// '..' has to go before a rule sees it, or a destination reached by climbing out
-	// of one tree still reads as a folder inside it.
-	return canonPath(filepath.ToSlash(filepath.Clean(p)))
+	// '..' has to go before a rule sees it, or a destination reached by climbing out of one tree still reads as a folder inside it. Abs cleans it.
+	return canonPath(filepath.ToSlash(full))
+}
+
+// typedAbs is where git puts a folder typed on its command line: filepath.Abs of the path as typed, so on Windows \foo is on the current drive's root and C:foo in that drive's current folder. Nothing is folded first, since git folds neither '~' nor an MSYS '/j/x', which is the current drive's \j\x and not drive J (2026120313540293).
+func typedAbs(p string) (string, error) {
+	// Native separators, since wine reads a /-led path as a Unix one, on Z:.
+	return filepath.Abs(filepath.FromSlash(p))
 }
 
 // canonSegment folds a 'pathContains' run of folder names the same way canonPath
@@ -302,12 +297,8 @@ func canonSegment(s string) string {
 	return s
 }
 
-// resolveConfigFile picks the file to read: the first candidate that exists, or nothing.
-// A file named explicitly must exist - naming one that isn't there is a typo, not
-// a fallback - and it is asked whether the option was TYPED, not whether it has a
-// value: '--config ""' falling back to the default file would act as the wrong
-// identity, quietly. An empty GITSBY_CONFIG is left alone deliberately - an unset
-// environment variable and an empty one are the same thing, unlike a typed option.
+// resolveConfigFile picks the first candidate that exists, or nothing. A typed --config
+// must exist, even empty; an empty GITSBY_CONFIG counts as unset.
 func (o options) resolveConfigFile() (string, error) {
 	if o.configGiven {
 		switch {
@@ -345,15 +336,9 @@ func (o options) resolveConfigFile() (string, error) {
 	return "", nil
 }
 
-// configCandidates lists where an accounts file can live, best first. One list for
-// both jobs - the file a run looks for and the file a run creates - so the place
-// 'account set' writes is the place the next command finds.
-//
-// Each platform is asked in its own terms first. XDG_CONFIG_HOME is a Linux and
-// BSD variable, set there by a desktop session rather than by the person running
-// gitsby, so reading it on Windows let an MSYS shell's leftovers decide where a
-// Windows run looks for credentials. '~/.config' comes last everywhere: v2.1.0
-// looked there on every platform, and its file has to keep being found.
+// configCandidates lists where an accounts file can live, best first, for both reading
+// and creating. XDG_CONFIG_HOME isn't read on Windows. '~/.config' comes last, where
+// v2.1.0 kept it.
 func configCandidates() []string {
 	return configCandidatesFor(runtime.GOOS, os.Getenv("XDG_CONFIG_HOME"), os.Getenv("APPDATA"), homeDir())
 }
@@ -361,23 +346,32 @@ func configCandidates() []string {
 // configCandidatesFor takes its inputs rather than reading them, so the two orders
 // this machine can never produce are still testable from it.
 func configCandidatesFor(goos, xdgConfigHome, appData, home string) []string {
+	// The platform's own separator, since the OS quotes the path back in its errors.
+	// A Windows one built with '/' read 'AppData\Roaming/gitsby/config.shcl' there.
+	sep := "/"
+	if goos == "windows" {
+		sep = `\`
+	}
+	under := func(base string, parts ...string) string {
+		return base + sep + strings.Join(parts, sep)
+	}
 	var out []string
 	switch goos {
 	case "windows":
 		if appData != "" {
-			out = append(out, appData+"/gitsby/config.shcl")
+			out = append(out, under(appData, "gitsby", "config.shcl"))
 		}
 	case "darwin":
 		if home != "" {
-			out = append(out, home+"/Library/Application Support/gitsby/config.shcl")
+			out = append(out, under(home, "Library", "Application Support", "gitsby", "config.shcl"))
 		}
 	default:
 		if xdgConfigHome != "" {
-			out = append(out, xdgConfigHome+"/gitsby/config.shcl")
+			out = append(out, under(xdgConfigHome, "gitsby", "config.shcl"))
 		}
 	}
 	if home != "" {
-		out = append(out, home+"/.config/gitsby/config.shcl")
+		out = append(out, under(home, ".config", "gitsby", "config.shcl"))
 	}
 	return out
 }
@@ -392,11 +386,8 @@ func defaultConfigFile() string {
 	return ""
 }
 
-// nativePath spells a path gitsby worked out itself the way the platform does.
-// Display only, and a no-op off Windows. A path from the config file is printed as
-// the file writes it instead, and the canonical form used for matching never is.
-// There was once a fold of home back to '~' here too, dropped 2026-09-16: it
-// shortened one line while the folder rules under it printed in full.
+// nativePath spells a path gitsby worked out the way the platform does. Display only,
+// and a no-op off Windows. Paths from the config file print as written.
 func nativePath(p string) string {
 	if !isWindows() {
 		return p
@@ -547,23 +538,27 @@ func (c *config) load(o options) error {
 	}
 	// Only once read: a file recorded with no document behind it crashed the edit.
 	c.file, c.raw = file, string(data)
-	// The byte-order mark a Windows editor writes by default, off the front of the
-	// first line. Left on, it landed on the first key in the file, which then read
-	// as one nothing understands - and the line that reports those printed the mark
-	// as part of the name, so the one diagnostic meant to explain the loss named a
-	// key that looks perfectly valid.
+	// A Windows editor's byte-order mark, or the first key reads as unknown under a name
+	// that looks valid.
 	text := strings.TrimPrefix(string(data), utf8BOM)
 	if isFlatConfig(text) {
 		// A v2.1.0 file is converted the way a 2.x one is. Read as it is where
 		// that can't be done, or where a line is not one v2.1.0 could read.
 		if wholeFlat(text) {
 			converted := flatToSHCL(text)
-			c.migration = &formatMigration{flat: true}
-			replaceOldFormat(file, string(data), converted, c.migration)
+			c.migration = &formatMigration{kind: oldFlat}
+			// Kept flat where any setting would read differently converted, such as a byte that isn't UTF-8.
+			if bad := flatReadingDiffers(text, converted); bad > 0 {
+				c.migration.why = fmt.Sprintf("line %d reads one way in the old format and another in the new", bad)
+				c.migration.fix = fmt.Sprintf("Retype the value on line %d, then run this again.", bad)
+			} else {
+				replaceOldFormat(file, string(data), converted, c.migration)
+			}
 			if c.migration.done {
 				c.raw = converted
+				// Only Strict can fail: Standard skips and diagnoses a bad line, keeping the rest.
 				doc, _ := shcl.ParseKeepLines(converted, shcl.Standard)
-				c.loadDoc(doc)
+				c.loadDoc(converted, doc)
 				return nil
 			}
 		}
@@ -571,21 +566,30 @@ func (c *config) load(o options) error {
 		c.loadFlat(text)
 		return nil
 	}
-	if from := oldFormat(text); from > 0 {
-		converted, m := migrateText(string(data))
-		c.migration = &formatMigration{from: from, changed: changedLines(string(data), m.Text), lost: m.Lost}
-		replaceOldFormat(file, string(data), converted, c.migration)
+	if v, ok := shcl.FormatVersion(text); ok && v > shcl.FormatMajor {
+		// Read by this build's rules, which is all it has, and never rewritten: the
+		// module refuses the save, and nothing here may write it some other way.
+		c.newer = v
+	} else if from := oldFormat(text); from > 0 {
+		converted, m, kept := convert2x(string(data))
+		c.migration = &formatMigration{kind: oldMajor, from: from, changed: changedLines(string(data), m.Text), lost: m.Lost}
+		if kept.line > 0 {
+			c.migration.why, c.migration.fix = kept.notes()
+			c.migration.readNew = true
+		} else {
+			replaceOldFormat(file, string(data), converted, c.migration)
+		}
 		if c.migration.done {
 			c.raw = converted
 		}
 		// Read as converted either way, so the values are the ones the file meant.
 		data = []byte(converted)
-	} else if fi, err := os.Stat(file); err == nil && fi.ModTime().Before(oldPinCutover) {
-		// A Format 3 file last written before the move to v3.0.0-beta1 is from
-		// the earlier module, whose double-quoted escapes v3 reads as text. The
-		// time is read before anything writes the file, since a write moves it.
+	} else if fi, err := os.Stat(file); err == nil && fromOldPin(fi.ModTime()) {
+		// A Format 3 file last written while the earlier module was in use is
+		// from it, and its double-quoted escapes v3 reads as text. The time is
+		// read before anything writes the file, since a write moves it.
 		if converted, n := oldPinRespelled(string(data)); n > 0 {
-			c.migration = &formatMigration{escapes: true, changed: n}
+			c.migration = &formatMigration{kind: oldPinned, changed: n}
 			replaceOldFormat(file, string(data), converted, c.migration)
 			if c.migration.done {
 				c.raw = converted
@@ -597,7 +601,7 @@ func (c *config) load(o options) error {
 	// keeps the text, so 'account set' writes back every line it didn't edit.
 	// Only Strict can fail: Standard skips and diagnoses a bad line, keeping the rest.
 	doc, _ := shcl.ParseKeepLines(string(data), shcl.Standard)
-	c.loadDoc(doc)
+	c.loadDoc(string(data), doc)
 	return nil
 }
 
@@ -611,13 +615,16 @@ type flatLine struct {
 	raw     string // the value as typed, comment and quotes included
 }
 
+// flatSpace is the ASCII spaces both v2.1.0 builds trimmed, less the line ends: bash's [[:space:]] in the C locale, and PowerShell's Trim and \s. PowerShell also trimmed Unicode spaces, where bash kept them.
+const flatSpace = " \t\v\f"
+
 // flatLines splits the old layout into lines. A file written on Windows reads
 // the same on Linux.
 func flatLines(text string) []flatLine {
 	lines := splitLines(text)
 	out := make([]flatLine, 0, len(lines))
 	for _, line := range lines {
-		text := strings.TrimLeft(line, " \t")
+		text := strings.TrimLeft(line, flatSpace)
 		if text == "" || strings.HasPrefix(text, "#") {
 			out = append(out, flatLine{text: text, note: true})
 			continue
@@ -630,8 +637,8 @@ func flatLines(text string) []flatLine {
 		out = append(out, flatLine{
 			text:    text,
 			setting: true,
-			key:     strings.ToLower(strings.TrimRight(key, " \t")),
-			raw:     strings.TrimLeft(raw, " \t"),
+			key:     strings.ToLower(strings.TrimRight(key, flatSpace)),
+			raw:     strings.TrimLeft(raw, flatSpace),
 		})
 	}
 	return out
@@ -685,7 +692,7 @@ func (c *config) loadFlat(text string) {
 		acct, field, ok := splitAccountKey(key)
 		if !ok {
 			if key == "protocol" {
-				protocols = append(protocols, binding{value, key, n + 1})
+				protocols = append(protocols, binding{value: value, disp: key, line: n + 1})
 				continue
 			}
 			c.unknown = append(c.unknown, key)
@@ -699,7 +706,7 @@ func (c *config) loadFlat(text string) {
 		if _, seen := given[k]; !seen {
 			keys = append(keys, k)
 		}
-		given[k] = append(given[k], binding{value, key, n + 1})
+		given[k] = append(given[k], binding{value: value, disp: key, line: n + 1})
 	}
 	if len(protocols) > 0 {
 		c.values["protocol"] = c.protocolValue("protocol", c.lastBinding(protocols).value)
@@ -718,7 +725,7 @@ func (c *config) absorb(acct, field, value, key string) {
 		if value == "" {
 			break
 		}
-		// Listed, not guessed at: the file holds no record of where a relative value
+		// Listed, not guessed at: the file has no record of where a relative value
 		// was typed. The account stays defined, so its key and author still apply
 		// when it is named.
 		if problem := folderRuleProblem(value); problem != "" {
@@ -734,11 +741,8 @@ func (c *config) absorb(acct, field, value, key string) {
 			c.segments = append(c.segments, acctRule{canonSegment(value), acct, value})
 		}
 	case "ghaccount", "tokenfile", "sshkey", "name", "email", "protocol", "host", "user":
-		// git hands GIT_SSH_COMMAND and core.sshCommand to a shell, so a key
-		// path carrying whitespace or a shell character is re-parsed there
-		// rather than used - and this file is redirectable by flag and by
-		// environment variable. Drop it and say so: quietly falling back to
-		// whatever key ssh picks is how you push as the wrong person.
+		// git hands the ssh command to a shell, so a key path with a space or shell
+		// character is dropped, with a note, not left to whatever key ssh picks.
 		if field == "sshkey" && strings.ContainsAny(sshKeyArg(value), sshKeyShellChars) {
 			c.unknown = append(c.unknown, key+" (shell characters in the path)")
 			value = ""
@@ -755,14 +759,17 @@ func (c *config) absorb(acct, field, value, key string) {
 				value = ""
 			}
 		}
-		// 'host' and 'user' are interpolated into the credential helper, which
-		// git hands to a shell exactly as it hands one core.sshCommand. Neither
-		// has any business carrying a character a shell would act on, so hold
-		// them to what a hostname and a login can actually contain rather than
-		// trust the file - it is redirectable by flag and by environment variable.
+		// 'host' and 'user' go into the credential helper, which git hands to a shell,
+		// so they're held to what a hostname and a login can hold.
 		if (field == "host" || field == "user") && value != "" && !hostWordOK.MatchString(value) {
 			c.unknown = append(c.unknown, key+" (not a plain "+field+" name)")
 			value = ""
+			if field == "host" {
+				if c.badHost == nil {
+					c.badHost = map[string]bool{}
+				}
+				c.badHost[strings.ToLower(acct)] = true
+			}
 		}
 		if field == "protocol" {
 			value = c.protocolValue(key, value)
@@ -806,18 +813,15 @@ func splitAccountKey(key string) (acct, field string, ok bool) {
 	}
 	acct, field = rest[:dot], rest[dot+1:]
 	// An empty field ('account.work.') is not an account key either; the whole line
-	// lands with the other ignored ones instead of half-parsing.
+	// goes with the other ignored ones instead of half-parsing.
 	if field == "" || !acctNameOK.MatchString(acct) {
 		return "", "", false
 	}
 	return acct, field, true
 }
 
-// parseConfigValue trims a flat-layout value: one optional layer of quotes keeps
-// a literal '#' or meaningful trailing space; otherwise a '#' after whitespace
-// starts a comment, here as well as at the start of a line. Folding one into the
-// value made a folder rule that could never match, which reads exactly like no
-// rule at all.
+// parseConfigValue trims a flat-layout value: one layer of quotes keeps a literal '#' or
+// trailing space; otherwise a '#' after whitespace starts a comment.
 func parseConfigValue(value string) string {
 	value, _ = splitFlatValue(value)
 	return value
@@ -834,23 +838,22 @@ func splitFlatValue(raw string) (value, comment string) {
 			return raw[1 : 1+end], comment
 		}
 	}
+	// v2.1.0 cut the comment first and then emptied a value still starting with '#', so '# #' is empty, not '#'.
+	value = raw
 	for i := 0; i+1 < len(raw); i++ {
-		if (raw[i] == ' ' || raw[i] == '\t') && raw[i+1] == '#' {
-			return strings.TrimRight(raw[:i], " \t"), "  " + raw[i+1:]
+		if strings.IndexByte(flatSpace, raw[i]) >= 0 && raw[i+1] == '#' {
+			value, comment = raw[:i], "  "+raw[i+1:]
+			break
 		}
 	}
-	if strings.HasPrefix(raw, "#") {
+	if strings.HasPrefix(value, "#") {
 		return "", "  " + raw
 	}
-	return strings.TrimRight(raw, " \t"), ""
+	return strings.TrimRight(value, flatSpace), comment
 }
 
-// accountForDir names the configured account whose folder contains this one.
-// An absolute 'path' rule wins over a 'pathContains' when both match: naming the
-// machine's own tree is the more specific claim. Within each kind the more
-// specific rule wins - the longest path, or the most folder names - so a tree
-// nested inside another account's tree belongs to the inner one. First defined
-// breaks an exact tie.
+// accountForDir names the configured account whose folder holds this one. 'path' beats
+// 'pathContains', then the longest path or most folder names, then the first defined.
 func (c *config) accountForDir(dir string) string {
 	target := canonPath(dir)
 	if target == "" {
@@ -890,11 +893,8 @@ func (c *config) accountForDir(dir string) string {
 	return best
 }
 
-// knowsAccount: whether the file defines this account at all, by any key or any
-// folder rule. Deliberately not the same question as whether it names a GitHub
-// login - an account can be a commit identity and an ssh key and nothing else,
-// which is how you hold a second identity with no gh involved, and what the
-// folder rules have always applied.
+// knowsAccount: whether the file defines this account by any key or folder rule. Not
+// whether it names a GitHub login, since an identity and ssh key alone are an account.
 func (c *config) knowsAccount(name string) bool {
 	return name != "" && slices.Contains(c.accountNames(), strings.ToLower(name))
 }
@@ -923,11 +923,22 @@ func pathUnder(target, root string) bool {
 }
 
 // hostOf is the git host an account banks with: github.com unless it names another.
+// Nothing for one whose host was ignored, which names no host its token is for, so
+// it gets no token anywhere. Taken as github.com, its Gitea token went there
+// (2026112017135838).
 func (c *config) hostOf(name string) string {
 	if host := c.value(name, "host"); host != "" {
 		return host
 	}
+	if c.hostIgnored(name) {
+		return ""
+	}
 	return "github.com"
+}
+
+// hostIgnored: the account named a host that wasn't a plain host name.
+func (c *config) hostIgnored(name string) bool {
+	return name != "" && c.badHost[strings.ToLower(name)]
 }
 
 // loginOf is the login an account's own file entries give for its host. 'user' is
@@ -947,8 +958,28 @@ func (c *config) loginOf(name string) string {
 // directory when not - which is what a fresh 'repo clone' has to go on.
 func (a *app) contextDir() string {
 	return a.git.contextDir.get(func() string {
-		return topOrWorkingDir(runOut("git", "rev-parse", "--show-toplevel"))
+		return contextOf(runOut("git", "rev-parse", "--show-toplevel"))
 	})
+}
+
+// contextOf is contextDir for the top git gave. enterRepo sets the cache from its
+// own rev-parse, so both go through here or GIT_DIR counts for raw only.
+func contextOf(top string) string {
+	// With GIT_DIR set, git takes the working directory for the top unless told
+	// a work tree. The repo is where the git dir is, which is also what the
+	// includeIf rules 'account apply' writes go by. A git dir not named .git, as
+	// in a linked worktree, keeps the top.
+	if os.Getenv("GIT_DIR") != "" {
+		if gitDir := runOut("git", "rev-parse", "--absolute-git-dir"); gitDir != "" {
+			if filepath.Base(gitDir) == ".git" {
+				return filepath.Dir(gitDir)
+			}
+			if top == "" { // bare
+				return gitDir
+			}
+		}
+	}
+	return topOrWorkingDir(top)
 }
 
 func topOrWorkingDir(top string) string {

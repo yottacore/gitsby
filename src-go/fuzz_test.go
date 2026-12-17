@@ -38,7 +38,7 @@ func FuzzSplitRemoteURL(f *testing.F) { // [dbjwr]
 	}
 	f.Fuzz(func(t *testing.T, url string) {
 		host, _, _ := splitRemoteURL(url)
-		// The host is matched against config rules and account hosts; one carrying
+		// The host is matched against config rules and account hosts; one with
 		// the separators it was split on would mean the split misfired.
 		if strings.ContainsFunc(host, unicode.IsSpace) {
 			t.Errorf("splitRemoteURL(%q) host %q carries whitespace", url, host)
@@ -59,26 +59,30 @@ func FuzzParseTeaTable(f *testing.F) { // [dcpv0]
 }
 
 // encoding/json is the reference for the hand reader: on any object they agree on
-// whether it reads and on the 3 fields. Keys match exactly in glab's output, so
+// whether it reads and on the 6 fields. Keys match exactly in glab's output, so
 // the reference decodes into a map rather than a struct, which folds case.
 func FuzzReadGlabMR(f *testing.F) { // [df04n]
 	f.Add(`{"iid":7,"state":"opened","source_branch":"feat"}`)
 	f.Add(`{"author":{"state":"active"},"source_branch":"x\"y,z","state":"merged","iid":3}`)
 	f.Add(`{"source_branch":"\ud83d\ude00\ud83d\u0041","x":[1,{"a":null}],"state":"a"}`)
 	f.Add(`{"iid":3,}`)
+	f.Add(`{"target_branch":"dev","x":{"target_branch":"main"},"source_branch":"hotfix/x"}`)
+	f.Add(`{"source_project_id":41,"target_project_id":7,"x":{"source_project_id":7}}`)
 	f.Fuzz(func(t *testing.T, in string) {
 		got, ok := readGlabMR(in, false)
 		var raw map[string]json.RawMessage
 		wantOK := utf8.ValidString(in) && json.Unmarshal([]byte(in), &raw) == nil && raw != nil
 		var want glabMR
-		for key, field := range map[string]*string{"state": &want.State, "source_branch": &want.Source} {
+		for key, field := range map[string]*string{"state": &want.State, "source_branch": &want.Source, "target_branch": &want.Target} {
 			if v, found := raw[key]; wantOK && found {
 				wantOK = v[0] == '"' && json.Unmarshal(v, field) == nil
 			}
 		}
-		if v, found := raw["iid"]; wantOK && found {
-			want.IID = string(v)
-			wantOK = strings.Trim(want.IID, "0123456789") == ""
+		for key, field := range map[string]*string{"iid": &want.IID, "source_project_id": &want.SourceProject, "target_project_id": &want.TargetProject} {
+			if v, found := raw[key]; wantOK && found {
+				*field = string(v)
+				wantOK = strings.Trim(*field, "0123456789") == ""
+			}
 		}
 		if !utf8.ValidString(in) {
 			return
@@ -98,7 +102,7 @@ func FuzzNextVersion(f *testing.F) { // [dbjws]
 	f.Fuzz(func(t *testing.T, latest string) {
 		version, _ := nextVersion(latest)
 		// Whatever the tag looked like, what comes out is a plain three-part version:
-		// it lands in the next tag name and in the release plan.
+		// it goes in the next tag name and in the release plan.
 		if !fuzzVersionRE.MatchString(version) {
 			t.Errorf("nextVersion(%q) = %q, not a three-part version", latest, version)
 		}
@@ -109,6 +113,8 @@ func FuzzMaskURL(f *testing.F) { // [dbjwt]
 	f.Add("https://user:token@github.com/owner/name")
 	f.Add("https://x-access-token:ghp_abc@github.com/o/n.git")
 	f.Add("git@github.com:owner/name.git")
+	f.Add("tok\nen")
+	f.Add("p@ss")
 	f.Fuzz(func(t *testing.T, url string) {
 		masked := maskURL(url)
 		// The mask exists so a credential in a remote URL never reaches a screen or
@@ -117,6 +123,17 @@ func FuzzMaskURL(f *testing.F) { // [dbjwt]
 			rest := masked[strings.Index(masked, "://")+3:]
 			if at := strings.Index(rest, "@"); at >= 0 && rest[:at] != "***" && !strings.HasSuffix(rest[:at], ":***") {
 				t.Errorf("maskURL(%q) = %q left userinfo unmasked", url, masked)
+			}
+		}
+		// The check above sees only a URL that got masked, so one left as it was
+		// passed. Here the input is the userinfo of a URL built around it, and
+		// whatever it holds, and whatever follows the host, only it goes.
+		if secret := strings.ReplaceAll(url, "/", ""); secret != "" {
+			for _, tail := range []string{"", "/o/n.git", "/o/n.git\n" + url} {
+				in := "https://" + secret + "@example.com" + tail
+				if got, want := maskURL(in), "https://***@example.com"+tail; got != want {
+					t.Errorf("maskURL(%q) = %q, want %q", in, got, want)
+				}
 			}
 		}
 	})
@@ -135,7 +152,7 @@ func indentLines(body, prefix string) string {
 // puts it beneath the key or skips it - except a raw block fence, which SHCL
 // reads as the key given again with the block as its value, and the last value
 // wins as it does for any repeat. Nothing under the key may reach the model, and
-// every name the module holds under any instance of it must be on the ignored list.
+// every name the module has under any instance of it must be on the ignored list.
 func FuzzConfigLoadDoc(f *testing.F) { // [dcmn5]
 	// The refused account name is left out: its body is a block's, not a key's.
 	for _, row := range nestedKeyRows[:len(nestedKeyRows)-1] {
@@ -220,7 +237,7 @@ func FuzzSetValue(f *testing.F) { // [ddcc1]
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, value string) {
-		// What the plan shows and the file holds must read back as the value typed.
+		// What the plan shows and the file has must read back as the value typed.
 		doc := shcl.New()
 		if doc.SetString("v", value) != shcl.SetOk {
 			return
@@ -238,6 +255,47 @@ func FuzzSetValue(f *testing.F) { // [ddcc1]
 // A value the 2.x module wrote reads the same after the conversion as 2.x read
 // it. The text is the 2.x writer's own, so this follows whatever it did with
 // quotes and escapes rather than a guess at it.
+// Hand-typed 2.x values, not only ones its writer quoted: a quote opens a run that
+// takes a '#' after it as text, which the module's migration cuts. The converted
+// file reads what 2.x read, or the conversion is refused and the file left as it was.
+func FuzzOld2xHandTyped(f *testing.F) { // [dfg4d]
+	for _, seed := range []string{`O"Brien#2`, `dev/c"#/proj`, `a'b#c`, `x"y" #z`, `"a"#b`, `a"b"c#d`, `it's#1`, `q"#`, `a#b`, `O"Brien #2`, `"x" y#z`, `C:\it's#x`, `a"b, c#d`, `it's "q"#1`, `O"Brien#2  # me`, `x, O"Brien, c`, `a, b # c`, `a,,b`, `x,"a,b`, "\x87", "O\"Br\xe9en#2", "a\xff\xfeb # n\x87te", "\\\x87"} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, value string) {
+		if strings.ContainsAny(value, "\r\n") {
+			return
+		}
+		text := "account: w\n\tname: " + value + "\n" + shcl2Footer
+		old := shcl2.Parse(text)
+		was, status := old.GetString("account[#0].name")
+		list, _ := old.GetStringArray("account[#0].name")
+		if status != shcl2.Good || len(list) == 0 {
+			return
+		}
+		cfg := writeConfig(t, text)
+		if cfg.migration == nil {
+			t.Fatalf("not seen as 2.x:\n%s", text)
+		}
+		if !cfg.migration.done {
+			if readBack(t, cfg.file) != text || !strings.HasPrefix(cfg.migration.why, "line 2 ") {
+				t.Errorf("refused, but %+v, and the file:\n%s", cfg.migration, readBack(t, cfg.file))
+			}
+			return
+		}
+		// 20261204: a list under name was held to its pieces, since the conversion split it where 2.x did. 2.x's string read is what it showed, so a name with a comma now goes in quotes whole and is held to that string (2026120313535925), as for one value.
+		// if len(list) > 1 {
+		// 	got, _ := shcl.Parse(readBack(t, cfg.file)).GetStringArray("account(0).name")
+		// 	if strings.Join(got, "\x00") != strings.Join(list, "\x00") {
+		// 		t.Errorf("2.x read %q from\n%s\nand after the conversion it reads %q:\n%s", list, text, got, readBack(t, cfg.file))
+		// 	}
+		// } else
+		if got := cfg.value("w", "name"); got != was {
+			t.Errorf("2.x read %q from\n%s\nand after the conversion it reads %q:\n%s", was, text, got, readBack(t, cfg.file))
+		}
+	})
+}
+
 func FuzzOldFormatValue(f *testing.F) { // [ddg6e]
 	for _, seed := range []string{`C:\work\new`, `~\dev\tools`, `\\srv\share`, `C:\Bob's\new`, `%USERPROFILE%\x`, `a\tb`, `"q"`, `'q'`, `x # y`, `[a, b]`, `\`, "tab\there", "plain"} {
 		f.Add(seed)

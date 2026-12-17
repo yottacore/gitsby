@@ -3,12 +3,12 @@
 #  shellcheck enable=require-variable-braces  ## Every expansion braced: "${var}", not "$var".
 
 ##	Purpose:
-##		- Writes the Windows resource (.syso) the Go linker picks up, so the .exe carries an
+##		- Writes the Windows resource (.syso) the Go linker picks up, so the .exe has an
 ##		  icon and the version details Explorer's Properties tab reads.
 ##		- The .syso files are COMMITTED, not built on demand. They are linked into the bytes
 ##		  we publish checksums for, so a rebuild from the tag has to produce them without
 ##		  needing a tool installed - the same reason -buildvcs=false is on.
-##		- Which means they carry the LAST RELEASED version, not the working tree's describe
+##		- Which means they have the LAST RELEASED version, not the working tree's describe
 ##		  output: a resource that changed every commit could not be committed at all.
 ##		  release.bash regenerates them as part of the version bump, next to the changelog.
 ##		- --check is what the pipeline runs: regenerate to a temp dir and compare. It catches
@@ -36,7 +36,7 @@
 
 
 if (( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] < 404 )); then
-	printf '%s\n' "${0##*/}: needs bash 4.4 or newer, and this is bash ${BASH_VERSION}. On macOS, install one with 'brew install bash' and put it first on PATH." >&2; exit 1
+	printf '%s\n' "${0##*/}: Needs bash 4.4 or newer, and this is bash ${BASH_VERSION}. On macOS, install one with 'brew install bash' and put it first on PATH." >&2; exit 1
 fi
 set -Eeuo pipefail
 
@@ -77,14 +77,12 @@ fDie(){ printf '%s\n' "gen-winres: $*" >&2; exit 1; }
 
 
 ##•••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••
-## --icon: rebuild the .ico from the logo. Six sizes. 16/32/48 stay BMP because Explorer before
-## Windows 10 does not reliably draw a PNG-compressed entry below 256; the three large ones are
-## PNG, quantized to 256 colors, which takes the file from 134 KB to 48 KB for a 1.3% RMSE the
-## eye cannot find at icon size.
+## --icon: rebuild the .ico from the logo, 6 sizes. 16/32/48 stay BMP for pre-Windows 10 Explorer;
+## the large 3 are 256-color PNG, 134 KB -> 48 KB.
 ##•••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••
 if ((iconOnly)); then
 	for tool in magick icotool optipng; do command -v "${tool}" >/dev/null 2>&1 || fDie "--icon needs ${tool}."; done
-	[[ -f "${logo}" ]] || fDie "no logo at assets/$(basename "${logo}")."
+	[[ -f "${logo}" ]] || fDie "No logo at assets/$(basename "${logo}")."
 	fSafeRm_Init || exit 1; safeTmp="$(fSafeRm_Tmp)" || exit 1
 	tmp="$(mktemp -d "${safeTmp}/gitsby-ico.XXXXXX")"
 	trap 'fSafeRm "${tmp:?}" >/dev/null' EXIT
@@ -106,20 +104,20 @@ fi
 ## Which version the resource claims.
 ##•••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••
 if [[ -z "${version}" ]]; then
-	versions="$(git -C "${root}" -c versionsort.suffix=- tag --sort=-v:refname --list 'v*' 2>/dev/null || true)"
+	versions="$(fReleaseTags -C "${root}" 2>/dev/null || true)"
 	version="${versions%%$'\n'*}"
-	[[ -n "${version}" ]] || fDie "no v* tag to take a version from; pass one."
+	[[ -n "${version}" ]] || fDie "No v* tag to take a version from; pass one."
 fi
-[[ "${version}" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+([A-Za-z0-9.-]+)?$ ]] || fDie "'${version}' is not a vX.Y.Z version."
+fIsReleaseVersion "${version}" || fDie "'${version}' is not a vX.Y.Z version."
 verStr="${version#v}"
 ## FIXEDFILEINFO is four numbers and nothing else, so a candidate's suffix survives only in the
 ## strings Explorer displays.
-IFS='.' read -r verMajor verMinor verPatch <<< "${verStr%%-*}"
+verMajor="${BASH_REMATCH[1]}"; verMinor="${BASH_REMATCH[2]}"; verPatch="${BASH_REMATCH[3]}"
 
-[[ -f "${icon}" ]] || fDie "no icon at assets/$(basename "${icon}") - run with --icon."
+[[ -f "${icon}" ]] || fDie "No icon at assets/$(basename "${icon}") - run with --icon."
 
 if [[ -z "${goversioninfo}" ]]; then
-	## Refused where it would silently ship the wrong bytes. --check answers 3 instead, which is
+	## Refused where it would silently publish the wrong bytes. --check answers 3 instead, which is
 	## how the callers tell "not installed" from "stale" without probing for the tool themselves.
 	((check)) || fDie "goversioninfo isn't installed (see --help)."
 	fEcho_Clean "  windows resource check skipped (no goversioninfo)"
@@ -131,7 +129,7 @@ fi
 ## No ID marker in LegalCopyright, on purpose: Explorer shows it on the Properties tab. The years
 ## come from the program, so the Properties tab and --about can't disagree.
 copyrightYear="$(sed -n 's/^[[:space:]]*copyrightYear[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "${root}/${GO_MODULE_DIR}/main.go" || true)"
-[[ -n "${copyrightYear}" ]] || fDie "couldn't read copyrightYear from ${GO_MODULE_DIR}/main.go."
+[[ -n "${copyrightYear}" ]] || fDie "Couldn't read copyrightYear from ${GO_MODULE_DIR}/main.go."
 fpWriteJson(){
 	cat > "$1" <<-JSON
 		{
@@ -182,7 +180,7 @@ for t in "${RELEASE_TARGETS[@]}"; do
 	[[ "${t}" == windows/* ]] || continue
 	arches+=("${t##*/}")
 done
-((${#arches[@]})) || fDie "no windows targets in RELEASE_TARGETS."
+((${#arches[@]})) || fDie "No windows targets in RELEASE_TARGETS."
 
 out="${root}/${GO_MODULE_DIR}"
 fSafeRm_Init || exit 1; safeTmp="$(fSafeRm_Tmp)" || exit 1
@@ -196,7 +194,7 @@ fpWriteJson "${json}"
 
 declare -i differed=0
 for arch in "${arches[@]}"; do
-	flags="$(fpArchFlags "${arch}")" || fDie "no goversioninfo flags known for windows/${arch}."
+	flags="$(fpArchFlags "${arch}")" || fDie "No goversioninfo flags known for windows/${arch}."
 	name="resource_windows_${arch}.syso"
 	# shellcheck disable=2086  ## 'quote to prevent word splitting.' The flag string is meant to split.
 	"${goversioninfo}" ${flags} -o "${work}/${name}" "${json}" || fDie "goversioninfo failed for windows/${arch}."
@@ -225,3 +223,5 @@ exit 0
 ##		  printf. Every expansion braced, and shellcheck enforces it.
 ##		- 20261106 JC: Its scratch folders go through fSafeRm.
 ##		- 20261107 JC: Errors go through fUsage and printf.
+##		- 20261110 JC: The version is checked against RELEASE_VERSION_RE, and the three numbers come from it. A suffix after a dot, as in v3.0.0.beta, went into the patch number.
+##		- 20261120 JC: The tag scan is fReleaseTags, so a candidate suffixed after a dot no longer stamps the resource over its own release.

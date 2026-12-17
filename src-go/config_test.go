@@ -15,6 +15,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"testing"
@@ -33,6 +34,12 @@ func TestParseConfigValue(t *testing.T) { // [dbfqy]
 		{`'kept trailing  '`, "kept trailing  "},
 		{"no#comment", "no#comment"}, // a '#' needs whitespace in front to start one
 		{"", ""},
+		{"# #", ""},    // the comment is cut first, then a value still starting with '#' is empty, as v2.1.0 read it
+		{"#a #b", ""},  // the same
+		{"/k\f", "/k"}, // v2.1.0 trimmed a form feed and a vertical tab as spaces
+		{"/k\f# note", "/k"},
+		{"/k\v# note\v", "/k"},
+		{"a\fb", "a\fb"}, // inside a value it stays
 	}
 	for _, tc := range tests {
 		if got := parseConfigValue(tc.in); got != tc.want {
@@ -64,17 +71,34 @@ func TestSplitAccountKey(t *testing.T) { // [dbfqz]
 
 func writeConfig(t *testing.T, body string) *config {
 	t.Helper()
+	cfg := &config{values: map[string]string{}}
+	opt := defaultOptions()
+	loadConfigFile(t, cfg, &opt, body)
+	return cfg
+}
+
+// loadConfigFile writes body to a new accounts file and loads it into cfg, with
+// opt pointed at it. The file's path comes back.
+func loadConfigFile(t *testing.T, cfg *config, opt *options, body string) string {
+	t.Helper()
 	file := filepath.Join(t.TempDir(), "config.shcl")
 	if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg := &config{values: map[string]string{}}
-	opt := defaultOptions()
 	opt.configFile, opt.configGiven = file, true
-	if err := cfg.load(opt); err != nil {
+	if err := cfg.load(*opt); err != nil {
 		t.Fatalf("load: %v", err)
 	}
-	return cfg
+	return file
+}
+
+// ruleMatches is the canonical match of each rule one account has in a list.
+func ruleMatches(rules []acctRule, name string) []string {
+	var out []string
+	for _, r := range rulesOf(rules, name) {
+		out = append(out, r.match)
+	}
+	return out
 }
 
 // madeSymlink is os.Symlink, then a look for the link. Wine says yes and makes
@@ -104,7 +128,7 @@ func driveFixture(body string) string {
 	return strings.ReplaceAll(body, "/srv/", driveFolder("/srv/"))
 }
 
-// driveRule is the rule gitsby holds for driveFolder(p), lower case on Windows.
+// driveRule is the rule gitsby keeps for driveFolder(p), lower case on Windows.
 func driveRule(p string) string {
 	return canonPath(driveFolder(p))
 }
@@ -140,7 +164,7 @@ just-a-key
 	}
 }
 
-// git hands core.sshCommand to a shell, so a key path carrying shell characters
+// git hands core.sshCommand to a shell, so a key path with shell characters
 // is dropped rather than used - quietly falling back to whatever key ssh picks is
 // how you push as the wrong person.
 func TestConfigDropsShellCharactersInSSHKey(t *testing.T) { // [dbfr1]
@@ -269,6 +293,57 @@ func TestAbsDirResolvesDotDot(t *testing.T) { // [dbfr7]
 	}
 }
 
+// A clone's folder resolves where git makes it, so its account comes from there. On
+// Windows that takes in \foo and C:foo, which aren't under the current folder.
+// 2026112214033583.
+func TestAbsDirFollowsChdir(t *testing.T) { // [dfnff]
+	root := t.TempDir()
+	for _, dir := range []string{"a/b", "top/foo"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := filepath.Join(root, "top")
+	t.Chdir(start)
+	// git expands no home, so a HOME that exists keeps a '~' that gitsby expanded from passing by luck.
+	t.Setenv("HOME", filepath.Join(root, "a"))
+	vol := filepath.VolumeName(root)
+	rooted := root[len(vol):]
+	// Each case is the path as typed, the folder a chdir there ends in, and what
+	// the clone adds under that.
+	cases := [][3]string{
+		{"foo", "foo", ""}, {"..", "..", ""}, {filepath.Join("..", "a", "b"), filepath.Join("..", "a", "b"), ""},
+		{filepath.Join(root, "a"), filepath.Join(root, "a"), ""}, {filepath.Join("..", "a", "new"), filepath.Join("..", "a"), "new"},
+		{filepath.Join("~", "new"), ".", "~/new"}, {filepath.Join("${HOME}", "new"), ".", "${HOME}/new"},
+	}
+	if vol != "" {
+		cases = append(cases,
+			[3]string{vol + "foo", vol + "foo", ""}, [3]string{vol + `..\a`, vol + `..\a`, ""}, [3]string{vol + "new", vol, "new"},
+			[3]string{filepath.Join(rooted, "a", "b"), filepath.Join(rooted, "a", "b"), ""},
+			[3]string{filepath.Join(rooted, "a", "new"), filepath.Join(rooted, "a"), "new"},
+			// A rooted folder whose first name is one letter is on the current drive, as git takes it, and not on that letter's drive, in either slash (2026120313540293).
+			[3]string{`\j\x`, `\`, "j/x"}, [3]string{"/j/x", `\`, "j/x"}, [3]string{`\j`, `\`, "j"},
+			[3]string{`%USERPROFILE%\new`, ".", "%USERPROFILE%/new"},
+		)
+	}
+	for _, tc := range cases {
+		if err := os.Chdir(tc[1]); err != nil {
+			t.Fatalf("%q leads nowhere: %v", tc[1], err)
+		}
+		wd, err := os.Getwd()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chdir(start); err != nil {
+			t.Fatal(err)
+		}
+		want := canonPath(filepath.ToSlash(filepath.Join(wd, tc[2])))
+		if got := absDir(tc[0]); got != want {
+			t.Errorf("absDir(%q) = %q, want %q", tc[0], got, want)
+		}
+	}
+}
+
 // '~' resolved through HOME alone, which nothing sets on native Windows - so every
 // tilde path there expanded to nothing and quietly matched no folder and read no
 // token. One helper answers it now, and leaves anything it cannot resolve as typed.
@@ -387,7 +462,27 @@ func TestCanonPathStopsAtTheDriveRoot(t *testing.T) { // [dcmfc]
 	}
 }
 
-// A byte-order mark is what a Windows editor writes by default, and it lands on
+// go.mod's godebug pair is what resolves a junction, and only a Windows run makes
+// one, so a build that lost it is caught here too.
+func TestJunctionGodebugBuiltIn(t *testing.T) { // [dfh6f]
+	bi, ok := debug.ReadBuildInfo()
+	if !ok {
+		t.Fatal("no build info in the test binary")
+	}
+	var got []string
+	for _, s := range bi.Settings {
+		if s.Key == "DefaultGODEBUG" {
+			got = strings.Split(s.Value, ",")
+		}
+	}
+	for _, want := range []string{"winsymlink=0", "winreadlinkvolume=0"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("DefaultGODEBUG = %q, want it to have %s", got, want)
+		}
+	}
+}
+
+// A byte-order mark is what a Windows editor writes by default, and it ends up on
 // the first key in the file. Read as part of the name, that key became one
 // nothing understands - and the line reporting those printed the mark with it,
 // so the only diagnostic named a key that looks exactly right.
@@ -448,9 +543,9 @@ func TestConfigCandidatesKeepDotConfig(t *testing.T) { // [df05s]
 		want                     []string
 	}{
 		{"windows is APPDATA, then dot-config", "windows", "", `C:\App`, `C:\Users\jc`,
-			[]string{`C:\App/gitsby/config.shcl`, `C:\Users\jc/.config/gitsby/config.shcl`}},
+			[]string{`C:\App\gitsby\config.shcl`, `C:\Users\jc\.config\gitsby\config.shcl`}},
 		{"windows ignores XDG_CONFIG_HOME an MSYS shell left set", "windows", "/c/msys/home/jc/.config", `C:\App`, `C:\Users\jc`,
-			[]string{`C:\App/gitsby/config.shcl`, `C:\Users\jc/.config/gitsby/config.shcl`}},
+			[]string{`C:\App\gitsby\config.shcl`, `C:\Users\jc\.config\gitsby\config.shcl`}},
 		{"macOS is Application Support, then dot-config", "darwin", "", "", "/Users/jc",
 			[]string{"/Users/jc/Library/Application Support/gitsby/config.shcl", "/Users/jc/.config/gitsby/config.shcl"}},
 		{"macOS ignores XDG_CONFIG_HOME and APPDATA", "darwin", "/x", `C:\App`, "/Users/jc",
@@ -500,9 +595,9 @@ func TestConfigCandidatesFor(t *testing.T) { // [dbjjn]
 		// 	want: []string{`C:\App/gitsby/config.shcl`},
 		// },
 		{
-			name: "windows with no APPDATA falls back to the Unix spelling",
+			name: "windows with no APPDATA falls back to dot-config",
 			goos: "windows", xdg: "/c/msys/home/jc/.config", home: `C:\Users\jc`,
-			want: []string{`C:\Users\jc/.config/gitsby/config.shcl`},
+			want: []string{`C:\Users\jc\.config\gitsby\config.shcl`},
 		},
 		// {
 		// 	name: "macOS is Application Support and nothing else",
@@ -570,10 +665,10 @@ bad = line
 	if got := cfg.value("Dotted", "ghAccount"); got != "dottedlogin" {
 		t.Errorf("dotted ghAccount = %q", got)
 	}
-	if got := cfg.foldersOf("block"); !slices.Equal(got, []string{driveRule("/srv/a"), driveRule("/srv/b c"), driveRule("/srv/d")}) {
+	if got := ruleMatches(cfg.paths, "block"); !slices.Equal(got, []string{driveRule("/srv/a"), driveRule("/srv/b c"), driveRule("/srv/d")}) {
 		t.Errorf("block folders = %v", got)
 	}
-	if got := cfg.segmentsOf("block"); !slices.Equal(got, []string{"github.com/alice"}) {
+	if got := ruleMatches(cfg.segments, "block"); !slices.Equal(got, []string{"github.com/alice"}) {
 		t.Errorf("block segments = %v", got)
 	}
 	if got := cfg.value("2024", "host"); got != "gitea.example" {
@@ -598,7 +693,7 @@ func TestConfigLoadHierarchicalNames(t *testing.T) { // [dbss3]
 	if !cfg.knowsAccount("bare") {
 		t.Error("a block with no keys is not an account")
 	}
-	if cfg.knowsAccount("../../evil") || len(cfg.foldersOf("../../evil")) != 0 {
+	if cfg.knowsAccount("../../evil") || len(ruleMatches(cfg.paths, "../../evil")) != 0 {
 		t.Error("a traversal name became an account")
 	}
 	if !slices.Contains(cfg.unknown, "account[../../evil]") {
@@ -676,7 +771,7 @@ func wantProtocol(t *testing.T, cfg *config, want string) {
 
 func wantFolders(t *testing.T, cfg *config, acct string, want ...string) {
 	t.Helper()
-	if got := cfg.foldersOf(acct); !slices.Equal(got, want) {
+	if got := ruleMatches(cfg.paths, acct); !slices.Equal(got, want) {
 		t.Errorf("folders = %v, want %v", got, want)
 	}
 }
@@ -965,7 +1060,7 @@ func TestConfigIgnoresARelativePath(t *testing.T) { // [dcmfa]
 		if !slices.Equal(cfg.unknown, tc.unknown) {
 			t.Errorf("%s: unknown = %q, want %q", tc.name, cfg.unknown, tc.unknown)
 		}
-		if got := cfg.foldersOf("work"); !slices.Equal(got, tc.folders) {
+		if got := ruleMatches(cfg.paths, "work"); !slices.Equal(got, tc.folders) {
 			t.Errorf("%s: folders = %q, want %q", tc.name, got, tc.folders)
 		}
 		if !cfg.knowsAccount("work") || !slices.Contains(cfg.accountNames(), "work") {
@@ -1073,6 +1168,7 @@ func TestProbeConfigCandidate(t *testing.T) { // [dcmk1]
 	if err := os.Chmod(shut, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// TempDir's cleanup needs it back, and says so if this fails.
 	t.Cleanup(func() { _ = os.Chmod(shut, 0o700) })
 	if state, _, err := probeConfigCandidate(filepath.Join(shut, "config.shcl")); state != candidateUnknown || !errors.Is(err, fs.ErrPermission) {
 		t.Errorf("in a folder that can't be searched: state = %d, err = %v, want unknown, with a permission error", state, err)
@@ -1141,7 +1237,7 @@ func TestResolveConfigFileSkipsAnUnreadableCandidate(t *testing.T) { // [dcmk2]
 // names differ only in case, or in a dotted line beside a block - was read last
 // wins without a word, so two accounts written as one went unnoticed. The last is
 // still read, and each earlier one that said something else is listed. Pieces
-// that don't disagree are just one account.
+// that don't disagree are one account.
 func TestRepeatedAccountKeys(t *testing.T) { // [ddav1]
 	const read = " gives it again, and that one is read)"
 	for _, tc := range []struct {
@@ -1182,6 +1278,42 @@ func TestRepeatedAccountKeys(t *testing.T) { // [ddav1]
 		cfg := writeConfig(t, body)
 		if got, want := cfg.unknown, []string{"protocol: ssh (line 1; line 2" + read}; cfg.values["protocol"] != "https" || !slices.Equal(got, want) {
 			t.Errorf("%q: protocol = %q, ignored = %q, want https and %q", body, cfg.values["protocol"], got, want)
+		}
+	}
+}
+
+// A value given again after another one read the other one, since the module folds a line into an earlier one with the same value. The last line is read, in either layout, and the ignored list names the real lines.
+func TestRepeatedKeyValueComesBack(t *testing.T) { // [dg5nd]
+	const read = " gives it again, and that one is read)"
+	for _, tc := range []struct {
+		label, body, email string
+		ignored            []string
+	}{
+		{"A, B, A", "account: tt\n\temail: a@x\n\temail: b@y\n\temail: a@x\n",
+			"a@x", []string{"account[tt].email: b@y (line 3; line 4" + read}},
+		{"A, B, A, B", "account: tt\n\temail: a@x\n\temail: b@y\n\temail: a@x\n\temail: b@y\n",
+			"b@y", []string{"account[tt].email: a@x (line 2; line 5" + read, "account[tt].email: a@x (line 4; line 5" + read}},
+		{"A, B, B", "account: tt\n\temail: a@x\n\temail: b@y\n\temail: b@y\n",
+			"b@y", []string{"account[tt].email: a@x (line 2; line 4" + read}},
+		{"across blocks and a dotted line", "account: tt\n\temail: a@x\naccount: other\n\temail: o@x\naccount: tt\n\temail: b@y\naccount.tt.email: a@x\n",
+			"a@x", []string{"account[tt].email: b@y (line 6; line 7" + read}},
+		{"a key indented under one", "account: tt\n\temail: a@x\n\t\thost: h\n\temail: b@y\n\temail: a@x\n\t\thost: h\n",
+			"a@x", []string{"account[tt].email.host (indented under email)", "account[tt].email: b@y (line 4; line 5" + read}},
+		{"2.x flat lines", "account.tt.email = a@x\naccount.tt.email = b@y\naccount.tt.email = a@x\n",
+			"a@x", []string{"account[tt].email: b@y (line 3; line 4" + read}},
+	} {
+		cfg := writeConfig(t, tc.body)
+		if got := cfg.value("tt", "email"); got != tc.email {
+			t.Errorf("%s: email = %q, want %q", tc.label, got, tc.email)
+		}
+		if !slices.Equal(cfg.unknown, tc.ignored) {
+			t.Errorf("%s: ignored = %q, want %q", tc.label, cfg.unknown, tc.ignored)
+		}
+	}
+	for _, body := range []string{"protocol: ssh\nprotocol: https\nprotocol: ssh\n", "protocol = ssh\nprotocol = https\nprotocol = ssh\n"} {
+		cfg := writeConfig(t, body)
+		if got, want := cfg.unknown, []string{"protocol: https (line 2; line 3" + read}; cfg.values["protocol"] != "ssh" || !slices.Equal(got, want) {
+			t.Errorf("%q: protocol = %q, ignored = %q, want ssh and %q", body, cfg.values["protocol"], got, want)
 		}
 	}
 }

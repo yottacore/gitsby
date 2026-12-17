@@ -11,11 +11,16 @@
 package main
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	shcl "github.com/yottacore/shcl/source/go/v3"
@@ -25,31 +30,48 @@ import (
 // starts '##', and comes with a Format line, which is asked first anyway.
 const shcl2Banner = "# This config file format is SHCL."
 
-// oldPinCutover is when the installed build moved to shcl v3.0.0-beta1. The
-// module before it stamped the same Format 3 line but read a backslash in
-// double quotes as an escape, where v3 reads it as text, so the two can't be
-// told apart by content. A file last written before this came from the earlier
-// module. Nobody else had a build from it.
+// oldPinCutover is when the installed build moved to shcl v3.0.0-beta1. The earlier
+// module wrote the same Format line, so a file is told by its mtime. Backlog
+// 2026110710480989.
 var oldPinCutover = time.Date(2026, 11, 7, 3, 37, 0, 0, time.UTC)
+
+// oldPinStart is the commit time of the first module ca0e55c pinned, so no build on
+// it wrote anything earlier. A file older than that, or with no real time, as a Nix
+// store gives, isn't from it.
+var oldPinStart = time.Date(2026, 9, 24, 19, 49, 10, 0, time.UTC)
+
+// fromOldPin is whether a Format 3 file last written at mtime could be the earlier
+// module's.
+func fromOldPin(mtime time.Time) bool {
+	return !mtime.Before(oldPinStart) && mtime.Before(oldPinCutover)
+}
+
+// oldKind is which older layout a file was in.
+type oldKind int
+
+const (
+	oldMajor  oldKind = iota // an older SHCL format major, the one in from
+	oldFlat                  // v2.1.0's flat 'key = value' layout
+	oldPinned                // Format 3 from the earlier module, escapes and all
+)
 
 // formatMigration is what the load did with a file in an older format.
 type formatMigration struct {
-	from     int    // the format major the file was in
-	flat     bool   // the file was in v2.1.0's flat 'key = value' layout instead
-	escapes  bool   // the file was Format 3 from the earlier module, escapes and all
+	kind     oldKind
+	from     int    // the format major, for oldMajor
 	backup   string // where the file as it was went; empty when nothing was written
 	changed  int    // lines re-spelled so they mean what they did
 	lost     int    // lines that set something under the old rules and set nothing now
 	why      string // why the file couldn't be replaced, when it couldn't
-	done     bool   // the converted text is what the file holds now
+	fix      string // what to do about it, when running again won't
+	readNew  bool   // not done, and read by the new format's rules, unlike the old's
+	done     bool   // the converted text is what the file has now
 	reported bool
 }
 
-// oldFormat is the earlier format major a file was written in, or 0 for the
-// current one. A file with neither a Format line nor the 2.x banner reads as
-// current: one typed by hand follows the docs, and those describe this format.
-// Asking the module first also means a later module that migrates a file on its
-// own leaves nothing here to do.
+// oldFormat is the earlier format major a file was written in, or 0 for the current one.
+// With no Format line or 2.x banner it's current, since a hand-typed one follows the
+// docs.
 func oldFormat(text string) int {
 	if v, ok := shcl.FormatVersion(text); ok {
 		if v >= shcl.FormatMajor {
@@ -86,6 +108,343 @@ func migrateText(text string) (string, shcl.Migration) {
 	return strings.Join(out, eol), m
 }
 
+// convert2x is migrateText for a 2.x file, checked against how 2.x read it. A byte
+// that isn't UTF-8 is spelled the way 2.x read it, and a value the module would cut
+// or split is put in quotes first. kept is the first line that still reads
+// differently, which keeps the file as it is, and why; a zero line when none does.
+func convert2x(text string) (converted string, m shcl.Migration, kept kept2x) {
+	// 2.x took the mark off before line 1, and the line checks would read it as part of the key. It goes back on after, as the module keeps it.
+	bom := ""
+	if strings.HasPrefix(text, utf8BOM) {
+		bom, text = utf8BOM, text[len(utf8BOM):]
+	}
+	defer func() { converted, m.Text = bom+converted, bom+m.Text }()
+	trimmed, bad := trim2xEdges(broken2xBytes(text))
+	quoted, unquotable := quote2xRuns(trimmed)
+	if bad == 0 || (unquotable != 0 && unquotable < bad) {
+		bad = unquotable
+	}
+	converted, m = migrateText(quoted)
+	if bad == 0 {
+		bad = readings2xDiffer(text, m.Text)
+	}
+	// Last, the whole file: every value, list items and the first line included. The module's text keeps the old line numbers; only the banner's comment lines differ from what is written. Both are read with the mark back on, as written, since each reader takes off one and a second one stays on line 1.
+	if bad == 0 {
+		bad = wholeReading2xDiffers(bom+text, bom+m.Text)
+	}
+	if bad == 0 {
+		return converted, m, kept2x{}
+	}
+	return converted, m, keptAt(bom+text, bom+m.Text, bad)
+}
+
+// scan2x is where 2.x found stop in s: outside a quoted run and not after a
+// backslash, or -1. A quote anywhere opens a run, even mid-value as in O"Brien#2,
+// and it ends at the same quote or the end of the line. splitComment and
+// splitUnquotedCommas in shcl 2.x, which is frozen, so this can't drift from it;
+// FuzzOld2xHandTyped holds it to the real module.
+func scan2x(s string, stop byte) int {
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '\\':
+			i++
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			quote = c
+		case c == stop:
+			return i
+		}
+	}
+	return -1
+}
+
+// line2x is one line as 2.x split it: the value's text, trimmed as 2.x did (any Unicode space), and where the
+// comment starts, or -1. ok is false for a line binding nothing. tok holds the
+// module's own 2.x reading of the line, for its separator.
+func line2x(body string, tok *shcl.Tokens) (value string, region [2]int, hash int, ok bool) {
+	if body == "" || body[0] == '#' {
+		return "", region, -1, false
+	}
+	// A '* item' is a value with no key, and the module reads it as one.
+	if star2x(body) {
+		shcl.TokenizeValue(body, 1, shcl.RulesV2, tok)
+		hash = scan2x(body, '#')
+		region = [2]int{1, len(body)}
+		if hash >= 0 {
+			region[1] = hash
+		}
+		return strings.TrimSpace(body[region[0]:region[1]]), region, hash, true
+	}
+	shcl.Tokenize(body, ':', false, shcl.RulesV2, tok)
+	hash = scan2x(body, '#')
+	if tok.Sep < 0 || (hash >= 0 && hash < tok.Sep) {
+		return "", region, hash, false
+	}
+	region = [2]int{tok.Sep + 1, len(body)}
+	if hash >= 0 {
+		region[1] = hash
+	}
+	return strings.TrimSpace(body[region[0]:region[1]]), region, hash, true
+}
+
+// star2x is a 2.x list item line: a '*' and a space or tab.
+func star2x(body string) bool {
+	return len(body) > 1 && body[0] == '*' && (body[1] == ' ' || body[1] == '\t')
+}
+
+// key2x is the last name of the key line line2x took apart into tok, lower case as 2.x matched it; empty for an item, or a quoted name the 2.x reading here doesn't follow.
+func key2x(body string, tok *shcl.Tokens) string {
+	if star2x(body) || len(tok.Segments) == 0 {
+		return ""
+	}
+	name := tok.Segments[len(tok.Segments)-1].Name
+	if name.Quote != shcl.QuoteNone {
+		return ""
+	}
+	return asciiLower(body[name.Start:name.End])
+}
+
+// broken2xBytes spells each byte of a value that isn't UTF-8 as U+FFFD. 2.x did that
+// to the rest of a line when it read it, one U+FFFD per byte (strings.ToValidUTF8
+// makes one per run), and v3 keeps the byte. A comment keeps its bytes, since
+// nothing reads it and readings2xDiffer compares it with the file as it was.
+func broken2xBytes(text string) string {
+	if utf8.ValidString(text) {
+		return text
+	}
+	lines := strings.Split(text, "\n")
+	var tok shcl.Tokens
+	for i, line := range lines {
+		body := strings.TrimLeft(line, " \t")
+		_, region, _, ok := line2x(body, &tok)
+		at := len(line) - len(body)
+		// 2.x kept an item's bytes as they were.
+		if !ok || star2x(body) || utf8.ValidString(body[region[0]:region[1]]) {
+			continue
+		}
+		var b strings.Builder
+		for _, r := range body[region[0]:region[1]] {
+			b.WriteRune(r)
+		}
+		lines[i] = line[:at+region[0]] + b.String() + line[at+region[1]:]
+	}
+	return strings.Join(lines, "\n")
+}
+
+// trim2xEdges spells each Unicode space at the edges of a value piece as a plain space, since 2.x trimmed them all and the module trims only space and tab once a backslash takes the byte after it, so `\` and a form feed read as both. bad is the first line with a list piece ending in a lone backslash before a gap, which the module reads with the gap and no spelling keeps apart from the comma; 0 when none does.
+func trim2xEdges(text string) (string, int) {
+	bad := 0
+	lines := strings.Split(text, "\n")
+	var tok shcl.Tokens
+	for i, line := range lines {
+		cr := strings.HasSuffix(line, "\r")
+		line = strings.TrimSuffix(line, "\r")
+		body := strings.TrimLeft(line, " \t")
+		// 2.x read a line of only spaces, a no-break one or a form feed too, as blank, where the new format reads text and ends the block.
+		if body != "" && strings.TrimSpace(body) == "" {
+			lines[i] = ""
+			if cr {
+				lines[i] = "\r"
+			}
+			continue
+		}
+		value, region, _, ok := line2x(body, &tok)
+		if !ok {
+			if bare := bareTail2x(body); bare != body {
+				lines[i] = line[:len(line)-len(body)] + bare
+				if cr {
+					lines[i] += "\r"
+				}
+			}
+			continue
+		}
+		// An item with a bare comma read as nothing in 2.x.
+		if star2x(body) && scan2x(value, ',') >= 0 {
+			continue
+		}
+		was := body[region[0]:region[1]]
+		var b strings.Builder
+		// 2.x trimmed each piece of a list on its own, split where scan2x splits.
+		for rest := was; ; {
+			end := scan2x(rest, ',')
+			if end < 0 {
+				b.WriteString(edges2x(rest))
+				break
+			}
+			piece := strings.TrimRightFunc(rest[:end], unicode.IsSpace)
+			if bad == 0 && len(piece) < end && (len(piece)-len(strings.TrimRight(piece, "\\")))%2 == 1 {
+				bad = i + 1
+			}
+			b.WriteString(edges2x(rest[:end]) + ",")
+			rest = rest[end+1:]
+		}
+		if b.String() == was {
+			continue
+		}
+		line = line[:len(line)-len(body)] + body[:region[0]] + b.String() + body[region[1]:]
+		if cr {
+			line += "\r"
+		}
+		lines[i] = line
+	}
+	return strings.Join(lines, "\n"), bad
+}
+
+// bareTail2x is a line with no value, such as a name with no colon, less the Unicode spaces after it, which 2.x trimmed and the new format keeps in the name. Before a '#' they become plain ones, so the gap stays; space and tab alone are left as they were.
+func bareTail2x(body string) string {
+	if body == "" || body[0] == '#' {
+		return body
+	}
+	end := scan2x(body, '#')
+	if end < 0 {
+		end = len(body)
+	}
+	name := strings.TrimRightFunc(body[:end], unicode.IsSpace)
+	tail := body[len(name):end]
+	if strings.Trim(tail, " \t") == "" {
+		return body
+	}
+	if end == len(body) {
+		return name
+	}
+	return name + edges2x(tail) + body[end:]
+}
+
+// edges2x is piece with each space 2.x trimmed from its edges made a plain one; a space keeps the gap before a '#' or the value.
+func edges2x(piece string) string {
+	plain := func(s string) string {
+		return strings.Map(func(r rune) rune {
+			if r == '\t' {
+				return r
+			}
+			return ' '
+		}, s)
+	}
+	core := strings.TrimLeftFunc(piece, unicode.IsSpace)
+	lead := piece[:len(piece)-len(core)]
+	trimmed := strings.TrimRightFunc(core, unicode.IsSpace)
+	return plain(lead) + trimmed + plain(core[len(trimmed):])
+}
+
+// quote2xRuns puts in quotes each value the module would end at a '#', or split at
+// a ',', that 2.x read as text, since a quote before it opened a run. Upstream,
+// shcl's 2.x reading doesn't run a quote mid-value to its end. Quotes holding no
+// backslash read the same in 2.x, and the module carries them over. A '* item' is
+// held to the same, and so is a list under a key gitsby reads as one value, which
+// goes in quotes as the one string 2.x read. bad is the first such line no quote
+// fits: a list, or text holding a backslash or both quotes.
+func quote2xRuns(text string) (string, int) {
+	lines := strings.Split(text, "\n")
+	bad := 0
+	var tok shcl.Tokens
+	for i, line := range lines {
+		cr := strings.HasSuffix(line, "\r")
+		line = strings.TrimSuffix(line, "\r")
+		body := strings.TrimLeft(line, " \t")
+		value, region, hash, ok := line2x(body, &tok)
+		single := scan2x(value, ',') < 0
+		// 2.x read a list under a key gitsby takes as one value as one string, in the list's own spelling, so that string goes in quotes whole.
+		whole := false
+		if ok && !single {
+			if name := key2x(body, &tok); name != "" && oneValued(name) {
+				if s, fine := string2x(cell2x(value)); fine {
+					value, single, whole = s, true, true
+				}
+			}
+		}
+		// A list the module splits at a comma 2.x read inside a quoted run, as in x, O"Brien, c, falls through to be refused. An empty item, or one with a bare comma, read as nothing in 2.x.
+		if !ok || (star2x(body) && (value == "" || !single)) || (!whole && hash == tok.Comment && ((!single && pieces2x(value) == len(tok.Elements)) || len(tok.Elements) <= 1)) {
+			continue
+		}
+		var q string
+		switch {
+		case (value == "" && !whole) || !single || strings.Contains(value, "\\"):
+		case !strings.Contains(value, "'"):
+			q = "'"
+		case !strings.Contains(value, `"`):
+			q = `"`
+		}
+		if q == "" {
+			if bad == 0 {
+				bad = i + 1
+			}
+			continue
+		}
+		was := body[region[0]:region[1]]
+		lead := was[:len(was)-len(strings.TrimLeft(was, " \t"))]
+		gap := was[len(strings.TrimRight(was, " \t")):]
+		line = line[:len(line)-len(body)] + body[:region[0]] + lead + q + value + q + gap + body[region[1]:]
+		if cr {
+			line += "\r"
+		}
+		lines[i] = line
+	}
+	return strings.Join(lines, "\n"), bad
+}
+
+// pieces2x is how many pieces 2.x split value into, empty ones included. The module splits wherever 2.x did and sometimes more, so a count that differs is a list it reads apart.
+func pieces2x(value string) int {
+	n := 1
+	for at := scan2x(value, ','); at >= 0; at = scan2x(value, ',') {
+		value = value[at+1:]
+		n++
+	}
+	return n
+}
+
+// readings2xDiffer is the first line v3 reads apart from how 2.x read the line
+// before: its comment starts elsewhere, or one is a list and the other isn't. 0
+// when none is. The module keeps one line for one line, so after is its text
+// before any banner is swapped in.
+func readings2xDiffer(before, after string) int {
+	was, now := splitLines(before), splitLines(after)
+	var old, cur shcl.Tokens
+	for i := range was {
+		if i >= len(now) {
+			break
+		}
+		body := strings.TrimLeft(now[i], " \t")
+		if body == "" || body[0] == '#' {
+			continue
+		}
+		oldBody := strings.TrimLeft(was[i], " \t")
+		value, _, hash, ok := line2x(oldBody, &old)
+		list := scan2x(value, ',') >= 0
+		switch {
+		case star2x(oldBody):
+			// An empty item, or one with a bare comma, read as nothing in 2.x, and the whole reading has the last word on it.
+			if list || value == "" || len(body) < 2 || body[0] != '-' {
+				continue
+			}
+			shcl.TokenizeValue(body, 1, shcl.RulesCurrent, &cur)
+		default:
+			shcl.Tokenize(body, ':', false, shcl.RulesCurrent, &cur)
+			if cur.Sep < 0 {
+				continue
+			}
+			// One string in 2.x, so its new spelling is held to it by the whole reading, not by being a list.
+			if name := key2x(oldBody, &old); ok && name != "" && oneValued(name) {
+				list = cur.Array >= 0
+			}
+		}
+		oldNote, curNote := "", ""
+		if hash >= 0 {
+			oldNote = oldBody[hash:]
+		}
+		if cur.Comment >= 0 {
+			curNote = body[cur.Comment:]
+		}
+		if !ok || oldNote != curNote || list != (cur.Array >= 0) {
+			return i + 1
+		}
+	}
+	return 0
+}
+
 // oldBannerAt finds the 2.x banner block: a lone '#', the banner line, '# ' lines,
 // and a closing lone '#'. Anything else around the line, and it is left alone.
 func oldBannerAt(lines []string) (start, end int) {
@@ -118,11 +477,8 @@ func changedLines(before, after string) int {
 	return n
 }
 
-// oldPinRespelled re-spells the double-quoted values the earlier module wrote
-// with escapes, so they read the same under the current rules. Only a value
-// with a backslash in it changes, and the count is the lines that did. A line
-// that module couldn't have read is left as it is. Arrays are not looked for:
-// the earlier build wrote none.
+// oldPinRespelled re-spells the double-quoted values the earlier module wrote with
+// escapes. The count is the lines changed. Arrays aren't looked for: it wrote none.
 func oldPinRespelled(text string) (string, int) {
 	lines := strings.Split(text, "\n")
 	changed := 0
@@ -212,10 +568,10 @@ func backupName(file string, mig *formatMigration, now time.Time) string {
 	base := filepath.Base(file)
 	base = strings.TrimSuffix(base, filepath.Ext(base))
 	format := "v" + strconv.Itoa(mig.from)
-	switch {
-	case mig.flat:
+	switch mig.kind {
+	case oldFlat:
 		format = "flat"
-	case mig.escapes:
+	case oldPinned:
 		format = "v3old"
 	}
 	return filepath.Join(filepath.Dir(file), base+"_backup_"+now.Format("20060102-150405")+"_format-"+format+".shcl")
@@ -223,29 +579,35 @@ func backupName(file string, mig *formatMigration, now time.Time) string {
 
 // formatName names the old format for a notice.
 func (mig *formatMigration) formatName() string {
-	switch {
-	case mig.flat:
+	switch mig.kind {
+	case oldFlat:
 		return "flat 'key = value' layout of v2.1.0"
-	case mig.escapes:
+	case oldPinned:
 		return "earlier SHCL 3 spelling"
 	}
 	return "SHCL " + strconv.Itoa(mig.from) + ".x format"
 }
 
-// readAs names what read the file that way, for the notice that it still does.
-func (mig *formatMigration) readAs() string {
+// folderWriteFix is the Fix where a conversion couldn't write in the file's folder.
+const folderWriteFix = "Make the folder it is in writable, then run this again."
+
+// readOnlyFix is the Fix where the file's folder is on a filesystem mounted read-only.
+const readOnlyFix = "Make the filesystem it is on writable, then run this again."
+
+// conversionFix is the Fix for a conversion step refused beside the file. A read-only filesystem and a permissions error refuse the same way every run, so each gets its own Fix; any other reason gets none, and account set says to run it again.
+func conversionFix(err error, permFix string) string {
 	switch {
-	case mig.flat:
-		return "v2.1.0"
-	case mig.escapes:
-		return "the earlier module"
+	case errors.Is(err, syscall.EROFS):
+		return readOnlyFix
+	case errors.Is(err, fs.ErrPermission):
+		return permFix
 	}
-	return strconv.Itoa(mig.from) + ".x"
+	return ""
 }
 
 // replaceOldFormat keeps the file as read under its backup name, then writes the
 // converted text over it. Under the same lock 'account set' takes, and only while
-// the file still holds what was read: another run may have converted it already.
+// the file still has what was read: another run may have converted it already.
 func replaceOldFormat(file, read, converted string, mig *formatMigration) {
 	// Only a link as the file itself moves the work to its target. A folder reached
 	// through a link keeps the name it was given, which the notice shows.
@@ -257,7 +619,15 @@ func replaceOldFormat(file, read, converted string, mig *formatMigration) {
 	}
 	unlock, err := lockAccountsFile(target, accountLockWait)
 	if err != nil {
-		mig.why = "the lock beside it couldn't be taken"
+		switch cause := errors.Unwrap(err); {
+		case errors.Is(err, fs.ErrPermission):
+			// A new file of ours, so not the held-file Fix the rename gets; without one, account set says to run it again, which fails the same way.
+			mig.why, mig.fix = "the folder it is in can't be written", folderWriteFix
+		case cause != nil:
+			mig.why, mig.fix = "the lock beside it couldn't be made: "+causeText(cause), conversionFix(cause, folderWriteFix)
+		default:
+			mig.why = "another run held the lock beside it"
+		}
 		return
 	}
 	defer unlock()
@@ -280,13 +650,23 @@ func replaceOldFormat(file, read, converted string, mig *formatMigration) {
 	}
 	backup := backupName(target, mig, time.Now())
 	if _, err := createNew(backup, read, fi.Mode().Perm()); err != nil {
-		mig.why = "the old copy couldn't be written: " + causeText(err)
+		mig.why, mig.fix = "the old copy couldn't be written: "+causeText(err), conversionFix(err, folderWriteFix)
+		return
+	}
+	// The file's own time, so a copy moved back reads as the file did: the time is
+	// what tells the earlier module's file from a v3 one.
+	if err := os.Chtimes(backup, time.Time{}, fi.ModTime()); err != nil {
+		_ = os.Remove(backup) // ours, and the file is untouched
+		mig.why = "the old copy couldn't keep the file's time: " + causeText(err)
 		return
 	}
 	if err := shcl.WriteFileAtomic(target, converted); err != nil {
 		// The copy is ours and the file is untouched, so the next run starts clean.
 		_ = os.Remove(backup)
 		mig.why = causeText(err)
+		// A rename over the file, as the save in 'account set' is, so the same Fix:
+		// on Windows a program holding the file refuses it as a permissions error.
+		mig.fix = conversionFix(err, replaceFix(runtime.GOOS, folderWriteFix))
 		return
 	}
 	mig.backup, mig.done = backup, true
@@ -296,6 +676,11 @@ func replaceOldFormat(file, read, converted string, mig *formatMigration) {
 // pipeline reading stdout sees none of it, and not silenced by '-q': a config
 // rewritten without a word is worse than a line nobody asked for.
 func (a *app) reportMigration() {
+	if a.cfg.newer > 0 && !a.cfg.newerSaid {
+		a.cfg.newerSaid = true
+		a.out.errorf("The accounts file is in SHCL format %d, newer than this build reads. This run read it by format %d's rules, so some values may read differently. 'account set' and 'account unset' refuse until %s is updated.", a.cfg.newer, shcl.FormatMajor, meName)
+		a.out.notes(noteLines("File", nativePath(a.cfg.file)))
+	}
 	mig := a.cfg.migration
 	if mig == nil || mig.reported {
 		return
@@ -304,17 +689,29 @@ func (a *app) reportMigration() {
 	file := nativePath(a.cfg.file)
 	notes := noteLines("File", file)
 	if !mig.done {
-		a.out.errorf("The accounts file is in the %s and couldn't be converted. This run read it the way %s did. 'account set' and 'account unset' refuse until it is converted.", mig.formatName(), mig.readAs())
-		a.out.notes(append(notes, noteLines("Why", mig.why+".")...))
+		// How the run read the file is said here only, never in why, which the
+		// refusal in 'account set' repeats and which once said the opposite.
+		read := "in that format"
+		if mig.readNew {
+			read = "in the new format"
+		}
+		a.out.errorf("The accounts file is in the %s and couldn't be converted. This run read it %s. 'account set' and 'account unset' refuse until it is converted.", mig.formatName(), read)
+		notes = append(notes, noteLines("Why", mig.why+".")...)
+		if mig.fix != "" {
+			notes = append(notes, noteLines("Fix", mig.fix)...)
+		}
+		a.out.notes(notes)
 		return
 	}
 	notes = append(notes, noteLines("From", nativePath(mig.backup))...)
-	msg := "Converted the accounts file from the SHCL " + strconv.Itoa(mig.from) + ".x format, which reads some values differently. The old file is kept."
-	switch {
-	case mig.flat:
+	var msg string
+	switch mig.kind {
+	case oldFlat:
 		msg = "Converted the accounts file from the " + mig.formatName() + " to SHCL. The old file is kept."
-	case mig.escapes:
+	case oldPinned:
 		msg = "Converted the accounts file from the " + mig.formatName() + ", which read a backslash in double quotes as an escape. The old file is kept."
+	default:
+		msg = "Converted the accounts file from the " + mig.formatName() + ", which reads some values differently. The old file is kept."
 	}
 	if mig.changed > 0 {
 		msg += " " + strconv.Itoa(mig.changed) + " line(s) were re-spelled to keep their values."

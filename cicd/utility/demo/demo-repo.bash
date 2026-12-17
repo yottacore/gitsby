@@ -14,8 +14,9 @@
 ##		  when the demo actually changes.
 ##		- Writes "$root/demo.env" holding the env the scenario steps source before each
 ##		  gitsby call.
-##	Syntax: demo-repo.bash [--remove] [ROOT]   (ROOT default: /tmp/gitsby-demo)
-##		--remove takes ROOT away, after the same check, and builds nothing.
+##	Syntax: demo-repo.bash [--remove] [ROOT]   (ROOT default: /tmp/gitsby-demo/home)
+##		--remove takes ROOT away, after the same check, and its folder if that is left empty.
+##		  It builds nothing.
 ##	History: At bottom of script.
 
 ##	Copyright (c) 2026 Bubbles
@@ -25,13 +26,15 @@
 
 
 if (( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] < 404 )); then
-	printf '%s\n' "${0##*/}: needs bash 4.4 or newer, and this is bash ${BASH_VERSION}. On macOS, install one with 'brew install bash' and put it first on PATH." >&2; exit 1
+	printf '%s\n' "${0##*/}: Needs bash 4.4 or newer, and this is bash ${BASH_VERSION}. On macOS, install one with 'brew install bash' and put it first on PATH." >&2; exit 1
 fi
 set -eu; set -o pipefail
 fDie(){ printf '%s\n' "$*" >&2; exit 1; }
 
 removeOnly=0; if [[ "${1:-}" == --remove ]]; then removeOnly=1; shift; fi
-root="${1:-/tmp/gitsby-demo}"
+##	One level down: where HOST_TEMP is /tmp, as in the image, the guard won't remove a folder right
+##	under it, since that is where a project keeps every run's folder.
+root="${1:-/tmp/gitsby-demo/home}"
 demoHere="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=/dev/null
 source "${demoHere}/../include/safe-rm.bash"
@@ -39,12 +42,8 @@ source "${demoHere}/../include/safe-rm.bash"
 APP_NAME="$(source "${demoHere}/../../config.bash" && printf '%s' "${APP_NAME}")"
 fSafeRm_Init || exit 1
 
-##	HOME is the root itself, so the paths the demo prints and the "~/..." in its prompt
-##	are the same place - the folder rules below are the point of the demo, and they read
-##	as a lie if the two disagree.
-##	The two trees differ from the first folder down ("dev" vs "code"). That is deliberate:
-##	the account rules match on "github.com/<owner>" alone, so a demo whose trees shared a
-##	root would not show that the match is a run of folder names anywhere in the path.
+##	HOME is the root, so the printed paths and the prompt's "~/..." agree. The 2 trees differ from
+##	the first folder down, to show the match is a run of folder names anywhere in the path.
 work="${root}/dev/github.com/acme-corp/acme-api"
 side="${root}/code/github.com/mika-rivers/dotfiles"
 bare="${root}/acme-api-origin.git"
@@ -76,7 +75,7 @@ stamp="${root}/.gitsby-demo-root"
 if [[ -e "${root}" ]]; then
 	##	A root built before the stamp existed is still recognizably ours - nothing else puts a
 	##	demo.env beside an acme-api-origin.git. Without that second reading, the first run after
-	##	this guard landed would refuse the directory the previous run had made itself.
+	##	this guard went in would refuse the directory the previous run had made itself.
 	ours=0
 	if [[ -d "${root}" && ! -L "${root}" ]]; then
 		if   [[ -f "${stamp}" ]]; then                             ours=1
@@ -88,7 +87,7 @@ if [[ -e "${root}" ]]; then
 	fi
 	fSafeRm "${root:?}" >/dev/null
 fi
-((removeOnly)) && exit 0
+if ((removeOnly)); then rmdir -- "${root%/*}" 2> /dev/null || true; exit 0; fi
 mkdir -p "${root}" "${work}" "${side}" "${XDG_CONFIG_HOME}/gitsby"
 : > "${stamp}"
 
@@ -113,13 +112,8 @@ printf 'gho_demo111111111111111111111111111111111\n' > "${XDG_CONFIG_HOME}/gitsb
 ##	spend a line of every scene saying so about its own fixture.
 chmod 600 "${XDG_CONFIG_HOME}/gitsby"/*.token
 
-##	A stub gh, first on PATH. Two reasons, and the second is the important one:
-##	  - gitsby asks GitHub whose token a tokenFile holds. A made-up token gets no answer, so
-##	    every scene carried a line saying the token could not be checked.
-##	  - the real gh would have answered as whoever is logged in on the rendering machine, which
-##	    is a real name in a deliberately anonymized demo.
-##	It answers only the two calls the scenario reaches and fails everything else, so a command
-##	that grew a new gh call shows up as a visible failure rather than a plausible fake answer.
+##	A stub gh, first on PATH, so the token check answers and no real login shows in the anonymized
+##	demo. It answers only the 2 calls the scenario makes, so a new gh call fails visibly.
 mkdir -p "${root}/bin"
 cat > "${root}/bin/gh" <<-'EOF'
 	#!/usr/bin/env bash
@@ -216,3 +210,4 @@ GIT_COMMITTER_NAME="${sideName}" GIT_COMMITTER_EMAIL="${sideEmail}" \
 ##		- 20261019 JC: --remove, so cicd can take the world away once the gif is drawn.
 ##		- 20261106 JC: ROOT goes through fSafeRm after its own checks, so it has to sit under a tmp folder.
 ##		- 20261107 JC: Errors go through fDie, and the shellcheck disable says why.
+##		- 20261110 JC: ROOT defaults to /tmp/gitsby-demo/home. Right under /tmp, the guard refused it wherever HOST_TEMP is /tmp, so the image never removed it and a box without HOST_TEMP stopped at its own leftover world.

@@ -65,8 +65,9 @@ func (p *ahead[T]) wait() T {
 // from day one so no spelling is refused now and accepted later.
 type options struct {
 	message     string
-	quiet       bool // -q/--quiet/-y: no prompts, no banner
-	fetch       bool // cleared by --no-fetch
+	messages    []string // each -m as typed, since more than one is refused
+	quiet       bool     // -q/--quiet/-y: no prompts, no banner
+	fetch       bool     // cleared by --no-fetch
 	visibility  string
 	anyIdentity bool // a gh/ssh account mismatch here is intended
 	direct      bool // sync straight to main/master/dev is intended
@@ -75,7 +76,8 @@ type options struct {
 	configGiven bool // whether it was typed at all: '--config ""' is a mistake, not a fallback
 	sawPublic   bool
 	sawPrivate  bool
-	sawQuiet    bool // quiet as typed, before the no-tty rule sets it for its own reasons
+	sawQuiet    bool            // quiet as typed, before the no-tty rule sets it for its own reasons
+	typed       map[string]bool // each option given, by optSpec.shown
 }
 
 // command is the resolved command and its positional arguments, after the
@@ -84,12 +86,12 @@ type command struct {
 	name     string
 	arg      string // subcommand for a grouped noun, else message/branch/version/PR number
 	arg2     string
-	arg3     string // 'repo clone <url> [dir]', and 'account set' after the noun shift
+	arg3     string // 'repo clone <url> [directory]', and 'account set' after the noun shift
 	arg4     string // only 'account <set> <name> <key> <value>' goes this deep
 	mutating bool
 }
 
-// repoState holds the answers a run asks git for more than once. Each is asked
+// repoState keeps the answers a run asks git for more than once. Each is asked
 // once and remembered; a step that could move any of them forgets them on its
 // way out, so the after-shot reads what the step left behind rather than what
 // preceded it.
@@ -106,11 +108,16 @@ type repoState struct {
 	contextDir     cached[string]
 	defaultBranch  cached[string]
 	mergeTarget    cached[string]
+	originFetch    cached[[]string]
+	pushConfig     cached[[]string]
+	// submodule.recurse, which no step of ours sets.
+	submoduleRecurse cached[bool]
 }
 
 // forget drops every answer a step could have invalidated. The two branch names
 // are deliberately not among them: main settles both once, post-fetch, and no
-// step of ours renames a default branch or invents a dev.
+// step of ours renames a default branch or invents a dev. Nor is
+// submodule.recurse, which no step changes.
 func (r *repoState) forget() {
 	r.originURL.forget()
 	r.originRef.forget()
@@ -122,6 +129,8 @@ func (r *repoState) forget() {
 	r.ownTokenFile.forget()
 	r.aheadBehind.forget()
 	r.contextDir.forget()
+	r.originFetch.forget()
+	r.pushConfig.forget()
 }
 
 // hostState is what this run knows about the host side of things, as opposed to
@@ -129,7 +138,7 @@ func (r *repoState) forget() {
 // it up is two LookPath calls for a name that cannot change mid-run.
 type hostState struct {
 	tea   cached[string]     // Gitea's CLI as this machine spells it, "" when absent
-	login cached[hostAnswer] // who that CLI holds a login for on origin's host
+	login cached[hostAnswer] // who that CLI has a login for on origin's host
 }
 
 // remoteState is what this run knows about origin and who it talks to origin as:
@@ -156,7 +165,7 @@ type remoteState struct {
 	// 'account set' prints that listing before its own edit, so the same names come
 	// round more than once. Nothing logs gh in or out mid-run, and the answer is
 	// keyed by the login rather than by whoever gh currently acts as.
-	tokens map[string]string
+	tokens map[ghUser]string
 }
 
 // account is who this run acts as, and what selecting them actually changed.
@@ -184,11 +193,20 @@ type account struct {
 	// A token file other users on this machine can read, named so it can be fixed.
 	looseTokenFile string
 
-	// The git host this run authenticates to, the variable its token was exported
-	// under, and whether the account we resolved banks somewhere else entirely.
+	// The git host this run authenticates to, and whether the account we resolved
+	// banks somewhere else entirely. The token itself is in the run's grant.
 	credHost  string
-	tokenEnv  string
 	otherHost bool
+	// raw gh's args, gh's aliases once read for them, whether gh got the token in its own
+	// variable, and the host it's pointed at instead when it didn't, or why a command that asks a host from gh's own files didn't get it.
+	ghArgs      []string
+	ghAliases   map[string]string
+	ghToken     bool
+	ghElsewhere string
+	ghStateHost string
+	// glab's aliases, read once for raw glab's args, and why glab didn't get the token for what they run (2026121520333401).
+	glabAliases map[string]string
+	glabWhy     string
 }
 
 // app is one run. The command functions take it rather than reach for package
@@ -205,6 +223,20 @@ type app struct {
 	host   hostState
 
 	inRepo bool
+	// Where git keeps each of opFiles for this work tree, as rev-parse gave it relative
+	// to the current dir. Empty outside one.
+	opPaths []string
+	// The same for the folder that holds each linked worktree's git dir, which the
+	// main worktree's git dir holds in turn.
+	worktreesDir string
+	// This worktree's sparse checkout patterns, which only a sparse checkout has.
+	sparseFile string
+	// Where git keeps this worktree's submodules' git dirs, from the same call.
+	modulesDir string
+	// The work tree's top folder, from the same call. Empty outside one.
+	workTop string
+	// This worktree's git dir, asked for only when GIT_DIR is relative (envAtTop).
+	gitDirAbs string
 
 	// Whether GIT_SSH_COMMAND was already set when the run started. Ours goes into
 	// the same variable a moment later, and the probes have to be able to tell the

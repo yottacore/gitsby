@@ -6,13 +6,13 @@
 .DESCRIPTION
     The dogfood answer to "is the binary I am running the one I just built?", and
     independent of the pipeline: each run copies the newest build (src-go/gitsby,
-    the one every cicd pass refreshes) into a pool directory under a name carrying
+    the one every cicd pass refreshes) into a pool directory under a name with
     the build's own mtime, ages out stale copies, then launches the newest copy
     with every argument forwarded and its exit code returned.
 
     The pool lives outside PATH and the names can't collide with an installed
     gitsby, so this never shadows the real one. Copying by build-mtime means a
-    given build lands in the pool once, and a copy that is currently running never
+    given build goes in the pool once, and a copy that is currently running never
     blocks the next one - Windows will not overwrite a running executable, but a
     new build gets a new name.
 
@@ -23,13 +23,12 @@
 .PARAMETER Arguments
     Everything, verbatim, to the launched gitsby.
 .NOTES
-    Copyright © 2026 Jim Collier [ID: 2უNაɘ«҂թȹɤξπ๙¿ձϖ]
+    Copyright (C) 2026 Jim Collier
     Licensed under The MIT License (MIT). Full text at: https://mit-license.org/
     SPDX-License-Identifier: MIT
     History: at bottom of script.
 #>
 
-[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseBOMForUnicodeEncodedFile', '', Justification = 'A BOM breaks the shebang; file is UTF-8 without BOM.')]
 [CmdletBinding()]
 param(
     [Parameter(ValueFromRemainingArguments = $true)]
@@ -90,3 +89,4 @@ exit $LASTEXITCODE
 #     week-long age-out, args forwarded.
 #   - 20261107 JC: The history entries start with a dash, the form the release check reads.
 #   - 20261107 JC: The copy's name is formatted in the invariant culture. No dead exit after Write-Error.
+#   - 20261120 JC: The copyright line is plain ASCII, like the rest of the file.

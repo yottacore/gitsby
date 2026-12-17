@@ -1,3 +1,8 @@
+<!-- markdownlint-disable MD007 -- Unordered list indentation -->
+<!-- markdownlint-disable MD010 -- No hard tabs -->
+<!-- markdownlint-disable MD033 -- No inline html -->
+<!-- markdownlint-disable MD041 -- First line in a file should be a top-level heading -->
+
 # Changelog
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -16,6 +21,295 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Other work
 
 -->
+
+## v3.0.0-rc.1 - 2026-12-17
+
+### Added
+
+- `account apply` adds a credential helper for each account. With two accounts logged in to gh, plain `git push` over https in the folder of the one that isn't active used to fail, because gh's own helper only answers for the active account. The helper asks gh for that account's token when git needs it, then tries its `tokenfile`. On other hosts it tries only the `tokenfile`. No token is written to disk, and a credential manager already set up is still asked first. Re-run `gitsby account apply` to get it.
+
+- `gitsby <command> --help`, `gitsby help <command>` and `gitsby -h <command>` print just that command: its syntax, what each placeholder means, what it does, and the options it takes. They used to print the whole help screen.
+
+- `pr list` lists the open pull requests, the same as a bare `pr`.
+
+- `pr <number>` on Gitea shows the pull request's diff after tea's view of it, as on GitHub and GitLab. tea has no diff command, so Gitsby fetches the pull request from origin and git shows it.
+
+- `--` ends Gitsby's options, so a commit message can start with a dash: `gitsby pullcom -- '-v bump'`.
+
+- The README lists the exit statuses, for scripts that call Gitsby.
+
+- Both installers take `--version` (`-Version` in PowerShell), which prints the installer's own version, the date it last changed.
+
+- `--release dev` (`-Release dev`) installs the newest release, pre-releases included. A full release still wins over a pre-release of the same version. It used to be refused, since it once installed a branch tip.
+
+### Changed
+
+- The SSH line in `status` and `whoami` names the key file on a `File:` line under it, not inside its parentheses, where a long path wrapped the line. `repo clone` ends with `[ Cloned. ]`, with the folder on a `File:` line. `account apply` and `account set` do the same for each file they write, and for a fragment `account apply` no longer uses.
+
+- An option a command doesn't read is refused, with the commands it works with: `gitsby status --direct` says `--direct works with sync and br switch.` It used to be ignored. `-q`, `--no-fetch`, `--any-identity` and `--config` still work with every command. Options typed before `raw` follow the same rule. An option left without its value is named as it was typed: `-m needs a value.`
+
+- Each placeholder has one name in the help screen, every syntax error, and the README: `[message]`, `[version]`, `[directory]`, `<owner/name>`. A `pr` word Gitsby doesn't know is named in the error, with the ones it takes.
+
+- The help screen opens by saying what Gitsby does differently: a command that changes anything shows the repo state and the exact git it will run, then asks first.
+
+- `pr ok` names the pull request's branch and the branch it goes into above the plan, as `Pull request .: #8 from hotfix/x into dev`, and says when the branch is a fork's. The plan's merge line names neither, and a pull request opened on the git host's page can go into any branch.
+
+### Removed
+
+- `cicd/utility/include/gh-account.bash`. Nothing sourced it, and `gitsby raw gh` does what it did.
+
+### Fixed
+
+- `account set` and `account unset` refuse a save that would change what any key but the edited one reads, and name the key and the line read now. Where a key was given on more than one line with different values, a save that rewrote the file could read another of them: with `account.w.email` given `a@x`, `b@x`, then `a@x`, adding a key to `w` read `b@x` after.
+
+- A fenced value whose body sits at its key's indent is read as one value. Where the key was given again around it, a body line such as `name: B` was read as the key, and the plan of `account set` named such a line as one the save drops.
+
+- The plans of `account set` and `account unset` name each line that only repeats an earlier line's key and value, when the save rewrites the file and drops it. The save took it out without a word: for `email: a@x`, `email: b@x`, `email: a@x`, unset showed 2 lines and removed 3.
+
+- On Windows, file lists are cut to the console's width. They were cut at 100 columns whatever the width, so in a narrower console each long line wrapped.
+
+- After the PowerShell installer adds gitsby to PATH on Windows, a new PowerShell or Command Prompt opened from the Start menu or taskbar finds it. It used to need a sign-out first, since the installer changed PATH without telling Windows.
+
+- When the PowerShell installer can't put the new `gitsby.exe` in place over an old one, it puts the old one back. It used to delete the old copy first, so a failed upgrade left no gitsby at all. If the old copy can't be put back either, the error says where it is.
+
+- The PowerShell installer no longer adds gitsby's folder to PATH a second time when PATH already names it as `%LOCALAPPDATA%\Programs\gitsby` or with a trailing backslash. It used to add it again and say Added. Now it says the folder is already on PATH, and the plan and the result both call it the account or system PATH. A `%LOCALAPPDATA%` entry counts only where Windows expands it, in a PATH stored as an expandable string (REG_EXPAND_SZ).
+
+- The PowerShell installer picks the same release as the Bash one when a tag has a suffix after a dot or a fourth number, as in `v3.1.0.rc1` or `v3.0.0.1`. It used to pass over `v3.1.0.rc1`, and take `v3.0.0.1` over `v3.0.0`.
+
+- The PowerShell installer picks the same release as the Bash one when two releases share a version, as `v3.0.0-rc.2` and `v3.0.0-rc.1` do. Both take the one listed first, which is the newer. Once more than 16 releases were listed, the PowerShell one could take the older.
+
+- The Bash installer no longer says its folder isn't on PATH when PATH names it with a trailing slash.
+
+- `raw glab` and `pr` no longer send the account's GitLab token to some other host. glab sends its token to whatever host it's pointed at, so `raw glab api --hostname gitlab.com user` in a gitlab.gnome.org folder sent the GNOME token to gitlab.com. A run that names another host, with `--hostname`, `-R` or a URL, now gets no token and runs as plain glab would, and says so. So does a URL on the account's own host that names another port, or plain http, since a URL takes glab past the pinned host, and `API_PROTOCOL` set to anything but https. While glab has the token, its API calls go over https even where glab's own `api_protocol` setting says http.
+
+- On a GitHub Enterprise host, `gh` acts as the folder's account. Its token went into `GH_TOKEN`, which `gh` reads only for github.com, so `pr`, `repo create` and `raw gh` acted as `gh`'s own login there while git pushed as the account. The token now goes into `GH_ENTERPRISE_TOKEN` for a host `GH_HOST` names.
+
+- After `account apply`, a folder inside another account's folder no longer hands its token to the outer account's host. With a gitea.com account's folder inside a github.com one's, plain git and `raw git` there answered github.com with the gitea.com token. Each fragment now names its account's host, and the helper answers only for that host. Run `account apply` again to rewrite the fragments.
+
+- `gh` and `glab` no longer get the account's token through git. Gitsby put it in their variables for the whole run, so git had them too, and the helper `gh auth setup-git` writes handed an Enterprise token to any other Enterprise host git asked it about, a submodule's included. Now only `gh`, `glab` and `tea` get their own variable, and git gets Gitsby's own.
+
+- A git that `raw gh`, `raw glab` or `raw tea` starts no longer hands the account's token to another host. It kept the tool's variable, and the helpers `gh` and `glab` write answer any host with it, so a submodule on a second host got the token through them. That git now gets no credential helper but Gitsby's own and one the tool passes itself, so such a submodule asks for a login. `gitsby repo clone` and `raw git clone` keep your other helpers.
+
+- A Gitsby run started inside another one, from a git alias, a hook or `submodule foreach`, no longer gives its token to the outer run's host. The helper the outer run set read the inner run's token. Gitsby's helper now answers only for the host its token is for.
+
+- A credential helper given to a git above Gitsby with `-c`, such as `git -c credential.helper=store` running an alias that runs Gitsby, no longer gets the account's token. git reads those after the helpers Gitsby clears, so a git that `raw gh`, `raw glab` or `raw tea` starts still asked it about any host, and git asked it to store the token. Gitsby now clears them again after yours.
+
+- A git that `raw gh repo sync`, `raw gh pr checkout` or another gh command, or a gh alias for one such as `raw gh co`, starts to fetch, pull or push no longer hands an Enterprise token to another host. gh passes its own credential helper for every host there, and it answered with the token, a submodule's host included. For those commands Gitsby now sets `GH_PATH` to itself, so that helper is Gitsby, which answers only for the account's host, over https. That's only while gh has the account's token, so gh's own login still answers where gh is pointed at another host or the account isn't on GitHub. A gh shell alias or an extension doesn't get it.
+
+- A v3.0.0-beta.1 run started inside a run of this version, or around one, no longer gives its token to the other run's host. Both builds read the token from the same variable. Gitsby's helper now reads it from one older builds don't set.
+
+- A github.com account no longer takes the token gh holds for the same login on an Enterprise host. Gitsby and the helper `account apply` writes asked gh for the login's token without naming a host, so gh answered for the host `GH_HOST` names. Run `account apply` again to rewrite the helper.
+
+- An account whose `host` was ignored, such as `https://gitea.example` or `gitea.example:3000`, no longer counts as a github.com one. Its token went to github.com, and `account apply` wrote a github.com helper with its token file. It now gets no token anywhere, and the identity block says why.
+
+- A URL with a `?` or `#` before an `@`, such as `http://127.0.0.1:8080?@ghe.example/x`, is read as git reads it, with the host ending at the `?` or `#`. `raw gh api` and `raw glab api` took the host after the `@` as the account's own and sent it the token.
+
+- An `ssh://` remote with a `?` or `#` before an `@`, or a `%XX` escape before its path, is read as the host git's ssh connects to. For `ssh://git@host.test?@github.com/o/r.git` that is github.com, where the status and the account checks named host.test.
+
+- A `git+ssh://` or `ssh+git://` remote, old spellings git still reaches over ssh, is read as an `ssh://` one. Status showed no ssh line or port for it, and the ssh checks and host alias lookup skipped it.
+
+- `raw tea` in a GitHub account's folder no longer gets the GitHub token in `GH_TOKEN`. tea 0.11 and later use that one when `GITEA_INSTANCE_URL` is set and `GITEA_TOKEN` isn't.
+
+- `raw gh` and `pr` no longer hand the account's token to some other host. gh reads `GH_ENTERPRISE_TOKEN` for every Enterprise host and `GH_TOKEN` for github.com and every `*.ghe.com` host, so `raw gh auth token --hostname evil.example` printed the Enterprise token. A run that names another host, with `--hostname`, `-R`, a URL, `GH_HOST` or `GH_REPO`, now gets no token in gh's variables, and `raw gh` says so. git still gets the token for the account's own host. A repo counts wherever gh takes one, with or without a dot, as in `raw gh repo view intranet/acme/proj`, `raw gh label clone evil.example/a/b`, `raw gh repo clone evil.example:acme/proj` or `--template=`, and so does the command a gh alias stands for, under any gh group, as for an alias `label lc`, a host after short flags joined in one word, as in `raw gh pr list -dR evil.example/a/b`, or each word, piece of a word, and flag value given a gh shell alias. `raw gh skill install --from-local <folder>` no longer reads the folder as a host. A URL on the account's own host counts as another host when it names another port, or plain http.
+
+- `raw gh` and `whoami` no longer send a github.com account's token to a GitHub Enterprise Cloud host (`*.ghe.com`) when that's the only host gh is logged in to. gh took it as its default host. And `raw gh auth status` no longer checks every host gh is logged in to with the account's token, which went to each of them. Whenever gh gets the token, Gitsby now sets `GH_HOST` to the account's host, and gives `auth status` `--hostname` with it, as it does for glab. A gh shell alias that runs `auth status`, where that can't be added, gets no token, and neither does one whose text holds anything Gitsby doesn't read, such as `shift`, `unset`, `$(...)`, or a program other than `gh` and a few text tools like `grep`. A redirect to `/dev/tcp` or `/dev/udp` gets no token either, since bash opens one as a connection to the host in its path. `raw gh` says which part.
+
+- `raw gh extension upgrade` and `raw gh extension install --force` no longer send the account's token to the host an extension came from, which gh reads from the extension's own files. On a github.com or `*.ghe.com` account, `raw gh skill update`, and `raw gh skill install` with `--upstream` or on a terminal and without `--from-local`, no longer send it to a skill's host either. These run as gh's own login now. An extension run under `raw gh`, by name or through `gh extension exec`, gets no token either, since Gitsby can't see what it runs, such as a `gh auth status` that checks every host gh is logged in to. It runs as gh's own login, and `raw gh` says so. `raw gh copilot` gets no token either, since gh runs the Copilot CLI with gh's whole environment, the same way it runs an extension.
+
+- A glab shell alias that points `GITLAB_API_HOST` at another host, such as `!GITLAB_API_HOST=other.example glab api user`, no longer gets the account's token under `raw glab`. The alias's value beat Gitsby's pin, so the token went to that host. Gitsby now reads glab's aliases the way glab expands them, and reads a shell alias's text by the same rule as a gh one's. An alias that names another host, sets anything else such as `API_PROTOCOL`, or has a part Gitsby can't follow runs as glab's own login, and `raw glab` says why.
+
+- `raw glab release download` no longer sends the account's token to the host of each asset link. glab fetches every link with the token set, and the link is picked by anyone who can make a release on the project. So a link to another host got the token, and so did a link on the GitLab host that redirects there. It now runs with glab's own login.
+
+- `raw glab job artifact` and `raw glab ci artifact` no longer send the account's token on to where GitLab stores artifacts, and `raw glab api` no longer sends it on through a release asset's permanent link or a stored file's download path. GitLab answers these with a redirect to another host, and glab keeps the token through it. They now run with glab's own login, and `raw glab` says why.
+
+- `raw gh skill publish` no longer sends a github.com or `*.ghe.com` account's token to the host of the repo's `upstream` remote, which gh picks ahead of `origin`. It runs as gh's own login now.
+
+- On a `*.ghe.com` account, a gh built with its own update check, such as Homebrew's, no longer sends the account's token to api.github.com when it looks for a newer gh. gh makes no update check there under Gitsby.
+
+- `raw git -C <folder>` acts as the account of the repo git works in. It acted as the account of the folder it was started in, so a commit or push into another account's repo went out with the wrong name, email and token. The same goes for `--git-dir` and `GIT_DIR`, `raw tig -C`, and `raw lazygit -p`, `-w` and `-g`. With `GIT_DIR` set, every other command now takes its account from that repo too. `whoami`, `status` and the rest went by the folder they were run in.
+
+- After `account apply`, a folder inside another account's folder no longer takes the outer account's settings that its own account leaves unset. Plain git and `raw git` there answered with the inner account's username and the outer one's token, commits took the outer one's name, and ssh its key. Each such key now gets the value your global git config gives it. Where an inner account has no email and your global git config gives none, git there commits with an empty address, since git takes an empty email as given. `account apply` warns about it, and `whoami` flags it.
+
+- A failed `account apply` no longer empties an account's fragment that your global git config already includes. Each fragment is written to a new file beside it, which replaces it only once every key is in. A full disk or a permissions error leaves the old one as it was, and a lock file git left beside it no longer stops the run.
+
+- A failed `account apply` no longer leaves your global git config with only some of its folder rules, and 2 run at once no longer leave a rule in twice. The rules go into a copy of the file that replaces it once all of them are in, and each apply waits its turn on git's lock. The error says the file was left as it was. `account apply` also replaces its rules in `~/.config/git/config` once `~/.gitconfig` exists, since git reads both, and `account list` warns about an old rule in either.
+
+- `account apply` refuses a `~/.gitconfig` that is a link to something that isn't there, such as a file on a volume that isn't mounted, and leaves the link alone. It used to put a plain file in the link's place, so the real file stopped applying once it was back.
+
+- A Fix line that names a path with an apostrophe in it gives a command that pastes. The `chmod 600` for a loose token file gave one the shell couldn't read, and the others gave none. When `br merge` or `release` stops on a conflict, each command to settle it is on a line of its own, with the branch names quoted where a shell needs it.
+
+- `release` refuses a version git can't tag, such as `1.2.3.lock` or `1.2.3-a..b`, before it changes anything. It used to make the release merge on the default branch, then stop when `git tag` failed.
+
+- After a `release` whose push of the default branch was refused, as by a hook or branch protection, running `release` again finishes it: it pushes the branch and that release's tag, then fast-forwards `dev`. It used to tag the same commit with the next version and push only that, so the first tag never left the machine. Typing the same version again finishes it too.
+
+- A bare `release` on a feature branch no longer counts that branch's unpushed commits or edits as something new. The release merges only `dev`, so they never reach it, and it tagged the commit already released and pushed that tag. It now says there is nothing new, as it does with a clean tree. A `dev` with commits origin's lacks still counts, from any branch.
+
+- After a `release` whose push of `dev` was refused, running `release` again pushes `dev`. It used to tag the same commit with the next version.
+
+- Finishing a `release` whose push was refused, from the default branch with uncommitted changes, now refuses before it starts, and says to set them aside with `git stash`. It used to commit them onto the default branch past the release's tag, push that, and move `dev` onto it. From `dev` with uncommitted changes it refuses the same way. It used to commit them onto `dev` and push them, which left `dev` behind the release.
+
+- The plan for `release` started on `main` no longer ends with `git checkout main`. The run ends on `dev`, as it always has, and the plan's last step now says so.
+
+- `release` with no version counts on from a release, not from its candidate, when the candidate's suffix follows a dot, as in `v3.0.0.rc1`. git sorts that tag above `v3.0.0`, so the next version came out as `v3.0.0` again and the run stopped on a tag that exists. Finishing a refused push takes the release's tag over its candidate's the same way.
+
+- `sync`, and every command that pushes the branch it's on, pushes only that branch. Under `push.default=matching`, or a push refspec for every branch, they pushed other branches with it, so a commit on `main` reached origin without `--direct`. On a mirror remote they deleted origin's branches that aren't here. git now refuses that push, and nothing moves.
+
+- A branch made from `origin/main`, as `git switch -c feat origin/main` makes it, tracks `main`. Its push from `sync`, `br switch`, `br create`, `br hotfix`, `br merge` or `pr create` went to origin's `main` and exited 0, though the plan said it pushed `feat`. Under git's default `push.default=simple`, where git refuses that push, Gitsby now refuses before the plan, and `git branch --unset-upstream` lets it publish the branch under its own name. Under `push.default=upstream` the push goes to `main` as git sends it: the plan says so, `sync` and `br switch` ask for `--direct`, and the other commands refuse.
+
+- `pr create` on a branch that tracks one of another name, as `push.default=upstream` pushes it, opens the pull request from the branch it pushed to. It named the current branch, so the pull request came from an older branch of that name on origin, at exit 0. A branch that pushes to a remote other than origin is refused before the plan, since the pull request opens on origin, and `git branch --unset-upstream` lets it publish there under its own name.
+
+- `pr create` takes the pull request's base from the branch it pushes to, which `pr ok` later reads back, rather than from the current branch's name. A branch tracking `hotfix/x` under `push.default=upstream` opened its pull request against `dev`, and `pr ok` then merged `main` back into `dev`, though the fix never reached `main`.
+
+- `pr ok` merges into the base the pull request has on the git host, and checks out that base after, rather than going by the head's name. A pull request from `hotfix/x` opened against `dev` on the git host's page went into `dev`, then `pr ok` pulled `main` and merged it back into `dev` at exit 0, though the fix never reached `main`. One from a plain branch opened against `main` went into `main`, and `dev` never got it back. The merge back into `dev` now follows the base: it runs when the pull request went into the default branch, whatever its head is called. A base this clone has no copy of is refused before anything runs.
+
+- `pr ok` on GitLab deletes the merged branch here too, as it does on GitHub and Gitea. glab deleted only GitLab's copy.
+
+- `pr ok` refuses a pull request from `main`, `dev` or the default branch, before anything runs, and says to merge it on the git host's page. Its merge deletes the branch it merged, so one from `dev` into `main`, opened on the git host's page, deleted `dev` on origin where the git host allowed it, and here. For `dev` into `main` it names `release`.
+
+- `pr ok` merges a pull request from a fork with no branch delete, here or on the git host, and doesn't refuse one from the fork's `main` or `dev`. It read the fork's branch as origin's branch of that name. One from a fork's `main` was refused as a protected branch, one from a branch named like a branch only here was told to push that branch, and through gh the merge would have deleted the branch here of that name.
+
+- `pr create` passes over a fork's open pull request from a branch of the same name when it checks for one already open. It refused as if this branch had one.
+
+- The `pr` commands on GitHub act on origin's repo in a clone that also has an `upstream` remote, or another repo set with `gh repo set-default`. gh picked that repo, so a fork's clone listed, opened and merged pull requests on the repo it was forked from, and `pr create` missed the branch's own open pull request there.
+
+- `pr ok` on Gitea reads the pull request through tea 0.9.2, the version Debian packages. tea's detail view ignores the fields it was asked for, so `pr ok` refused every pull request with "Can't read PR". It now finds it in tea's list. With tea before 0.12.0, one older than the git host's first page is refused, naming the tea version it needs. A number above the newest pull request is refused at once.
+
+- The `pr` commands on Gitea act on origin's repo in a clone that also has an `upstream` remote, or whose `main` tracks another remote. tea picked that remote, so a fork's clone listed, opened and merged pull requests on the repo it was forked from.
+
+- The plan for `pr create` on GitLab names `--target-branch`, the flag glab runs with. It said `--base`, which glab doesn't have.
+
+- `br merge` on a branch that tracks one of another name deletes that branch from origin once it's merged. It named the current branch, so the branch it pushed to stayed on origin, and the leased delete of an older branch of that name warned that it had commits the merge didn't, which wasn't so. Where its push goes to another remote, to a ref that isn't a branch, or to `main` or `dev`, it's refused before the plan.
+
+- `release` and `repo connect` on a branch that git won't push, such as one tracking a branch of another name under `push.default=simple`, refuse before the plan, as `sync` does. They committed the tree first, then stopped at the push with a message saying nothing was done. `release` from a branch whose push lands on `main` or `dev` refuses too, naming `sync --direct`. The plan's push line names the remote when it isn't origin, and `repo connect`'s line names the push that runs.
+
+- `br merge`, `pr ok` and `release` refuse before the plan when git won't push a branch they push after checking it out, such as `dev` tracking a branch of another name under `push.default=simple`. That covers `br merge`'s target, the merge back into `dev` after a hotfix, and `release`'s default branch and `dev`. They merged or tagged first, then stopped at the push. Each push's line in the plan names where it goes when that isn't origin's branch of the same name.
+
+- `br merge`, `pr ok`, `release` and `repo connect` refuse before the plan when a branch they push would go to a remote other than origin, through `pushRemote`, `remote.pushDefault` or an upstream on that remote. `br merge` pushed `dev` there, then deleted the merged branch on origin, which never got the merge. `release` pushed `main` there and the tag to origin, and every run after said it was finishing the release. The refusal names `git config branch.<branch>.pushRemote origin`. `sync` and the other commands that only save your work still push it to a fork.
+
+- `br merge` deletes the merged branch on origin only once origin shows the merge, so a `pushurl` that sends the push to another repo leaves the branch where it is.
+
+- `br merge` warns before its push of `dev` sends commits made on `dev` itself, the way `sync` there does, and with `-q` it refuses. So does a hotfix's merge back into `dev`, from `br merge` and `pr ok`. They used to go to origin's `dev` with the merge, at exit 0.
+
+- `sync`, `br switch`, `br create`, `br hotfix` and `release` warn before they push a branch back up that origin deleted, most often when its pull request merged, and with `-q` they refuse. Their push put it back on origin as a new branch. `git branch --unset-upstream` first says the push is meant.
+
+- `br switch` from `main` or `dev` with commits origin doesn't have yet warns before it pushes them, the way `sync` does, and with `-q` it refuses unless given `--direct`. It used to push them straight to origin's `main` or `dev` and exit 0.
+
+- `br create` and `br hotfix` off `main` or `dev` stop when the pull's restore of your edits conflicts, list the files, and point at the stash git kept, as `pullcom` does. They used to make the branch and push it over the conflict markers, and say Done.
+
+- When the pull's restore of your edits conflicts, `sync`, `br switch`, `br create`, `br hotfix`, `br merge`, `pr create` and `release` say to run themselves again once it's resolved, with `--staged` when it was given. They said to run `pullcom`, which commits but doesn't push, switch branches or open the pull request.
+
+- A submodule with its own edits or untracked files no longer stops `pullcom`, `sync`, `br switch`, `br merge`, `br create`, `pr ok` or `release`. They tried to commit it, found nothing to commit, and failed. `br switch` off `main` no longer refuses over it, `sync` on `main` no longer calls it a direct push, and `release` no longer counts it as something new.
+
+- With `status.showUntrackedFiles=no` set, untracked files count as work. The plan said the tree was clean, then `sync` on `dev` committed them and pushed them straight to origin at exit 0, past the direct-push refusal. `br switch` off `main` or `dev`, `pr ok`, `release` and `repo connect` read them the same way now.
+
+- With `diff.ignoreSubmodules=all` set, a submodule moved to another commit is committed, as it is without the setting, on git 2.39 too. It used to be left out of the commit. A `git status` that fails, as git 2.39's does over `status.showUntrackedFiles=false`, no longer reads as a clean tree. The plan says the status failed and gives git's reason, and `repo connect` with no commits goes on to the commit, which shows git's error, rather than saying there's nothing to publish.
+
+- With `log.showSignature` set, `pr create` with no title names the pull request after the last commit's subject. It used to send the signature check ahead of the subject, as one title. With `column.ui=always` set, a bare `release` counts on from the newest tag. It used to read every tag as one, and refuse with "Tag already exists". With `i18n.logOutputEncoding` set to another encoding, a title with accents is sent as UTF-8.
+
+- `pullcom`, `sync`, `br switch`, `br merge`, `br create`, `br hotfix`, `br prune`, `pr create`, `pr ok`, `release`, `repo create` and `repo connect` refuse while a merge, `git am`, cherry-pick, revert, rebase or bisect is stopped partway, and name the commands that finish it and drop it. They used to commit the half-done work under their own message, or switch branches and leave the rest of a cherry-pick range or patch series to apply onto the next branch. A stopped rebase was refused only as a detached HEAD.
+
+- In a sparse checkout, a command that commits the whole tree refuses before its plan when a new or edited file sits outside the checkout, and names the file. `git add --all` used to stage the rest and then fail over a new file, after the pull, with the index left half staged. An edited one was left out without a word, and the command said Done.
+
+- A syntax error from `release` or `raw` that quotes what was typed shows a control character by name, as every other error does, so an escape typed by mistake no longer changes the terminal's colors.
+
+- With commits on `main` or `dev` that origin doesn't have, `sync` and `br switch` name a way to move them to a new branch that works: `git checkout -b <branch-name>`, then `git branch -f main origin/main`. They named `br create`, which takes a dirty tree along but leaves commits on `main`, so the next `sync` refused again. A dirty tree alone still gets `br create`. `pr create` from `main` or `dev` with commits on it names the same way off.
+
+- A token typed in a URL no longer shows in an error. `gitsby repo create https://user:TOKEN@example.com/o/n.git` printed it twice, and so did any refusal that quotes back what was typed, such as `br switch` and an unknown `repo` word. An origin URL with a newline in it, or a password with an `@` in it, also showed its token in `status` and `repo url`. Each shows `***` in its place now.
+
+- `br create` refuses `@{-1}` and other names git reads as another branch, before anything runs. It used to commit, push and check out `dev` first, then fail.
+
+- `br create` and `br hotfix` refuse before anything runs when the branch they start from has no commits yet, and name the command that makes the first one. They renamed the empty branch to the new name, then failed to push it.
+
+- `br merge` refuses before anything runs when the branch shares no commit with the one it merges into, as a branch with no commits yet or one made with `git checkout --orphan` does. It used to commit, push and check out `dev`, then stop there when git refused to merge unrelated histories. In a shallow clone that cuts off the shared commit, it names `git fetch --unshallow`.
+
+- `pr create` refuses before anything runs on GitHub and Gitea when the branch shares no commit with the one the pull request goes into. It used to push the branch, then the git host refused the pull request. GitLab opens one, so a GitLab repo goes on as before.
+
+- The plan for `br merge` in a clone with no local `dev` yet shows the 1 atomic push the run makes. It listed a push and a separate delete.
+
+- An accounts file stamped with a newer SHCL format than this build reads says so, and `account set` and `account unset` refuse before their plan. It used to be read with no word, and `account set` showed its plan, then failed to save.
+
+- Converting an SHCL 2.x accounts file keeps a value where a quote comes before a `#` or a `,`, such as `name: O"Brien#2`. It used to cut the value at the `#` and say the lines were re-spelled to keep their values. A line that can't be kept that way leaves the file as it is, and the notice names the line.
+
+- Converting an SHCL 2.x accounts file keeps a value holding a byte that isn't UTF-8 the way 2.x read it, as the replacement character U+FFFD. It used to keep the byte, so the value read differently after the conversion, with no word about it.
+
+- Converting an SHCL 2.x accounts file keeps what 2.x read from a name, email or key file with a comma, such as `name: Doe, Jane`, from a `* item` with a quote before a `#` or a `,`, from a line holding only a no-break space or a form feed, and from a first line after a byte-order mark. It used to read the name as a list, cut the item at the `#`, end the account's block at the blank line, and cut line 1's value at a `#` after a quote.
+
+- A v2.1.0 accounts file reads, and converts, as v2.1.0 read it when a value starts with `#` and has a comment after it, such as `name = # #`, or when a form feed or vertical tab sits around a key or a value, or before a `#` comment. The first read `#` as the name, where v2.1.0 read it empty. The second kept the form feed in the value, and the comment with it, and a line starting with one was listed as ignored.
+
+- In a clone that fetches only some of origin's branches, as `git clone --depth 1` and `--single-branch` make, `br create`, `br hotfix`, `br switch`, `br merge`, `br prune`, `pr create`, `pr ok` and `release` refuse while origin's `dev` can't be seen, and name `git remote set-branches origin '*'`. `br merge` used to go into `main` there and push it, passing over origin's `dev`. `br create`, `br hotfix` and `br switch` also refuse a branch the fetch doesn't bring in. `pullcom` and `sync` work as before.
+
+- `br create`, `br hotfix`, `br switch`, `br merge`, `pr ok` and `release` refuse before anything runs when a branch they check out is checked out in another worktree, or being rebased or bisected there, and name it. They used to commit and push first, then stop at the checkout. A worktree folder deleted by hand still holds its branch, and the refusal names `git worktree prune` for it.
+
+- `pr ok` run from a branch other than the PR's, with an upstream of its own, says in its plan that it pulls that branch and stays on it, which is what it does. The plan said it would check out and pull the branch the PR merges into.
+
+- An accounts file last written before the first SHCL 3 module Gitsby used, or with no real time, as a Nix store gives, is read as it is rather than re-spelled as that module's. The copy a conversion keeps has the file's own time, so moving it back reads as the file did. Where the folder can't be written, the notice says so rather than blaming a lock.
+
+- `repo clone` ends on the `dev` branch, tracking origin's, when origin also has a tag named `dev`. It used to leave the clone detached at the tag and say Done, and the next command refused.
+
+- A message typed as a word beside `-m`, as in `gitsby pullcom 'first message' -m second`, is refused. It used to commit with the `-m` one and drop the other without a word. A `pr create` title typed beside `-m` is refused the same way.
+
+- `-m` given twice, as in `gitsby pullcom -m first -m second`, is refused. It used to commit with the last one and drop the rest without a word. A `pr create` title given twice is refused the same way.
+
+- The Incoming list in `status` and the plans shows the change and the file name in columns, and a rename as `old -> new`. It used to show an escape for the tab between them.
+
+- The Incoming list shows only what the upstream's commits change. On a branch both ahead and behind, it used to list your own unpushed commits too, a new file as deleted.
+
+- `account apply` gives each account its own fragment. Two accounts with the same login add their names to it, and that could be a third account's own name, such as `work` beside `jim_work`, so both wrote one file and a repo in one folder took the other account's email. The one named for its own login keeps the name, and the other gets a number on the end, such as `github.com_jim_work_2.gitconfig`. Re-run `gitsby account apply` to get it.
+
+- The `was:` and `becomes:` lines in `account set`'s plan show the line as the file has it, key, quotes and comment included. They used to rebuild it from the key and value, so the plan could show `email: c@d.e` where the file got `Email: "c@d.e"   # work mail`.
+
+- `account unset` on a key written on a dotted line, such as `account.work.email`, shows the `account:` and `work:` lines the save writes in its place. Its plan named only the key's line, and showed it as `email: a@x`.
+
+- The fetch before a command, and the other checks that reach origin, give up on an http or https remote that takes the connection and then sends nothing for 30 seconds. They used to wait until stopped. One that never finishes its TLS handshake still takes curl's 5 minutes. A push, pull or clone is left to git, as is a limit set in `GIT_HTTP_LOW_SPEED_LIMIT` or `GIT_HTTP_LOW_SPEED_TIME`.
+
+- On Windows, Gitsby no longer runs a `git.bat` or `git.cmd` that comes ahead of `git.exe` on PATH, nor any other batch file for a tool it runs. Windows hands a batch file to cmd, which reads the arguments again by its own rules, so `br switch` to a branch named `x&ver` ran `ver`, and a `%NAME%` in an argument was replaced. Gitsby now passes over a batch file and takes the next one on PATH, and when there is no other, the "Not found in path" error names the batch file.
+
+- After `account set` changed an account's login, email or token file, Gitsby went on acting as the old login, with the old email and token, until `account apply` ran again. It read the copy `account apply` had written for plain git. It now goes by the accounts file, and `account set` says when plain git needs `account apply` again.
+
+- When origin answers but the fetch of a submodule fails, as when the submodule's own remote has moved, Gitsby says so and goes on with the pull. It used to take the failure as being offline, so `pullcom` skipped the pull and said Done with the branch still behind.
+
+- After a pull that moved a submodule to a newer commit, `pullcom` and the other commands that commit no longer commit the submodule back to its old one. git moves the recorded commit but not the submodule's own checkout, so `git add --all` took the old commit, and the next push undid origin's move. Gitsby now leaves out a submodule checked out behind the commit the branch records, warns, and names `git submodule update`. For a move back made on purpose, the warning names `git add <folder>` and then the same command with `--staged`. `br switch` off `dev` no longer refuses over it, and `sync` on `dev` no longer calls it a direct push.
+
+- With `submodule.recurse` set, the pull updates the submodules again, as `git pull` and v2.1.0 do. The pull became a `git merge`, which never reads that setting, so the submodule stayed on its old commit and every run warned about it. Gitsby now runs `git submodule update --recursive --checkout` after the merge, and the plan lists it.
+
+- After a pull or switch that drops a submodule, `pullcom`, `sync`, `br switch` and the other commands that commit no longer commit its folder back, nor push it. git leaves the folder, since it holds a repository, and `git add --all` took it as a new submodule with no `.gitmodules` entry. Gitsby now leaves out a folder that holds a submodule the branch doesn't have, warns, and names `git submodule add` for keeping it. A repo you made in the tree yourself is still committed.
+
+- For a branch held by a locked worktree whose folder is gone, the refusal names mounting the folder again, or `git worktree unlock` and then `git worktree prune`. It used to name prune alone, which passes over a locked worktree, so the next run refused the same way.
+
+- On Windows, the `git worktree unlock` line for a locked worktree, and the `git add` line for a submodule left out of a commit, quote the folder the way PowerShell reads it. They quoted it for sh, so a folder with an apostrophe in its name gave a line PowerShell couldn't read. Elsewhere a folder with nothing a shell reads in it is no longer quoted, as in the other lines Gitsby gives to paste.
+
+- `repo connect` and `repo create` refuse before anything runs in a shallow clone, naming `git fetch --unshallow`, since git refuses to push its cut-off history to a new repo. `repo connect` also refuses a local repo with a working tree that has the branch it would push checked out. Both used to commit and add the remote, and then the push failed, on every rerun too.
+
+- A hotfix's `br merge` merges `main` back into `dev` before it deletes the branch, so a run stopped part way can be run again from the branch, and finishes. It used to delete the branch first, and a run stopped after that left `dev` without the hotfix. From `main`, `br merge` names `git merge --no-ff origin/main` on `dev` when `dev` lacks it.
+
+- `pr ok` of a pull request into `main` that is already merged finishes the merge back into `dev` when `dev` doesn't have it, as after a run whose `gh pr merge` failed after merging. It used to say only that the pull request was merged.
+
+- `release` run again after it stopped between its push of `main` and bringing `dev` up to the release, finishes it: it pushes the tag and moves `dev`. It used to say there was nothing new to release, and `dev` stayed behind `main`. Run from `dev` with uncommitted changes, it refuses before it starts and says to set them aside with `git stash`, as from the default branch.
+
+- The merge back into `dev` after a hotfix makes a merge commit under `merge.ff=only`. It used to be refused, and the run said `dev` was still mid-merge when no merge had started.
+
+- The `git merge` lines Gitsby prints for a merge by hand say `--no-ff`: after a conflict in `br merge`, `release` or a hotfix's merge back into `dev`, and for joining unrelated histories. Under `merge.ff=only` git refused them as printed.
+
+- `br create` and `br hotfix` of a branch that's here but not on origin yet, as after a run stopped before its push, say so and name `gitsby sync` to publish it. They said to switch to it, which doesn't publish it. A branch that tracks `dev`, as `branch.autoSetupMerge=always` or `inherit` sets up, gets the same answer, with `git branch --unset-upstream` first.
+
+- `raw` says it isn't acting as the folder's account when no token of the account's was used, because the account is for another host than the repo's or has no token, and names what of the account still applied. It used to say it was acting as that account.
+
+- With `GIT_DIR` exported, as a git hook does, `pullcom` and the other commands that commit now treat submodules the same as without it. A submodule moved forward read as behind and was left out of the commit, and the folder of a submodule origin dropped was committed back. `repo connect` refused an empty bare repo as checked out, and `repo clone` didn't check out dev. Gitsby's git calls on another repo read this one, since `-C` doesn't override `GIT_DIR`.
+
+- With a relative `GIT_DIR` and `GIT_WORK_TREE` exported from a subfolder, `sync` and the other commands that commit leave the folder of a submodule origin dropped out of the commit, as they do with an absolute `GIT_DIR`. The run stopped at exit 1 with the folder still staged, so a later `git commit` took it back, and `br switch` refused to leave dev over a folder holding only that submodule.
+
+- `whoami` and `status` say when git gets no token from the account here: on an https origin that names a port other than 443, which can be another server, or on a plain http origin. They said `git over https` beside the account, and git asked for a username.
+
+### Downloads
+
+| OS      | amd64                                                                                                                  | arm64
+| :---    | :---                                                                                                                   | :---
+| Linux   | [gitsby-linux-amd64](https://github.com/yottacore/gitsby/releases/download/v3.0.0-rc.1/gitsby-linux-amd64)             | [gitsby-linux-arm64](https://github.com/yottacore/gitsby/releases/download/v3.0.0-rc.1/gitsby-linux-arm64)
+| macOS   | [gitsby-darwin-universal](https://github.com/yottacore/gitsby/releases/download/v3.0.0-rc.1/gitsby-darwin-universal)   | [gitsby-darwin-universal](https://github.com/yottacore/gitsby/releases/download/v3.0.0-rc.1/gitsby-darwin-universal)
+| Windows | [gitsby-windows-amd64.exe](https://github.com/yottacore/gitsby/releases/download/v3.0.0-rc.1/gitsby-windows-amd64.exe) | [gitsby-windows-arm64.exe](https://github.com/yottacore/gitsby/releases/download/v3.0.0-rc.1/gitsby-windows-arm64.exe)
+| FreeBSD | [gitsby-freebsd-amd64](https://github.com/yottacore/gitsby/releases/download/v3.0.0-rc.1/gitsby-freebsd-amd64)         | [gitsby-freebsd-arm64](https://github.com/yottacore/gitsby/releases/download/v3.0.0-rc.1/gitsby-freebsd-arm64)
+
+Checksums: [SHA256SUMS](https://github.com/yottacore/gitsby/releases/download/v3.0.0-rc.1/SHA256SUMS). Installers: [install.bash](https://raw.githubusercontent.com/yottacore/gitsby/v3.0.0-rc.1/install.bash), [install.ps1](https://raw.githubusercontent.com/yottacore/gitsby/v3.0.0-rc.1/install.ps1).
 
 ## v3.0.0-beta.1 - 2026-11-08
 

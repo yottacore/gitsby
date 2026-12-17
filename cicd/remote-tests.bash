@@ -5,7 +5,7 @@
 ##	Purpose:
 ##		- Runs the tests on a Mac and a Windows box over ssh. cicd.bash stage 7 runs it on a
 ##		  full run, or run it alone.
-##		- Mac: the Go tests, cross-built for it, then test.bash against the universal build.
+##		- Mac: the Go tests, cross-built for it, then test.bash against the Mac build.
 ##		  Both run in a copy of this tree, git dir included, in the stage's own folder under
 ##		  the box's temp root, replaced each run. The suite reads the history and builds offline, so
 ##		  the box fetches the Go modules first.
@@ -27,16 +27,18 @@
 ##		- Every box goes through the VM state helper beside the lock, which wakes a VM that is
 ##		  paused or off for its run and puts it back after, and leaves the rest alone. Without
 ##		  the helper, the lock takes each box itself, and a VM that is asleep is skipped.
-##		- The Windows box runs first, since vm925w can't start once another VM holds its port.
+##		- The Windows box runs first, since vm925w can't start once another VM has its port.
 ##		- The Windows box runs its Go tests on half its cores, in the BelowNormal class.
-##		- The Go tests are built with the image's Go when cicd.bash runs this with the image, and
-##		  with this box's otherwise.
-##		- The boxes, the lock and the paths are in config.bash, under stage 7.
+##		- Each box's Go test run stops at REMOTE_GO_TEST_TIMEOUT, or REMOTE_GO_TEST_TIMEOUT_WINE under Wine, from config.bash, as a failure with every goroutine's stack, so a hung test can't hold the stage.
+##		- The Go tests are built with the image's Go when cicd.bash runs this with the image, and with this box's otherwise.
+##		- The boxes, the lock and the paths are in config.bash, under stage 7. --host runs only the boxes it names, so one skipped as held can be run again alone.
 ##	Syntax:
-##		cicd/remote-tests.bash [--mac-bin FILE] [--bin GOOS/GOARCH FILE]...
-##		  --mac-bin FILE  the universal build test.bash runs against on each Mac. Without it the
-##		                  Macs run the Go tests only.
+##		cicd/remote-tests.bash [--mac-bin FILE] [--bin GOOS/GOARCH FILE]... [--host NAME]...
+##		  --mac-bin FILE  the Mac build test.bash runs against on each Mac: universal under --long, --slow, --backlog-run-full and --merge-gate, Intel only
+##		                  otherwise. Without it the Macs run the Go tests only.
 ##		  --bin T FILE    the same for the Unix boxes whose target is T, such as freebsd/amd64.
+##		  --host NAME     only the box of that name in config.bash, in any case, such as vmDebARM64.
+##		                  Give it again for more. Of the Windows boxes named, the first free one runs.
 ##		  (--held is how the script calls itself under the lock, and is not for use by hand.)
 ##	Exit: 0 nothing failed, skipped boxes included; 1 a test failed, or a box could not be set
 ##	      up for one; 2 bad usage.
@@ -49,7 +51,7 @@
 
 
 if (( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] < 404 )); then
-	printf '%s\n' "${0##*/}: needs bash 4.4 or newer, and this is bash ${BASH_VERSION}. On macOS, install one with 'brew install bash' and put it first on PATH." >&2; exit 1
+	printf '%s\n' "${0##*/}: Needs bash 4.4 or newer, and this is bash ${BASH_VERSION}. On macOS, install one with 'brew install bash' and put it first on PATH." >&2; exit 1
 fi
 set -Eeuo pipefail
 
@@ -67,13 +69,14 @@ source "${here}/utility/include/safe-rm.bash"
 
 fUsage(){ printf '%s\n' "$*" >&2; exit 2; }
 
-macBin=""; held=()
+macBin=""; held=(); hostsAsked=()
 declare -A unixBin=()
 while (($#)); do case "$1" in
 	--mac-bin) [[ -n "${2:-}" ]] || fUsage "--mac-bin needs a file"; macBin="$2"; shift 2 ;;
 	--bin)     [[ "${2:-}" == */* && -n "${3:-}" ]] || fUsage "--bin needs a target like freebsd/amd64, then a file"
 	           [[ -f "$3" ]] || fUsage "--bin: no such file: $3"
 	           unixBin["$2"]="$3"; shift 3 ;;
+	--host)    [[ -n "${2:-}" ]] || fUsage "--host needs a box name, such as vmDebARM64"; hostsAsked+=("$2"); shift 2 ;;
 	--held)    (($# >= 4)) || fUsage "--held needs a kind, a lock name and an ssh name"; held=("$2" "$3" "$4"); shift 4 ;;
 	-h|--help) sed -n '/^##	Purpose:/,/^##	History:/p' "${BASH_SOURCE[0]}" | sed '$d; s/^##	\{0,1\}//'; exit 0 ;;
 	*)         fUsage "unknown option: $1 (try --help)" ;;
@@ -82,9 +85,29 @@ esac; done
 for spec in "${REMOTE_UNIX_HOSTS[@]}"; do
 	[[ "${REMOTE_UNIX_TARGETS[${spec%%:*}]:-}" == */* ]] || fUsage "config.bash: REMOTE_UNIX_TARGETS has no target like freebsd/amd64 for ${spec%%:*}"
 done
+[[ "${REMOTE_GO_TEST_TIMEOUT:-}" =~ ^[1-9][0-9]*$ ]] || fUsage "config.bash: REMOTE_GO_TEST_TIMEOUT is not a whole number of seconds"
+[[ "${REMOTE_GO_TEST_TIMEOUT_WINE:-}" =~ ^[1-9][0-9]*$ ]] || fUsage "config.bash: REMOTE_GO_TEST_TIMEOUT_WINE is not a whole number of seconds"
+goTestFlags="-test.timeout=${REMOTE_GO_TEST_TIMEOUT}s -test.v"
+## Wine runs the same tests about 3 times slower.
+wineTestFlags="-test.timeout=${REMOTE_GO_TEST_TIMEOUT_WINE}s -test.v"
 for name in "${!REMOTE_UNIX_WINE[@]}"; do
 	[[ "${REMOTE_UNIX_WINE[${name}]}" == windows/* ]] || fUsage "config.bash: REMOTE_UNIX_WINE for ${name} is not a target like windows/arm64"
 done
+## The boxes --host names, spelled as config.bash spells them. The lock still gets every box.
+declare -A hostOnly=()
+hostNames=()
+if ((${#hostsAsked[@]})); then
+	allSpecs=("${REMOTE_MAC_HOSTS[@]}" "${REMOTE_UNIX_HOSTS[@]}" "${REMOTE_WINDOWS_HOSTS[@]}")
+	for asked in "${hostsAsked[@]}"; do
+		found=""
+		for spec in "${allSpecs[@]}"; do
+			name="${spec%%:*}"
+			if [[ "${name,,}" == "${asked,,}" ]]; then found="${name}"; fi
+		done
+		[[ -n "${found}" ]] || fUsage "--host: no box named '${asked}' in config.bash. Boxes: ${allSpecs[*]%%:*}"
+		if [[ -z "${hostOnly[${found}]:-}" ]]; then hostOnly["${found}"]=1; hostNames+=("${found}"); fi
+	done
+fi
 
 fEcho_Clean(){ printf '%s\n' "$*"; }
 
@@ -97,7 +120,7 @@ mark="@@gitsby-remote-tests@@"
 ## The core budget on a Mac or Unix box, from its own cores and load, by config.bash's rule:
 ## half, or a quarter when the 1-minute load is over half the cores, never under 1. The Go tests
 ## take it through GOMAXPROCS, which their -test.parallel follows. '$lo' runs a command at low
-## priority. POSIX sh, for whatever shell the box's ssh lands in.
+## priority. POSIX sh, for whatever shell the box's ssh starts.
 # shellcheck disable=SC2016  ## expands on the box, not here.
 budgetSh='n=$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2)
 	l=$({ cat /proc/loadavg || sysctl -n vm.loadavg; } 2>/dev/null | tr -d "{}" | awk "{print \$1}")
@@ -175,7 +198,7 @@ fRunPosix(){
 	sshName="$(fReachable "${lockName}:$3")"
 	if [[ -z "${sshName}" ]]; then fEcho_Clean "  SKIP: ${lockName}, not reachable over ssh (tried $3)"; fResult "${lockName}" lost; return 0; fi
 	if [[ "${kind}" == mac ]]; then
-		target="darwin/${REMOTE_MAC_GOARCH}" tarFile="${work}/mac.tar" hasBin="${work}/mac-has-bin" binName="the universal build"
+		target="darwin/${REMOTE_MAC_GOARCH}" tarFile="${work}/mac.tar" hasBin="${work}/mac-has-bin" binName="the Mac build"
 		printf -v dir '%q' "${REMOTE_MAC_DIR}"
 		## Homebrew's bash first, so the scripts the suite starts by their shebang get it too.
 		printf -v bashDir '%q' "$(dirname "${REMOTE_MAC_BASH}")"
@@ -226,7 +249,7 @@ fRunPosix(){
 
 	fEcho_Clean "  ${lockName}: go test (${target})"
 	rc=0
-	fRemote "${sshName}" "echo ${mark}; ${budgetSh}; ${dirSh}; cd \"\$d/tree/${GO_MODULE_DIR}\" && \$lo ./${EXE_NAME}-test -test.v" -n >"${log}" 2>&1 || rc=$?
+	fRemote "${sshName}" "echo ${mark}; ${budgetSh}; ${dirSh}; cd \"\$d/tree/${GO_MODULE_DIR}\" && \$lo ./${EXE_NAME}-test ${goTestFlags}" -n >"${log}" 2>&1 || rc=$?
 	if ((rc == 255)); then fEcho_Clean "  SKIP: ${lockName}, lost the connection during go test"; fResult "${lockName}" lost; return 0; fi
 	fGoTestLines "${log}" "${root}/${GO_MODULE_DIR}"
 	if ((rc)); then fGoTestFailures "${log}"; fEcho_Clean "  FAIL: ${lockName} go test"; failed=1; fi
@@ -242,12 +265,13 @@ fRunPosix(){
 		else
 			fEcho_Clean "  ${lockName}: go test (${wineTarget} under Wine)"
 			## No display, and none of Wine's first-run extras. Wine spun forever here once, so it
-			## gets a limit, and wineserver -k takes down what timeout leaves.
+			## gets a limit, and wineserver -k takes down what timeout leaves. The limit is above the
+			## test's own, so a hung test prints its stacks before timeout ends Wine.
 			rc=0
 			fRemote "${sshName}" "echo ${mark}; ${budgetSh}; ${dirSh}; cd \"\$d/tree/${GO_MODULE_DIR}\" || exit 1
 				unset DISPLAY WAYLAND_DISPLAY
 				export WINEPREFIX=\"\$d/wine\" WINEDEBUG=-all WINEDLLOVERRIDES='mscoree,mshtml,winemenubuilder.exe=d'
-				timeout 900 \$lo wine ./${EXE_NAME}-test-$(fTag "${wineTarget}").exe -test.v; r=\$?
+				timeout $((REMOTE_GO_TEST_TIMEOUT_WINE + 300)) \$lo wine ./${EXE_NAME}-test-$(fTag "${wineTarget}").exe ${wineTestFlags}; r=\$?
 				wineserver -k 2>/dev/null
 				exit \$r" -n >"${wineLog}" 2>&1 || rc=$?
 			if ((rc == 255)); then fEcho_Clean "  SKIP: ${lockName}, lost the connection during the Wine go test"; fResult "${lockName}" lost; return 0; fi
@@ -258,7 +282,7 @@ fRunPosix(){
 	fi
 
 	if [[ ! -f "${hasBin}" ]]; then
-		if [[ "${kind}" == mac ]]; then fEcho_Clean "  SKIP: test.bash on ${lockName}, since no universal build was given (--mac-bin)"
+		if [[ "${kind}" == mac ]]; then fEcho_Clean "  SKIP: test.bash on ${lockName}, since no Mac build was given (--mac-bin)"
 		else fEcho_Clean "  SKIP: test.bash on ${lockName}, since no ${target} build was given (--bin)"; fi
 	elif [[ -n "${missing}" ]]; then
 		fEcho_Clean "  SKIP: test.bash on ${lockName}, which lacks: ${missing}"
@@ -273,7 +297,7 @@ fRunPosix(){
 }
 
 ## Under the lock: the Windows box $1, reached as the first of the ssh names $2 that answers.
-## The commands are cmd's, which is where ssh lands there.
+## The commands are cmd's, which is what ssh starts there.
 fRunWindows(){
 	local lockName="$1" sshName="" rc=0 log="${work}/gotest-$1.log" setupLog="${work}/setup-$1.log" cleanLog="${work}/cleanup-$1.log" dir leaf
 	sshName="$(fReachable "${lockName}:$2")"
@@ -288,7 +312,7 @@ fRunWindows(){
 		## no busy rule. set /a echoes its answer, hence ahead of the marker. start leaves the test's
 		## code in ERRORLEVEL but cmd exits 0, so call exit passes it on. The caret keeps the line's
 		## own expansion off it, so call reads it after start is done.
-		fRemote "${sshName}" "set /a GOMAXPROCS=%NUMBER_OF_PROCESSORS%/2 >nul& (if %NUMBER_OF_PROCESSORS% LSS 2 set GOMAXPROCS=1)& echo ${mark}& cd /d \"${dir}\\${GO_MODULE_DIR}\" && start \"\" /belownormal /b /wait ${EXE_NAME}-test.exe -test.v& call exit %^ERRORLEVEL%" -n >"${log}" 2>&1 || rc=$?
+		fRemote "${sshName}" "set /a GOMAXPROCS=%NUMBER_OF_PROCESSORS%/2 >nul& (if %NUMBER_OF_PROCESSORS% LSS 2 set GOMAXPROCS=1)& echo ${mark}& cd /d \"${dir}\\${GO_MODULE_DIR}\" && start \"\" /belownormal /b /wait ${EXE_NAME}-test.exe ${goTestFlags}& call exit %^ERRORLEVEL%" -n >"${log}" 2>&1 || rc=$?
 	fi
 	## Through the guard, and only a folder this run made. The guard reads %TEMP% itself.
 	if grep -qx made "${setupLog}"; then
@@ -314,7 +338,7 @@ if (-not (fSafeRm (Join-Path \$env:TEMP '${leaf}'))) { exit 1 }")" -n >"${cleanL
 	fi
 }
 
-## The second half of a run: this script again, started by the lock's wrap once it holds the box.
+## The second half of a run: this script again, started by the lock's wrap once it has the box.
 if ((${#held[@]})); then
 	work="${REMOTE_TESTS_WORK:?--held runs only under the lock, started by this script}"
 	if [[ -n "${REMOTE_TESTS_ERR_FD:-}" ]]; then exec 2>&"${REMOTE_TESTS_ERR_FD}"; fi
@@ -333,17 +357,12 @@ for f in "${lockFound[@]}"; do
 	if [[ -x "${f}" ]]; then lock="${f}"; break; fi
 done
 if [[ -z "${lock}" ]]; then
-	fEcho_Clean "  SKIP: every box, since there is no host lock script (${REMOTE_LOCK_GLOB})"
+	fEcho_Clean "  SKIP: Every box, since there is no host lock script (${REMOTE_LOCK_GLOB})"
 	exit 0
 fi
-## The lock reads its settings from variables named after its own file. It keeps two host
-## lists, and hands out only the Windows one for 'any' and 'all', so a Mac or Unix box goes in
-## the other.
-## That one starts from the lock's own, so its status still lists the rest while this runs. An
-## older lock has no other list and refuses those by name, which skips each with that note.
-## A caller with a session id is taken to be the whole session, and one that misses keeps its
-## place in line for minutes, holding the box back from others, so the lock is asked as a
-## plain process, whose place goes when it exits.
+## The lock reads settings from variables named after its file, and hands out only its Windows
+## list for 'any' and 'all', so the Mac and Unix boxes go in a second list. Asked as a plain
+## process, not a session, so a miss doesn't hold its place in line.
 lockPrefix="${lock##*/}"; lockPrefix="${lockPrefix%%_*}"; lockVar="${lockPrefix^^}"
 declare -a winNames=()
 for spec in "${REMOTE_WINDOWS_HOSTS[@]}"; do winNames+=("$(fLockName "${spec}")"); done
@@ -389,18 +408,24 @@ fCandidate(){
 	fEcho_Clean "  SKIP: ${lockName}, not reachable over ssh (tried $(fSshNames "$1"))"
 	fResult "${lockName}" skip
 }
+## True for a box --host named, or for every box without it.
+fAsked(){ ((${#hostOnly[@]} == 0)) || [[ -n "${hostOnly[$1]:-}" ]] ;}
+if ((${#hostNames[@]})); then fEcho_Clean "  note: only the boxes --host names: ${hostNames[*]}"; fi
 declare -a macRun=() unixRun=() winRun=()
 declare -A unixTargets=()
 candidate=""
 for spec in "${REMOTE_MAC_HOSTS[@]}"; do
+	fAsked "$(fLockName "${spec}")" || continue
 	fCandidate "${spec}"; [[ -z "${candidate}" ]] || macRun+=("${candidate}")
 done
 for spec in "${REMOTE_UNIX_HOSTS[@]}"; do
+	fAsked "$(fLockName "${spec}")" || continue
 	fCandidate "${spec}"; [[ -n "${candidate}" ]] || continue
 	unixRun+=("${candidate}")
 	unixTargets["${REMOTE_UNIX_TARGETS[$(fLockName "${spec}")]}"]=1
 done
 for spec in "${REMOTE_WINDOWS_HOSTS[@]}"; do
+	fAsked "$(fLockName "${spec}")" || continue
 	fCandidate "${spec}"; [[ -z "${candidate}" ]] || winRun+=("${candidate}")
 done
 
@@ -408,7 +433,7 @@ done
 if ((${#macRun[@]})); then
 	mkdir -p "${work}/mac/tree/${GO_MODULE_DIR}"
 	fBuildTests darwin "${REMOTE_MAC_GOARCH}" "${work}/mac/tree/${GO_MODULE_DIR}/${EXE_NAME}-test" \
-		|| { fEcho_Clean "  FAIL: the Go tests do not build for darwin/${REMOTE_MAC_GOARCH}"; exit 1; }
+		|| { fEcho_Clean "  FAIL: The Go tests do not build for darwin/${REMOTE_MAC_GOARCH}"; exit 1; }
 	if [[ -n "${macBin}" ]]; then
 		cp -f -- "${macBin}" "${work}/mac/tree/${GO_MODULE_DIR}/${EXE_NAME}"
 		chmod +x "${work}/mac/tree/${GO_MODULE_DIR}/${EXE_NAME}"
@@ -419,7 +444,7 @@ for target in "${!unixTargets[@]}"; do
 	tag="$(fTag "${target}")"
 	mkdir -p "${work}/unix-${tag}/tree/${GO_MODULE_DIR}"
 	fBuildTests "${target%%/*}" "${target##*/}" "${work}/unix-${tag}/tree/${GO_MODULE_DIR}/${EXE_NAME}-test" \
-		|| { fEcho_Clean "  FAIL: the Go tests do not build for ${target}"; exit 1; }
+		|| { fEcho_Clean "  FAIL: The Go tests do not build for ${target}"; exit 1; }
 	if [[ -n "${unixBin[${target}]:-}" ]]; then
 		cp -f -- "${unixBin[${target}]}" "${work}/unix-${tag}/tree/${GO_MODULE_DIR}/${EXE_NAME}"
 		chmod +x "${work}/unix-${tag}/tree/${GO_MODULE_DIR}/${EXE_NAME}"
@@ -460,7 +485,7 @@ if ((${#macRun[@]} + ${#unixRun[@]})); then
 		if [[ ! -f "${work}/wine/tree/${GO_MODULE_DIR}/${wineExe}" ]]; then
 			mkdir -p "${work}/wine/tree/${GO_MODULE_DIR}"
 			fBuildTests windows "${wineTarget##*/}" "${work}/wine/tree/${GO_MODULE_DIR}/${wineExe}" \
-				|| { fEcho_Clean "  FAIL: the Go tests do not build for ${wineTarget}"; exit 1; }
+				|| { fEcho_Clean "  FAIL: The Go tests do not build for ${wineTarget}"; exit 1; }
 		fi
 		tag="$(fTag "${REMOTE_UNIX_TARGETS[${entry% *}]}")"
 		if [[ -z "${wineIn[${tag} ${wineExe}]:-}" ]]; then
@@ -472,7 +497,7 @@ fi
 if ((${#winRun[@]})); then
 	mkdir -p "${work}/win/${GO_MODULE_DIR}"
 	fBuildTests windows amd64 "${work}/win/${GO_MODULE_DIR}/${EXE_NAME}-test.exe" \
-		|| { fEcho_Clean "  FAIL: the Go tests do not build for windows/amd64"; exit 1; }
+		|| { fEcho_Clean "  FAIL: The Go tests do not build for windows/amd64"; exit 1; }
 	## Some tests read the module's own source and testdata from where they run.
 	(cd "${root}" && git ls-files -z -co --exclude-standard -- "${GO_MODULE_DIR}") | fExisting > "${work}/win.files"
 	tar -cf "${work}/win.tar" -C "${root}" --null -T "${work}/win.files"
@@ -547,3 +572,7 @@ if ((${#failed[@]})); then exit 1; fi
 ##		- 2026-11-06 JC: Its own scratch folder goes through fSafeRm. The commands on the boxes are unchanged.
 ##		- 2026-11-06 JC: The old trees on the Mac and Unix boxes, and the Windows box's folder, go through a copy of the guard on the box: safe-rm.sh and safe-rm.ps1, sent with the command. The marker and made checks stay.
 ##		- 2026-11-07 JC: Errors go through fUsage, and the Windows note has vm925w's port as it is now.
+##		- 2026-11-24 JC: Every Go test run takes -test.timeout from REMOTE_GO_TEST_TIMEOUT, and the Wine limit is 300 s above it.
+##		- 2026-11-24 JC: The run under Wine takes its own limit, REMOTE_GO_TEST_TIMEOUT_WINE.
+##		- 2026-11-24 JC: SKIP and FAIL lines start with a capital after their label.
+##		- 2026-12-05 JC: --host runs only the boxes it names, so a box skipped as held can be run again alone.

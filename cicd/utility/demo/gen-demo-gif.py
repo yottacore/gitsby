@@ -43,7 +43,7 @@ import unicodedata
 try:
 	import tomllib
 except ImportError:
-	sys.stderr.write("gen-demo-gif: needs python 3.11+ (tomllib)\n")
+	sys.stderr.write("gen-demo-gif: Needs python 3.11+ (tomllib)\n")
 	sys.exit(2)
 try:
 	from PIL import Image, ImageDraw, ImageFont
@@ -154,7 +154,7 @@ def fFindFont(prefs, size):
 				return ImageFont.truetype(path, size), f"{family} {style}".strip()
 			except OSError:
 				continue
-	fSkip("no usable monospace font found")
+	fSkip("No usable monospace font found")
 
 
 def fLoadScenario(path):
@@ -177,13 +177,14 @@ def fLoadScenario(path):
 	##	  cwd = "~/dev/thing"           shown in the prompt (default: "~")
 	##	  ask = "Continue? (y|n): "     text the command stops on and waits for input
 	##	  answer = "y"                  typed on camera in reply, then Enter
+	##	  askpause = 3.0                seconds to read the plan before the answer
 	try:
 		with open(path, "rb") as f:
 			sc = tomllib.load(f)
 	except (OSError, tomllib.TOMLDecodeError) as e:
-		fSkip(f"scenario: {e}")
+		fSkip(f"Scenario: {e}")
 	if not sc.get("step"):
-		fSkip("scenario has no [[step]] entries")
+		fSkip("Scenario has no [[step]] entries")
 	return sc
 
 
@@ -208,7 +209,7 @@ def fRunStep(step, prog, binpath):
 		                     stderr=subprocess.STDOUT, text=True,
 		                     timeout=30, errors="replace")
 	except subprocess.TimeoutExpired:
-		fSkip(f"command timed out: {cmd}")
+		fSkip(f"Command timed out: {cmd}")
 	return [("out", fLines(res.stdout.rstrip("\n")))]
 
 
@@ -230,7 +231,7 @@ def fRunAsked(cmd, ask, answer):
 	while True:
 		if time.monotonic() > deadline:
 			proc.kill()
-			fSkip(f"command never asked {ask!r}, and timed out: {cmd}")
+			fSkip(f"Command never asked {ask!r}, and timed out: {cmd}")
 		if select.select([proc.stdout], [], [], 0.2)[0]:
 			chunk = os.read(proc.stdout.fileno(), 65536)
 			if not chunk:
@@ -243,7 +244,7 @@ def fRunAsked(cmd, ask, answer):
 	os.close(master)
 	text = ANSI_RE.sub("", buf.decode("utf-8", "replace"))
 	if not sent:
-		fSkip(f"command exited without asking {ask!r}: {cmd}")
+		fSkip(f"Command exited without asking {ask!r}: {cmd}")
 	##	The question is written without a newline and the answer is read back, so
 	##	neither is a line yet. Split there: what precedes it is ordinary output, the
 	##	last piece of it shares the question's line, and what follows starts with the
@@ -632,7 +633,7 @@ def fMain():
 		for what, text in (t for t in typed if t):
 			if promptW + len(text) > scr.cols:
 				sys.stderr.write(
-					f"gen-demo-gif: step {stepNo} {what} is {promptW + len(text) - scr.cols}"
+					f"gen-demo-gif: Step {stepNo} {what} is {promptW + len(text) - scr.cols}"
 					f" characters wider than the {scr.cols}-column screen, and will be cut off\n")
 
 	##	Run every command up front: the outputs feed the demo AND tell the
@@ -691,7 +692,7 @@ def fMain():
 			else:
 				snap(lineMs, cursor=False)
 
-	def drawAsk(ask, answer, rate):
+	def drawAsk(ask, answer, rate, askPause):
 		##	The question is a live line, the way the shell's own prompt is: it holds
 		##	the cursor, the answer types onto it, and Enter commits the pair. A demo
 		##	of a tool whose whole claim is that it asks first has to show somebody
@@ -701,7 +702,8 @@ def fMain():
 		shown[:] = scr.fCursorTarget()
 		if scr.fRestScroll() > scr.scroll + 0.5:
 			settle(rate)
-		blinkPause(rng.uniform(900, 1400))           # read the plan before answering
+		readMs = rng.uniform(900, 1400)              # drawn either way, so the rest of the run doesn't shift
+		blinkPause(readMs if askPause is None else 1000 * askPause)   # read the plan before answering
 		for (action, ch), delay in fTypeEvents(answer, rng, WPM_LETTERS, False, wpmDigits):
 			if action == "type":
 				scr.typed += ch
@@ -765,7 +767,7 @@ def fMain():
 			tail = []
 			for seg in stepOut[stepIdx]:
 				if seg[0] == "ask":
-					drawAsk(seg[1], seg[2], rate)
+					drawAsk(seg[1], seg[2], rate, step.get("askpause"))
 					tail = []
 				else:
 					drawOut(seg[1], rate, lineMs, step.get("overflow", "truncate"))
@@ -808,6 +810,8 @@ if __name__ == "__main__":
 
 
 ##	History:
+##		- 20261110: askpause= sets how long a step that asks holds on the plan
+##			before its answer is typed.
 ##		- 20261107: One import per line, no `;` statements.
 ##		- 20260916: type_notes = false shows each caption whole instead of typing
 ##			it out. Typing them was 12.9s of a 67.4s loop - more screen time than

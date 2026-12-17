@@ -11,7 +11,7 @@
 ##		   1. Prepare and verify. Runs the pipeline and cross-builds every release
 ##		      binary. Changes nothing outside the working tree, and nothing here
 ##		      needs undoing if it stops.
-##		   2. Land. Writes the version, lands it through a PR, and calls
+##		   2. Merge. Writes the version, merges it through a PR, and calls
 ##		      'gitsby release'. The only phase that pushes.
 ##		   3. Publish and prove. Creates the GitHub release, uploads the binaries
 ##		      built in phase 1 and their checksums, then fetches one back and runs
@@ -27,16 +27,20 @@
 ##		                   when phase 2 got the tag out by hand after a stop.
 ##		  -h, --help       This.
 ##	Notes:
-##		- Refuses unless the tree is clean and you are on the merge target.
-##		- The version lives in the tag and nowhere else. The binary carries it
+##		- Refuses unless the tree is clean, and you are on the branch 'gitsby release'
+##		  cuts from - dev, where the repo has one - level with origin's, fetched first.
+##		- What the pipeline tests is what gets tagged. The run stops before phase 2 if
+##		  the pipeline left the tree changed or origin's branch moved meanwhile, and
+##		  before each later step if that branch takes in anything but the version PR.
+##		- The version lives in the tag and nowhere else. The binary has it
 ##		  because the release build injects it, so there is no in-source version
 ##		  to bump and nothing that can disagree with the tag.
-##		- Guards that have caught real mistakes: the harnesses must carry a
+##		- Guards that have caught real mistakes: the harnesses must have a
 ##		  history-footer entry newer than the last release tag, and the changelog
 ##		  must have a real vNEXT section rather than the decoy template heading.
 ##		- Both builds use the Go in the pipeline's image where docker works, and
 ##		  this box's Go, with a warning, where it doesn't.
-##		- A version with a semver suffix - v3.0.0-beta.1 - publishes as a pre-release.
+##		- A version with a suffix - v3.0.0-beta.1 or v3.0.0.rc1 - publishes as a pre-release.
 ##		  The installers take one by default only while no full release publishes a
 ##		  gitsby binary; past that, a pre-release is asked for with --tag.
 
@@ -49,7 +53,7 @@
 
 
 if (( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] < 404 )); then
-	printf '%s\n' "${0##*/}: needs bash 4.4 or newer, and this is bash ${BASH_VERSION}. On macOS, install one with 'brew install bash' and put it first on PATH." >&2; exit 1
+	printf '%s\n' "${0##*/}: Needs bash 4.4 or newer, and this is bash ${BASH_VERSION}. On macOS, install one with 'brew install bash' and put it first on PATH." >&2; exit 1
 fi
 set -Eeuo pipefail
 
@@ -106,14 +110,10 @@ fpImageDone(){
 	done
 }
 
-## Cross-build every release target into ${assets} and checksum them. Called twice: in phase 1
-## as a compile gate, where a target that stopped building costs nothing, and again in phase 3
-## from the tagged commit - that second run produces the bytes that get uploaded. Two runs
-## because the build number comes from the commit's own date, and the tag does not exist yet
-## when phase 1 runs. Anyone checking out the tag and building gets the published bytes back.
-## <src> is the tree to build: the working tree for the gate, an export of the tag to publish.
-## darwin/universal is both Mac CPUs, built apart and joined, amd64 first. The join adds no
-## stamp of its own, so the same two builds always make the same file.
+## Cross-build every release target into ${assets} and checksum them: in phase 1 as a compile
+## gate, and in phase 3 from the tag for the uploaded bytes, since the build number comes from the
+## commit's date. <src> is the tree to build. darwin/universal joins amd64 then arm64, adding no
+## stamp.
 fpCrossBuild(){
 	local epoch="$1" src="$2" t asset arch part
 	local -a arches parts
@@ -143,6 +143,11 @@ fpCrossBuild(){
 	( cd "${assets}" && "${here}/utility/gen-checksums.bash" > SHA256SUMS )
 }
 
+## A candidate: a release version with anything past X.Y.Z, after a '-' or a '.', as nextVersion
+## in src-go/release.go reads it. Testing for a dash alone published v3.0.0.rc1 as a full release.
+## Leaves the three numbers in BASH_REMATCH 1 to 3.
+fpIsCandidate(){ fIsReleaseVersion "$1" && [[ -n "${BASH_REMATCH[4]}" ]] ;}
+
 ## What a target is published as. The Mac build runs on both CPUs, so every Mac asks for it.
 fpAssetName(){
 	local goos="$1" goarch="$2"
@@ -150,15 +155,9 @@ fpAssetName(){
 	if [[ "${goos}" == windows ]]; then echo "${EXE_NAME}-${goos}-${goarch}.exe"; else echo "${EXE_NAME}-${goos}-${goarch}"; fi
 }
 
-## Phase 3's proof: one published asset fetched and checked against the published SHA256SUMS,
-## and with $2 set, run too. Reads ${base}.
-## Seconds after publication GitHub serves the tag but not yet the assets, and the installers
-## stop rather than quietly skip verification when SHA256SUMS can't be fetched - so a first
-## attempt can fail against a release that is perfectly good. It did on v2.1.0: the same check
-## passed unchanged minutes later, with elapsed time the only difference. Retry before saying
-## anything, or the one warning that would mean a broken release is the one nobody believes.
-## --version is read whole, then matched. A grep -q quits at the match, and the rest of the
-## banner then fails to write, which pipefail reports as a failed proof.
+## Phase 3's proof: one published asset fetched and checked against SHA256SUMS, and run with $2
+## set. Reads ${base}. Retried, since GitHub serves the assets a little after the tag, as on
+## v2.1.0. --version is read whole, since grep -q under pipefail fails the write.
 fpProve(){
 	local asset="$1" run="$2" attempt dir out ok=0
 	for attempt in 1 2 3; do
@@ -184,13 +183,10 @@ gitsby="${root}/${GO_MODULE_DIR}/${EXE_NAME}"; [[ -x "${gitsby}" ]] || gitsby="$
 changelog="${root}/changelog.md"
 ghRepo="yottacore/gitsby"
 
-## changelog.md opens with a commented-out template whose headings are shaped exactly like real
-## ones, so a first-match search finds the decoy and not the section it meant. That has caused
-## three separate bugs here, the last of which would have retitled the template, published an
-## empty release body and warned about none of it. Two independent guards now: the template's
-## heading is spelled TEMPLATE_vNEXT, and everything below starts reading past the '-->'.
+## changelog.md opens with a commented-out template shaped like real headings, which caused 3
+## bugs. Its heading is TEMPLATE_vNEXT, and reading starts past the '-->'.
 fpChangelogStart(){
-	## First line of the real changelog, just past the commented-out template.
+	## First line of the real changelog, right past the commented-out template.
 	## awk rather than grep piped into head - a pipe would leave pipefail at the mercy of SIGPIPE.
 	local -i end=0
 	end="$(awk '/^-->/{print NR; exit}' "${changelog}")"
@@ -202,6 +198,38 @@ fpChangelogVnext(){
 	local -i start; start="$(fpChangelogStart)"
 	awk -v start="${start}" 'NR>=start && /^## vNEXT/{print NR; exit}' "${changelog}"
 :;}
+
+## The branch 'gitsby release' tags, and the one it merges into it: dev where the repo has one,
+## else the same branch. Found the way gitsby finds them.
+fpDefaultBranch(){
+	local name
+	## The full ref, as branch.go's originHead reads it. --short gives remotes/origin/main once a tag
+	## named origin/main is there too.
+	name="$(git symbolic-ref -q refs/remotes/origin/HEAD 2>/dev/null || true)"
+	if [[ "${name}" == refs/remotes/origin/?* ]]; then echo "${name#refs/remotes/origin/}"; return 0; fi
+	for name in main master trunk; do
+		if git show-ref -q --verify "refs/heads/${name}"; then echo "${name}"; return 0; fi
+	done
+	fpCurrentBranch
+}
+## rev-parse --abbrev-ref says heads/dev when a tag is named dev too. HEAD when detached.
+fpCurrentBranch(){ local name; name="$(git branch --show-current)"; echo "${name:-HEAD}" ;}
+fpReleaseSource(){
+	if git show-ref -q --verify refs/heads/dev || git show-ref -q --verify refs/remotes/origin/dev; then echo dev; else fpDefaultBranch; fi
+}
+
+## Where HEAD stands against origin's ${relSource}, fetched now: level, behind, ahead, apart,
+## gone, or unfetched.
+fpOriginState(){
+	local at there
+	git fetch --quiet origin || { echo unfetched; return 0; }
+	there="$(git rev-parse -q --verify "refs/remotes/origin/${relSource}^{commit}")" || { echo gone; return 0; }
+	at="$(git rev-parse HEAD)"
+	if [[ "${at}" == "${there}" ]]; then echo level
+	elif git merge-base --is-ancestor "${at}" "${there}"; then echo behind
+	elif git merge-base --is-ancestor "${there}" "${at}"; then echo ahead
+	else echo apart; fi
+}
 
 ## The downloads table for the release body, from the files in ${assets}: a row per OS, a column
 ## per CPU, each cell a link to that file on the release. The Mac file runs on either CPU, so it
@@ -273,8 +301,8 @@ fpChangelogAddDownloads(){
 echo
 fEcho "Phase 1: prepare and verify"
 
-[[ -x "${gitsby}" ]] || fDie "no build at ${GO_MODULE_DIR}/${EXE_NAME} - run cicd/cicd.bash, or 'go build' there."
-command -v go >/dev/null 2>&1 || fDie "the go toolchain is needed to build the release assets."
+[[ -x "${gitsby}" ]] || fDie "No build at ${GO_MODULE_DIR}/${EXE_NAME} - run cicd/cicd.bash, or 'go build' there."
+command -v go >/dev/null 2>&1 || fDie "The go toolchain is needed to build the release assets."
 command -v gh >/dev/null 2>&1 || fDie "gh is needed to publish the release."
 ## The Windows resource is regenerated for the version being cut, so the tool is required here
 ## rather than probe-gated the way the pipeline has it. Refusing now costs nothing; discovering
@@ -287,47 +315,49 @@ winres=("${here}/utility/gen-winres.bash"); winresStatus=0
 ## The last release, for the guards below. The version itself comes from the tag this cuts, not
 ## from anything in the tree - there is no longer a string in a source file that can disagree.
 ## Listed whole and then cut, since a 'head' downstream fails git's write once there are enough tags.
-lastTags="$(git -c versionsort.suffix=- tag --sort=-v:refname --list 'v*')" || fDie "couldn't list the v* tags."
+lastTags="$(fReleaseTags)" || fDie "Couldn't list the v* tags."
 lastTag="${lastTags%%$'\n'*}"
 
 ## The changelog has to have something to release. 'vNEXT' is this project's convention for
-## "landed but not cut", and releasing with no such section means the notes would be empty.
+## "merged but not cut", and releasing with no such section means the notes would be empty.
 ## Already retitled when only publishing.
-((publishOnly)) || [[ -n "$(fpChangelogVnext)" ]] || fDie "changelog has no '## vNEXT' section, so there is nothing to release."
+((publishOnly)) || [[ -n "$(fpChangelogVnext)" ]] || fDie "Changelog has no '## vNEXT' section, so there is nothing to release."
 ## Phase 2 writes the downloads table from the files it built, so one already there is stale.
 if ((! publishOnly)) && awk -v at="$(fpChangelogVnext)" 'NR > at && /^## /{exit} NR > at && /^### Downloads[[:space:]]*$/{found = 1; exit} END{exit !found}' "${changelog}"; then
-	fDie "the changelog's vNEXT section already has a '### Downloads' heading. Take it out; the release writes that table itself."
+	fDie "The changelog's vNEXT section already has a '### Downloads' heading. Take it out; the release writes that table itself."
 fi
 
 ## Where the version comes from: the argument, else the same bump 'gitsby release' would choose.
 ((publishOnly)) && [[ -z "${version}" ]] && fDie "--publish needs the version to publish."
 if [[ -z "${version}" ]]; then
-	[[ -n "${lastTag}" ]] || fDie "no v* tag to bump from; pass a version explicitly."
-	if [[ "${lastTag}" == *-* ]]; then
+	[[ -n "${lastTag}" ]] || fDie "No v* tag to bump from; pass a version explicitly."
+	if fpIsCandidate "${lastTag}"; then
 		## A candidate promotes to its own plain version rather than bumping past it.
-		version="${lastTag%%-*}"
+		version="v${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}"
 	else
 		## Only digits reach the arithmetic, and 10# keeps a leading zero from reading as octal.
-		[[ "${lastTag}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fDie "can't work out the version after ${lastTag}; pass one explicitly."
+		[[ "${lastTag}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fDie "Can't work out the version after ${lastTag}; pass one explicitly."
 		IFS='.' read -r major minor patch <<< "${lastTag#v}"
 		version="v${major}.${minor}.$((10#${patch} + 1))"
 	fi
 	fEcho_Clean "no version given; the next one after ${lastTag} is ${version}"
 fi
-[[ "${version}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([A-Za-z0-9.-]+)?$ ]] || fDie "'${version}' is not a vX.Y.Z version."
+## The shape 'gitsby release' takes, checked here, since past the pipeline it refuses only after
+## the version PR is merged.
+if [[ "${version}" != v* ]] || ! fIsReleaseVersion "${version}"; then fDie "'${version}' is not a vX.Y.Z version."; fi
 if ((publishOnly)); then
 	git rev-parse -q --verify "refs/tags/${version}" >/dev/null || fDie "--publish: there is no tag ${version} here."
 	[[ -n "$(git ls-remote --tags origin "refs/tags/${version}" 2>/dev/null || true)" ]] || fDie "--publish: origin has no tag ${version}; push it first."
 else
-	git rev-parse -q --verify "refs/tags/${version}" >/dev/null && fDie "tag ${version} already exists."
+	git rev-parse -q --verify "refs/tags/${version}" >/dev/null && fDie "Tag ${version} already exists."
 fi
 
 ## A suffixed version is a candidate, and GitHub is told so. The tag decides it, because the tag
 ## is already the only place a version is written. Once a full release publishes a gitsby binary,
 ## that flag is what keeps later candidates off the install line in the README.
-prerelease=0; [[ "${version}" == *-* ]] && prerelease=1
+prerelease=0; fpIsCandidate "${version}" && prerelease=1
 if ((prerelease)); then
-	fEcho_Clean "${version} carries a semver suffix, so it publishes as a pre-release."
+	fEcho_Clean "${version} has a suffix, so it publishes as a pre-release."
 fi
 
 ## The history footers are maintained by hand and are missed most rounds, so check rather than
@@ -335,7 +365,7 @@ fi
 ## release; a footer's dates are written 20260819 or 2026-08-19, after ## or the .ps1 files'
 ## one #. A script with no footer at all is warned about too; a Dockerfile or data file isn't.
 if [[ -n "${lastTag}" ]]; then
-	tagDate="$(git log -1 --format=%cd --date=format:%Y%m%d "${lastTag}" 2>/dev/null || echo 0)"
+	tagDate="$(git -c log.showSignature=false log -1 --format=%cd --date=format:%Y%m%d "${lastTag}" 2>/dev/null || echo 0)"
 	while IFS= read -r f; do
 		[[ -f "${f}" ]] || continue
 		newest="$(grep -oE '^#+[[:space:]]+- 20[0-9]{2}-?[0-9]{2}-?[0-9]{2}' "${f}" | grep -oE '20[0-9-]+' | tr -d - | sort | tail -n 1 || true)"
@@ -348,14 +378,32 @@ if [[ -n "${lastTag}" ]]; then
 	done < <(git diff --name-only "${lastTag}" HEAD -- cicd install.bash install.ps1)
 fi
 
-## State: clean tree, on the merge target, nothing unpushed.
-[[ -z "$(git status --porcelain)" ]] || fDie "working tree isn't clean."
-branch="$(git rev-parse --abbrev-ref HEAD)"
-target="$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null || true)"
-[[ -n "${target}" ]] || fDie "branch '${branch}' has no upstream."
-[[ -z "$(git log '@{u}..HEAD' --oneline)" ]] || fDie "branch '${branch}' has unpushed commits."
+## State: a clean tree, on the branch 'gitsby release' cuts from, level with origin's. Phase 2's
+## 'br create' and 'gitsby release' pull that branch first, so a local copy that is behind, or
+## another branch, would test one commit and tag another. --publish builds from the tag instead.
+[[ -z "$(git status --porcelain)" ]] || fDie "Working tree isn't clean."
+relSource="$(fpReleaseSource)"
+if ((! publishOnly)); then
+	branch="$(fpCurrentBranch)"
+	[[ "${branch}" == "${relSource}" ]] || fDie "On '${branch}', and a release is cut from '${relSource}'. Switch to it, then run again."
+	case "$(fpOriginState)" in
+		level)     ;;
+		unfetched) fDie "Couldn't fetch origin, which the release pushes to." ;;
+		gone)      fDie "origin has no '${relSource}' branch." ;;
+		behind)    fDie "Branch '${relSource}' is behind origin's. Pull it, then run again." ;;
+		ahead)     fDie "Branch '${relSource}' has unpushed commits." ;;
+		*)         fDie "Branch '${relSource}' and origin's have gone different ways. Settle them, then run again." ;;
+	esac
+	## The release merge takes in whatever the default branch has that this one doesn't, such as
+	## a hotfix not merged back, and none of that is tested here.
+	relMain="$(fpDefaultBranch)"
+	if [[ "${relMain}" != "${relSource}" ]] && git show-ref -q --verify "refs/remotes/origin/${relMain}" \
+		&& ! git merge-base --is-ancestor "refs/remotes/origin/${relMain}" HEAD; then
+		fDie "origin's '${relMain}' has commits '${relSource}' doesn't, which the release merge would take in untested. Merge them into '${relSource}', then run again."
+	fi
+fi
 ## Tagged modules only. A pseudo-version is a commit on somebody's branch, picked by hand.
-pinned="$(grep -oE '[^[:space:]]+ v[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z.]*[0-9]{14}-[0-9a-f]{12}' "${root}/${GO_MODULE_DIR}/go.mod" 2>/dev/null | paste -sd ' ' || true)"
+pinned="$(grep -oE '[^[:space:]]+ v[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z.]*[0-9]{14}-[0-9a-f]{12}' "${root}/${GO_MODULE_DIR}/go.mod" 2>/dev/null | paste -sd ' ' - || true)"
 [[ -z "${pinned}" ]] || fDie "go.mod pins a module to a commit rather than a tag: ${pinned}"
 
 ## One pipeline, everywhere. It used to be two engines picked by platform; the Windows one was a
@@ -369,7 +417,7 @@ if ((publishOnly)); then
 	fEcho_Clean "--publish: the pipeline ran when ${version} was cut, so it is skipped."
 elif ! fWould "run ${pipelineName}"; then
 	fEcho_Clean "running the full pipeline before touching anything ..."
-	"${pipeline[@]}" || fDie "the pipeline did not pass; nothing was changed."
+	"${pipeline[@]}" || fDie "The pipeline did not pass; nothing was changed."
 fi
 
 ## Every release target, compiled here as a gate. A target that stopped building is a phase 1
@@ -385,26 +433,40 @@ if ((publishOnly)); then
 	:
 elif ! fWould "cross-build ${#RELEASE_TARGETS[@]} targets at ${version}"; then
 	fEcho_Clean "cross-building ${#RELEASE_TARGETS[@]} targets with ${GO_RELEASE_TOOLCHAIN} ..."
-	## The .exe files have to carry ${version}, and the committed resource still says the last
+	## The .exe files have to be stamped with ${version}, and the committed resource still says the last
 	## one. Stamp it, build, then restore - phase 1 is the phase that changes nothing, and phase
 	## 2 regenerates it for real, on the release branch, next to the changelog edit.
-	"${winres[@]}" -q "${version}" || fDie "couldn't stamp the Windows resource; nothing has been changed."
+	"${winres[@]}" -q "${version}" || fDie "Couldn't stamp the Windows resource; nothing has been changed."
 	built=0
-	fpCrossBuild "$(git -C "${root}" log -1 --format=%ct)" "${root}" || built=$?
+	fpCrossBuild "$(git -C "${root}" -c log.showSignature=false log -1 --format=%ct)" "${root}" || built=$?
 	## Put the stamp back whether that worked or not, so 'nothing has been changed' stays true
 	## of the failure path as well.
-	git -C "${root}" checkout -q -- "${GO_MODULE_DIR}"/*.syso || fDie "couldn't restore the Windows resource; check 'git status'."
-	((built == 0)) || fDie "couldn't build or checksum ${crossBuildFailed:-the release assets}; nothing has been changed."
+	git -C "${root}" checkout -q -- "${GO_MODULE_DIR}"/*.syso || fDie "Couldn't restore the Windows resource; check 'git status'."
+	((built == 0)) || fDie "Couldn't build or checksum ${crossBuildFailed:-the release assets}; nothing has been changed."
 	fEcho_Clean "built: $(cd "${assets}" && echo *)"
+fi
+
+## Phase 2 takes the tree as it stands now. A file the run rewrote, such as a demo gif that came
+## out different, would ride into the version PR, and a commit origin gained meanwhile would come
+## in with the pull. The commit tested is HEAD now, since the pipeline's sync runs before its checks.
+if ((! publishOnly)); then
+	changed="$(git status --porcelain)"
+	[[ -z "${changed}" ]] || fDie "The pipeline left the working tree changed, and the version PR would take that in: $(cut -c4- <<< "${changed}" | paste -sd ' ' -). Commit it through a PR, or put it back, then run again. Nothing is pushed."
+	case "$(fpOriginState)" in
+		level)     ;;
+		unfetched) fDie "Couldn't fetch origin after the pipeline ran. Nothing is pushed." ;;
+		*)         fDie "origin's '${relSource}' moved while the pipeline ran, so phase 2 would release commits it didn't test. Pull, then run again. Nothing is pushed." ;;
+	esac
+	tested="$(git rev-parse HEAD)"
 fi
 
 fEcho "Phase 1 OK: ${lastTag:-(no previous tag)} -> ${version}"
 
 ##•••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••
-## Phase 2: land. The only phase that pushes.
+## Phase 2: merge. The only phase that pushes.
 ##•••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••
 echo
-fEcho "Phase 2: land ${version}"
+fEcho "Phase 2: merge ${version}"
 if ((publishOnly)); then
 	fEcho "Phase 2 skipped: --publish, ${version} is already tagged and pushed"
 else
@@ -415,41 +477,49 @@ else
 
 	today="$(date +%Y-%m-%d)"
 	relBranch="rel-${version#v}"
-	## The version bump goes in through a branch and a pull request, like everything else. Committing
-	## it straight to the merge target would be the one place this project pushes its own work there -
-	## exactly what the tool refuses to do for you, so the thing that cuts the release must not do it
-	## either. 'gitsby release' below is the only push to the default branch, and that push IS the
-	## release rather than a shortcut around one.
-	if ! fWould "branch ${relBranch}, retitle the changelog's vNEXT as '${version} - ${today}', add its downloads table, and land it through a PR"; then
-		"${gitsby}" -q br create "${relBranch}" || fDie "couldn't create ${relBranch}."
+	## The version bump goes in through a branch and a PR, like everything else. 'gitsby release'
+	## below is the only push to the default branch.
+	if ! fWould "branch ${relBranch}, retitle the changelog's vNEXT as '${version} - ${today}', add its downloads table, and merge it through a PR"; then
+		"${gitsby}" -q br create "${relBranch}" || fDie "Couldn't create ${relBranch}."
+		## 'br create' pulls first, so a commit origin gained since the check above starts the
+		## branch past the one tested.
+		[[ "$(git rev-parse HEAD)" == "${tested}" ]] \
+			|| fDie "origin's '${relSource}' moved past the tested commit, and ${relBranch} starts from there. It's pushed, with no PR. Delete it, pull, then run again."
 		## The changelog heading and the downloads table under it are the whole of it. Nothing in the
 		## tree records the version any more - the build injects it from the tag - so this is the only
 		## file a release edits.
 		## By line number, so the substitution cannot wander to a heading somewhere else in the file.
 		clLine="$(fpChangelogVnext)"
-		[[ -n "${clLine}" ]] || fDie "the changelog's '## vNEXT' heading went missing after phase 1."
+		[[ -n "${clLine}" ]] || fDie "The changelog's '## vNEXT' heading went missing after phase 1."
 		sed -i.bak "${clLine}s/^## vNEXT.*$/## ${version} - ${today}/" "${changelog}" && rm -f "${changelog:?}.bak"
 		## From the files phase 1 built. Phase 3 builds the same set again from the tag.
 		dlTable="$(fpDownloadsTable)"
 		if [[ -z "${dlTable}" ]]; then
-			fEcho_Clean "WARNING: phase 1 built no binaries to link, so the changelog gets no downloads table."
+			fEcho_Clean "WARNING: Phase 1 built no binaries to link, so the changelog gets no downloads table."
 		else
-			fpChangelogAddDownloads "${clLine}" "${dlTable}" || fDie "couldn't add the downloads table to the changelog; the branch is created but nothing is pushed."
+			fpChangelogAddDownloads "${clLine}" "${dlTable}" || fDie "Couldn't add the downloads table to the changelog; ${relBranch} is pushed, with no PR. Delete it, then run again."
 		fi
 		## And the Windows resource, which is the other thing in the tree that names a version. It
 		## goes in the same commit, so the tag it is reachable from is the one it claims.
-		"${winres[@]}" -q "${version}" || fDie "couldn't stamp the Windows resource; the branch is created but nothing is pushed."
+		"${winres[@]}" -q "${version}" || fDie "Couldn't stamp the Windows resource; ${relBranch} is pushed, with no PR. Delete it, then run again."
 		## gitsby's own 'pr create' rather than gh directly: it already knows this repo's merge target,
 		## which is the one thing a hand-written --base can get wrong.
-		prOut="$("${gitsby}" -q pr create "${version}" 2>&1)" || { printf '%s\n' "${prOut}" >&2; fDie "couldn't open the version-bump PR."; }
+		prOut="$("${gitsby}" -q pr create "${version}" 2>&1)" || { printf '%s\n' "${prOut}" >&2; fDie "Couldn't open the version-bump PR."; }
 		prNum="$(printf '%s\n' "${prOut}" | grep -oE 'https://github\.com/[^ ]+/pull/[0-9]+' | tail -n 1 || true)"
 		prNum="${prNum##*/}"
-		[[ "${prNum}" =~ ^[0-9]+$ ]] || { printf '%s\n' "${prOut}" >&2; fDie "couldn't read a PR number out of 'pr create' output."; }
+		[[ "${prNum}" =~ ^[0-9]+$ ]] || { printf '%s\n' "${prOut}" >&2; fDie "Couldn't read a PR number out of 'pr create' output."; }
 		fEcho_Clean "opened PR #${prNum} for the version bump"
-		"${gitsby}" -q pr ok "${prNum}" || fDie "couldn't merge PR #${prNum}; the bump is pushed but nothing is tagged."
+		## The tested tree plus the bump, which is what the merge and the tag must hold.
+		relTree="$(git rev-parse 'HEAD^{tree}')"
+		"${gitsby}" -q pr ok "${prNum}" || fDie "Couldn't merge PR #${prNum}; the bump is pushed but nothing is tagged."
+		[[ "$(git rev-parse "refs/heads/${relSource}^{tree}")" == "${relTree}" ]] \
+			|| fDie "'${relSource}' holds more than PR #${prNum} on the tested commit, since origin's moved. The bump is merged, and nothing is tagged."
 	fi
 	if ! fWould "gitsby release ${version}"; then
-		"${gitsby}" -q release "${version}" || fDie "'gitsby release' failed; the version commit is pushed but no tag was cut."
+		"${gitsby}" -q release "${version}" || fDie "'gitsby release' failed; the version commit is pushed and nothing is published. If it stopped at a push, ${version} may be tagged here only: 'gitsby release ${version}' finishes it, then 'cicd/release.bash ${version} --publish'."
+		## 'gitsby release' pulls both branches before it merges, so the tag is checked as well.
+		[[ "$(git rev-parse "refs/tags/${version}^{tree}")" == "${relTree}" ]] \
+			|| fDie "The ${version} tag holds more than PR #${prNum} on the tested commit. It's pushed, and nothing is published. Check it, then run 'cicd/release.bash ${version} --publish'."
 	fi
 	if ((dryRun)); then fEcho "Phase 2 OK: dry run, ${version} not tagged"; else fEcho "Phase 2 OK: ${version} tagged and pushed"; fi
 fi
@@ -464,22 +534,22 @@ fEcho "Phase 3: publish and prove"
 ## commit's date, so checking out ${version} and building reproduces them.
 if ! fWould "rebuild ${#RELEASE_TARGETS[@]} targets from the ${version} commit"; then
 	fEcho_Clean "rebuilding ${#RELEASE_TARGETS[@]} targets from ${version} ..."
-	## From the tag's own files, not the working tree. The two match when nothing has moved
-	## since phase 2, and nothing here checks that it hasn't.
+	## From the tag's own files, not the working tree, which may have moved since phase 2.
+	## Phase 2 checked that the tag holds the tested tree plus the bump.
 	tagTree="$(mktemp -d "${safeTmp}/gitsby-tag.XXXXXX")"
 	git -C "${root}" archive "${version}^{commit}" | tar -x -C "${tagTree}" \
-		|| fDie "couldn't export ${version} to build from; the tag is pushed but nothing is published."
-	fpCrossBuild "$(git -C "${root}" log -1 --format=%ct "${version}^{commit}")" "${tagTree}" \
-		|| fDie "couldn't rebuild or checksum ${crossBuildFailed:-the release assets}; the tag is pushed but nothing is published."
+		|| fDie "Couldn't export ${version} to build from; the tag is pushed but nothing is published."
+	fpCrossBuild "$(git -C "${root}" -c log.showSignature=false log -1 --format=%ct "${version}^{commit}")" "${tagTree}" \
+		|| fDie "Couldn't rebuild or checksum ${crossBuildFailed:-the release assets}; the tag is pushed but nothing is published."
 	fEcho_Clean "built: $(cd "${assets}" && echo *)"
 fi
 
-## The release body is the changelog section, verbatim - the same words the repo already carries,
+## The release body is the changelog section, verbatim - the same words the repo already has,
 ## plus the line the binary itself prints, so the notes and the download cannot disagree.
 notes="$(mktemp)"
 awk -v ver="## ${version} " -v start="$(fpChangelogStart)" \
 	'NR>=start && index($0, ver)==1 {f=1; next} f && /^## /{exit} f' "${changelog}" > "${notes}" || true
-[[ -s "${notes}" ]] || fEcho_Clean "WARNING: no changelog section found for ${version}; the release body will be empty."
+[[ -s "${notes}" ]] || fEcho_Clean "WARNING: No changelog section found for ${version}; the release body will be empty."
 ## The table was written from phase 1's build, and these are phase 3's files. Same targets, so
 ## they should match; say so where they don't.
 if ((! dryRun)); then
@@ -488,10 +558,10 @@ if ((! dryRun)); then
 		{ s = $0; while ((i = index(s, ENVIRON["DL"])) > 0) { s = substr(s, i + length(ENVIRON["DL"])); j = index(s, ")"); if (j) print substr(s, 1, j - 1) } }' "${notes}")
 	for f in "${linkedList[@]}"; do
 		linked["${f}"]=1
-		[[ -f "${assets}/${f}" ]] || fEcho_Clean "WARNING: the release notes link ${f}, which isn't being published."
+		[[ -f "${assets}/${f}" ]] || fEcho_Clean "WARNING: The release notes link ${f}, which isn't being published."
 	done
 	for f in "${assets}"/*; do
-		[[ -n "${linked[${f##*/}]:-}" ]] || fEcho_Clean "WARNING: the release notes don't link ${f##*/}, which is being published."
+		[[ -n "${linked[${f##*/}]:-}" ]] || fEcho_Clean "WARNING: The release notes don't link ${f##*/}, which is being published."
 	done
 fi
 nativeAsset="$(fpAssetName "$(go env GOOS)" "$(go env GOARCH)")"
@@ -500,7 +570,7 @@ buildLine=""
 if [[ -n "${buildLine}" ]]; then
 	printf '\n---\n\n%s\n' "${buildLine}" >> "${notes}"
 else
-	fEcho_Clean "WARNING: couldn't read a build number out of ${nativeAsset}; the notes will not name one."
+	fEcho_Clean "WARNING: Couldn't read a build number out of ${nativeAsset}; the notes will not name one."
 fi
 
 preArgs=(); preSay=""
@@ -508,7 +578,7 @@ if ((prerelease)); then preArgs=(--prerelease); preSay=" as a pre-release"; fi
 if ! fWould "gh release create ${version}${preSay} with ${#RELEASE_TARGETS[@]} binaries and SHA256SUMS"; then
 	"${gitsby}" -q raw gh release create "${version}" --title "${version}" --notes-file "${notes}" \
 		"${preArgs[@]}" "${assets}"/* \
-		|| fDie "publishing the release failed; the tag is pushed, so re-run 'gh release create ${version}${preSay:+ --prerelease}' by hand."
+		|| fDie "Publishing the release failed; the tag is pushed, so re-run 'gh release create ${version}${preSay:+ --prerelease}' by hand."
 fi
 
 ## Prove it the way a user meets it, not by trusting the steps above: fetch the asset for THIS
@@ -543,26 +613,24 @@ if ! fWould "verify releases/latest, download and run this platform's published 
 			fEcho_Clean "WARNING: ${macAsset} did not download and verify from the published release."
 		fi
 	fi
-	## Which release the install line in the README now takes. That depends on what GitHub
-	## holds, which no suite can reach, so the installer from the tag - what main now serves -
-	## runs into a throwaway home and its plan says. A full release has to be the one it takes.
-	## A pre-release is taken while no full release has a binary, and passed over for one that
-	## does; any other pick means the list it read was not the one just published.
+	## Which release the README's install line now takes, from the tag's installer run into a
+	## throwaway home. A full release must be it; a pre-release only while no full release has a
+	## binary.
 	if [[ -f "${tagTree}/install.bash" ]]; then
 		lineHome="$(mktemp -d "${safeTmp}/gitsby-line.XXXXXX")"
 		lineOut="$(HOME="${lineHome}" bash "${tagTree}/install.bash" -y 2>&1 </dev/null || true)"
 		fSafeRm "${lineHome:?}" >/dev/null
 		lineTag="$(printf '%s\n' "${lineOut}" | sed -n 's/^  - Download [^ ]* (\(.*\)) from .*/\1/p' | sed -n '1p')"
 		if [[ -z "${lineTag}" ]]; then
-			fEcho_Clean "WARNING: the install line stopped before naming a release: $(printf '%s\n' "${lineOut}" | sed -n 's/^Error: //p' | sed -n '1p')"
+			fEcho_Clean "WARNING: The install line stopped before naming a release: $(printf '%s\n' "${lineOut}" | sed -n 's/^Error: //p' | sed -n '1p')"
 		elif [[ "${lineTag}" == "${version}" ]]; then
 			fEcho_Clean "the install line takes ${version}"
-		elif ((prerelease)) && [[ "${lineTag}" != *-* ]]; then
+		elif ((prerelease)) && ! fpIsCandidate "${lineTag}"; then
 			fEcho_Clean "the install line stays on ${lineTag}, a full release with a binary; ${version} is taken by naming it"
 		elif ((prerelease)); then
-			fEcho_Clean "WARNING: the install line takes ${lineTag}, neither ${version} nor a full release."
+			fEcho_Clean "WARNING: The install line takes ${lineTag}, neither ${version} nor a full release."
 		else
-			fEcho_Clean "WARNING: the install line takes ${lineTag}, not ${version}."
+			fEcho_Clean "WARNING: The install line takes ${lineTag}, not ${version}."
 		fi
 	else
 		fEcho_Clean "WARNING: ${version} has no install.bash, so which release the install line takes went unchecked."
@@ -618,3 +686,10 @@ echo
 ##		- 20261106 JC: Every recursive removal goes through fSafeRm, and the temp folders are made where the guard takes them.
 ##		- 20261107 JC: The footer check reads the .ps1 files' one-# entries, and warns about a changed script with no footer at all.
 ##		- 20261108 JC: --publish runs phase 3 alone, for a tag pushed by hand after phase 2 stopped. The v3.0.0-beta.1 cut stopped at the gated push to main.
+##		- 20261110 JC: Fetches first, and refuses unless HEAD is the branch 'gitsby release' cuts from, level with origin's. It ran the pipeline on whatever was checked out, and phase 2's pulls then tagged origin's commit. Stops before phase 2 when the pipeline left the tree changed, which the version PR took in, or origin's branch moved during the run. Phase 2 checks the new branch, the merged branch and the tag each hold the tested tree.
+##		- 20261110 JC: The version is checked against RELEASE_VERSION_RE, the shape 'gitsby release' takes. A version it refused, such as v3.0.0-, got the bump merged first. A stop after 'br create' says the branch is pushed, which it is.
+##		- 20261119 JC: A suffix after a dot, as in v3.0.0.rc1, makes a pre-release and promotes to its plain version, as a dash does. Only a dash did, so that one published as a full release.
+##		- 20261120 JC: The tag scan is fReleaseTags, so v3.0.0.rc1 no longer reads as newer than v3.0.0. The default branch is read from origin/HEAD's full ref; --short read a tag named origin/main as the branch, and the check on origin's main was skipped. The current branch comes from branch --show-current, since a tag named dev made it heads/dev and the run refused.
+##		- 20261124 JC: Warnings start with a capital after their label.
+##		- 20261205 JC: The last tag's date is read with log.showSignature off. Under the setting git log printed its signature check ahead of the date, so the compare failed and every changed script was named.
+##		- 20261205 JC: The 2 build-epoch reads take log.showSignature off too. On a signed commit they read the signature check ahead of the epoch, and the cross-build failed on it.

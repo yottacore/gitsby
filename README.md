@@ -25,12 +25,12 @@
 </table>
 
 <!-- Pin to the gif's native 960px. GitHub's max-width:100% still shrinks it on narrow columns; a % width would blow it up past native on wide ones. -->
-<img src="assets/demo.gif" width="960" alt="Demo: a branch started and pushed, with the Git shown and confirmed before it runs, then the same command in two folders acting as two different GitHub accounts."/><br />
+<img src="assets/demo.gif" width="960" alt="Demo: a branch started, pushed, and merged back, with the Git shown and confirmed before it runs, then the same command in two folders acting as two different GitHub accounts."/><br />
 <sub><i>Like the smooth-scrolling terminal output and cursor? Take a look at <a href="https://github.com/jim-collier/silkterm">SilkTerm</a>!</i></sub>
 
 <!--
 	Demo video: https://www.youtube.com/watch?v=REPLACE_WITH_VIDEO_ID
-	<img src="assets/demo.gif" width="960" alt="Demo: a branch started and pushed, with the Git shown and confirmed before it runs, then the same command in two folders acting as two different GitHub accounts."/>
+	<img src="assets/demo.gif" width="960" alt="Demo: a branch started, pushed, and merged back, with the Git shown and confirmed before it runs, then the same command in two folders acting as two different GitHub accounts."/>
 -->
 
 <!-- TOC ignore:true -->
@@ -87,33 +87,32 @@ The full list of opinions, and how the workflow lines up against GitFlow, GitHub
 
 What you reach for daily is a one-word command. Everything else is grouped under a noun, so the whole set is discoverable from a handful of starting points. `repository` and `branch` spell out if you prefer them.
 
-| Command              | Args          | What it does
-| :--                  | :--           | :--
-| `pullcom`            | `[msg]`       | Pull updates, then commit all local changes. Do frequently!
-| `sync`               | `[msg]`       | Pull, commit, and push. Do infrequently.
-| `status`             |               | Fetch and show current status.
-| `whoami`             |               | Show who commands in this folder act as: account, ssh key, commit author, git host login.
-| `release`            | `[ver]`       | Cut a release: merge `dev` into `main`, tag, push. No version: the next one after the latest tag.
-| `br`                 |               | Fetch and list branches (`br list` is the same thing).
-| `br create`          | `<branch>`    | Create a new branch off `dev`/`main`. Uncommitted work on `dev`/`main` comes along; on another branch it is parked there first.
-| `br hotfix`          | `<name>`      | Branch off the default branch as `hotfix/<name>`, to correct what's already published. Landing it carries the change back to `dev`.
-| `br switch`          | `[branch]`    | Switch to a branch (parks current work first). No arg: back to `dev`/`main`.
-| `br merge`           | `[msg]`       | Merge the current branch into `dev`/`main` (`--no-ff`), push, delete it local + remote.
-| `br prune`           |               | Delete branches already merged into `dev`/`main`, local + remote. Unmerged ones, and the branch you're on, are kept.
-| `repo clone`         | `<url> [dir]` | Clone a repo you don't have yet (checks out `dev` if it has one). Re-run is a no-op.
-| `repo create`        | `<owner/name>`| `git init` if needed, commit, then create the GitHub repo via [gh](https://github.com/cli/cli) and push to it (`--public`/`--private`; private by default).
-| `repo connect`       | `[target]`    | Publish local work to a remote that already exists and is empty: `git init` if needed, commit, push. Takes a URL or `owner/name`.
-| `repo url`           | `[https\|ssh]` | Show how `origin` authenticates, or switch it between the two. Nothing else about the repo changes.
-| `pr`                 |               | Lists PRs, via [gh](https://github.com/cli/cli) on GitHub, [glab](https://gitlab.com/gitlab-org/cli) on GitLab, or [tea](https://gitea.com/gitea/tea) on Gitea.
-| `pr <#>`             |               | View a PR plus its diff.
-| `pr create`          | `[title]`     | Push the current branch and open a PR against `dev`/`main` (no title: the last commit subject).
-| `pr ok`              | `<#>`         | Approve and merge a PR.
-| `account`            |               | Show your configured accounts, and which one this folder uses (`account list` is the same thing).
-| `account set`        | `<a> <k> <v>` | Set one key of one account in the accounts file, e.g. `account set github.com_my-work-login path ~/dev/work`. Run it bare for the keys it takes.
-| `account unset`      | `<a> <k>`     | Remove one key from one account, every line of it, e.g. `account unset github.com_my-work-login host`.
-| `account apply`      |               | Teach plain `git` the same folder rules, so `git` outside Gitsby behaves identically.
-| `raw git`            | `<args ...>`  | Run `git` as the account this folder belongs to. Everything after `git` is git's, verbatim.
-| `raw gh`             | `<args ...>`  | The same, for `gh`. Also `tea`, `glab`, `lazygit` and `tig`.
+| Command         | Args                      | What it does
+| :--             | :--                       | :--
+| `pullcom`       | `[message]`               | Pull updates, then commit all local changes. Do frequently!
+| `sync`          | `[message]`               | Pull, commit, and push. Do infrequently.
+| `status`        |                           | Fetch and show current status.
+| `whoami`        |                           | Show who commands in this folder act as: account, ssh key, commit author, git host login.
+| `release`       | `[version]`               | Cut a release: Merge `dev` into `main`, tag, push. No version: The next one after the latest tag.
+| `br`            | `[list]`                  | Fetch and list branches.
+| `br create`     | `<branch>`                | Create a new branch off `dev`/`main`. Uncommitted work on `dev`/`main` comes along; on another branch it is parked there first.
+| `br hotfix`     | `<name>`                  | Branch off the default branch as `hotfix/<name>`, to correct what's already published. Landing it carries the change back to `dev`.
+| `br switch`     | `[branch]`                | Switch to a branch (parks current work first). No arg: Back to `dev`/`main`.
+| `br merge`      | `[message]`               | Merge the current branch into `dev`/`main` (`--no-ff`), push, delete it local + remote.
+| `br prune`      |                           | Delete branches already merged into `dev`/`main`, local + remote. Unmerged ones, and the branch you're on, are kept.
+| `repo clone`    | `<url> [directory]`       | Clone a repo you don't have yet (checks out `dev` if it has one). Re-run is a no-op.
+| `repo create`   | `<owner/name>`            | `git init` if needed, commit, then create the GitHub repo via [gh](https://github.com/cli/cli) and push to it (`--public`/`--private`; private by default).
+| `repo connect`  | `[<url> \| <owner/name>]` | Publish local work to a remote that already exists and is empty: `git init` if needed, commit, push. Takes a URL or `owner/name`.
+| `repo url`      | `[https\|ssh]`            | Show how `origin` authenticates, or switch it between the two. Nothing else about the repo changes.
+| `pr`            | `[list]`                  | Lists PRs, via [gh](https://github.com/cli/cli) on GitHub, [glab](https://gitlab.com/gitlab-org/cli) on GitLab, or [tea](https://gitea.com/gitea/tea) on Gitea.
+| `pr`            | `<number>`                | View a PR plus its diff.
+| `pr create`     | `[title]`                 | Push the current branch and open a PR against `dev`/`main` (no title: the last commit subject).
+| `pr ok`         | `<number>`                | Approve and merge a PR.
+| `account`       | `[list]`                  | Show your configured accounts, and which one this folder uses.
+| `account set`   | `<account> <key> <value>` | Set one key of one account in the accounts file, e.g. `account set github.com_my-work-login path ~/dev/work`. Run it bare for the keys it takes.
+| `account unset` | `<account> <key>`         | Remove one key from one account, every line of it, e.g. `account unset github.com_my-work-login host`.
+| `account apply` |                           | Teach plain `git` the same folder rules, so `git` outside Gitsby behaves identically.
+| `raw`           | `<tool> <arguments ...>`  | Run `git`, `gh`, `tea`, `glab`, `lazygit` or `tig` as the account this folder belongs to. Everything after the tool's name is the tool's, verbatim.
 
 `pullcom` was once called `update`, and `br merge` was `br land`. The old spellings still work and always will, so nothing you have typed or scripted stops working. `pullcom` also answers to `pull`, and to anything between it and the full word.
 
@@ -123,7 +122,7 @@ There is deliberately no bare `commit`, and no bare `pull` that skips the commit
 
 `br prune` deletes a branch only when its tip is provably an ancestor of the merge target, re-checked at the moment of each delete - not `git branch -d`'s upstream-containment test, which answers a different question and gets it wrong in both directions. That exactness is what the workflow buys: every branch lands with a real merge commit, so "merged" is a fact, not a guess. Unmerged work always survives it, and there is deliberately no `--force`.
 
-Options: `-m MSG` (commit/merge message, or give it positionally), `-q`/`-y` (assume yes; no prompts), `--public`/`--private` (visibility for `repo create`; private by default), `--no-fetch` (skip the fetch and the pull), `--direct` (let `sync` push your own work straight to `main` or `dev`), `--staged` (commit only what is staged, see below), `--any-identity`, `--config FILE` (read accounts from somewhere other than the usual place), `-h`, `-v`, `--about`, `--donate`.
+Options: `-m MSG` (commit/merge message, or give it positionally), `-q`/`-y` (assume yes; no prompts), `--public`/`--private` (visibility for `repo create`; private by default), `--no-fetch` (skip the fetch and the pull), `--direct` (let `sync` or `br switch` push your own work straight to `main` or `dev`), `--staged` (commit only what is staged, see below), `--any-identity`, `--config FILE` (read accounts from somewhere other than the usual place), `--` (end of options, so a message can start with a dash), `-h` (after a command, just that command's syntax and options), `-v`, `--about`, `--donate`.
 
 **`--staged` commits what you staged and nothing else.** It is for a tree that holds edits which aren't part of the change. `pullcom`, `sync`, `pr create`, `release`, and the `br` commands that commit before they move take it. The plan lists which files get committed and which stay behind, and unstaged edits and untracked files stay where they are. On a branch switch they come along, the way plain `git` carries them. Where git would refuse a pull or a checkout over them, gitsby refuses before it starts, with nothing done. Without the flag nothing changes: every command commits the whole tree.
 
@@ -134,6 +133,14 @@ Options: `-m MSG` (commit/merge message, or give it positionally), `-q`/`-y` (as
 - The ones that exist to publish - `sync`, `pr create`, `pr ok`, `release` - refuse up front and say what to do instead. None of them fails halfway through, and none reports success having sent nothing.
 
 **Publishing a directory shows you the directory first.** `repo create` and `repo connect` list every file they are about to publish, before asking. The list is what `git add --all` will actually add, `.gitignore` and all - so a stray `.env` is visible while you can still say no.
+
+**In a script**, `-q` answers yes and asks nothing, and `raw` hands stdout to its tool alone. The rest of the output is for people. What a script reads is the exit status:
+
+| Exit status | When
+| :---        | :---
+| 0           | Success, and "nothing to do"
+| 1           | A refusal, a failed step, or a "no" at the prompt
+| The tool's  | `raw` hands back whatever the tool exited with
 
 ## Multiple accounts
 
@@ -257,7 +264,7 @@ On Windows the PowerShell installer also puts that directory on your PATH, since
 
 For anything else - installing for everyone, taking an older release, or naming the architecture yourself - download the installer and run it with `--help`.
 
-Either installer takes the newest full release that has a binary in it. Until there is one, that means the newest pre-release, and the installer says so. After that, a pre-release is installed only by naming its tag with `--tag`.
+Either installer takes the newest full release that has a binary in it. Until there is one, that means the newest pre-release, and the installer says so. After that, a pre-release is installed with `--release dev`, which takes the newest release of either kind, or by naming its tag with `--tag`.
 
 ### Without the installer
 
@@ -268,9 +275,9 @@ Every release publishes one binary per platform alongside a `SHA256SUMS`. Downlo
 The published binaries are reproducible. Build a release tag with the Go toolchain that cut it - named as `GO_RELEASE_TOOLCHAIN` in `cicd/config.bash` - and you get the same bytes, and so the same checksum, on any machine:
 
 ~~~bash
-git clone --branch v2.2.0 https://github.com/yottacore/gitsby
+git clone --branch v3.0.0-rc.1 https://github.com/yottacore/gitsby
 cd gitsby/src-go
-CGO_ENABLED=0 GOAMD64=v1 go build -trimpath -buildvcs=false -ldflags "-s -w -buildid= -X main.version=2.2.0 -X main.buildEpoch=$(git log -1 --format=%ct)" -o gitsby .
+CGO_ENABLED=0 GOAMD64=v1 go build -trimpath -buildvcs=false -ldflags "-s -w -buildid= -X main.version=3.0.0-rc.1 -X main.buildEpoch=$(git -c log.showSignature=false log -1 --format=%ct)" -o gitsby .
 sha256sum gitsby
 ~~~
 
@@ -297,27 +304,27 @@ git clone https://github.com/yottacore/gitsby.git
 cd gitsby/src-go && go build -o gitsby .
 ~~~
 
-`cicd/cicd.bash` is the local pipeline and the one command to know. Run it before opening a PR. Eight stages, numbered as the run prints them, behind a stage 0 that fast-forwards from origin so everything after it tests the tree that is actually going out:
+`cicd/cicd.bash` is the local pipeline and the one command to know. Run it before opening a PR. Eight stages, numbered as the run prints them, behind a stage 0 that brings in origin's new commits so everything after it tests the tree that is actually going out:
 
 1. Lints (gofmt, vet, staticcheck, golangci-lint, shellcheck, and ruff on the Python helpers).
 2. Builds, runs the unit tests under the race detector, and runs the regression suite of over 1000 checks against the binary it just built. A goroutine still running when the unit tests end fails them.
 3. Runs about 300 fuzz vectors and the native Go fuzz targets, checks the standard library and the Go and Python libraries it uses for known problems, and counts the processes each command spawns. Then the leak checks: a soak test, the everyday commands in a loop that fails if the heap or the goroutine count keeps growing, and CodeQL over the Go code, the pipeline's Python, and the libraries both use.
 4. Compares the build against the frozen v2.1.0 one across a few dozen checks, for backwards compatibility.
-5. Cross-builds every target and installs each to its own tool directory.
+5. Cross-builds every target and installs each to its own tool directory. A plain run builds no arm64, so its Mac build is Intel only. `--long`, `--slow`, `--backlog-run-full`, and `--merge-gate` build the universal one.
 6. Rebuilds the demo gif, if it changed.
-7. Runs the Go tests on two Macs, a Windows box, a FreeBSD box and a Linux arm64 box over ssh, and the regression suite on all but Windows. The Linux arm64 box also runs the windows/arm64 Go tests under Wine.
-8. **Commits and pushes.** It ends by publishing - worth knowing before you run it on a fork.
+7. Runs the Go tests on two Macs, a Windows box, a FreeBSD box and a Linux arm64 box over ssh, and the regression suite on all but Windows. The Linux arm64 box also runs the windows/arm64 Go tests under Wine. A plain run leaves that box out, and `--long`, `--slow`, `--backlog-run-full` and `--merge-gate` include it.
+8. **Commits and pushes.** It ends by publishing - worth knowing before you run it on a fork. It commits only the tracked files the run itself changed, which is the demo gif, so other edits in the tree stay as they are.
 
 Stages 1-4 and the demo gif run in a Debian image built from `cicd/container/Dockerfile`, as does `--backlog-run-quick`, so every box lints, tests and renders with the same tool versions. The builds stage 5 installs and stage 7 tests are made with the image's Go too, then copied and sent from the box, and so are the ones `cicd/release.bash` publishes. Without a working docker they run on the box itself, with a warning. Any stage whose tooling isn't installed reports itself absent and is skipped, so a missing `gifsicle` won't stop the rest. Stage 5's destinations are one machine's paths, set in `cicd/config.bash`; on anyone else's box that stage finds nothing writable and says so, which is harmless. Stage 7's boxes are that machine's too, and a box that is off or busy is skipped the same way.
 
 ~~~bash
 cicd/cicd.bash --quick          # about 10 minutes: skips govulncheck, pip-audit, CodeQL, the demo gif and the remote tests; what you want while iterating
 cicd/cicd.bash --no-leakcheck   # everything but the soak test and CodeQL, the slowest part of stage 3; --leakcheck adds CodeQL back to --quick
-cicd/cicd.bash                  # everything, and it prompts once for a commit message
+cicd/cicd.bash                  # everything but arm64, and it prompts once for a commit message; --long adds arm64
 cicd/cicd.bash -y -m "message"  # unattended
 cicd/cicd.bash --no-container   # stages 1-4, the demo gif and the builds on this box, not in the pinned image
 cicd/cicd.bash --backlog-run-quick   # lint, the unit tests and the suites, in a few minutes; name areas to run fewer, and --gate is another name
-cicd/cicd.bash --merge-gate     # every check a plain run does, changing nothing: no sync, dogfood, publish or new gif; --ci is another name
+cicd/cicd.bash --merge-gate     # every check a --long run does, arm64 included, changing nothing: no sync, dogfood, publish or new gif; --ci is another name
 cicd/cicd.bash --list           # the steps and test IDs a run with the other options would have, running nothing
 cicd/cicd.bash --keep-temp      # keep the run's temp folder and containers, and say where they are
 cicd/cicd.bash --install-hook   # run --merge-gate on the pushed commit before every push to main, unless it changes only docs

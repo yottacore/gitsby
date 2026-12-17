@@ -9,12 +9,17 @@
 package main
 
 import (
+	"os"
 	"testing"
 
-	"go.uber.org/goleak"
+	"github.com/yottacore/gitsby/internal/kit/leakcheck"
 )
 
 // Suppressions go here by function name only, with the backlog ID beside each.
 func TestMain(m *testing.M) { // [de545]
-	goleak.VerifyTestMain(m)
+	// A git a test starts may run this binary as gh's helper, through the GH_PATH grantEnv gives, as a real run's git runs gitsby.
+	if ghCredential(os.Args[1:], os.Stdin, os.Stdout) {
+		os.Exit(0)
+	}
+	leakcheck.Main(m)
 }

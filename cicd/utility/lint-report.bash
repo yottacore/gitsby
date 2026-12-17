@@ -5,7 +5,7 @@
 #  shellcheck enable=require-variable-braces  ## Every expansion braced: "${var}", not "$var".
 
 ##	Purpose:
-##		Surface warnings from the newest cicd run log. cicd tees each run to
+##		Show warnings from the newest cicd run log. cicd tees each run to
 ##		cicd/artifacts/lint/run_<ts>.log (gitignored); this greps out the warning /
 ##		vet / staticcheck / vuln lines so they can be addressed. Two modes: plain
 ##		(print warnings from the newest log) and --check (print only when that log
@@ -29,7 +29,7 @@
 
 
 if (( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] < 404 )); then
-	printf '%s\n' "${0##*/}: needs bash 4.4 or newer, and this is bash ${BASH_VERSION}. On macOS, install one with 'brew install bash' and put it first on PATH." >&2; exit 1
+	printf '%s\n' "${0##*/}: Needs bash 4.4 or newer, and this is bash ${BASH_VERSION}. On macOS, install one with 'brew install bash' and put it first on PATH." >&2; exit 1
 fi
 set -Eeuo pipefail
 
@@ -44,7 +44,7 @@ while (($#)); do case "$1" in
 	--dir)      dir="${2:-}"; shift 2 ;;
 	--file)     file="${2:-}"; shift 2 ;;
 	-h|--help)  grep -E '^##' "$0" | sed 's/^##\t\?//'; exit 0 ;;
-	*) echo "lint-report: unknown option: $1" >&2; exit 2 ;;
+	*) echo "lint-report: Unknown option: $1" >&2; exit 2 ;;
 esac; done
 
 fSkip() { echo "lint-report: $1" >&2; exit 2; }   ## 2 = non-fatal skip (matches the cicd profiler stage)
@@ -55,7 +55,7 @@ fNewest() {
 	local d="$1" best="" newest="" f b t
 	for f in "${d}"/run_*.log; do
 		[[ -e "${f}" ]] || continue
-		b="$(basename "${f}")"; t="${b#run_}"; t="${t%%_*}"; t="${t%.log}"
+		b="${f##*/}"; t="${b#run_}"; t="${t%%_*}"; t="${t%.log}"
 		[[ "${t}" > "${best}" ]] && { best="${t}"; newest="${f}"; }
 	done
 	[[ -n "${newest}" ]] || return 1
@@ -63,11 +63,11 @@ fNewest() {
 }
 
 if [[ -n "${file}" ]]; then
-	[[ -f "${file}" ]] || fSkip "no such file: ${file}"
+	[[ -f "${file}" ]] || fSkip "No such file: ${file}"
 	log="${file}"; b="$(basename "${file}")"; ts="${b#run_}"; ts="${ts%%_*}"; ts="${ts%.log}"
 else
-	[[ -d "${dir}" ]] || fSkip "no log dir: ${dir}"
-	nb="$(fNewest "${dir}")" || fSkip "no run logs in ${dir}"
+	[[ -d "${dir}" ]] || fSkip "No log dir: ${dir}"
+	nb="$(fNewest "${dir}")" || fSkip "No run logs in ${dir}"
 	ts="${nb%%$'\t'*}"; log="${nb#*$'\t'}"
 fi
 
@@ -82,19 +82,12 @@ fi
 ##	Record the marker now (before printing the body) so a caller that pipes stdout
 ##	to head/less and closes it early still records the look.
 if ((check)) && ((! noMark)) && [[ -n "${ts}" ]]; then
-	printf '%s\n' "${ts}" > "${marker}" 2>/dev/null || echo "lint-report: could not write marker: ${marker}" >&2
+	printf '%s\n' "${ts}" > "${marker}" 2>/dev/null || echo "lint-report: Could not write marker: ${marker}" >&2
 fi
 
-##	Findings are matched by each tool's own output format: the engine's "WARNING:"
-##	lines, shellcheck's SCxxxx, markdownlint's MDxxx/rule, the go tools' file.go:line
-##	locus, govulncheck's GO-yyyy-n ids, PSScriptAnalyzer's rule and severity columns,
-##	and py_compile's traceback. A hard error only shows in a failed run's log (a
-##	passing run aborts on the first error).
-##	Matching the words "warning" and "error" reported findings that did not exist,
-##	twice: the suites' check labels, then the publish stage's archive listing of
-##	errors.go. A report that cries wolf gets ignored, and this one sat unread for
-##	three weeks. The suites' "  PASS <id> <label>" lines and the rest are still
-##	dropped, since a label can quote any of these forms.
+##	Findings are matched by each tool's own format, not the words "warning" and "error", which
+##	twice reported findings that weren't there. The suites' "  PASS <id> <label>" lines are
+##	dropped, since a label can quote any of these.
 warns="$(grep -nE 'WARNING:|\bSC[0-9]{4}\b|\bMD[0-9]{3}/[a-z]|\.go:[0-9]+(:[0-9]+)?: |\bGO-[0-9]{4}-[0-9]+|\bPS[A-Z][A-Za-z]+ +(ParseError|Error|Warning|Information)\b|\.py", line [0-9]+' "${log}" 2>/dev/null \
 	| grep -vE '^[0-9]+:[[:space:]]*((PASS|FAIL|SKIP)[: ]|ok:)' || true)"
 if [[ -n "${warns}" ]]; then n=$(printf '%s\n' "${warns}" | grep -c .); else n=0; fi
@@ -114,3 +107,4 @@ fi
 ##		- 20260915: Matches each tool's output format rather than the words warning and error, which matched a file named errors.go in the archive listing.
 ##		- 20261004 JC: Every expansion braced, and shellcheck enforces it.
 ##		- 20261026 JC: Drops the suites' PASS, FAIL and SKIP lines.
+##		- 20261120 JC: No basename per log in the newest-log loop.

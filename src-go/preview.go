@@ -33,13 +33,20 @@ func (a *app) preview(what string) {
 		a.out.clean(planPad + "git add --all")
 		a.out.clean(planPad + msgDisp + " *")
 	case "pull":
-		a.out.clean(planPad + a.pullDisp(a.currentBranch(), a.autostash()...))
+		a.planPull(a.currentBranch(), a.autostash()...)
 	case "pullcom":
 		a.preview("pull")
 		a.preview("commit")
 	case "sync":
 		a.preview("pullcom")
-		a.out.clean(planPad + "git push (branch '" + a.currentBranch() + "') *")
+		// A branch made from origin/main can push there, under push.default=upstream,
+		// and one can push to another remote. Offline there's no park push, but the
+		// line still says where it would go.
+		p, ok := a.parkPush()
+		if !ok {
+			p = a.currentPush("park")
+		}
+		a.out.clean(planPad + p.disp())
 	case "br-create":
 		// From main/dev the dirty tree rides along to the new branch, so there's no
 		// commit here.
@@ -55,24 +62,28 @@ func (a *app) preview(what string) {
 			a.preview("sync")
 			a.out.clean(planPad + a.checkoutDisp(target))
 		}
-		a.out.clean(planPad + a.pullDisp(target))
+		a.planPull(target)
 	case "br-merge":
 		a.preview("sync")
 		a.out.clean(planPad + a.checkoutDisp(a.branchTarget("")))
-		a.out.clean(planPad + a.pullDisp(a.branchTarget("")))
+		a.planPull(a.branchTarget(""))
 		a.out.clean(planPad + "git merge --no-ff " + a.currentBranch())
-		if a.atomicMergeFits(a.branchTarget("")) {
-			a.out.clean(planPad + "git push --atomic (the merge, and the leased delete of origin's '" + a.currentBranch() + "') *")
+		// A hotfix owes dev the same change, or the next release undoes it, and its
+		// branch stays until dev has it, as cmdMerge does.
+		hotfix := a.isHotfixBranch("")
+		if !hotfix && a.atomicMergeFits(a.branchTarget("")) {
+			a.out.clean(planPad + "git push --atomic (the merge, and the leased delete of origin's '" + a.mergeHead() + "') *")
 			a.out.clean(planPad + "git branch -d " + a.currentBranch() + " *")
 		} else {
-			a.out.clean(planPad + "git push *")
+			a.out.clean(planPad + a.pushLine("merge", a.branchTarget("")))
+			if hotfix && a.mergeTarget() != a.defaultBranch() {
+				a.previewBackMerge()
+			}
+			a.out.clean(planPad + "git push --force-with-lease origin --delete " + a.mergeHead() + " *")
 			a.out.clean(planPad + "git branch -d " + a.currentBranch() + " *")
-			a.out.clean(planPad + "git push --force-with-lease origin --delete " + a.currentBranch() + " *")
 		}
-		a.out.clean(planPad + a.pullDisp(a.branchTarget("")))
-		// A hotfix owes dev the same change, or the next release undoes it.
-		if a.isHotfixBranch("") {
-			a.previewBackMerge()
+		if !hotfix || a.mergeTarget() == a.defaultBranch() {
+			a.planPull(a.branchTarget(""))
 		}
 	case "br-prune":
 		a.prunePreview()
@@ -82,9 +93,9 @@ func (a *app) preview(what string) {
 		a.previewRelease()
 	case "repo-clone":
 		a.out.clean(planPad + "git clone -- " + maskURL(a.tgt.cloneURL) + " " + a.tgt.cloneDir)
-		a.out.clean(planPad + "git -C " + a.tgt.cloneDir + " checkout dev *")
+		a.out.clean(planPad + "git " + strings.Join(append([]string{"-C", a.tgt.cloneDir}, cloneDevArgs...), " ") + " *")
 	case "repo-url":
-		a.out.clean(planPad + "git remote set-url origin " + hostURL(a.originHost(), remoteTarget(a.originURL()), a.cmd.arg))
+		a.out.clean(planPad + "git remote set-url origin " + a.respelledURL(a.cmd.arg))
 	case "account-set", "account-unset":
 		// Names the file and both versions of the line, because this is the one
 		// command that edits the accounts file for you - and a config file you did
@@ -108,10 +119,24 @@ func (a *app) preview(what string) {
 			a.out.clean(planPad + "edit " + nativePath(t.file))
 		}
 		if t.exists {
-			a.out.clean(planPad + "  was:     " + t.field + ": " + t.old)
-			a.out.clean(planPad + "  becomes: " + t.field + ": " + shclValue(t.value))
+			was, becomes := t.oldLine, t.newLine
+			if was == "" {
+				was = t.field + ": " + t.old
+			}
+			if becomes == "" {
+				becomes = t.field + ": " + shclValue(t.value)
+			}
+			a.out.clean(planPad + "  was:     " + was)
+			a.out.clean(planPad + "  becomes: " + becomes)
 		} else {
 			a.out.clean(planPad + "  add:     " + t.disp + "." + t.field + ": " + shclValue(t.value))
+		}
+		for _, g := range t.folded {
+			if t.converts {
+				a.out.clean(planPad + "  remove:  " + g.text)
+			} else {
+				a.out.clean(planPad + "  remove:  line " + strconv.Itoa(g.num) + ", " + g.text)
+			}
 		}
 		if t.reshapes {
 			a.out.clean(planPad + "  also:    the rest of the file comes out in the layout every save writes (tabs, lower-case keys)")
@@ -125,11 +150,22 @@ func (a *app) preview(what string) {
 		for _, name := range a.cfg.accountNames() {
 			a.out.clean(planPad + "write " + applyDir + "/" + files[name])
 		}
-		for _, key := range a.cfg.accountManagedIncludes() {
-			a.out.clean(planPad + "git config --global --unset-all " + key)
+		// In the order apply makes them: the file git writes, then the other global
+		// file git reads, named since --global would mean the first.
+		writeTo := globalWriteFile(globalGitConfigs(), pathExists)
+		managed := a.cfg.accountManagedIncludes()
+		for _, m := range managed {
+			if sameFile(m.file, writeTo) {
+				a.out.clean(planPad + "git config --global --unset-all " + printable(m.key))
+			}
 		}
 		for _, rule := range a.cfg.accountApplyPlan() {
-			a.out.clean(planPad + "git config --global --add " + rule.cond + " " + rule.target)
+			a.out.clean(planPad + "git config --global --add " + printable(rule.cond) + " " + rule.target)
+		}
+		for _, m := range managed {
+			if !sameFile(m.file, writeTo) {
+				a.out.clean(planPad + "git config --file " + shellQuote(nativePath(m.file)) + " --unset-all " + printable(m.key))
+			}
 		}
 	case "repo-create", "repo-connect":
 		if !a.inRepo {
@@ -140,23 +176,29 @@ func (a *app) preview(what string) {
 		case "create":
 			a.out.clean(planPad + "gh repo create " + a.tgt.ghTarget + " --" + a.opt.visibility + " --source . --push --remote origin")
 		case "add":
-			a.out.clean(planPad + "git remote add origin " + maskURL(a.tgt.connectURL))
+			a.out.clean(planPad + "git remote add -- origin " + maskURL(a.tgt.connectURL))
 			a.out.clean(planPad + "git push -u origin HEAD")
 		case "push":
-			a.out.clean(planPad + "git push -u origin HEAD *")
+			if p, ok := a.pushOf("connect"); ok && !p.first {
+				a.out.clean(planPad + p.disp())
+			} else {
+				a.out.clean(planPad + "git push -u origin HEAD *")
+			}
 		}
 	}
 }
 
-// previewUnset lists every line 'account unset' takes out. One line puts its
-// number in the header, the way a set does; several number each their own.
+// previewUnset lists every line 'account unset' takes out, its comments and the
+// lines under it included. One line puts its number in the header, the way a set
+// does; several number each their own. A rewrite has no numbers to give. Lines
+// the save puts in come last, unnumbered, since their numbers are the new file's.
 func (a *app) previewUnset() {
 	t := a.set
-	numbered := !t.converts && len(t.gone) > 1
+	numbered := !t.converts && len(t.gone) > 0 && t.gone[0].num > 0 && (len(t.gone) > 1 || len(t.added) > 0)
 	switch {
 	case t.converts:
 		a.out.clean(planPad + "rewrite " + nativePath(t.file) + " in the current layout - it is in the old flat one")
-	case len(t.gone) == 1 && t.gone[0].num > 0:
+	case len(t.gone) == 1 && len(t.added) == 0 && t.gone[0].num > 0:
 		a.out.clean(planPad + "edit " + nativePath(t.file) + ", line " + strconv.Itoa(t.gone[0].num))
 	default:
 		a.out.clean(planPad + "edit " + nativePath(t.file))
@@ -168,6 +210,12 @@ func (a *app) previewUnset() {
 			a.out.clean(planPad + "  remove:  " + g.text)
 		}
 	}
+	for _, g := range t.added {
+		a.out.clean(planPad + "  add:     " + g.text)
+	}
+	if t.unlisted {
+		a.out.clean(planPad + "  also:    the save may change other lines too; too much differs to list them")
+	}
 	if t.reshapes {
 		a.out.clean(planPad + "  also:    the rest of the file comes out in the layout every save writes (tabs, lower-case keys)")
 	}
@@ -178,29 +226,33 @@ func (a *app) previewUnset() {
 func (a *app) previewNewBranch(baseBranch string) {
 	if a.isProtectedBranch("") {
 		a.out.clean(planPad + a.checkoutDisp(baseBranch) + " *")
-		a.out.clean(planPad + a.pullDisp(baseBranch, a.autostash()...))
+		a.planPull(baseBranch, a.autostash()...)
 	} else {
 		a.preview("sync")
 		a.out.clean(planPad + a.checkoutDisp(baseBranch) + " *")
-		a.out.clean(planPad + a.pullDisp(baseBranch))
+		a.planPull(baseBranch)
 	}
 	a.out.clean(planPad + "git checkout -b " + a.cmd.arg)
 	a.out.clean(planPad + "git push -u origin HEAD *")
 }
 
-// pullDisp is the plan's pull line for a branch, said the way the step will run
-// it there: pullArgs, read from that branch's upstream rather than the current
-// one's.
-func (a *app) pullDisp(branch string, extra ...string) string {
-	return "git " + strings.Join(pullArgsFor(a.upstreamOf(branch), extra...), " ") + " *"
+// planPull is the plan's pull for a branch, said the way the step will run it
+// there: pullArgs, read from that branch's upstream rather than the current one's,
+// and the submodule update that follows a merge under submodule.recurse.
+func (a *app) planPull(branch string, extra ...string) {
+	args := pullArgsFor(a.upstreamOf(branch), extra...)
+	a.out.clean(planPad + "git " + strings.Join(args, " ") + " *")
+	if args[0] == "merge" && a.submoduleRecurse() {
+		a.out.clean(planPad + "git " + strings.Join(submoduleUpdateArgs, " ") + " *")
+	}
 }
 
 // previewBackMerge is the tail every hotfix path shares: dev has to receive what
-// landed on the default branch.
+// was merged into the default branch.
 func (a *app) previewBackMerge() {
 	a.out.clean(planPad + a.checkoutDisp(a.mergeTarget()))
-	a.out.clean(planPad + "git merge " + a.backMergeRef())
-	a.out.clean(planPad + "git push *")
+	a.out.clean(planPad + backMergeDisp(a.backMergeRef()))
+	a.out.clean(planPad + a.pushLine("back-merge", a.mergeTarget()))
 }
 
 // previewPr reads the same spellings the commands run, so a plan on a Gitea host
@@ -209,7 +261,11 @@ func (a *app) previewBackMerge() {
 func (a *app) previewPr() {
 	if a.pr.sub == "create" {
 		a.preview("sync")
-		a.out.clean(planPad + a.prCreateDisp(a.branchTarget("")))
+		a.out.clean(planPad + a.prCreateDisp())
+		return
+	}
+	if a.pr.backOnly {
+		a.previewBackMerge()
 		return
 	}
 	a.out.clean(planPad + a.prDisp(a.prApproveArgs()) + " *")
@@ -220,9 +276,16 @@ func (a *app) previewPr() {
 	if a.opt.fetch {
 		a.out.clean(planPad + "git fetch --prune origin")
 	}
-	a.out.clean(planPad + a.checkoutDisp(a.branchTarget(a.pr.headBranch)) + " *")
-	a.out.clean(planPad + a.pullDisp(a.branchTarget(a.pr.headBranch)))
-	if a.isHotfixBranch(a.pr.headBranch) {
+	pullFrom := a.currentBranch()
+	if a.prOkMoves() {
+		pullFrom = a.prTarget()
+		a.out.clean(planPad + a.checkoutDisp(pullFrom))
+	}
+	if clean := a.prLocalCleanArgs(); clean != nil {
+		a.out.clean(planPad + gitDisp(clean) + " *")
+	}
+	a.planPull(pullFrom)
+	if a.prOkBackMerges() {
 		a.previewBackMerge()
 	}
 }
@@ -230,22 +293,31 @@ func (a *app) previewPr() {
 func (a *app) previewRelease() {
 	a.preview("sync")
 	hasDev := a.mergeTarget() == "dev"
-	if hasDev {
+	if hasDev && !a.rel.resume {
 		a.out.clean(planPad + a.checkoutDisp("dev") + " *")
-		a.out.clean(planPad + a.pullDisp("dev"))
+		a.planPull("dev")
 	}
 	a.out.clean(planPad + a.checkoutDisp(a.defaultBranch()) + " *")
-	a.out.clean(planPad + a.pullDisp(a.defaultBranch()))
-	if hasDev {
-		a.out.clean(planPad + "git merge --no-ff dev")
+	if !a.rel.resume {
+		a.planPull(a.defaultBranch())
+		if hasDev {
+			a.out.clean(planPad + "git merge --no-ff dev")
+		}
+		a.out.clean(planPad + "git tag -a " + a.rel.tag)
 	}
-	a.out.clean(planPad + "git tag -a " + a.rel.tag)
-	a.out.clean(planPad + "git push *")
+	a.out.clean(planPad + a.pushLine("release", a.defaultBranch()))
 	a.out.clean(planPad + "git push origin tag " + a.rel.tag + " *")
 	if hasDev {
 		a.out.clean(planPad + a.checkoutDisp("dev") + " *")
 		a.out.clean(planPad + "git merge --ff-only " + a.defaultBranch() + " *")
-		a.out.clean(planPad + "git push *")
+		// cmdRelease pushes dev only when it has an upstream.
+		if a.upstreamOf("dev").full != "" {
+			a.out.clean(planPad + a.pushLine("release", "dev"))
+		}
 	}
-	a.out.clean(planPad + a.checkoutDisp(a.currentBranch()) + " *")
+	// cmdRelease goes back only to a branch that isn't main or dev, so a run started
+	// on either ends on the last branch shown above.
+	if start := a.currentBranch(); start != a.defaultBranch() && (!hasDev || start != "dev") {
+		a.out.clean(planPad + a.checkoutDisp(start) + " *")
+	}
 }

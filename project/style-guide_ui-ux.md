@@ -54,6 +54,12 @@ New output follows this guide. Where the program and the guide disagree, one of 
 
 - gitsby's own options go before `raw <tool>`. Everything after the tool name belongs to that tool.
 
+- `<command> --help`, `-h` after it, or `help <command>` prints that command's Syntax block, what it does, and the options it takes, and exits 0. A noun alone gets the noun's block. Anything else gets the whole help screen.
+
+- `--` ends gitsby's options, and what follows is positional, as POSIX and git have it. After `raw <tool>`, a `--` is the tool's.
+
+- An option a command doesn't read is refused, naming the commands that take it, and never dropped. `-q`, `--no-fetch`, `--any-identity` and `--config` are taken everywhere.
+
 ## Layout
 
 - Output starts with a blank line and ends with one. Sections are split by a single blank line, never by a rule, and there are never two blanks in a row. A refusal is the exception: it ends with two, to match the 2.1.0 scripts.
@@ -93,7 +99,7 @@ Continue? (y|n):
 
 - Whatever the plan claims is known before it prints. A fact that needs the network is fetched first.
 
-- A command that creates a branch names it in the state block, as `New branch ...: main :: login-form`.
+- A command that creates a branch names it in the state block, as `New branch ...: main :: login-form`. `pr ok` names the pull request's branch and its base there, as `Pull request .: #8 from hotfix/x into dev`.
 
 - A warning meant to change the answer goes last, right above the prompt, where it can't scroll away behind the plan.
 
@@ -107,7 +113,7 @@ Continue? (y|n):
 
 ## Status lines and warnings
 
-- A line reporting progress or an outcome is bracketed: `[ Cloned into 'app'. ]`. A mutating run that worked ends with `[ Done. ]`.
+- A line reporting progress or an outcome is bracketed: `[ Cloned. ]`, with the folder on a `File:` line under it. A mutating run that worked ends with `[ Done. ]`.
 
 - A warning starts with `WARNING:`. It says what was skipped or kept, and what to run later if anything. A warning a step prints as it runs is a status line, so it is bracketed. One inside a plan or a listing sits in that block unbracketed, like the lines around it.
 
@@ -145,6 +151,8 @@ gitsby: Another run is editing the accounts file.
 
 - Each label has one job. `Why:` says what went wrong and why. `Kept:` says what took effect anyway. `Fix:` says what to type, and `File:` says where. `From:` names where a value came from.
 
+- After a label and its colon, such as `WARNING:` or `No version:`, the text starts with a capital letter. A command, a path, or a name that is always spelled in lower case, such as `origin`, stays as it is.
+
 - A note's text wraps at 56 columns, whatever the terminal's width, so it reads the same on screen as in a bug report. A path or URL longer than that stays whole.
 
 - A path goes on its own labeled line, never inside a sentence or parentheses.
@@ -173,6 +181,6 @@ gitsby: Another run is editing the accounts file.
 
 ## Scripts
 
-- `-q` is the machine-readable mode. It prints no build line and asks nothing.
+- `-q` is the unattended mode. It answers yes, asks nothing, and prints no build line. The rest of the output is the same as without it, so there is no machine-readable mode beyond the exit status and `raw`.
 
 - `raw` gives stdout to the tool alone. The one line naming the account goes to stderr, and `-q` silences it.

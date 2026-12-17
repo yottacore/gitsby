@@ -9,7 +9,12 @@
 package main
 
 import (
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -90,7 +95,7 @@ func TestLeaseDeleteBatches(t *testing.T) { // [dcmhq]
 }
 
 // checkBatches holds each batch to its shape: its leases, then origin --delete, then
-// the same branches in order, within budget unless it carries the one oversized name.
+// the same branches in order, within budget unless it has the one oversized name.
 // The names it hands back are those branches too.
 func checkBatches(t *testing.T, name string, got []leaseBatch, tested map[string]string, budget int, wantBranches [][]string, oversized string) {
 	t.Helper()
@@ -140,10 +145,214 @@ func TestTypedArg(t *testing.T) { // [dcnmn]
 		{"refs/heads/v1.2", "windows", "refs/heads/v1.2"},
 		{"--force-with-lease=refs/heads/v1.2:0f", "windows", "'--force-with-lease=refs/heads/v1.2:0f'"},
 		{"--force-with-lease=refs/heads/v1.2:0f", "linux", "--force-with-lease=refs/heads/v1.2:0f"},
+		{"x\u2019;y", "windows", "'x\u2019\u2019;y'"},
+		{"\u2018\u201a\u201b", "windows", "'\u2018\u2018\u201a\u201a\u201b\u201b'"},
+		{"@foo", "windows", "'@foo'"},
+		{"a@b", "windows", "a@b"},
+		{"@foo", "linux", "@foo"},
+		{"=x", "darwin", "'=x'"},
+		{"a=b", "darwin", "a=b"},
+		{"=x", "windows", "=x"},
+		{`a"b`, "windows", `$(if ($PSNativeCommandArgumentPassing -in 'Standard','Windows') {'a"b'} else {'a\"b'})`},
+		{`a\"b'`, "windows", `$(if ($PSNativeCommandArgumentPassing -in 'Standard','Windows') {'a\"b'''} else {'a\\\"b'''})`},
+		{`a"b`, "linux", `'a"b'`},
 	} {
 		if got := typedArg(c.word, c.goos); got != c.want {
 			t.Errorf("typedArg(%q, %s) = %s, want %s", c.word, c.goos, got, c.want)
 		}
+	}
+}
+
+// Every paste line reads back as the words it names, in the shell it's printed for: PowerShell on Windows, pwsh and Windows PowerShell where each is there, and sh and zsh elsewhere. 'git rev-parse --sq-quote' takes the git command's place, so each line goes through the real parser and the real argument passing, and git says what it got. PowerShell reads all 5 of its single quotes as quotes, and @ at the start of a word as splatting, and zsh expands a word that starts with =. 2026111910223104, 2026111910222886. The worktree unlock and submodule add lines quoted a path for sh on Windows (2026120313540314).
+func TestPasteLinesReadBack(t *testing.T) { // [dfhfc]
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	words := []string{
+		"x\u2019;hostname;#", "a\u2018;b", "c\u201a;d", "e\u201b;f", "g';h", "\u2019", "\u2018\u2019", "it\u2019s",
+		"@foo", "@", "a@b", "@(x)", "=x", "a=b", "-a.b", "feature/v1.2", "1.0", "0x10", "1kb", "+5",
+		"$x", "`x", "a;b", "a,b", "a&b", "(x)", "{x}", "%PATH%", "~x", "a#b", "*", "it's",
+		`a"b`, `"`, `""`, `"a"`, `x";hostname;#`, `-a".b`, "a\"\u2019;b", `a\"b`, `a\\"b`, `a"b\`,
+		`..\wt'x`, `C:\Users\O'Brien\wt x`, "/home/o'brien/a b", "/srv/wt\u2019x",
+	}
+	type shell struct {
+		name, goos string
+		lines      func(word string) []string
+		run        func(t *testing.T, lines []string) [][]string
+	}
+	// pwsh 7.3 and later pass a double quote inside an argument escaped, and Windows
+	// PowerShell 5.1 passes it bare. pwsh set to Legacy passes it bare too, even on Linux,
+	// where .NET splits its command line back the Windows way, so it stands in for 5.1 there.
+	const legacy = "$PSNativeCommandArgumentPassing = 'Legacy'\n"
+	gitLines := func(goos string) func(string) []string {
+		return func(word string) []string {
+			return []string{leaseDeleteLine(word, "0f", goos), pasteLine(goos, "git switch", word),
+				strings.TrimSpace(lockedWorktreeFix(goos, word)[1]), submoduleAddLine(goos, []string{word, "b"})}
+		}
+	}
+	var shells []shell
+	if isWindows() {
+		for _, ps := range []string{"pwsh", "powershell"} {
+			if path, err := exec.LookPath(ps); err == nil {
+				shells = append(shells, shell{ps, "windows", gitLines("windows"), psRun(path, "")})
+				if ps == "pwsh" {
+					shells = append(shells, shell{"pwsh Legacy", "windows", gitLines("windows"), psRun(path, legacy)})
+				}
+			}
+		}
+	} else {
+		if path, err := exec.LookPath("pwsh"); err == nil {
+			shells = append(shells, shell{"pwsh", "windows", gitLines("windows"), psRun(path, "")})
+			shells = append(shells, shell{"pwsh Legacy", "windows", gitLines("windows"), psRun(path, legacy)})
+		}
+		for _, sh := range []string{"sh", "zsh"} {
+			if path, err := exec.LookPath(sh); err == nil {
+				lines := func(word string) []string {
+					return append(gitLines("linux")(word), "git switch "+shellWord(word, false))
+				}
+				shells = append(shells, shell{sh, "linux", lines, shRun(path)})
+			}
+		}
+	}
+	if len(shells) == 0 {
+		t.Skip("no shell to read the lines back")
+	}
+	for _, sh := range shells {
+		var lines []string
+		var wants [][]string
+		for _, word := range words {
+			for _, line := range sh.lines(word) {
+				lines = append(lines, line)
+				switch strings.Fields(line)[1] {
+				case "push":
+					wants = append(wants, []string{"push", leaseArg(word, "0f"), "origin", "--delete", "refs/heads/" + word})
+				case "worktree":
+					wants = append(wants, []string{"worktree", "unlock", word})
+				case "add":
+					wants = append(wants, []string{"add", word, "b"})
+				default:
+					wants = append(wants, []string{"switch", word})
+				}
+			}
+		}
+		got := sh.run(t, lines)
+		for i, line := range lines {
+			if !reflect.DeepEqual(got[i], wants[i]) {
+				t.Errorf("%s reads %s as %q, want %q", sh.name, line, got[i], wants[i])
+			}
+		}
+	}
+}
+
+// probeLine puts 'rev-parse --sq-quote' in the git command's place.
+func probeLine(line string) string {
+	return "git rev-parse --sq-quote" + strings.TrimPrefix(line, "git")
+}
+
+// sqWords reads back what 'git rev-parse --sq-quote' printed, one word per argument. A space inside quotes stays in its word, for paths.
+func sqWords(out string) []string {
+	var fields []string
+	var field strings.Builder
+	quoted := false
+	for i := 0; i < len(out); i++ {
+		c := out[i]
+		switch {
+		case c == '\'':
+			quoted = !quoted
+		case !quoted && c == '\\' && i+1 < len(out):
+			field.WriteByte(c)
+			i++
+			c = out[i]
+		case !quoted && strings.IndexByte(" \t\r\n", c) >= 0:
+			if field.Len() > 0 {
+				fields = append(fields, field.String())
+				field.Reset()
+			}
+			continue
+		}
+		field.WriteByte(c)
+	}
+	if field.Len() > 0 || quoted {
+		fields = append(fields, field.String())
+	}
+	var words []string
+	for _, field := range fields {
+		if word, ok := shWord(field); ok {
+			words = append(words, word)
+		} else {
+			words = append(words, "<unreadable "+field+">")
+		}
+	}
+	return words
+}
+
+// shRun runs each line in its own sh -c, so one that breaks out can't take the next.
+func shRun(path string) func(*testing.T, []string) [][]string {
+	return func(t *testing.T, lines []string) [][]string {
+		got := make([][]string, len(lines))
+		for i, line := range lines {
+			out, err := exec.Command(path, "-c", probeLine(line)).Output()
+			if err != nil {
+				t.Errorf("%s -c %s: %v", path, line, err)
+			}
+			got[i] = sqWords(string(out))
+		}
+		return got
+	}
+}
+
+// psRun hands the lines over in a UTF-8 file with a BOM, since Windows PowerShell reads
+// a file without one in the ANSI code page, and runs each through Invoke-Expression,
+// which parses it as a typed line is parsed. A marker ahead of each splits the output,
+// so a line that breaks out shows as its own extra words. prelude runs first.
+func psRun(path, prelude string) func(*testing.T, []string) [][]string {
+	return func(t *testing.T, lines []string) [][]string {
+		dir := t.TempDir()
+		var probes strings.Builder
+		probes.WriteString("\xef\xbb\xbf")
+		for _, line := range lines {
+			probes.WriteString(probeLine(line) + "\n")
+		}
+		lineFile, script := filepath.Join(dir, "lines.txt"), filepath.Join(dir, "run.ps1")
+		if err := os.WriteFile(lineFile, []byte(probes.String()), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		runner := prelude + "$utf8 = New-Object Text.UTF8Encoding $false\n" +
+			"[Console]::OutputEncoding = $utf8\n$OutputEncoding = $utf8\n$i = 0\n" +
+			"foreach ($line in Get-Content -LiteralPath $args[0] -Encoding UTF8) {\n" +
+			"\t\"@@probe $i\"; $i++\n" +
+			"\ttry { Invoke-Expression $line 2>&1 | ForEach-Object { \"$_\" } } catch { \"parse: $_\" }\n}\n"
+		if err := os.WriteFile(script, []byte(runner), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(path, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, lineFile)
+		cmd.Env = append(os.Environ(), "POWERSHELL_TELEMETRY_OPTOUT=1")
+		out, err := cmd.Output()
+		if err != nil {
+			var stderr []byte
+			if exit := (*exec.ExitError)(nil); errors.As(err, &exit) {
+				stderr = exit.Stderr
+			}
+			t.Fatalf("%s: %v\n%s\n%s", path, err, out, stderr)
+		}
+		got := make([][]string, len(lines))
+		i := -1
+		for _, row := range strings.Split(strings.ReplaceAll(string(out), "\r\n", "\n"), "\n") {
+			if n, found := strings.CutPrefix(row, "@@probe "); found {
+				if i, err = strconv.Atoi(n); err != nil || i >= len(lines) {
+					t.Fatalf("%s: stray marker %q", path, row)
+				}
+				continue
+			}
+			if i >= 0 && row != "" {
+				if strings.HasPrefix(row, " '") {
+					got[i] = append(got[i], sqWords(row)...)
+				} else {
+					got[i] = append(got[i], "<output "+row+">")
+				}
+			}
+		}
+		return got
 	}
 }
 

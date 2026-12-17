@@ -21,15 +21,17 @@
 ##	- Purpose: Local CI/CD pipeline. Generic engine for a Go project;
 ##	  per-project settings live in config.bash.
 ##	- Stages (fail-fast, any error aborts before the next stage):
-##	   0. remote sync (fast-forward from origin before anything is built or tested)
-##	   1. lint (gofmt + go vet + staticcheck + golangci-lint, shellcheck over the pipeline's own scripts, and ruff's leak rules over the demo script)
+##	   0. remote sync (fast-forward from origin before anything is built or tested, or merge it
+##	      when diverged, stopping if it doesn't merge clean)
+##	   1. lint (gofmt + go vet + staticcheck + golangci-lint, shellcheck over the pipeline's own scripts, and ruff over the Python files: its leak rules, then ruff.toml's)
 ##	   2. build + unit tests (go test -race, failing on a goroutine left running) + regression tests (cicd/test.bash against the compiled binary)
 ##	   3. fuzz + security (cicd/fuzz.bash) + native fuzz targets + govulncheck + pip-audit + spawn counts + leak checks (a soak test and CodeQL); --quick skips both audits and CodeQL
 ##	   4. backwards compatibility (cicd/parity.bash: this build vs the frozen v2.1.0 one)
-##	   5. dogfood (cross-build every target and install each to its first existing dir)
+##	   5. dogfood (cross-build every target and install each to its first existing dir; the Mac one is amd64 only, not universal, without --long)
 ##	   6. demo gif (fake-terminal render; skipped under --quick)
 ##	   7. Remote tests (cicd/remote-tests.bash, over ssh on the Mac, the Unix boxes and whichever Windows box is free; --quick only cross-builds the Unix boxes' targets)
-##	   8. backup + publish to git (runs from repo root)
+##	   8. backup + publish to git (runs from repo root), committing only the tracked files in
+##	      PUBLISH_PATHS that the run changed and that matched HEAD when it started
 ##	- Each step that runs opens with "[ <local time>: Step N of M; Starting <step> ]" and closes
 ##	  with the same line saying PASS or FAIL. M counts only the steps that run, and the plan
 ##	  at the top names the flag or reason for each one that doesn't.
@@ -38,7 +40,7 @@
 ##	  Options:
 ##	   -q, --quiet         quiet + unattended (no prompt); the publish step runs quiet too
 ##	   -y, --yes           unattended (no prompt) but not quiet
-##	   -m, --message MSG   publish hands-off with this commit message (no editor)
+##	   -m, --message MSG   the publish step's commit message, so the run doesn't ask for one
 ##	       --msg MSG       alias for --message
 ##	   --no-sync           skip the remote sync stage
 ##	   --no-lint           skip the lint stage
@@ -48,11 +50,15 @@
 ##	   --no-dogfood        skip installing the build(s) locally
 ##	   --no-demogif        skip regenerating the demo gif
 ##	   --no-remote         skip the remote tests
+##	   --remote-host NAME  run the remote tests on that box only, named as in config.bash, such as
+##	                       vmDebARM64; give it again for more
 ##	   --no-publish        skip the git backup + publish stage
 ##	   --quick             what fits in about 10 minutes, and no host but origin: skips govulncheck, pip-audit, CodeQL, the demo gif and the remote tests
 ##	   --leakcheck         run every leak check even under --quick or --no-fuzz: a soak test of the everyday commands, and CodeQL over the Go code and its vendored dependencies for each release OS and over the pipeline's Python and the libraries it imports, with the heap profiles and CodeQL's reports kept in cicd/artifacts/leakcheck/
 ##	   --no-leakcheck      skip the leak checks
-##	   --long              everything, the slow checks included; nothing here takes hours, so the same as no flags
+##	   --long              everything, with the arm64 builds: the universal Mac dogfood, and stage 7 on the arm64 box with its cross-builds.
+##	                       A plain or --quick run builds no arm64, except a plain run whose --remote-host names that box.
+##	                       --backlog-run-full and --merge-gate build them too
 ##	       --slow          alias for --long
 ##	   --container         run stages 1-4 and the demo gif, or the quick run, in the pinned image from cicd/container/Dockerfile, and build dogfood and stage 7 with its Go (the default)
 ##	   --no-container      run them on this box instead
@@ -75,8 +81,12 @@
 ##	   --install-hook      install the git pre-push hook that runs --merge-gate on each commit pushed to main,
 ##	                       unless it changes only the paths MERGE_GATE_SKIP in config.bash lists
 ##	   -h, --help          show this help
+##	- Memory: every container a run starts is capped with no swap, and so is the run itself, in a
+##	  user scope where systemd-run --user works. CICD_MEM_CAP sets the cap, a size with its unit,
+##	  k, m or g, such as 24g, and 1g at least, or none. The default is a third of the RAM, 4g to
+##	  32g. A step over it exits 137.
 ##	- If neither -q/-y nor -m is given, the run prompts once for a commit message
-##	  (blank = git editor; Ctrl+C aborts the whole run), then finishes unattended.
+##	  (blank = automatic message; Ctrl+C aborts the whole run), then finishes unattended.
 ##	- Reuse: copy the cicd/ directory into another project and edit config.bash.
 
 ##	History: At bottom of script.
@@ -88,7 +98,7 @@
 
 
 if (( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] < 404 )); then
-	printf '%s\n' "${0##*/}: needs bash 4.4 or newer, and this is bash ${BASH_VERSION}. On macOS, install one with 'brew install bash' and put it first on PATH." >&2; exit 1
+	printf '%s\n' "${0##*/}: Needs bash 4.4 or newer, and this is bash ${BASH_VERSION}. On macOS, install one with 'brew install bash' and put it first on PATH." >&2; exit 1
 fi
 set -Eeuo pipefail
 
@@ -97,7 +107,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "${here}/.." && pwd)"   ## the git repo root (cicd/..)
 export PATH="${HOME}/.local/bin:${PATH}"   ## user-prefix npm tools (markdownlint) win
 source "${here}/config.bash"
-## No VCS stamps on anything go builds here, the lint and test builds too, not just the -o ones.
+## No VCS stamps on anything go builds here, the lint and test builds too, not only the -o ones.
 ## Go takes only a .git folder for a repo, so from the hook's worktree under .git it walks up to
 ## the main checkout and stamps that, and in the image git won't read it and the build fails.
 export GOFLAGS="${GOFLAGS:+${GOFLAGS} }-buildvcs=false"
@@ -105,9 +115,11 @@ source "${here}/utility/include/gfs-rotate.bash"       ## gfs_rotate() for the a
 source "${here}/utility/include/go-test-lines.bash"    ## fGoTestLines(), shared with remote-tests.bash
 source "${here}/utility/include/image-go.bash"         ## fImageGo(), fImageRecipe() and fImageBuild(), shared with remote-tests.bash and release.bash
 source "${here}/utility/include/safe-rm.bash"          ## fSafeRm(), the guard every recursive removal goes through
+source "${here}/utility/include/stash-pop.bash"        ## fStashPopIndex(), shared with the publisher
 fLowPriority
 cd "${root}"
-stamp="$(date +%Y%m%d-%H%M%S)"
+## UTC, since the image runs in UTC and its records share folders with the box's.
+stamp="$(date -u +%Y%m%d-%H%M%S)"
 
 ## Output helpers: fEcho / fEcho_Clean, blank-collapsing.
 ## fEcho "msg" -> "[ msg ]" status line; fEcho_Clean "msg" -> plain line, and a
@@ -126,7 +138,7 @@ fEcho(){       if [[ -n "$*"     ]]; then fEcho_Clean "[ $* ]"; else fEcho_Clean
 fEcho_Force(){ fEcho_ResetBlankCounter; fEcho "$*"; }
 __letterbox="•••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••"
 fSection(){ fCpuBudget; fEcho_Clean; fEcho_Clean "${__letterbox}"; fEcho "$*"; [[ "${stagePause:-0}" == 0 ]] || sleep "${stagePause}"; }
-## Steps. stepList holds the ones this run takes, in order, by key, and stepTitle their names. Off
+## Steps. stepList has the ones this run takes, in order, by key, and stepTitle their names. Off
 ## steps aren't in it, so they aren't counted. The run in the container numbers its own steps from
 ## where the run out here left off (stepBase), out of the whole run's total.
 declare -A stepTitle=([sync]="Remote sync" [lint]="Lint" [test]="Build + regression tests" [fuzz]="Fuzz + security"
@@ -146,8 +158,9 @@ fStepEnd(){ [[ -n "${stepName}" ]] || return 0; fEcho "$(fStepTime): ${stepWhere
 fDie(){ { fEcho_Force "FAILED: $*"; } >&2; exit 1; }
 fUsage(){ fEcho_Clean "$*" >&2; exit 2; }
 
-## Parse options.
-assumeYes=0; quiet=0; quick=0; leakcheck=0; leakOpt=""; doSync=1; doLint=1; doTest=1; doFuzz=1; doParity=1; doRemote=1; noRemote=0; cliMessage=""
+## Parse options. cliArgs keeps them for the move into the memory scope.
+cliArgs=("$@")
+assumeYes=0; quiet=0; quick=0; leakcheck=0; leakOpt=""; doSync=1; doLint=1; doTest=1; doFuzz=1; doParity=1; doRemote=1; noRemote=0; cliMessage=""; remoteHosts=(); remoteHostGiven=0
 gate=0; installHook=0; stageOpts=(); containerOpt=""; gateAreas=(); handsOff=""; aliasNote=""; keepTemp=0; listOnly=0
 while (($#)); do case "$1" in
 	-q|--quiet)               quiet=1; assumeYes=1; shift ;;   ## quiet + unattended; publish runs quiet too
@@ -160,6 +173,8 @@ while (($#)); do case "$1" in
 	--no-dogfood)             DOGFOOD_TARGETS=(); stageOpts+=("$1"); shift ;;
 	--no-demogif)             DO_DEMOGIF=0; stageOpts+=("$1"); shift ;;
 	--no-remote)              doRemote=0; noRemote=1; stageOpts+=("$1"); shift ;;
+	--remote-host)            [[ -n "${2:-}" && "$2" != -* ]] || fUsage "--remote-host needs a box name, such as vmDebARM64"
+	                          remoteHosts+=("$2"); remoteHostGiven=1; stageOpts+=("$1"); shift 2 ;;
 	--no-publish)             GIT_PUBLISH=(); stageOpts+=("$1"); shift ;;
 	## What fits in about 10 minutes, and reaches no host but origin. Every cross-build is a few
 	## seconds, so they all stay. Sync and publish stay too, since origin is the repo's own host.
@@ -227,6 +242,37 @@ if ((${#stageOpts[@]})); then
 		fUsage "--install-hook installs the hook and takes no stage options (got: ${stageOpts[*]})"
 	fi
 fi
+## --remote-host names a box stage 7 knows, spelled here as config.bash spells it, and needs a
+## run that has stage 7.
+if ((${#remoteHosts[@]})); then
+	((! noRemote)) || fUsage "--no-remote skips the remote tests, so it takes no --remote-host."
+	((! quick))    || fUsage "--quick runs no remote tests, so it takes no --remote-host."
+	remoteBoxes=(); for spec in "${REMOTE_MAC_HOSTS[@]}" "${REMOTE_UNIX_HOSTS[@]}" "${REMOTE_WINDOWS_HOSTS[@]}"; do remoteBoxes+=("${spec%%:*}"); done
+	for i in "${!remoteHosts[@]}"; do
+		found=""
+		for name in "${remoteBoxes[@]}"; do if [[ "${name,,}" == "${remoteHosts[i],,}" ]]; then found="${name}"; fi; done
+		[[ -n "${found}" ]] || fUsage "--remote-host: no box named '${remoteHosts[i]}' in config.bash. Boxes: ${remoteBoxes[*]}"
+		remoteHosts[i]="${found}"
+	done
+fi
+## arm64 builds only on a long run, one of the hands-off full runs, or for a box --remote-host
+## names. They are slow to test, under TCG on the arm64 box, so a plain run leaves them out.
+arm64=0
+if [[ -n "${handsOff}" || " ${stageOpts[*]:-} " == *" --long "* || " ${stageOpts[*]:-} " == *" --slow "* ]]; then arm64=1; fi
+## A Unix box with an arm64 target, its own or the one it runs under Wine.
+fArmBox(){ [[ "${REMOTE_UNIX_TARGETS[$1]:-}" == */arm64 || "${REMOTE_UNIX_WINE[$1]:-}" == */arm64 ]] ;}
+## Without arm64, every box but the arm64 ones, unless --remote-host chose already.
+armSkipped=()
+if ((! arm64 && ! ${#remoteHosts[@]})); then
+	for spec in "${REMOTE_UNIX_HOSTS[@]}"; do if fArmBox "${spec%%:*}"; then armSkipped+=("${spec%%:*}"); fi; done
+	if ((${#armSkipped[@]})); then
+		for spec in "${REMOTE_MAC_HOSTS[@]}" "${REMOTE_UNIX_HOSTS[@]}" "${REMOTE_WINDOWS_HOSTS[@]}"; do
+			fArmBox "${spec%%:*}" || remoteHosts+=("${spec%%:*}")
+		done
+	fi
+fi
+## True for a box --remote-host named, or for every box without it.
+fRemoteAsked(){ ((${#remoteHosts[@]} == 0)) || [[ " ${remoteHosts[*]} " == *" $1 "* ]] ;}
 if [[ -n "${containerOpt}" ]] && ((installHook)); then fUsage "${containerOpt} goes with a run, not --install-hook."; fi
 if ((installHook && (keepTemp || listOnly))); then
 	other="--keep-temp"; ((listOnly)) && other="--list"
@@ -244,6 +290,17 @@ elif [[ "${CICD_CONTAINER:-0}" == 1 ]]; then
 	else containerNote="WARNING: docker isn't usable here, so ${inImage} on this box, with its own tool versions"; fi
 fi
 if ((installHook)); then exec "${here}/utility/pre-push.bash" --install; fi
+## The memory cap, from config.bash's fMemCap: memArgs on every docker run, and the whole run in a
+## user scope with the same cap where systemd-run --user works. OOMPolicy continue, so the cleanup
+## still runs. A step killed at the cap exits 137.
+memCap=""; memArgs=()
+fMemCap || exit 1
+memScope=(systemd-run --user --scope --quiet -p "MemoryMax=${memCap^^}" -p MemorySwapMax=0 -p OOMPolicy=continue)
+if [[ -n "${memCap}" && -z "${GITSBY_CICD_MEM_SCOPE:-}" && -z "${GITSBY_CICD_IN_CONTAINER:-}" ]] && ((! listOnly)) \
+	&& command -v choom >/dev/null 2>&1 && "${memScope[@]}" true >/dev/null 2>&1; then
+	export GITSBY_CICD_MEM_SCOPE="${memCap}"
+	exec "${memScope[@]}" choom -n 1000 -- bash "${here}/${BASH_SOURCE[0]##*/}" ${cliArgs[@]+"${cliArgs[@]}"}
+fi
 ## Set once the image is there. One left in the caller's environment would say otherwise.
 ## Where the run outside left off, as "<steps before this run's>/<total>".
 ## And its UTC offset, as a POSIX zone, which needs no zone files: "<-0700>+07:00".
@@ -261,11 +318,8 @@ unset GITSBY_CICD_IMAGE GITSBY_CICD_RUN GITSBY_CICD_KEEP_TEMP GITSBY_CICD_STEPS 
 if [[ -n "${handsOff}" ]]; then doSync=0; DOGFOOD_TARGETS=(); GIT_PUBLISH=(); fi
 [[ -z "${aliasNote}" ]] || { fEcho_Clean; fEcho_Clean "${aliasNote}"; }
 
-## One folder for the run's temp files, ${HOST_TEMP}/<app>/<start time>_<NNN>, so a run stopped
-## partway leaves none behind. TMPDIR, TEMP and TMP point into it, so the harnesses' folders and
-## the tools' files go in it too. Its run.pid marks it as a run's, and is checked again before the
-## removal. --keep-temp keeps it, and the files the steps would have removed from it, and says
-## where it is and which containers were kept. --list makes none.
+## One folder for the run's temp files, ${HOST_TEMP}/<app>/<start time>_<NNN>, with TMPDIR, TEMP
+## and TMP pointed in. Its run.pid marks it as a run's. --keep-temp keeps it; --list makes none.
 runTmp=""; runName=""; runRe='^[0-9]{8}-[0-9]{6}_[0-9]{3}$'
 ## What the run removed, for the one line at its end, and about how many bytes that freed.
 tidyGone=(); declare -i tidyFreed=0
@@ -300,17 +354,14 @@ fModCachePrune(){
 	up="$(docker ps -q --filter "label=dev.project=${APP_NAME}" 2>/dev/null)" || return 0
 	[[ -z "${up}" ]] || return 0
 	n="$(docker run --rm --init --name "${APP_NAME}-${runName}-modprune" --label "dev.project=${APP_NAME}" --label "dev.run=${runName}" \
-		--network none --cpus 1 --cpu-shares 256 --user "$(id -u):$(id -g)" -v "${APP_NAME}-cicd-cache:/cache" -v "${root}:${root}:ro" \
+		--network none --cpus 1 --cpu-shares 256 ${memArgs[@]+"${memArgs[@]}"} --user "$(id -u):$(id -g)" -v "${APP_NAME}-cicd-cache:/cache" -v "${root}:${root}:ro" \
 		"${containerImage}" nice -n 19 bash "${root}/cicd/utility/go-modcache-prune.bash" /cache/home/go/pkg/mod \
 		"${root}/src-go/go.mod" "${root}/src-go/go.sum" 2>/dev/null)" || return 0
 	[[ ! "${n}" =~ ^[1-9][0-9]*$ ]] || gone+=("${n} Go module version(s)")
 }
-## At the end of a run that used the image, passed or not: the run's containers, the project's
-## dangling images, its older image tags once a newer one has passed, and the Go cache volume when
-## it's over 2 GB, or else on a pass its module cache's versions go.sum doesn't name. Only what
-## carries the project's label. The build cache is docker's default
-## builder, which every project shares, so the daemon's builder.gc trims it, not a run here. The
-## run's end line says what went and about what it freed.
+## At the end of a run that used the image: its containers, the project's dangling images and
+## older tags, and the Go cache volume when over 2 GB or on a pass its unused module versions.
+## Only what has the project's label. The shared build cache is left to the daemon's builder.gc.
 fDockerTidy(){
 	local passed="$1" before after ids id ref seen=0 vol="${APP_NAME}-cicd-cache" size
 	local -a gone=()
@@ -366,7 +417,7 @@ fRunTmpDone(){
 	if ((! ${#tidyGone[@]})); then fEcho_Clean "Cleanup: nothing to remove"; fEcho_Clean; return 0; fi
 	printf -v list '%s, ' "${tidyGone[@]}"
 	## The steps remove their own files as they finish, and the run in the image keeps its folder
-	## on the container's tmpfs, so the run folder is mostly just its run.pid by now. A size under
+	## on the container's tmpfs, so the run folder is mostly its run.pid by now. A size under
 	## a megabyte, or one docker didn't give, says nothing about the disk.
 	if ((tidyFreed < 1000000)); then fEcho_Clean "Cleanup: removed ${list%, }"; fEcho_Clean; return 0; fi
 	fEcho_Clean "Cleanup: removed ${list%, }; freed about $(numfmt --to=si --suffix=B "${tidyFreed}" 2>/dev/null || echo "${tidyFreed} bytes")"
@@ -376,17 +427,17 @@ fRunTmpDone(){
 fTmpDone(){ ((keepTemp)) || rm -f -- "$@" ;}
 if ((! listOnly)); then
 	## Once, so every path under it is spelled the same: macOS's temp folder sits behind a link.
-	HOST_TEMP="$(realpath -e -- "${HOST_TEMP:-${TMPDIR:-/tmp}}")" || fDie "no temp folder at ${HOST_TEMP:-${TMPDIR:-/tmp}}"
+	HOST_TEMP="$(realpath -e -- "${HOST_TEMP:-${TMPDIR:-/tmp}}")" || fDie "No temp folder at ${HOST_TEMP:-${TMPDIR:-/tmp}}"
 	export HOST_TEMP
 	runRoot="${HOST_TEMP}/${APP_NAME}"
-	mkdir -p -- "${runRoot}" || fDie "can't make ${runRoot}"
+	mkdir -p -- "${runRoot}" || fDie "Can't make ${runRoot}"
 	## A plain mkdir, so a name another run took fails and the counter goes on.
 	for ((runSeq = 1; runSeq < 1000; runSeq++)); do
 		printf -v runTmp '%s/%s_%03d' "${runRoot}" "${stamp}" "${runSeq}"
 		mkdir -- "${runTmp}" 2>/dev/null && break
 		runTmp=""
 	done
-	[[ -n "${runTmp}" ]] || fDie "can't make a run folder in ${runRoot}"
+	[[ -n "${runTmp}" ]] || fDie "Can't make a run folder in ${runRoot}"
 	runName="${runTmp##*/}"
 	echo "$$" > "${runTmp}/run.pid"
 	trap 'fRunTmpDone "$?"' EXIT
@@ -394,6 +445,14 @@ if ((! listOnly)); then
 	trap 'exit 130' INT; trap 'exit 143' TERM
 	export TMPDIR="${runTmp}" TEMP="${runTmp}" TMP="${runTmp}"
 	fSweepRuns
+	## The container runs as the caller's uid, which the image has no passwd entry for, and ssh
+	## won't start without one. nss_wrapper gives it one, for this run's processes only.
+	nssWrapper=(/usr/lib/*/libnss_wrapper.so)
+	if [[ -n "${GITSBY_CICD_IN_CONTAINER:-}" && -f "${nssWrapper[0]}" ]] && ! getent passwd "$(id -u)" >/dev/null 2>&1; then
+		{ cat /etc/passwd; printf '%s:x:%s:%s::%s:/bin/sh\n' "${APP_NAME}" "$(id -u)" "$(id -g)" "${HOME}"; } > "${runTmp}/passwd"
+		{ cat /etc/group; getent group "$(id -g)" >/dev/null 2>&1 || printf '%s:x:%s:\n' "${APP_NAME}" "$(id -g)"; } > "${runTmp}/group"
+		export LD_PRELOAD="${nssWrapper[0]}" NSS_WRAPPER_PASSWD="${runTmp}/passwd" NSS_WRAPPER_GROUP="${runTmp}/group"
+	fi
 fi
 
 ## Brief beat after each stage header so the cheap fast stages stay readable.
@@ -409,7 +468,7 @@ declare -a harnessQuiet=(); ((quiet)) && harnessQuiet=("-q")
 skipNote="(skipped)"; ((! quick)) || skipNote="(skipped --quick)"
 
 ## Publish commit message: -m wins, then config, then a default when unattended.
-## Empty -> publish interactively (git commit opens an editor); when interactive
+## Empty -> the publisher writes one, since it runs with --quiet; when interactive
 ## we offer to capture a message at the preflight prompt below.
 publishMsg=""
 if   [[ -n "${cliMessage}" ]];              then publishMsg="${cliMessage}"
@@ -452,7 +511,13 @@ fToolVersion(){
 		ruff)             ruff --version 2>/dev/null | awk '{print $2}' ;;
 		pip-audit)        pip-audit --version 2>/dev/null | awk '{print $2}' ;;
 		codeql)           codeql version --format=terse 2>/dev/null ;;
+		gh)               fToolSealed gh --version 2>/dev/null | awk 'NR==1{print $3}' ;;
+		glab)             fToolSealed glab --version 2>/dev/null | awk 'NR==1{print $NF}' ;;
 	esac
+}
+## A throwaway HOME, a dead proxy and no D-Bus, since glab's version check calls gitlab.com and rewrites the user's glab config, and gh writes a device-id.
+fToolSealed(){ local d="${TMPDIR:-/tmp}/tool-home"
+	mkdir -p "${d}" && env -u XDG_RUNTIME_DIR HOME="${d}" XDG_CONFIG_HOME="${d}" XDG_STATE_HOME="${d}" XDG_CACHE_HOME="${d}" XDG_DATA_HOME="${d}" GH_CONFIG_DIR="${d}" GLAB_CONFIG_DIR="${d}" GLAB_CHECK_UPDATE=false GH_NO_UPDATE_NOTIFIER=1 HTTPS_PROXY=http://127.0.0.1:1 HTTP_PROXY=http://127.0.0.1:1 NO_PROXY= DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent "$@"
 }
 ## "name have (recorded want)" for each tool named that isn't at its version in TOOL_VERSIONS. A
 ## missing one isn't listed, since the step that needs it says so.
@@ -468,9 +533,9 @@ fToolDrift(){ local toolName="" toolSpec="" toolHave=""
 
 fStageLint(){
 	local f g hadNullglob n mdFiles psFiles psList psScript psRc psOut q pyCache toolDrift toolSpec toolName toolWant toolPath toolHave unformatted winresStatus
-	((${#shellFiles[@]})) || fDie "no shell files matched SHELL_LINT_GLOBS"
+	((${#shellFiles[@]})) || fDie "No shell files matched SHELL_LINT_GLOBS"
 	for f in "${shellFiles[@]}"; do
-		bash -n "${f}" || fDie "syntax error: ${f}"
+		bash -n "${f}" || fDie "Syntax error: ${f}"
 	done
 	fEcho "OK: bash -n (${#shellFiles[@]} file(s))"
 	shellcheck --version >/dev/null 2>&1 || fDie "shellcheck not installed"
@@ -479,7 +544,7 @@ fStageLint(){
 	## Legacy files: report findings without gating (the refactor retires this list).
 	if ((${#shellWarnFiles[@]})); then
 		for f in "${shellWarnFiles[@]}"; do
-			bash -n "${f}" || fDie "syntax error: ${f}"
+			bash -n "${f}" || fDie "Syntax error: ${f}"
 			n="$(shellcheck "${f}" 2>/dev/null | grep -c "^In " || true)"
 			if ((n)); then fEcho "WARNING: ${n} shellcheck finding(s) in legacy ${f} (report-only until the refactor)"
 			else fEcho "OK: legacy ${f} clean"; fi
@@ -560,11 +625,8 @@ fStageLint(){
 	## Keyed off the module, not a glob - the tools walk it themselves. A missing
 	## toolchain is fatal now rather than a warning: it is what builds the product.
 	command -v go >/dev/null 2>&1 || fDie "go toolchain not installed - nothing in this pipeline can run without it"
-	## Which version of each tool is about to gate this run. A tool that moved on its own is
-	## the usual reason a finding appears - or stops appearing - on a tree nobody touched.
-	## Warned about only: this pipeline installs nothing, and a version skew is a thing to
-	## know rather than a reason to refuse to build.
-	## A tool that is missing altogether is warned about by the step that needs it.
+	## Which version of each tool gates this run, since a tool that moved is the usual reason a
+	## finding comes or goes on an untouched tree. Warned only.
 	toolDrift=()
 	for toolSpec in "${GO_TOOL_VERSIONS[@]}"; do
 		toolName="${toolSpec%%=*}"; toolWant="${toolSpec#*=}"
@@ -574,7 +636,7 @@ fStageLint(){
 		[[ "${toolHave}" == "${toolWant}" ]] || toolDrift+=( "${toolName} ${toolHave:-unknown} (recorded ${toolWant})" )
 	done
 	mapfile -t -O "${#toolDrift[@]}" toolDrift < <(fToolDrift "${TOOL_VERSIONS[@]%%=*}")
-	((${#toolDrift[@]} == 0)) || fEcho "WARNING: tool versions differ from the recorded set: ${toolDrift[*]}"
+	((${#toolDrift[@]} == 0)) || fEcho "WARNING: Tool versions differ from the recorded set: ${toolDrift[*]}"
 	unformatted="$(cd "${root}/${GO_MODULE_DIR}" && gofmt -l .)"
 	[[ -z "${unformatted}" ]] || fDie "gofmt wants to reformat: ${unformatted}"
 	## Same core budget as the builds: BUILD_JOBS caps the go tool's workers, and
@@ -583,6 +645,8 @@ fStageLint(){
 	fEcho "OK: gofmt + go vet clean"
 	if command -v staticcheck >/dev/null 2>&1; then
 		(cd "${root}/${GO_MODULE_DIR}" && GOMAXPROCS="${BUILD_JOBS}" staticcheck ./...) || fDie "staticcheck findings"
+		## The run above counts a test as a caller, so code only the tests call passes it.
+		(cd "${root}/${GO_MODULE_DIR}" && GOMAXPROCS="${BUILD_JOBS}" staticcheck -tests=false -checks U1000 ./...) || fDie "staticcheck: code only the tests call"
 		fEcho "OK: staticcheck clean"
 	else
 		fEcho "WARNING: staticcheck skipped (not installed: go install honnef.co/go/tools/cmd/staticcheck@latest)"
@@ -596,19 +660,19 @@ fStageLint(){
 		fEcho "WARNING: golangci-lint skipped (not installed: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest)"
 	fi
 	## The committed Windows resource, against what the newest tag would generate. It is linked
-	## into published bytes, so an edited icon or description that nobody regenerated would ship
+	## into published bytes, so an edited icon or description that nobody regenerated would go out
 	## silently. Probe-gated like the two above.
 	winresStatus=0
 	"${WINRES_CMD[@]}" --check -q || winresStatus=$?
 	case "${winresStatus}" in
 		0) fEcho "OK: windows resource current" ;;
-		3) fEcho "WARNING: windows resource check skipped (not installed: go install github.com/josephspurrier/goversioninfo/cmd/goversioninfo@v1.5.0)" ;;
-		*) fDie "windows resource is stale" ;;
+		3) fEcho "WARNING: Windows resource check skipped (not installed: go install github.com/josephspurrier/goversioninfo/cmd/goversioninfo@v1.5.0)" ;;
+		*) fDie "Windows resource is stale" ;;
 	esac
 	## Two backlog rules the review rounds kept leaking through: every open review item
 	## names where it came from, and a suite check removed on this branch is named in the
 	## backlog. Both were broken by hand before, and neither showed anywhere.
-	"${BACKLOG_CHECK_CMD[@]}" -q || fDie "backlog check failed (see above)"
+	"${BACKLOG_CHECK_CMD[@]}" -q || fDie "Backlog check failed (see above)"
 	fEcho "OK: backlog check"
 }
 fUnitTests(){
@@ -633,13 +697,16 @@ fGoVersion(){ git describe --tags --always --dirty --match 'v*' 2>/dev/null || e
 ## this only hands it the seconds. Taken from the commit rather than the clock so the same
 ## source builds to the same bytes; a wall-clock stamp would mean nobody, including us,
 ## could ever rebuild a published asset to its published checksum.
-fGoBuildEpoch(){ git log -1 --format=%ct 2>/dev/null || echo 0 ;}
-## The native build, which the suites run against.
+fGoBuildEpoch(){ git -c log.showSignature=false log -1 --format=%ct 2>/dev/null || echo 0 ;}
+## The native build, which the suites run against. They take whatever sits at that path, so
+## each step that runs one builds first, unless an earlier step in this run already did.
+nativeBuilt=0
 fNativeBuild(){
 	(cd "${root}/${GO_MODULE_DIR}" && CGO_ENABLED=0 GOAMD64=v1 \
 		go build "${GO_BUILD_FLAGS[@]}" -p "${BUILD_JOBS}" -ldflags "${GO_LDFLAGS_COMMON} -X main.version=${goVersion#v} -X main.buildEpoch=${goBuildEpoch}" -o "${EXE_NAME}" .) \
 		|| fDie "go build failed"
 	fEcho "OK: go build (v${goVersion#v})"
+	nativeBuilt=1
 }
 ## --leakcheck: the checks too slow for every run. The soak test loops the everyday commands
 ## in one process and compares the heap and goroutine count at round N and 2N. Not under
@@ -648,7 +715,7 @@ fNativeBuild(){
 fLeakCheck(){
 	local leakDir="${root}/${LEAKCHECK_DIR}" soakDir="" log="" rc=0 old=""
 	soakDir="${leakDir}/soak_${stamp}"
-	mkdir -p "${soakDir}" || fDie "can't make ${soakDir}"
+	mkdir -p "${soakDir}" || fDie "Can't make ${soakDir}"
 	log="$(mktemp "${runTmp}/soak.XXXXXX")"
 	(cd "${root}/${GO_MODULE_DIR}" && GITSBY_SOAK_ROUNDS="${LEAKCHECK_SOAK_ROUNDS}" GITSBY_SOAK_OUT="${soakDir}" GOMAXPROCS="${HEAVY_JOBS}" \
 		go test -count=1 -run '^TestSoak$' -v .) >"${log}" 2>&1 || rc=$?
@@ -656,7 +723,7 @@ fLeakCheck(){
 	if ((rc)) || ! grep -q '^--- PASS: TestSoak' "${log}"; then
 		grep -vE '^ *(=== (RUN|PAUSE|CONT|NAME)|--- (PASS|SKIP))' "${log}" || true
 		fTmpDone "${log:?}"
-		fDie "soak test failed; heap profiles in ${soakDir}"
+		fDie "Soak test failed; heap profiles in ${soakDir}"
 	fi
 	fTmpDone "${log:?}"
 	sed 's/^/  /' "${soakDir}/soak.txt"
@@ -664,7 +731,7 @@ fLeakCheck(){
 	## Only ever the files the test writes, so no recursive delete.
 	while IFS= read -r old; do
 		rm -f -- "${old:?}"/heap-round-*.pprof "${old:?}/soak.txt"
-		rmdir -- "${old}" 2>/dev/null || fEcho "WARNING: kept ${old}, which has more in it than the soak test wrote"
+		rmdir -- "${old}" 2>/dev/null || fEcho "WARNING: Kept ${old}, which has more in it than the soak test wrote"
 	done < <(find "${leakDir}" -mindepth 1 -maxdepth 1 -type d -name 'soak_[0-9]*-[0-9]*' | sort -r | tail -n +21)
 	if ((soakOnly)); then fEcho_Clean "CodeQL skipped (--quick), add with --leakcheck"; return 0; fi
 	fCodeQL
@@ -695,11 +762,9 @@ for name in sys.argv[2:]:
         shutil.copyfile(f, dest / f.relative_to(site))
 ' "$1/vendor" "${PY_AUDIT_DISTS[@]}"
 }
-## CodeQL reports only on source under the database's root, so it runs over a scratch copy of the
-## module with its dependencies vendored in, the tree left as it was. Tests and vendor/ are both
-## off by default in the Go extractor. It sees one OS's files at a time, so it runs once for each
-## OS a release is built for. Python's run is one more, over a scratch copy of its own. The
-## reports are kept beside the soak runs, newest 20.
+## CodeQL reports only on source under the database's root, so it runs over a scratch copy with
+## the dependencies vendored, once per release OS, plus one for Python. Reports kept beside the
+## soak runs, newest 20.
 fCodeQL(){
 	local leakDir="${root}/${LEAKCHECK_DIR}" cqDir="" cqWork="" log="" rc=0 goos="" old=""
 	local -a cqFiles=() cqOses=() sarifs=() cqIgnore=()
@@ -711,12 +776,12 @@ fCodeQL(){
 	fi
 	mapfile -t cqOses < <(printf '%s\n' "${RELEASE_TARGETS[@]%%/*}" | sort -u)
 	cqDir="${leakDir}/codeql_${stamp}"
-	mkdir -p "${cqDir}" || fDie "can't make ${cqDir}"
-	cqWork="$(mktemp -d "${runTmp}/gitsby-codeql.XXXXXX")" || fDie "can't make a scratch folder for CodeQL"
+	mkdir -p "${cqDir}" || fDie "Can't make ${cqDir}"
+	cqWork="$(mktemp -d "${runTmp}/gitsby-codeql.XXXXXX")" || fDie "Can't make a scratch folder for CodeQL"
 	log="${cqWork}/codeql.log"; : > "${log}"
 	## The source alone, not the builds beside it.
 	mapfile -t cqFiles < <(cd "${root}" && find "${GO_MODULE_DIR}" -type f \( -name '*.go' -o -name go.mod -o -name go.sum \))
-	((${#cqFiles[@]})) || fDie "found no files under ${GO_MODULE_DIR} for CodeQL"
+	((${#cqFiles[@]})) || fDie "Found no files under ${GO_MODULE_DIR} for CodeQL"
 	(cd "${root}" && tar -cf - -- "${cqFiles[@]}") | tar -C "${cqWork}" -xf - || rc=1
 	((rc)) || (cd "${cqWork}/${GO_MODULE_DIR}" && go mod vendor) >"${log}" 2>&1 || rc=1
 	for goos in "${cqOses[@]}"; do
@@ -746,7 +811,7 @@ fCodeQL(){
 	## Only ever the reports, so no recursive delete.
 	while IFS= read -r old; do
 		rm -f -- "${old:?}"/*.sarif
-		rmdir -- "${old}" 2>/dev/null || fEcho "WARNING: kept ${old}, which has more in it than CodeQL's reports"
+		rmdir -- "${old}" 2>/dev/null || fEcho "WARNING: Kept ${old}, which has more in it than CodeQL's reports"
 	done < <(find "${leakDir}" -mindepth 1 -maxdepth 1 -type d -name 'codeql_[0-9]*-[0-9]*' | sort -r | tail -n +21)
 }
 
@@ -792,7 +857,7 @@ fCpuPlan(){ fEcho_Clean "Cores ...............: ${BUILD_JOBS} of ${cpuCores}, ${
 fListTests(){
 	local title="$1" lines=""
 	shift
-	lines="$("${here}/utility/test-id.bash" --list --root "${root}" "$@")" || fDie "can't list the tests in $*"
+	lines="$("${here}/utility/test-id.bash" --list --root "${root}" "$@")" || fDie "Can't list the tests in $*"
 	fEcho_Clean
 	fEcho_Clean "${title}: $(grep -c . <<< "${lines}" || true) test(s)"
 	[[ -z "${lines}" ]] || sed 's/^/  /' <<< "${lines}"
@@ -814,7 +879,7 @@ fContainerRun(){
 	## The gif's out-of-tree archive, at the path the config spells, through any symlink on the way.
 	## A run that leaves the gif as committed never writes there.
 	if ((DO_DEMOGIF && ! gate)) && [[ -z "${handsOff}" ]]; then
-		mkdir -p "${DEMOGIF_ARCHIVE_DIR}" || fDie "can't make ${DEMOGIF_ARCHIVE_DIR}"
+		mkdir -p "${DEMOGIF_ARCHIVE_DIR}" || fDie "Can't make ${DEMOGIF_ARCHIVE_DIR}"
 		containerMounts+=(-v "$(realpath -m -- "${DEMOGIF_ARCHIVE_DIR}"):$(realpath -s -m -- "${DEMOGIF_ARCHIVE_DIR}")")
 	fi
 	## Named for the run's folder, so it can be found and stopped among other projects' containers.
@@ -833,12 +898,12 @@ fContainerRun(){
 	## in there renices itself. It works out its counts from this box's cores and load.
 	docker run ${rmOpt[@]+"${rmOpt[@]}"} --init --name "${containerName}" --label "dev.project=${APP_NAME}" --label "dev.run=${runName}" \
 		--cpus "${BUILD_JOBS}" --cpu-shares 256 -e "GITSBY_CICD_CPUS=${cpuCores}" -e "GITSBY_CICD_STEPS=${stepsBeforeBox}/${stepTotal}" \
-		-e "GITSBY_CICD_TZ=<${tzOff}>${tzSign}${tzOff:1:2}:${tzOff:3:2}" \
+		-e "GITSBY_CICD_TZ=<${tzOff}>${tzSign}${tzOff:1:2}:${tzOff:3:2}" ${memArgs[@]+"${memArgs[@]}"} \
 		--user "$(id -u):$(id -g)" "${containerMounts[@]}" -w "${root}" \
 		"${containerImage}" bash "${root}/cicd/cicd.bash" "${innerArgs[@]}" &
-	## Waited on, not run in front: bash holds a trap until a command in front ends, and docker
+	## Waited on, not run in front: bash defers a trap until a command in front ends, and docker
 	## passes Ctrl+C on into the container rather than ending.
-	wait "$!" || fDie "the run in the container failed (above)"
+	wait "$!" || fDie "The run in the container failed (above)"
 	fEcho "OK: the container run"
 }
 
@@ -884,18 +949,17 @@ if ((gate)); then
 		exit 0
 	fi
 	[[ -z "${containerNote}" ]] || fEcho "${containerNote}"
-	gateBuilt=0
 	for a in "${stepList[@]}"; do
 		fStep "${a}"
-		if [[ "${a}" == suite || "${a}" == fuzz || "${a}" == parity ]] && ((! gateBuilt)); then
-			goVersion="$(fGoVersion)"; goBuildEpoch="$(fGoBuildEpoch)"; fNativeBuild; gateBuilt=1
+		if [[ "${a}" == suite || "${a}" == fuzz || "${a}" == parity ]] && ((! nativeBuilt)); then
+			goVersion="$(fGoVersion)"; goBuildEpoch="$(fGoBuildEpoch)"; fNativeBuild
 		fi
 		case "${a}" in
 			lint)   fStageLint ;;
 			unit)   fUnitTests ;;
 			suite)  "${TEST_CMD[@]}" ;;
 			fuzz)   "${FUZZ_CMD[@]}"
-			        "${SPAWN_COUNT_CMD[@]}" || fDie "spawn counts regressed"; fEcho "OK: spawn counts" ;;
+			        "${SPAWN_COUNT_CMD[@]}" || fDie "Spawn counts regressed"; fEcho "OK: spawn counts" ;;
 			parity) "${PARITY_CMD[@]}" ;;
 		esac
 		fStepEnd
@@ -921,8 +985,13 @@ if ((container)); then
 	((DO_DEMOGIF)) || containerRun+=(--no-demogif)
 fi
 
-## The Unix boxes' targets, once each. Stage 7 builds them, under --quick too.
+## The Unix boxes' targets, once each. Stage 7 builds them, under --quick too, less arm64 there.
+## A full stage 7 builds only what its boxes use, which leaves arm64 out already.
 mapfile -t remoteTargets < <(printf '%s\n' "${REMOTE_UNIX_TARGETS[@]}" | sort -u)
+if ((quick && ! arm64)); then
+	quickTargets=(); for t in "${remoteTargets[@]}"; do [[ "${t}" == */arm64 ]] || quickTargets+=("${t}"); done
+	remoteTargets=(${quickTargets[@]+"${quickTargets[@]}"})
+fi
 
 ## The steps, in the order they run. In the container, lint through the demo gif run in there,
 ## before dogfood. --quick keeps only the cross-builds of the remote tests.
@@ -974,7 +1043,7 @@ elif [[ -n "${containerNote}" ]]; then
 	fEcho "${containerNote}"
 fi
 if ((doSync)); then
-	fEcho_Clean "Remote sync .........: fast-forward from origin first"
+	fEcho_Clean "Remote sync .........: fast-forward from origin first, or merge it when diverged"
 else
 	fEcho_Clean "Remote sync .........: $(fOffWhy sync)"
 fi
@@ -990,8 +1059,8 @@ elif ((doTest)); then
 else
 	fEcho_Clean "Tests ...............: $(fOffWhy test)"
 fi
-if ((doTest)); then
-	fEcho_Clean "Go build ............: ${GO_MODULE_DIR} -> ${GO_MODULE_DIR}/${EXE_NAME} (the suite's subject)"
+if ((doTest || doFuzz || doParity)); then
+	fEcho_Clean "Go build ............: ${GO_MODULE_DIR} -> ${GO_MODULE_DIR}/${EXE_NAME} (the suites' subject)"
 fi
 if ((doFuzz && quick)) && [[ -f "${FUZZ_CMD[0]:-}" ]]; then
 	fEcho_Clean "Fuzz + security .....: ${FUZZ_CMD[*]}, native fuzzing and spawn counts; govulncheck and pip-audit ${skipNote}"
@@ -1021,7 +1090,8 @@ fi
 if ((${#DOGFOOD_TARGETS[@]})); then
 	for t in "${DOGFOOD_TARGETS[@]}"; do
 		exe="${EXE_NAME}"; [[ "${t}" == windows/* ]] && exe="${EXE_NAME}.exe"
-		if [[ -n "${dogfoodDest[${t}]}" ]]; then fPlanLine "Dogfood ($(fPlanOS "${t}"))" "build ${t} -> ${dogfoodDest[${t}]}/${exe}"
+		built="${t}"; [[ "${t}" != darwin/universal ]] || ((arm64)) || built="darwin/amd64 (universal only with --long)"
+		if [[ -n "${dogfoodDest[${t}]}" ]]; then fPlanLine "Dogfood ($(fPlanOS "${t}"))" "build ${built} -> ${dogfoodDest[${t}]}/${exe}"
 		else fPlanLine "Dogfood ($(fPlanOS "${t}"))" "<none of: ${dogfoodAll[${t}]} exists - will skip>"; fi
 	done
 else
@@ -1035,7 +1105,19 @@ elif ((DO_DEMOGIF)); then
 else
 	fEcho_Clean "Demo gif ............: $(fOffWhy demogif)"
 fi
-if ((doRemote)) && [[ -f "${REMOTE_TEST_CMD[0]:-}" ]]; then
+## The harness runs every Mac and Unix box it's given, but only the first free Windows box of those.
+fRemotePlanBoxes(){
+	local name winList=" ${REMOTE_WINDOWS_HOSTS[*]%%:*} " others=() wins=()
+	for name in "${remoteHosts[@]}"; do if [[ "${winList}" == *" ${name} "* ]]; then wins+=("${name}"); else others+=("${name}"); fi; done
+	if ((${#wins[@]} < 2)); then echo "${remoteHosts[*]}"
+	elif ((${#others[@]})); then echo "${others[*]}; first free of ${wins[*]}"
+	else echo "first free of ${wins[*]}"; fi
+}
+if ((doRemote)) && [[ -f "${REMOTE_TEST_CMD[0]:-}" ]] && ((${#armSkipped[@]})); then
+	fEcho_Clean "Remote tests ........: ${REMOTE_TEST_CMD[*]} ($(fRemotePlanBoxes); not ${armSkipped[*]}, which runs with --long or --remote-host)"
+elif ((doRemote)) && [[ -f "${REMOTE_TEST_CMD[0]:-}" ]] && ((${#remoteHosts[@]})); then
+	fEcho_Clean "Remote tests ........: ${REMOTE_TEST_CMD[*]} (only $(fRemotePlanBoxes), from --remote-host)"
+elif ((doRemote)) && [[ -f "${REMOTE_TEST_CMD[0]:-}" ]]; then
 	fEcho_Clean "Remote tests ........: ${REMOTE_TEST_CMD[*]} (${REMOTE_MAC_HOSTS[*]%%:*} ${REMOTE_UNIX_HOSTS[*]%%:*}; first free of ${REMOTE_WINDOWS_HOSTS[*]%%:*})"
 elif ((doRemote)); then
 	fEcho_Clean "Remote tests ........: (no harness yet: ${REMOTE_TEST_CMD[0]:-cicd/remote-tests.bash})"
@@ -1049,7 +1131,7 @@ if ((${#GIT_PUBLISH[@]} == 0)); then
 elif [[ -n "${publishMsg}" ]]; then
 	fEcho_Clean "Publish (last) ......: ${GIT_PUBLISH[*]} (hands-off: \"${publishMsg}\")"
 else
-	fEcho_Clean "Publish (last) ......: ${GIT_PUBLISH[*]} (will prompt for message; blank = editor)"
+	fEcho_Clean "Publish (last) ......: ${GIT_PUBLISH[*]} (will prompt for message; blank = automatic message)"
 fi
 fEcho_Clean
 fEcho_Clean "Fail-fast: any error aborts before the next step."
@@ -1069,7 +1151,11 @@ if ((listOnly)); then
 	((! doParity)) || [[ ! -f "${PARITY_CMD[0]:-}" ]] || fListTests "$(fStepOf parity)  Backwards compatibility" "${PARITY_CMD[0]}"
 	if ((doRemote)) && [[ -f "${REMOTE_TEST_CMD[0]:-}" ]]; then
 		fEcho_Clean
-		fEcho_Clean "$(fStepOf remote)  Remote tests: the Go unit tests above on every box, and the regression tests on ${REMOTE_MAC_HOSTS[*]%%:*} ${REMOTE_UNIX_HOSTS[*]%%:*}"
+		## Same boxes as the plan line, with 'only' just for a --remote-host run.
+		remoteListNote="the Go unit tests above, and the regression tests where the box runs them,"
+		if ((remoteHostGiven)); then fEcho_Clean "$(fStepOf remote)  Remote tests: ${remoteListNote} on $(fRemotePlanBoxes) only"
+		elif ((${#remoteHosts[@]})); then fEcho_Clean "$(fStepOf remote)  Remote tests: ${remoteListNote} on $(fRemotePlanBoxes)"
+		else fEcho_Clean "$(fStepOf remote)  Remote tests: ${remoteListNote} on ${REMOTE_MAC_HOSTS[*]%%:*} ${REMOTE_UNIX_HOSTS[*]%%:*}; first free of ${REMOTE_WINDOWS_HOSTS[*]%%:*}"; fi
 	fi
 	fEcho_Clean
 	exit 0
@@ -1080,7 +1166,7 @@ if ((! assumeYes)); then
 	## is the natural place to bail on the common (publish) path - Ctrl+C here
 	## aborts; there is no separate "Proceed? [y/N]" (removed to cut friction).
 	if ((${#GIT_PUBLISH[@]})) && [[ -z "${publishMsg}" ]]; then
-		read -r -p "Publish commit message (blank = editor; Ctrl+C aborts): " typedMessage
+		read -r -p "Publish commit message (blank = automatic message; Ctrl+C aborts): " typedMessage
 		fEcho_ResetBlankCounter
 		[[ -n "${typedMessage}" ]] && publishMsg="${typedMessage}"
 	fi
@@ -1090,13 +1176,44 @@ fi
 ## stage can be reviewed after the fact. Rotate the prior (closed) logs first.
 ## Inside the container the outer run's log already has all of it.
 if [[ -n "${LINT_LOG_DIR:-}" && -z "${GITSBY_CICD_IN_CONTAINER:-}" ]] && mkdir -p "${root}/${LINT_LOG_DIR}" 2>/dev/null; then
-	gfs_rotate "${root}/${LINT_LOG_DIR}" run log >/dev/null 2>&1 || true
-	exec > >(tee "${root}/${LINT_LOG_DIR}/run_${stamp}.log") 2>&1
+	TZ=UTC0 gfs_rotate "${root}/${LINT_LOG_DIR}" run log >/dev/null 2>&1 || true
+	## tee ignores INT and TERM: Ctrl+C reaches the whole group, and with tee gone the exit
+	## trap's first line would take SIGPIPE before any cleanup ran.
+	exec > >(trap '' INT TERM; exec tee "${root}/${LINT_LOG_DIR}/run_${stamp}.log") 2>&1
 	## Wait for tee to drain on exit, else the shell prompt returns mid-flush and
-	## the last output lands after it (looks like the prompt "came back").
+	## the last output prints after it (looks like the prompt "came back").
 	teePid=$!
 	trap 'fRunTmpDone "$?"; exec 1>&- 2>&-; wait "${teePid}" 2>/dev/null' EXIT
 fi
+
+## Stage 0's merge of '@{u}', with the merge options in $@. Returns 1 when git's merge fails, with
+## the tree and the edits as they were. The edits are stashed by hand rather than with --autostash,
+## which git puts back without --index, so staged edits came back unstaged. fStashPopIndex says
+## when it can't put them back, which --autostash doesn't. Then back out to where it started,
+## where the stash applies clean, and stop.
+fSyncMerge(){
+	local pre="" stashWas="" stashed=0 clash=""
+	pre="$(git rev-parse HEAD)"; stashWas="$(git rev-parse -q --verify refs/stash || true)"
+	git stash push --quiet || fDie "Couldn't stash the uncommitted edits to merge from origin. Commit or reconcile them before building."
+	## Only a new entry is ours. With nothing to stash there is none, and an older one is the user's.
+	[[ "$(git rev-parse -q --verify refs/stash || true)" == "${stashWas}" ]] || stashed=1
+	if ! git merge "$@" '@{u}'; then
+		git rev-parse -q --verify MERGE_HEAD >/dev/null && git merge --abort
+		((stashed)) || return 1
+		{ git reset --quiet --hard "${pre}" && git stash pop --quiet --index; } && return 1
+		fDie "The merge from origin failed, and putting the uncommitted edits back failed too. They're in stash@{0}."
+	fi
+	((stashed)) || return 0
+	fStashPopIndex -q >/dev/null 2>&1 && return 0
+	## A clash in the tree leaves unmerged files. One in the index puts nothing back, so name the
+	## files both the stash and the merge changed.
+	clash="$(git diff --no-relative --name-only --diff-filter=U | paste -sd ' ' -)"
+	[[ -n "${clash}" ]] || clash="$(comm -12 <(git diff --no-relative --name-only "${pre}" HEAD | sort) <(git diff --no-relative --name-only 'stash@{0}^1' 'stash@{0}' | sort) | paste -sd ' ' -)"
+	if ! { git reset --quiet --hard "${pre}" && git stash pop --quiet --index; }; then
+		fDie "Uncommitted edits clash with origin, and putting them back failed. They're in stash@{0}."
+	fi
+	fDie "Uncommitted edits clash with origin in ${clash:-the tree}, so the merge was backed out and the edits put back. Commit or reconcile them before building."
+}
 
 ## Stage 0: remote sync. The publish stage pulls too, but that is after everything
 ## has been built and tested - so a change merged upstream meanwhile would be pushed
@@ -1109,24 +1226,37 @@ if ((doSync)); then
 		fEcho_Clean "no upstream for this branch - nothing to sync"
 	elif ! git fetch --quiet 2>/dev/null; then
 		## Offline is the other ordinary state. Warn and build what is here.
-		fEcho_Clean "WARNING: can't reach origin - building without refreshing"
+		fEcho_Clean "WARNING: Can't reach origin - building without refreshing"
 	else
 		## Left is behind, right is ahead: what origin has that we don't, and the reverse.
 		counts="$(git rev-list --left-right --count '@{u}...HEAD' 2>/dev/null || echo "0	0")"
 		behind="${counts%%[[:space:]]*}"; ahead="${counts##*[[:space:]]}"
 		if   ((behind == 0)); then fEcho_Clean "up to date with origin (${ahead} to publish)"
-		elif ((ahead > 0));   then fDie "diverged from origin: ${ahead} local, ${behind} remote. Reconcile before building."
+		elif ((ahead > 0)); then
+			## Diverged. A merge that goes in clean is tested with the rest. One that doesn't is
+			## backed out, the stash put back with it, and the run stops before building anything.
+			fEcho_Clean "merging ${behind} commit(s) from origin into ${ahead} local"
+			if ! fSyncMerge --no-ff --no-edit; then
+				fDie "Diverged from origin: ${ahead} local, ${behind} remote, and they don't merge clean. Reconcile before building."
+			fi
 		else
-			## Only behind, so this can only be a fast-forward. --autostash carries a dirty
-			## tree over it rather than refusing, and puts it back afterward.
+			## Only behind, so this can only be a fast-forward. fSyncMerge carries a dirty tree
+			## over it rather than refusing, and puts it back afterward.
 			fEcho_Clean "fast-forwarding ${behind} commit(s) from origin"
-			git merge --ff-only --autostash '@{u}' || fDie "fast-forward from origin failed"
+			fSyncMerge --ff-only || fDie "Fast-forward from origin failed"
 		fi
 	fi
 	fStepEnd
 fi
 
-## Version stamped into every build this run. Dev builds carry what describe says; a
+## The files publish may take, less those already edited, which may be another session's work.
+publishWas=()
+((! ${#GIT_PUBLISH[@]})) || mapfile -d '' publishWas < <(git diff -z --name-only HEAD -- "${PUBLISH_PATHS[@]}" 2>/dev/null)
+## Stage 6 leaves a demo gif edited before the run as it is, as publish leaves it uncommitted.
+demogifWasEdited=0
+((! DO_DEMOGIF)) || [[ -z "$(git diff --no-relative --name-only HEAD -- "${DEMOGIF_OUT}" 2>/dev/null)" ]] || demogifWasEdited=1
+
+## Version stamped into every build this run. Dev builds have what describe says; a
 ## release injects the clean one. Read after the sync, which can move HEAD. -dirty
 ## because a run that publishes builds source whose commit stage 8 hasn't made yet.
 goVersion="$(fGoVersion)"; goBuildEpoch="$(fGoBuildEpoch)"
@@ -1148,9 +1278,9 @@ if ((doLint)); then
 	fStepEnd
 fi
 
-## Stage 2: build, then the regression suite against what was just built. The build is
+## Stage 2: build, then the regression suite against what was built. The build is
 ## the native one; the cross-builds happen at dogfood, where they have somewhere to go.
-## Dev builds carry the describe version; release builds inject the clean one.
+## Dev builds have the describe version; release builds inject the clean one.
 if ((doTest)); then
 	fStep test
 	fNativeBuild
@@ -1167,9 +1297,11 @@ fi
 
 ## Stage 3: fuzz + security (adversarial input against our parsing, plus checks
 ## of what we shell out to). govulncheck and pip-audit ask a server, so --quick leaves them out.
-## The leak checks come last, and --leakcheck runs them under --no-fuzz too. Same lands-later
+## The leak checks come last, and --leakcheck runs them under --no-fuzz too. Same comes-later
 ## policy as the tests.
 if ((doFuzz || leakcheck)); then fStep fuzz; fi
+## fuzz.bash and the spawn counts run the build, which --no-test left unmade.
+((! doFuzz || nativeBuilt)) || fNativeBuild
 if ((doFuzz)) && [[ -f "${FUZZ_CMD[0]:-}" ]]; then
 	"${FUZZ_CMD[@]}"
 elif ((doFuzz)); then
@@ -1177,14 +1309,30 @@ elif ((doFuzz)); then
 fi
 ## Coverage-guided fuzzing of the pure parsers, briefly. Their seed corpus already ran
 ## with 'go test' in stage 2; this hunts a little past it each run. One target per
-## invocation is go's rule, and a crasher lands in src-go/testdata/fuzz/ as evidence.
+## invocation is go's rule, and a crasher goes in src-go/testdata/fuzz/ as evidence.
+## A list that failed or came back empty would fuzz nothing and still pass.
 if ((doFuzz)); then
-	for fuzzTarget in $(cd "${root}/${GO_MODULE_DIR}" && go test -list 'Fuzz.*' . 2>/dev/null | grep '^Fuzz' || true); do
+	fuzzList="$(cd "${root}/${GO_MODULE_DIR}" && GOMAXPROCS="${HEAVY_JOBS}" go test -p "${HEAVY_JOBS}" -list 'Fuzz.*' . 2>&1)" \
+		|| { fEcho_Clean "$(tail -n 40 <<< "${fuzzList}")"; fDie "go test -list failed, so no fuzz target could run"; }
+	mapfile -t fuzzTargets < <(grep '^Fuzz' <<< "${fuzzList}" || true)
+	((${#fuzzTargets[@]})) || fDie "go test -list found no fuzz targets in ${GO_MODULE_DIR}"
+	for fuzzTarget in "${fuzzTargets[@]}"; do
 		## The test ID sits at the end of the func line, as '// [<id>]'.
 		fuzzId="$(sed -n "s|^func ${fuzzTarget}(.*// \[\([0-9A-Za-z]*\)\][[:space:]]*\$|\1 |p" "${root}/${GO_MODULE_DIR}"/*_test.go 2>/dev/null || true)"
-		## Kept so a failure shows what go said: a crasher's input, or a worker that died under load.
-		fuzzOut="$(cd "${root}/${GO_MODULE_DIR}" && GOMAXPROCS="${HEAVY_JOBS}" go test -run '^$' -fuzz "^${fuzzTarget}\$" -fuzztime 5s -parallel "${HEAVY_JOBS}" . 2>&1)" \
-			|| { fEcho_Clean "$(tail -n 40 <<< "${fuzzOut}")"; fEcho_Clean "  FAIL ${fuzzId}${fuzzTarget}"; fDie "fuzzing found a crasher in ${fuzzTarget} (reproducer under ${GO_MODULE_DIR}/testdata/fuzz/)"; }
+		## Under load go can stop a slow worker at -fuzztime and fail with "context deadline
+		## exceeded", saving nothing. Only a saved input is a crasher. Anything else gets one more try.
+		for fuzzTry in 1 2; do
+			fuzzRc=0
+			## Kept so a failure shows what go said: a crasher's input, or a worker that died under load.
+			fuzzOut="$(cd "${root}/${GO_MODULE_DIR}" && GOMAXPROCS="${HEAVY_JOBS}" go test -run '^$' -fuzz "^${fuzzTarget}\$" -fuzztime 5s -parallel "${HEAVY_JOBS}" . 2>&1)" || fuzzRc=$?
+			((fuzzRc)) || break
+			fEcho_Clean "$(tail -n 40 <<< "${fuzzOut}")"
+			if grep -qF 'Failing input written to' <<< "${fuzzOut}"; then
+				fEcho_Clean "  FAIL ${fuzzId}${fuzzTarget}"; fDie "Fuzzing found a crasher in ${fuzzTarget} (reproducer under ${GO_MODULE_DIR}/testdata/fuzz/)"
+			fi
+			((fuzzTry == 1)) || { fEcho_Clean "  FAIL ${fuzzId}${fuzzTarget}"; fDie "Fuzzing ${fuzzTarget} failed twice and saved no failing input (go's output is above)"; }
+			fEcho_Clean "  ${fuzzTarget} failed and saved no failing input, so running it once more"
+		done
 		fEcho_Clean "  PASS ${fuzzId}${fuzzTarget}"
 	done
 	fEcho "OK: native fuzz targets"
@@ -1201,11 +1349,8 @@ elif command -v govulncheck >/dev/null 2>&1; then
 else
 	fEcho "WARNING: govulncheck skipped (not installed: go install golang.org/x/vuln/cmd/govulncheck@latest)"
 fi
-## The demo's Python libraries, at the versions installed here. Most come from Debian's archive
-## rather than pip, so pip-audit gets a list of pins, not an environment. Debian patches a hole
-## without moving the upstream version, so it can report one already fixed; PIP_AUDIT_IGNORE in
-## config.bash lists those, each with the backlog item that checks it. Off the container a box's
-## own old Pillow fails here on purpose; it is the copy that box renders with.
+## The demo's Python libraries at the versions installed here, mostly from Debian, so pip-audit
+## gets pins. PIP_AUDIT_IGNORE in config.bash lists holes Debian patched without a version bump.
 if [[ -z "${PY_AUDIT_DISTS+x}" ]] || ((! doFuzz || ! ${#PY_AUDIT_DISTS[@]})); then
 	:
 elif ((quick)); then
@@ -1233,7 +1378,7 @@ fi
 ## git for effectively all of its wall clock, so a flamegraph has no leaders in it. What
 ## costs anything is how often we fork git, and that is what regresses silently.
 if ((doFuzz)) && [[ -f "${SPAWN_COUNT_CMD[0]:-}" ]]; then
-	"${SPAWN_COUNT_CMD[@]}" || fDie "spawn counts regressed"
+	"${SPAWN_COUNT_CMD[@]}" || fDie "Spawn counts regressed"
 	fEcho "OK: spawn counts"
 fi
 if ((leakcheck)); then
@@ -1247,6 +1392,7 @@ fStepEnd
 ## asks the other question: do they ANSWER the same? Self-skips once legacy/ is gone.
 if ((doParity)); then
 	fStep parity
+	((nativeBuilt)) || fNativeBuild
 	if [[ -f "${PARITY_CMD[0]:-}" ]]; then
 		"${PARITY_CMD[@]}"
 	else
@@ -1255,17 +1401,15 @@ if ((doParity)); then
 	fStepEnd
 fi
 
-## Stage 5: dogfood. Cross-build each configured target and copy it to the first existing,
-## writable dir in that target's list. No sudo fallback on purpose - an unwritable dest is a
-## warning, not an unattended privilege escalation. A cross-build failure is fatal: it means
-## the tree stopped being portable, which is worth finding here rather than at a release.
-## Builds target $1 (goos/goarch) to the file $2, with the image's Go when the run uses it. Stage 7
-## builds the Mac one this way too, so the Mac tests run against the same build dogfood installs.
+## Stage 5: dogfood. Cross-build each target and copy it to the first writable dir in its list. No
+## sudo fallback: an unwritable dest is a warning. A cross-build failure is fatal. fCrossBuild
+## builds target $1 to file $2, with the image's Go when the run uses it.
 fCrossBuild(){
 	local target="$1" out="$2" arch part
 	local -a arches parts=()
-	## darwin/universal is both Mac CPUs, built apart and joined.
-	arches=("${target##*/}"); [[ "${target}" == darwin/universal ]] && arches=(amd64 arm64)
+	## darwin/universal is both Mac CPUs, built apart and joined. Without arm64, the Intel one alone.
+	arches=("${target##*/}")
+	if [[ "${target}" == darwin/universal ]]; then arches=(amd64); ((! arm64)) || arches+=(arm64); fi
 	for arch in "${arches[@]}"; do
 		part="${out}"; ((${#arches[@]} == 1)) || part="${out}-${arch}"
 		fImageGo "${root}/${GO_MODULE_DIR}" "${part%/*}" CGO_ENABLED=0 GOAMD64=v1 GOOS="${target%%/*}" GOARCH="${arch}" \
@@ -1274,7 +1418,7 @@ fCrossBuild(){
 		parts+=("${part}")
 	done
 	if ((${#parts[@]} > 1)); then
-		"${root}/cicd/utility/macho-universal.bash" "${out}" "${parts[@]}" || fDie "could not join the ${target} builds"
+		"${root}/cicd/utility/macho-universal.bash" "${out}" "${parts[@]}" || fDie "Could not join the ${target} builds"
 		rm -f -- "${parts[@]}"
 	fi
 }
@@ -1284,11 +1428,11 @@ if ((${#DOGFOOD_TARGETS[@]})); then
 	for t in "${DOGFOOD_TARGETS[@]}"; do
 		exe="${EXE_NAME}"; [[ "${t}" == windows/* ]] && exe="${EXE_NAME}.exe"
 		if [[ -z "${dogfoodDest[${t}]}" ]]; then
-			fEcho "WARNING: no ${t} dogfood dest exists/writable (${dogfoodAll[${t}]}); skipping"
+			fEcho "WARNING: No ${t} dogfood dest exists/writable (${dogfoodAll[${t}]}); skipping"
 			continue
 		fi
 		## Built into the module dir under the target's own name, so the native binary the
-		## suite just ran against is not overwritten by a build that cannot run here.
+		## suite ran against is not overwritten by a build that cannot run here.
 		out="${root}/${GO_MODULE_DIR}/${EXE_NAME}-${t//\//-}"
 		fCrossBuild "${t}" "${out}"
 		cp -f "${out}" "${dogfoodDest[${t}]}/${exe}"
@@ -1301,11 +1445,8 @@ if ((${#DOGFOOD_TARGETS[@]})); then
 	fStepEnd
 fi
 
-## Stage 6: demo gif. Types the scenario into a fake terminal, runs each command
-## against a build of its own, stamped with the newest release, renders the
-## animated loop. A failure is a warning, never a stop. When the render differs
-## from the committed copy, a timestamped original is kept (GFS-pruned) out of
-## tree, then landed in-repo.
+## Stage 6: demo gif, against a build stamped with the newest release. A failure is a warning. A
+## changed render keeps a timestamped original out of tree (GFS-pruned), then moves in.
 ((! DO_DEMOGIF)) || fStep demogif
 if ((! DO_DEMOGIF)); then
 	:
@@ -1317,21 +1458,21 @@ else
 	mkdir -p "$(dirname "${demogifOut}")"
 	## Every command prints a banner naming its build, and a build stamped with the commit put a
 	## new one on camera at every commit, so the whole gif was replaced on every run. The demo's
-	## own build carries the newest release instead - the version and build number that release's
+	## own build has the newest release instead - the version and build number that release's
 	## published binary prints - so the gif changes only when what it shows does.
 	demoVersion="0.0.0"; demoBuildEpoch=""
-	demoTags="$(git -c versionsort.suffix=- tag --sort=-v:refname --list 'v*' 2>/dev/null || true)"
+	demoTags="$(fReleaseTags 2>/dev/null || true)"
 	demoTag="${demoTags%%$'\n'*}"
-	if [[ "${demoTag}" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+([A-Za-z0-9.-]+)?$ ]]; then
+	if fIsReleaseVersion "${demoTag}"; then
 		demoVersion="${demoTag#v}"
-		demoBuildEpoch="$(git log -1 --format=%ct "${demoTag}^{commit}" 2>/dev/null || true)"
+		demoBuildEpoch="$(git -c log.showSignature=false log -1 --format=%ct "${demoTag}^{commit}" 2>/dev/null || true)"
 	elif [[ -n "${demoTag}" ]]; then
-		fEcho "WARNING: the newest v* tag '${demoTag}' is not a version, so the demo build is stamped 0.0.0"
+		fEcho "WARNING: The newest v* tag '${demoTag}' is not a version, so the demo build is stamped 0.0.0"
 	fi
 	demogifBin="${root}/${GO_MODULE_DIR}/${EXE_NAME}-demo"
 	if ! (cd "${root}/${GO_MODULE_DIR}" && CGO_ENABLED=0 GOAMD64=v1 \
 		go build "${GO_BUILD_FLAGS[@]}" -p "${BUILD_JOBS}" -ldflags "${GO_LDFLAGS_COMMON} -X main.version=${demoVersion} -X main.buildEpoch=${demoBuildEpoch}" -o "${demogifBin}" .); then
-		fEcho "WARNING: demo build failed, so no demo gif was rendered (continuing)"
+		fEcho "WARNING: Demo build failed, so no demo gif was rendered (continuing)"
 	elif (cd "${root}" && python3 "${DEMOGIF_CMD[@]}" ${harnessQuiet[@]+"${harnessQuiet[@]}"} --out "${demogifTmp}" --bin "${demogifBin}"); then
 		if [[ -n "${DEMOGIF_OPT_CMD[*]:-}" ]] && command -v "${DEMOGIF_OPT_CMD[0]}" >/dev/null 2>&1; then
 			demogifWas=$(stat -c%s "${demogifTmp}")
@@ -1355,35 +1496,34 @@ else
 			## --no-container, so the difference may be the tool's. A warning, as a tool version
 			## is everywhere else.
 			rm -f -- "${demogifTmp:?}"
-			fEcho "WARNING: demo gif differs, but this box has ${demoDrift[*]}, so the committed one stays"
+			fEcho "WARNING: Demo gif differs, but this box has ${demoDrift[*]}, so the committed one stays"
 		elif [[ -n "${handsOff}" ]]; then
 			rm -f -- "${demogifTmp:?}"
-			fEcho "WARNING: demo gif differs; ${handsOff} rewrites no tracked file, so the committed one stays"
+			fEcho "WARNING: Demo gif differs; ${handsOff} rewrites no tracked file, so the committed one stays"
+		elif ((demogifWasEdited)); then
+			rm -f -- "${demogifTmp:?}"
+			fEcho "WARNING: Demo gif differs, but ${DEMOGIF_OUT} was already edited when the run started, so it stays as it is"
 		else
-			## Keep the new original out of tree (GFS-pruned), then land it in the repo.
+			## Keep the new original out of tree (GFS-pruned), then move it into the repo.
 			mkdir -p "${DEMOGIF_ARCHIVE_DIR}"
 			cp -f "${demogifTmp}" "${DEMOGIF_ARCHIVE_DIR}/demo_${stamp}.gif"
-			gfs_rotate "${DEMOGIF_ARCHIVE_DIR}" demo gif >/dev/null 2>&1 || true
+			TZ=UTC0 gfs_rotate "${DEMOGIF_ARCHIVE_DIR}" demo gif >/dev/null 2>&1 || true
 			mv -f "${demogifTmp}" "${demogifOut}"
 			fEcho "OK: demo gif regenerated"
 		fi
 	else
 		rm -f -- "${demogifTmp:?}"
-		fEcho "WARNING: demo gif generation failed (continuing)"
+		fEcho "WARNING: Demo gif generation failed (continuing)"
 	fi
 	rm -f -- "${demogifBin:?}"
 	## The scenario builds its world at a fixed path, since the path is on camera.
-	bash "${root}/cicd/utility/demo/demo-repo.bash" --remove || fEcho "WARNING: left the demo's repos in place"
+	bash "${root}/cicd/utility/demo/demo-repo.bash" --remove || fEcho "WARNING: Left the demo's repos in place"
 fi
 fStepEnd
 
-## Stage 7: the Go tests on a Mac, a Windows box and the other Unix boxes, and the regression
-## suite on the Mac and the Unix boxes against the build for each. The Linux arm64 box also runs
-## the windows/arm64 Go tests under Wine. Nothing else runs the tests on
-## those platforms, and Windows-only breaks went unnoticed for weeks before this. A box that is off, unreachable or taken by someone else
-## is skipped with a note rather than waited for. Slow, and on other hosts, so --quick only
-## builds the Unix boxes' targets, which takes seconds and finds one that stopped compiling.
-## --no-remote leaves those out too, and the run in the container always gets it.
+## Stage 7: the Go tests on a Mac, Windows and the other Unix boxes, and the regression suite on
+## the Mac and Unix ones. A box that's off or taken is skipped with a note. --quick only builds
+## the Unix targets; --no-remote and the container run skip it.
 if ((doRemote || (quick && ! noRemote))); then fStep remote; fi
 if ((! doRemote)); then
 	if ((quick && ! noRemote)); then
@@ -1400,38 +1540,50 @@ if ((! doRemote)); then
 elif [[ ! -f "${REMOTE_TEST_CMD[0]:-}" ]]; then
 	fEcho_Clean "no remote test harness (${REMOTE_TEST_CMD[0]:-cicd/remote-tests.bash})"
 else
-	remoteBin="${root}/${GO_MODULE_DIR}/${EXE_NAME}-darwin-universal"
-	fCrossBuild darwin/universal "${remoteBin}"
-	remoteArgs=(--mac-bin "${remoteBin}"); remoteBins=("${remoteBin}")
+	## Only the builds the boxes --remote-host names will use.
+	remoteArgs=(); remoteBins=(); macAsked=0; unixAsked=" "
+	for spec in "${REMOTE_MAC_HOSTS[@]}"; do if fRemoteAsked "${spec%%:*}"; then macAsked=1; fi; done
+	for spec in "${REMOTE_UNIX_HOSTS[@]}"; do if fRemoteAsked "${spec%%:*}"; then unixAsked+="${REMOTE_UNIX_TARGETS[${spec%%:*}]:-} "; fi; done
+	if ((macAsked)); then
+		remoteBin="${root}/${GO_MODULE_DIR}/${EXE_NAME}-darwin-universal"
+		fCrossBuild darwin/universal "${remoteBin}"
+		remoteArgs=(--mac-bin "${remoteBin}"); remoteBins=("${remoteBin}")
+	fi
 	for t in "${remoteTargets[@]}"; do
-		[[ -n "${t}" ]] || continue
+		[[ -n "${t}" && "${unixAsked}" == *" ${t} "* ]] || continue
 		remoteBins+=("${root}/${GO_MODULE_DIR}/${EXE_NAME}-${t/\//-}")
 		fCrossBuild "${t}" "${remoteBins[-1]}"
 		remoteArgs+=(--bin "${t}" "${remoteBins[-1]}")
 	done
+	for name in "${remoteHosts[@]}"; do remoteArgs+=(--host "${name}"); done
 	remoteRc=0
-	"${REMOTE_TEST_CMD[@]}" "${remoteArgs[@]}" || remoteRc=$?
-	rm -f -- "${remoteBins[@]}"
+	"${REMOTE_TEST_CMD[@]}" ${remoteArgs[@]+"${remoteArgs[@]}"} || remoteRc=$?
+	((${#remoteBins[@]} == 0)) || rm -f -- "${remoteBins[@]}"
 	((remoteRc == 0)) || fDie "Remote tests failed (see above)"
 fi
 fStepEnd
 
 ## Stage 8: backup + publish.
 ## Always run the publisher quiet: cicd already gave the initial prompt, so skip
-## its redundant continue-prompt. With no message it still lets git open the editor.
+## its redundant continue-prompt. With no -m it writes the message itself.
 pubFlags=(--quiet)
+## What the run changed of PUBLISH_PATHS, one per line. The publisher commits only those.
+fPublishPaths(){
+	local -A was=(); local f=""; local -a now=()
+	for f in ${publishWas[@]+"${publishWas[@]}"}; do was["${f}"]=1; done
+	mapfile -d '' now < <(git diff -z --name-only HEAD -- "${PUBLISH_PATHS[@]}" 2>/dev/null)
+	for f in ${now[@]+"${now[@]}"}; do
+		[[ -n "${was["${f}"]:-}" || "${f}" == *$'\n'* ]] || printf '%s\n' "${f}"
+	done
+}
 if ((${#GIT_PUBLISH[@]} == 0)); then
 	:
-elif [[ -n "${publishMsg}" ]]; then
-	fStep publish
-	## Hands-off: the publisher fills the empty commit message from -m so `git
-	## commit` won't open an editor.
-	fEcho_Clean "hands-off publish (commit message: \"${publishMsg}\")"
-	"${GIT_PUBLISH[@]}" "${pubFlags[@]}" -m "${publishMsg}"
-	fStepEnd
 else
 	fStep publish
-	"${GIT_PUBLISH[@]}" "${pubFlags[@]}"
+	pubPaths="$(fPublishPaths)"
+	fEcho_Clean "the run changed $(grep -c . <<< "${pubPaths}") tracked file(s)${pubPaths:+: ${pubPaths//$'\n'/, }}"
+	[[ -z "${publishMsg}" ]] || { fEcho_Clean "hands-off publish (commit message: \"${publishMsg}\")"; pubFlags+=(-m "${publishMsg}"); }
+	GIT_BACKUP_AND_PUBLISH_PATHS="${pubPaths}" "${GIT_PUBLISH[@]}" "${pubFlags[@]}"
 	fStepEnd
 fi
 
@@ -1491,3 +1643,23 @@ fEcho_Clean
 ##		- 2026-11-06 JC: The end of a run no longer prunes docker's build cache, which every project's builds share. The daemon's builder.gc trims it. The end line leaves out a size under a megabyte, since by then the run folder holds little more than its run.pid.
 ##		- 2026-11-06 JC: A run that passed in the image cuts the cache volume's Go module cache to what go.sum names, when no other run's container is up.
 ##		- 2026-11-07 JC: Lint runs ruff with the project's ruff.toml too, after the leak rules.
+##		- 2026-11-09 JC: A memory cap with no swap, CICD_MEM_CAP, on every container a run starts, first in line for the OOM killer, and on the run itself in a user scope.
+##		- 2026-11-09 JC: The run log's tee ignores INT and TERM, so Ctrl+C still runs the exit trap's cleanup.
+##		- 2026-11-09 JC: Under --no-test the fuzz and parity steps build first, rather than run whatever build was on disk. The native fuzzing fails when go test -list fails or lists no target.
+##		- 2026-11-09 JC: The memory scope's probe passes the same properties as the run, so a systemd that doesn't know one runs as before.
+##		- 2026-11-09 JC: The run's stamp, which names its log, temp folder, soak and CodeQL folders and archived demo gif, is in UTC, and the rotations read it so. The image named them in UTC and the box in its own time.
+##		- 2026-11-10 JC: The demo build takes the newest tag's version only in the shape 'gitsby release' takes, through fIsReleaseVersion.
+##		- 2026-11-20 JC: The demo's tag scan is fReleaseTags, so a candidate suffixed after a dot no longer stamps the demo over its own release.
+##		- 2026-11-20 JC: Stage 0 merges a diverged origin with --no-ff when it merges clean, and backs the merge out and stops when it doesn't. Publish commits only the tracked files the run changed, so another session's edits stay out of its commit.
+##		- 2026-11-20 JC: Stage 0 also stops when the edits it carried over clash with what came in, which git reports at exit 0. The merge or fast-forward is backed out and the edits put back.
+##		- 2026-11-21 JC: The message prompt, the plan and --help say a blank answer gets an automatic message, which the publisher writes under --quiet. They said it opened the editor.
+##		- 2026-11-21 JC: Stage 0 stashes the edits itself and puts them back with --index, so staged edits stay staged across a merge or fast-forward that goes in clean. Stage 6 leaves a demo gif that was edited before the run as it is.
+##		- 2026-11-23 JC: Lint also runs staticcheck's unused check without the tests, so code only a test calls fails the gate.
+##		- 2026-11-23 JC: In the container, the run's uid gets a passwd entry through nss_wrapper, so ssh starts there.
+##		- 2026-11-24 JC: Warnings start with a capital after their label.
+##		- 2026-12-04 JC: Stage 0 puts its stash back through fStashPopIndex, shared with the publisher, so a staged edit near a change from origin no longer stops the run as a clash.
+##		- 2026-12-05 JC: The commit-time reads (build epoch, demo epoch) turn log.showSignature off, since its check printed ahead of the value.
+##		- 2026-12-05 JC: --remote-host runs stage 7 on the boxes it names only, with only the builds they use.
+##		- 2026-12-08 JC: arm64 builds only with --long, --slow, --backlog-run-full, --merge-gate, or a --remote-host naming the arm64 box. A plain or --quick run dogfoods an amd64 Mac build and leaves that box out.
+##		- 2026-12-08 JC: The plan says only the first free Windows box runs, and --help no longer offers --remote-host to --quick.
+##		- 2026-12-16 JC: Stage 1 asks gh's and glab's versions too, with a throwaway HOME and a dead proxy.

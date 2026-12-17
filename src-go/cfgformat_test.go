@@ -7,13 +7,21 @@ package main
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
+	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
+	"unicode/utf8"
 
+	shcl2 "github.com/jim-collier/shcl/source/go/v2"
 	shcl "github.com/yottacore/shcl/source/go/v3"
 )
 
@@ -59,6 +67,27 @@ func dirEntries(t *testing.T, dir string) []string {
 	return names
 }
 
+// backupIn is the one backup beside config.shcl in dir, named for the format
+// given and for a time this test ran.
+func backupIn(t *testing.T, dir, format string) string {
+	t.Helper()
+	names := dirEntries(t, dir)
+	if len(names) != 2 {
+		t.Fatalf("want the file and one backup, got %v", names)
+	}
+	name := names[0]
+	if name == "config.shcl" {
+		name = names[1]
+	}
+	stamp, ok := strings.CutPrefix(name, "config_backup_")
+	stamp, ok2 := strings.CutSuffix(stamp, "_format-"+format+".shcl")
+	when, err := time.ParseInLocation("20060102-150405", stamp, time.Local)
+	if !ok || !ok2 || err != nil || time.Since(when) > 2*time.Hour || time.Until(when) > time.Second {
+		t.Errorf("backup name %q", name)
+	}
+	return filepath.Join(dir, name)
+}
+
 // A 2.x file is kept under a dated name and replaced by one the module converted,
 // with the current banner. The values are the ones 2.x read, and the next run
 // leaves it alone.
@@ -78,18 +107,7 @@ func TestOldFormatFileIsConverted(t *testing.T) { // [ddf00]
 	}
 	wantValue(t, a.cfg, "w", "email", `C:\new`)
 	wantValue(t, a.cfg, "w", "name", "Ada")
-	names := dirEntries(t, dir)
-	if len(names) != 2 {
-		t.Fatalf("want the file and one backup, got %v", names)
-	}
-	backup := filepath.Join(dir, names[0])
-	if names[0] == "config.shcl" {
-		backup = filepath.Join(dir, names[1])
-	}
-	stamp := time.Now().Format("20060102")
-	if !strings.HasPrefix(filepath.Base(backup), "config_backup_"+stamp+"-") || !strings.HasSuffix(backup, "_format-v2.shcl") {
-		t.Errorf("backup name %q", filepath.Base(backup))
-	}
+	backup := backupIn(t, dir, "v2")
 	if got := readBack(t, backup); got != shcl2Body {
 		t.Errorf("backup holds %q", got)
 	}
@@ -152,6 +170,7 @@ func TestOldFormatUnwritable(t *testing.T) { // [ddf02]
 	if err := os.Chmod(dir, 0o500); err != nil {
 		t.Fatal(err)
 	}
+	// TempDir's cleanup needs it back, and says so if this fails.
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 	var stderr bytes.Buffer
 	p := newPrinter()
@@ -299,17 +318,7 @@ func TestFlatFileIsConverted(t *testing.T) { // [df065]
 	if a.cfg.values["protocol"] != "ssh" || a.cfg.flat {
 		t.Errorf("protocol %q, flat %v", a.cfg.values["protocol"], a.cfg.flat)
 	}
-	names := dirEntries(t, dir)
-	if len(names) != 2 {
-		t.Fatalf("want the file and one backup, got %v", names)
-	}
-	backup := filepath.Join(dir, names[0])
-	if names[0] == "config.shcl" {
-		backup = filepath.Join(dir, names[1])
-	}
-	if !strings.HasPrefix(filepath.Base(backup), "config_backup_"+time.Now().Format("20060102")+"-") || !strings.HasSuffix(backup, "_format-flat.shcl") {
-		t.Errorf("backup name %q", filepath.Base(backup))
-	}
+	backup := backupIn(t, dir, "flat")
 	if got := readBack(t, backup); got != utf8BOM+flatBody {
 		t.Errorf("backup holds %q", got)
 	}
@@ -364,6 +373,7 @@ func TestFlatFileUnwritable(t *testing.T) { // [df067]
 	if err := os.Chmod(dir, 0o500); err != nil {
 		t.Fatal(err)
 	}
+	// TempDir's cleanup needs it back, and says so if this fails.
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 	var stderr bytes.Buffer
 	p := newPrinter()
@@ -425,17 +435,7 @@ func TestOldPinFileIsConverted(t *testing.T) { // [df08m]
 	wantValue(t, a.cfg, "work", "name", `O'Brien \ x`)
 	wantValue(t, a.cfg, "work", "ghaccount", "a\tb'c")
 	wantValue(t, a.cfg, "work", "email", `C:\new`)
-	names := dirEntries(t, dir)
-	if len(names) != 2 {
-		t.Fatalf("want the file and one backup, got %v", names)
-	}
-	backup := filepath.Join(dir, names[0])
-	if names[0] == "config.shcl" {
-		backup = filepath.Join(dir, names[1])
-	}
-	if !strings.HasPrefix(filepath.Base(backup), "config_backup_"+time.Now().Format("20060102")+"-") || !strings.HasSuffix(backup, "_format-v3old.shcl") {
-		t.Errorf("backup name %q", filepath.Base(backup))
-	}
+	backup := backupIn(t, dir, "v3old")
 	if got := readBack(t, backup); got != oldPinBody {
 		t.Errorf("backup holds %q", got)
 	}
@@ -526,5 +526,548 @@ func TestOldPinRespelling(t *testing.T) { // [df08q]
 		if got != tc.want+"\n" || n != tc.changed {
 			t.Errorf("%q -> %q (%d); want %q (%d)", tc.line, got, n, tc.want, tc.changed)
 		}
+	}
+}
+
+// The notice names the old format one way, in both its sentences. "The earlier
+// module" meant nothing to anyone who never built gitsby.
+func TestFormatNoticeOneName(t *testing.T) { // [df367]
+	for _, mig := range []formatMigration{
+		{kind: oldPinned, why: "the folder is read-only"},
+		{kind: oldPinned, done: true, backup: "/h/old.shcl"},
+	} {
+		p, _, stderr := testPrinter()
+		a := newApp(p)
+		a.cfg = &config{file: "/h/config.shcl", migration: &mig, values: map[string]string{}}
+		a.reportMigration()
+		if got := stderr.String(); !strings.Contains(got, "earlier SHCL 3 spelling") || strings.Contains(got, "module") {
+			t.Errorf("done=%v: %q", mig.done, got)
+		}
+	}
+}
+
+// A file stamped with a format newer than this build's is read by this build's
+// rules, said once, and never rewritten, even with a time from before the move to
+// v3.0.0-beta1, where a Format 3 file would be re-spelled.
+const newerBody = "account: work\n\tname: \"O'Brien \\\\ x\"\n##\n##    Format   4\n##\n"
+
+func TestNewerFormatIsSaid(t *testing.T) { // [dfg44]
+	dir, file := writeOldPin(t, newerBody, true)
+	var stderr bytes.Buffer
+	p := newPrinter()
+	p.out, p.err = &bytes.Buffer{}, &stderr
+	a := newApp(p)
+	a.opt.configFile, a.opt.configGiven, a.opt.quiet = file, true, true
+	if err := a.resolveAccount(dir, ""); err != nil {
+		t.Fatal(err)
+	}
+	a.reportMigration()
+	wantValue(t, a.cfg, "work", "name", `O'Brien \\ x`)
+	msg := stderr.String()
+	for _, want := range []string{"is in SHCL format 4, newer than this build reads.", "by format 3's rules", "File: " + nativePath(file)} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("notice is missing %q: %q", want, msg)
+		}
+	}
+	if strings.Count(msg, "newer than this build") != 1 {
+		t.Errorf("said more than once: %q", msg)
+	}
+	if a.cfg.migration != nil || len(dirEntries(t, dir)) != 1 || readBack(t, file) != newerBody {
+		t.Errorf("a newer file was converted: %+v, %v", a.cfg.migration, dirEntries(t, dir))
+	}
+}
+
+// 'account set' and 'account unset' refuse before the plan, and the file stays.
+func TestNewerFormatEditRefusesBeforePlan(t *testing.T) { // [dfg45]
+	for _, unset := range []bool{false, true} {
+		a, file := setApp(t, newerBody, "work", "name", "B")
+		var err error
+		if unset {
+			a.cmd = command{name: "account-unset", arg: "work", arg2: "name", mutating: true}
+			_, _, err = a.accountUnsetPlan()
+		} else {
+			_, err = a.accountSetPlan()
+		}
+		if err == nil || !strings.Contains(err.Error(), "newer SHCL format than this build writes") || !strings.Contains(err.Error(), "It names format 4.") || !strings.Contains(err.Error(), "Update ") {
+			t.Errorf("unset=%v: %v", unset, err)
+		}
+		if a.set != nil || readBack(t, file) != newerBody {
+			t.Errorf("unset=%v: planned or wrote", unset)
+		}
+	}
+}
+
+// The module's own save refusal reads the same, should a newer file reach the save.
+func TestNewerFormatSaveRefusal(t *testing.T) { // [dfg46]
+	a, file := setApp(t, newerBody, "work", "name", "B")
+	tgt := accountSetTarget{file: file, read: newerBody, doc: shcl.Parse(newerBody), base: "account(0)", field: "name", value: "B"}
+	tgt.doc.SetString("account(0).name", "B")
+	a.set = &tgt
+	if err := a.cmdAccountSet(); err == nil || !strings.Contains(err.Error(), "newer SHCL format than this build writes") || strings.Contains(err.Error(), "once that is fixed") {
+		t.Errorf("save: %v", err)
+	}
+	if readBack(t, file) != newerBody {
+		t.Error("the save wrote the file")
+	}
+}
+
+// Only a time while the earlier module was in use says a file is its own. One older
+// than the first build on it, or with no real time, as a Nix store gives, is read as
+// v3 text and left alone.
+func TestOldPinNeedsATimeInItsWindow(t *testing.T) { // [dfg49]
+	for _, was := range []time.Time{time.Unix(1, 0), oldPinStart.Add(-time.Second), oldPinCutover} {
+		dir, file := writeOldPin(t, oldPinBody, false)
+		if err := os.Chtimes(file, was, was); err != nil {
+			t.Fatal(err)
+		}
+		cfg := &config{values: map[string]string{}}
+		opt := defaultOptions()
+		opt.configFile, opt.configGiven = file, true
+		if err := cfg.load(opt); err != nil {
+			t.Fatal(err)
+		}
+		wantValue(t, cfg, "work", "name", `O'Brien \\ x`)
+		if cfg.migration != nil || len(dirEntries(t, dir)) != 1 {
+			t.Errorf("%v: converted: %+v", was, cfg.migration)
+		}
+	}
+	for _, was := range []time.Time{oldPinStart, oldPinCutover.Add(-time.Second)} {
+		if !fromOldPin(was) {
+			t.Errorf("%v reads as outside the window", was)
+		}
+	}
+}
+
+// The kept copy has the file's own time, so moving it back reads as the file did,
+// and is converted again the same way.
+func TestOldPinBackupKeepsItsTime(t *testing.T) { // [dfg4a]
+	dir, file := writeOldPin(t, oldPinBody, true)
+	before, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	load := func() *config {
+		cfg := &config{values: map[string]string{}}
+		opt := defaultOptions()
+		opt.configFile, opt.configGiven = file, true
+		if err := cfg.load(opt); err != nil {
+			t.Fatal(err)
+		}
+		return cfg
+	}
+	if cfg := load(); cfg.migration == nil || !cfg.migration.done {
+		t.Fatalf("not converted: %+v", cfg.migration)
+	}
+	backup := backupIn(t, dir, "v3old")
+	kept, err := os.Stat(backup)
+	if err != nil || !kept.ModTime().Equal(before.ModTime()) {
+		t.Fatalf("backup time %v, want %v (%v)", kept.ModTime(), before.ModTime(), err)
+	}
+	if err := os.Rename(backup, file); err != nil {
+		t.Fatal(err)
+	}
+	cfg := load()
+	wantValue(t, cfg, "work", "name", `O'Brien \ x`)
+	if cfg.migration == nil || !cfg.migration.done {
+		t.Errorf("the restored copy read as v3 text: %+v", cfg.migration)
+	}
+}
+
+// Where the folder can't be written, the reason says so, not that a lock was busy.
+func TestOldPinUnwritableNamesTheFolder(t *testing.T) { // [dfg4b]
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a folder this user can't write")
+	}
+	dir, file := writeOldPin(t, oldPinBody, true)
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	cfg := &config{values: map[string]string{}}
+	opt := defaultOptions()
+	opt.configFile, opt.configGiven = file, true
+	if err := cfg.load(opt); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.migration == nil || cfg.migration.done || cfg.migration.why != "the folder it is in can't be written" {
+		t.Errorf("%+v", cfg.migration)
+	}
+}
+
+// In a folder that can't be written, every kind of old file gets a Fix naming the folder, in the notice and in account set's refusal, not one to run it again, which fails the same way.
+func TestOldFormatUnwritableFolderFix(t *testing.T) { // [dg6c7]
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a folder this user can't write")
+	}
+	const want = "Make the folder it is in writable, then run this again."
+	for _, c := range []struct {
+		name, body string
+		old        bool
+	}{{"2.x", shcl2Body, false}, {"flat", flatBody, false}, {"old pin", oldPinBody, true}} {
+		t.Run(c.name, func(t *testing.T) {
+			dir, file := writeOldPin(t, c.body, c.old)
+			if err := os.Chmod(dir, 0o500); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+			var stderr bytes.Buffer
+			p := newPrinter()
+			p.out, p.err = &bytes.Buffer{}, &stderr
+			a := newApp(p)
+			a.opt.configFile, a.opt.configGiven, a.opt.quiet = file, true, true
+			if err := a.resolveAccount(dir, ""); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(stderr.String(), want) {
+				t.Errorf("notice: %q", stderr.String())
+			}
+			a.cmd = command{name: "account-set", arg: "w", arg2: "name", arg3: "Bob", mutating: true}
+			err := a.cmdAccountSet()
+			if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "next run") {
+				t.Errorf("set: %v", err)
+			}
+			if readBack(t, file) != c.body {
+				t.Error("set wrote the file")
+			}
+		})
+	}
+}
+
+// A read-only filesystem refuses a conversion the same way every run, so it gets its own Fix, and a permissions error keeps the folder one. Any other reason gets none, for account set to say run it again.
+func TestConversionFixByCause(t *testing.T) { // [dg82p]
+	wrapped := &shcl.WriteError{Err: fmt.Errorf("couldn't save: %w", &fs.PathError{Op: "open", Path: "x", Err: syscall.EROFS})}
+	for _, c := range []struct {
+		err  error
+		want string
+	}{
+		{&fs.PathError{Op: "open", Path: "x", Err: syscall.EROFS}, readOnlyFix},
+		{wrapped, readOnlyFix},
+		{&usageError{msg: "lock", cause: &fs.PathError{Op: "open", Path: "x", Err: syscall.EROFS}}, readOnlyFix},
+		{&fs.PathError{Op: "open", Path: "x", Err: syscall.EACCES}, "perm"},
+		{&fs.PathError{Op: "open", Path: "x", Err: syscall.ENOSPC}, ""},
+		{errors.New("other"), ""},
+	} {
+		if got := conversionFix(c.err, "perm"); got != c.want {
+			t.Errorf("%v: %q, want %q", c.err, got, c.want)
+		}
+	}
+}
+
+// On a read-only mount, every kind of old file gets the read-only Fix in the notice and in account set's refusal, never the run-again one, and the file is left as it was. Runs itself again in a user and mount namespace, where the folder is bound read-only.
+func TestOldFormatReadOnlyMountFix(t *testing.T) { // [dg82q]
+	const env = "GITSBY_TEST_READONLY_DIR"
+	kinds := []struct {
+		name, body string
+		old        bool
+	}{{"2x", shcl2Body, false}, {"flat", flatBody, false}, {"oldpin", oldPinBody, true}}
+	if root := os.Getenv(env); root != "" {
+		if f, err := os.Create(filepath.Join(root, "probe")); err == nil || !errors.Is(err, syscall.EROFS) {
+			if f != nil {
+				_ = f.Close()
+			}
+			t.Fatalf("folder isn't read-only: %v", err)
+		}
+		for _, c := range kinds {
+			t.Run(c.name, func(t *testing.T) {
+				dir := filepath.Join(root, c.name)
+				file := filepath.Join(dir, "config.shcl")
+				var stderr bytes.Buffer
+				p := newPrinter()
+				p.out, p.err = &bytes.Buffer{}, &stderr
+				a := newApp(p)
+				a.opt.configFile, a.opt.configGiven, a.opt.quiet = file, true, true
+				if err := a.resolveAccount(dir, ""); err != nil {
+					t.Fatal(err)
+				}
+				// Notes wrap at the terminal's width.
+				flat := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+				if !strings.Contains(flat(stderr.String()), readOnlyFix) {
+					t.Errorf("notice: %q", stderr.String())
+				}
+				a.cmd = command{name: "account-set", arg: "w", arg2: "name", arg3: "Bob", mutating: true}
+				err := a.cmdAccountSet()
+				if err == nil || !strings.Contains(flat(err.Error()), readOnlyFix) || strings.Contains(flat(err.Error()), "next run") {
+					t.Errorf("set: %v", err)
+				}
+				if readBack(t, file) != c.body {
+					t.Error("set wrote the file")
+				}
+			})
+		}
+		return
+	}
+	if runtime.GOOS != "linux" {
+		t.Skip("needs unshare, which is Linux only")
+	}
+	if err := exec.Command("unshare", "-rm", "true").Run(); err != nil {
+		t.Skipf("needs unprivileged user namespaces: %v", err)
+	}
+	root := t.TempDir()
+	for _, c := range kinds {
+		dir := filepath.Join(root, c.name)
+		file := filepath.Join(dir, "config.shcl")
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(c.body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if c.old {
+			was := oldPinCutover.Add(-time.Hour)
+			if err := os.Chtimes(file, was, was); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("unshare", "-rm", "sh", "-c", `mount --bind "$1" "$1" && mount -o remount,bind,ro "$1" && exec "$2" -test.run='^TestOldFormatReadOnlyMountFix$' -test.count=1`, "sh", root, self) // #nosec G204 -- the test binary and its own temp folder
+	cmd.Env = append(os.Environ(), env+"="+root)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Errorf("%v\n%s", err, out)
+	}
+	for _, c := range kinds {
+		if readBack(t, filepath.Join(root, c.name, "config.shcl")) != c.body {
+			t.Errorf("%s: file changed", c.name)
+		}
+	}
+}
+
+// Hand-typed 2.x values where a quote mid-value opened a run, so a '#' or ',' after
+// it was text. The converted file reads each the way the real 2.x module did, and
+// keeps the comments 2.x saw.
+func TestOld2xQuoteRuns(t *testing.T) { // [dfg4e]
+	values := []string{`O"Brien#2`, `dev/c"#/proj`, `it's#1`, `O"Brien #2`, `0',0`, `x"y" #z`, `a"b#c" # mine`, `plain # note`}
+	body := "account: w\n"
+	for i, v := range values {
+		body += "\tk" + strconv.Itoa(i) + ": " + v + "\n"
+	}
+	body += "\tpathcontains: dev/c\"#/proj\n" + shcl2Footer
+	dir := t.TempDir()
+	file := filepath.Join(dir, "config.shcl")
+	if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config{values: map[string]string{}}
+	opt := defaultOptions()
+	opt.configFile, opt.configGiven = file, true
+	if err := cfg.load(opt); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.migration == nil || !cfg.migration.done {
+		t.Fatalf("not converted: %+v", cfg.migration)
+	}
+	old, now := shcl2.Parse(body), shcl.Parse(readBack(t, file))
+	for i := range values {
+		k := "k" + strconv.Itoa(i)
+		was, _ := old.GetString("account[#0]." + k)
+		if got, _ := now.GetString("account(0)." + k); got != was {
+			t.Errorf("%s: 2.x read %q, now %q", values[i], was, got)
+		}
+	}
+	if got := readBack(t, file); !strings.Contains(got, "\tk6: 'a\"b#c\"' # mine\n") || !strings.Contains(got, "\tk7: plain # note\n") {
+		t.Errorf("comments not kept:\n%s", got)
+	}
+	if len(cfg.segments) != 1 || cfg.segments[0].written != `dev/c"#/proj` {
+		t.Errorf("folder rule: %+v", cfg.segments)
+	}
+}
+
+// A value no quote can keep, here for its backslash, keeps the file as it is. The
+// notice names the line, and an edit refuses with a fix that names it too.
+func TestOld2xUnquotableRefuses(t *testing.T) { // [dfg4f]
+	body := "account: w\n\tname: C:\\it's#x\n" + shcl2Footer
+	dir := t.TempDir()
+	file := filepath.Join(dir, "config.shcl")
+	if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	p := newPrinter()
+	p.out, p.err = &bytes.Buffer{}, &stderr
+	a := newApp(p)
+	a.opt.configFile, a.opt.configGiven, a.opt.quiet = file, true, true
+	if err := a.resolveAccount(dir, ""); err != nil {
+		t.Fatal(err)
+	}
+	if names := dirEntries(t, dir); len(names) != 1 || readBack(t, file) != body {
+		t.Errorf("left behind: %v", names)
+	}
+	for _, want := range []string{"couldn't be converted", "Why:  line 2 reads one way in the old format", "Fix:  Put the value on line 2 in quotes"} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Errorf("notice is missing %q: %q", want, stderr.String())
+		}
+	}
+	a.cmd = command{name: "account-set", arg: "w", arg2: "email", arg3: "e@x", mutating: true}
+	if err := a.cmdAccountSet(); err == nil || !strings.Contains(err.Error(), "Put the value on line 2 in quotes") || strings.Contains(err.Error(), "next run tries") {
+		t.Errorf("set: %v", err)
+	}
+	if readBack(t, file) != body {
+		t.Error("set wrote the file")
+	}
+}
+
+// A 2.x file that isn't converted gives one account of how the run read it, and
+// it is the reading the values have. A line no quote fits reads the new way; a
+// file kept only because its folder can't be written reads as 2.x read it.
+func TestOld2xNoticeOneReading(t *testing.T) { // [dfhjk]
+	for _, c := range []struct {
+		name, value, read, says, not string
+		lock                         bool
+	}{
+		{"a line no quote fits", `it's a"b#c`, `it's a"b`, "This run read it in the new format.", "in that format", false},
+		{"a folder that can't be written", `O"Brien#2`, `O"Brien#2`, "This run read it in that format.", "in the new format", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if c.lock && (isWindows() || os.Geteuid() == 0) {
+				t.Skip("needs a folder this user can't write")
+			}
+			body := "account: w\n\tname: " + c.value + "\n" + shcl2Footer
+			dir := t.TempDir()
+			file := filepath.Join(dir, "config.shcl")
+			if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if c.lock {
+				if err := os.Chmod(dir, 0o500); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+			}
+			var stderr bytes.Buffer
+			p := newPrinter()
+			p.out, p.err = &bytes.Buffer{}, &stderr
+			a := newApp(p)
+			a.opt.configFile, a.opt.configGiven, a.opt.quiet = file, true, true
+			if err := a.resolveAccount(dir, ""); err != nil {
+				t.Fatal(err)
+			}
+			wantValue(t, a.cfg, "w", "name", c.read)
+			out := stderr.String()
+			if !strings.Contains(out, "couldn't be converted. "+c.says) || strings.Contains(out, c.not) || strings.Contains(out, "this run read") {
+				t.Errorf("notice: %q", out)
+			}
+			a.cmd = command{name: "account-set", arg: "w", arg2: "email", arg3: "e@x", mutating: true}
+			if err := a.cmdAccountSet(); err == nil || strings.Contains(err.Error(), "this run read") {
+				t.Errorf("set: %v", err)
+			}
+		})
+	}
+}
+
+// 2.x trimmed every Unicode space at a piece's edges, and the module keeps one a backslash takes, such as `\` then a form feed. The converted file reads what 2.x read, lists and comments included.
+func TestOld2xEdgeSpaces(t *testing.T) { // [dg4h1]
+	values := []string{"\\\f", "a\\\v", "x\\\u3000", "\\\u00a0", "\\\f # c", "\\\f#c", "\f\\", "\\\f\\\f", "a, \\\f", "plain\t"}
+	// The list goes under a key gitsby reads as a list. Under any other, 2.x read it as one string, which the module's list doesn't read back, so the whole file was kept (20261203).
+	key := func(i int) string {
+		if i == 8 {
+			return "pathcontains"
+		}
+		return "k" + strconv.Itoa(i)
+	}
+	body := "account: w\n"
+	for i, v := range values {
+		body += "\t" + key(i) + ": " + v + "\n"
+	}
+	body += shcl2Footer
+	cfg := writeConfig(t, body)
+	if cfg.migration == nil || !cfg.migration.done {
+		t.Fatalf("not converted: %+v", cfg.migration)
+	}
+	got := readBack(t, cfg.file)
+	old, now := shcl2.Parse(body), shcl.Parse(got)
+	for i, v := range values {
+		k := key(i)
+		was, _ := old.GetStringArray("account[#0]." + k)
+		is, _ := now.GetStringArray("account(0)." + k)
+		if strings.Join(was, "\x00") != strings.Join(is, "\x00") {
+			t.Errorf("%q: 2.x read %q, now %q", v, was, is)
+		}
+	}
+	for _, want := range []string{"\tk4: \\  # c\n", "\tk5: \\ #c\n", "\tk9: plain\t\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("want %q in\n%s", want, got)
+		}
+	}
+}
+
+// A list piece ending in a lone backslash before a gap has no spelling that keeps the gap apart from the comma, so the file is kept as it was and the notice names the line.
+func TestOld2xListBackslashRefuses(t *testing.T) { // [dg4h2]
+	for _, v := range []string{"a\\ , b", "a\\\t, b", "\\\f, b", "x, a\\\\\\ ,b"} {
+		body := "account: w\n\tpathcontains: " + v + "\n" + shcl2Footer
+		cfg := writeConfig(t, body)
+		if cfg.migration == nil || cfg.migration.done || !strings.HasPrefix(cfg.migration.why, "line 2 ") {
+			t.Errorf("%q: %+v", v, cfg.migration)
+		}
+		if readBack(t, cfg.file) != body {
+			t.Errorf("%q: the file changed", v)
+		}
+	}
+	// An even run is a backslash the escape kept, so the list converts.
+	cfg := writeConfig(t, "account: w\n\tpathcontains: a\\\\ , b\n"+shcl2Footer)
+	if cfg.migration == nil || !cfg.migration.done {
+		t.Errorf("even run: %+v", cfg.migration)
+	}
+}
+
+// In a list, 2.x ran a quote mid-piece to the end of the line, so dev, O'Brien, work was 2 pieces, and the module reads 3. The file is kept as it was; a list with the quote run closed converts.
+func TestOld2xListQuoteRunRefuses(t *testing.T) { // [dg4hq]
+	for _, v := range []string{"dev, O'Brien, work", ", a'b,c", ",x\"00,0000", "dev, O'Brien, work # mine"} {
+		body := "account: w\n\tpathcontains: " + v + "\n" + shcl2Footer
+		cfg := writeConfig(t, body)
+		if cfg.migration == nil || cfg.migration.done || !strings.HasPrefix(cfg.migration.why, "line 2 ") {
+			t.Errorf("%q: %+v", v, cfg.migration)
+		}
+		if readBack(t, cfg.file) != body {
+			t.Errorf("%q: the file changed", v)
+		}
+	}
+	body := "account: w\n\tpathcontains: dev, O'Brien's, work\n" + shcl2Footer
+	cfg := writeConfig(t, body)
+	was, _ := shcl2.Parse(body).GetStringArray("account[#0].pathcontains")
+	if got, _ := shcl.Parse(readBack(t, cfg.file)).GetStringArray("account(0).pathcontains"); cfg.migration == nil || !cfg.migration.done || len(got) != 3 || strings.Join(got, "\x00") != strings.Join(was, "\x00") {
+		t.Errorf("closed run: %+v, 2.x read %q, now %q", cfg.migration, was, got)
+	}
+}
+
+// 2.x read a byte that isn't UTF-8 as U+FFFD, one per byte, and v3 keeps the byte.
+// The converted file holds U+FFFD where 2.x read it, counted as a line re-spelled,
+// and the comments keep their bytes. The kept copy is the file as it was.
+func TestOld2xBrokenByte(t *testing.T) { // [dfg5b]
+	body := "# n\x87te\naccount: w\n\tname: \x87\n\temail: a\xff\xfe@x # b\x87\n\tsshkey: O\"Br\xe9en#2\n" + shcl2Footer
+	dir := t.TempDir()
+	file := filepath.Join(dir, "config.shcl")
+	if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config{values: map[string]string{}}
+	opt := defaultOptions()
+	opt.configFile, opt.configGiven = file, true
+	if err := cfg.load(opt); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.migration == nil || !cfg.migration.done || cfg.migration.changed != 3 {
+		t.Fatalf("%+v", cfg.migration)
+	}
+	old, now := shcl2.Parse(body), shcl.Parse(readBack(t, file))
+	for _, k := range []string{"name", "email", "sshkey"} {
+		was, _ := old.GetString("account[#0]." + k)
+		if got, _ := now.GetString("account(0)." + k); got != was || !utf8.ValidString(got) {
+			t.Errorf("%s: 2.x read %q, now %q", k, was, got)
+		}
+	}
+	if got := cfg.value("w", "name"); got != "�" {
+		t.Errorf("name reads %q", got)
+	}
+	got := readBack(t, file)
+	for _, want := range []string{"# n\x87te\n", "\tname: �\n", "\temail: a��@x # b\x87\n", "\tsshkey: 'O\"Br�en#2'\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("want %q in\n%s", want, got)
+		}
+	}
+	if readBack(t, backupIn(t, dir, "v2")) != body {
+		t.Error("the kept copy isn't the file as it was")
 	}
 }

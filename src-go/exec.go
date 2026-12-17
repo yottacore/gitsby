@@ -1,8 +1,5 @@
-// Process running. Everything goes out as an argument list - no shell between, so
-// word splitting and expansion cannot happen to user values on the way to a tool.
-// The plain readers are free functions because they hold nothing; the announcing
-// runners hang off the run, because a step we announce is exactly the thing that
-// invalidates what the run has cached.
+// Process running. Everything goes out as an argument list, with no shell between. The
+// announcing runners hang off the run, since a step invalidates what it cached.
 
 // Copyright © 2026 Jim Collier [ID: 2უNაɘ«҂թȹɤξπ๙¿ձϖ]
 // Licensed under The MIT License (MIT). Full text at:
@@ -15,10 +12,12 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"hash/fnv"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -31,11 +30,8 @@ func runOut(name string, args ...string) string {
 	return out
 }
 
-// runOutOK is runOut that also says whether the command worked, for the few
-// callers that must tell "the tool failed" apart from "the answer is nothing".
-// gh in particular exits nonzero for a repo that isn't there and for a network
-// that is down, and stating the first when it was the second sends you off to
-// create something that already exists.
+// runOutOK is runOut that also says whether the command worked, for callers that must
+// tell a failed tool from an empty answer.
 func runOutOK(name string, args ...string) (string, bool) {
 	out, err := toolCmd(name, args...).Output()
 	if err != nil {
@@ -49,9 +45,83 @@ func runOK(name string, args ...string) bool {
 	return toolCmd(name, args...).Run() == nil
 }
 
+// repoEnvVars are the variables that tie git to one repo, as 'git rev-parse --local-env-vars' lists them, less the -c settings, which git keeps for a submodule too. GIT_INTERNAL_SUPER_PREFIX is on the list before git 2.40, and there git refuses most commands while it's set (2026120500001581).
+var repoEnvVars = []string{"GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE", "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX", "GIT_INTERNAL_SUPER_PREFIX", "GIT_SHALLOW_FILE", "GIT_COMMON_DIR"}
+
+// otherGit is git run in the repo at dir, such as a submodule or a clone target, rather than this one. -C doesn't beat a GIT_DIR a hook or the caller exported, so those come off, as git does when it runs in a submodule (2026120313540140).
+func otherGit(dir string, args ...string) *exec.Cmd {
+	cmd := toolCmd("git", append([]string{"-C", dir}, args...)...)
+	cmd.Env = withoutRepoEnv(cmd.Environ())
+	return cmd
+}
+
+func withoutRepoEnv(env []string) []string {
+	return slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return slices.ContainsFunc(repoEnvVars, func(v string) bool { return envNamed(name, v) })
+	})
+}
+
+// otherOut and otherOutOK are runOut and runOutOK through otherGit.
+func otherOut(dir string, args ...string) string {
+	out, _ := otherOutOK(dir, args...)
+	return out
+}
+
+func otherOutOK(dir string, args ...string) (string, bool) {
+	out, err := otherGit(dir, args...).Output()
+	if err != nil {
+		return "", false
+	}
+	return strings.TrimRight(string(out), "\r\n"), true
+}
+
+// topGit is git run with -C on this repo's top, for paths git gave from the top. git reads a relative GIT_DIR or GIT_WORK_TREE from the folder -C takes it to, so from a subfolder they named no repo, and those go in as git found them from here (2026120718074483).
+func (a *app) topGit(args ...string) *exec.Cmd {
+	cmd := toolCmd("git", append([]string{"-C", a.workTop}, args...)...)
+	cmd.Env = a.envAtTop(cmd.Environ())
+	return cmd
+}
+
+func (a *app) topOutOK(args ...string) (string, bool) {
+	out, err := a.topGit(args...).Output()
+	if err != nil {
+		return "", false
+	}
+	return strings.TrimRight(string(out), "\r\n"), true
+}
+
+// envAtTop is env with a relative GIT_DIR or GIT_WORK_TREE made absolute. git reads the other repo variables, such as GIT_INDEX_FILE, from the top with or without -C.
+func (a *app) envAtTop(env []string) []string {
+	env = slices.Clone(env)
+	for i, kv := range env {
+		name, value, _ := strings.Cut(kv, "=")
+		if value == "" || filepath.IsAbs(value) {
+			continue
+		}
+		switch {
+		case envNamed(name, "GIT_WORK_TREE"):
+			env[i] = name + "=" + a.workTop
+		case envNamed(name, "GIT_DIR"):
+			if a.gitDirAbs == "" {
+				a.gitDirAbs = runOut("git", "rev-parse", "--absolute-git-dir")
+			}
+			if a.gitDirAbs != "" {
+				env[i] = name + "=" + a.gitDirAbs
+			}
+		}
+	}
+	return env
+}
+
+// envNamed: an environment entry's name is want, in any case on Windows.
+func envNamed(name, want string) bool {
+	return name == want || (runtime.GOOS == "windows" && strings.EqualFold(name, want))
+}
+
 // splitLines cuts captured output into lines. The trailing '\r' comes off every
 // one of them: trimming only the end of the whole capture leaves the interior
-// ones in place, so the first line of a two-line answer carried a stray carriage
+// ones in place, so the first line of a two-line answer had a stray carriage
 // return that no later comparison could match.
 func splitLines(out string) []string {
 	lines := strings.Split(out, "\n")
@@ -117,29 +187,42 @@ func (a *app) inheritOK(name string, args ...string) bool {
 // Display copy is masked per argument, so a credentialed URL never prints its
 // token in the announcement or the failure.
 func (a *app) step(name string, args ...string) error {
-	disp := maskURL(name)
-	for i, arg := range args {
-		disp += " " + shellWord(maskURL(arg), i > 0 && args[i-1] == "-m") // as the plan shows it
-	}
+	disp := stepDisp(name, args...)
 	return a.stepAs(disp, disp, name, args...)
+}
+
+// stepDisp is how step shows a command: masked and quoted per argument, as the plan shows it.
+func stepDisp(name string, args ...string) string {
+	var disp strings.Builder
+	disp.WriteString(maskURL(name))
+	for i, arg := range args {
+		disp.WriteString(" " + shellWord(maskURL(arg), i > 0 && args[i-1] == "-m"))
+	}
+	return disp.String()
 }
 
 // shellWord quotes an argument for display so a pasted line runs as shown.
 // Double quotes where nothing inside them expands, since the plan has always
 // shown a message that way; single quotes otherwise. always quotes a plain
-// word too, for the plan's message.
+// word too, for the plan's message. zsh expands a word that starts with =.
 func shellWord(s string, always bool) string {
-	if !always && s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@%+=:,./-") == "" {
+	if !always && s != "" && !strings.HasPrefix(s, "=") && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@%+=:,./-") == "" {
 		return s
 	}
 	if !strings.ContainsAny(s, "\"$`\\!") {
 		return `"` + s + `"`
 	}
+	return shellQuote(s)
+}
+
+// shellQuote single-quotes a word for sh, apostrophes included, so a path in a
+// Fix line pastes as one word whatever is in it.
+func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // stepAs announces one thing and runs another, for the gh calls whose real
-// argument list carries flags the plan never showed - echoing it verbatim would
+// argument list has flags the plan never showed - echoing it verbatim would
 // contradict the preview. The failure names the command, not the arguments.
 func (a *app) stepAs(announce, label, name string, args ...string) error {
 	a.out.clean("")
@@ -151,42 +234,77 @@ func (a *app) stepAs(announce, label, name string, args ...string) error {
 	return nil
 }
 
+// stepOther is step for git in another repo, through otherGit.
+func (a *app) stepOther(dir string, args ...string) error {
+	return a.stepCmd(stepDisp("git", append([]string{"-C", dir}, args...)...), otherGit(dir, args...))
+}
+
+// stepTop is step for git on this repo's top, through topGit.
+func (a *app) stepTop(args ...string) error {
+	return a.stepCmd(stepDisp("git", append([]string{"-C", a.workTop}, args...)...), a.topGit(args...))
+}
+
+func (a *app) stepCmd(disp string, cmd *exec.Cmd) error {
+	a.out.clean("")
+	a.out.status(disp + " ...")
+	a.git.forget()
+	if rc := exitCode(stdio(cmd).Run()); rc != 0 {
+		return &stepError{disp: disp, code: rc}
+	}
+	a.out.resetBlank()
+	return nil
+}
+
 func mustBeInPath(name string) error {
-	if path, ours := findTool(name); path == "" {
-		return notInPath(name, ours)
+	if hit := findTool(name); hit.path == "" {
+		return notInPath(name, hit.ours, hit.batch)
 	}
 	return nil
 }
 
 func inPath(name string) bool {
-	path, _ := findTool(name)
-	return path != ""
+	return findTool(name).path != ""
 }
 
 // notInPath is the refusal for a tool not found, naming any entry passed over
-// for being this binary, since that is the only reason a user can see it there.
-func notInPath(tool string, ours []string) error {
+// for being this binary or a batch file, since that is the only reason a user
+// can see it there.
+func notInPath(tool string, ours, batch []string) error {
+	msg := "Not found in path: " + tool
 	switch len(ours) {
 	case 0:
-		return usagef("Not found in path: %s", tool)
 	case 1:
-		return usagef("Not found in path: %s. '%s' is %s itself.", tool, ours[0], meName)
+		msg += fmt.Sprintf(". '%s' is %s itself", ours[0], meName)
+	default:
+		msg += fmt.Sprintf(". '%s' are %s itself", strings.Join(ours, "', '"), meName)
 	}
-	return usagef("Not found in path: %s. '%s' are %s itself.", tool, strings.Join(ours, "', '"), meName)
+	switch len(batch) {
+	case 0:
+	case 1:
+		msg += fmt.Sprintf(". '%s' is a batch file, which %s doesn't run, since cmd would read the arguments again", batch[0], meName)
+	default:
+		msg += fmt.Sprintf(". '%s' are batch files, which %s doesn't run, since cmd would read the arguments again", strings.Join(batch, "', '"), meName)
+	}
+	if len(ours)+len(batch) > 0 {
+		msg += "."
+	}
+	return usagef("%s", msg)
 }
 
 // shadowed is notInPath for the first of names when any of them was passed over
-// as this binary, and nil otherwise, for a caller with its own not-installed text.
+// as this binary or a batch file, and nil otherwise, for a caller with its own
+// not-installed text.
 func shadowed(names ...string) error {
-	var ours []string
+	var ours, batch []string
 	for _, name := range names {
-		_, skipped := findTool(name)
-		ours = append(ours, skipped...)
+		hit := findTool(name)
+		ours = append(ours, hit.ours...)
+		batch = append(batch, hit.batch...)
 	}
-	if len(ours) == 0 {
+	if len(ours)+len(batch) == 0 {
 		return nil
 	}
-	return notInPath(names[0], ours)
+	return notInPath(names[0], ours, batch)
 }
 
 // toolCmd is exec.Command with the program found by findTool, so nothing gitsby
@@ -206,17 +324,24 @@ func toolCmdContext(ctx context.Context, name string, args ...string) *exec.Cmd 
 // toolPath is what toolCmd runs for name, or name itself and why not.
 func toolPath(name string) (string, error) {
 	if filepath.Base(name) != name {
+		// exec.Command's own look still adds PATHEXT to a path.
+		if found, err := exec.LookPath(name); err == nil && batchFile(found) {
+			return name, usagef("'%s' is a batch file, which %s doesn't run, since cmd would read the arguments again.", found, meName)
+		}
 		return name, nil
 	}
-	found, ours := findTool(name)
-	if found == "" {
-		return name, notInPath(name, ours)
+	hit := findTool(name)
+	if hit.path == "" {
+		return name, notInPath(name, hit.ours, hit.batch)
 	}
-	return found, nil
+	return hit.path, nil
 }
 
 func named(cmd *exec.Cmd, name string, missing error) *exec.Cmd {
 	cmd.Args[0] = name
+	if grant := grantEnv(name, cmd.Args[1:]...); len(grant) > 0 {
+		cmd.Env = append(os.Environ(), grant...)
+	}
 	if missing != nil {
 		// exec.Command's own look would run the entry that is us.
 		cmd.Err = missing
@@ -224,32 +349,35 @@ func named(cmd *exec.Cmd, name string, missing error) *exec.Cmd {
 	return cmd
 }
 
-// toolCache holds findTool's answers. PATH is part of the key, since a test may
+// toolCache keeps findTool's answers. PATH is part of the key, since a test may
 // change it between runs in one process. Locked, since look-ahead goroutines spawn too.
 var toolCache = struct {
 	sync.Mutex
 	found map[[2]string]toolFound
 }{found: map[[2]string]toolFound{}}
 
+// toolFound is a PATH walk's answer: the program, and the entries passed over as
+// this binary and as batch files.
 type toolFound struct {
-	path string
-	ours []string
+	path  string
+	ours  []string
+	batch []string
 }
 
 // findTool is lookTool asked once per name, for every program gitsby runs.
-func findTool(name string) (string, []string) {
-	key := [2]string{name, os.Getenv("PATH")}
+func findTool(name string) toolFound {
+	key := [2]string{name, os.Getenv("PATH") + "\x00" + os.Getenv("PATHEXT")}
 	toolCache.Lock()
 	defer toolCache.Unlock()
 	hit, ok := toolCache.found[key]
 	if !ok {
-		hit.path, hit.ours = lookTool(name)
+		hit = lookTool(name)
 		toolCache.found[key] = hit
 	}
-	return hit.path, hit.ours
+	return hit
 }
 
-// rawActiveVar holds the chain of 'raw' runs above this one, for everything 'raw'
+// rawActiveVar has the chain of 'raw' runs above this one, for everything 'raw'
 // starts. A 'raw' passes over a tool file whose run is already on it and takes
 // the next one on PATH, so a hook or alias calling 'gitsby raw' works, and so does
 // a wrapper on PATH that calls us back (2026101916533300, 2026102306584122).
@@ -321,17 +449,14 @@ func rawNest(chain, name, entry string) (string, error) {
 	return strings.Join(above, " "), nil
 }
 
-// lookTool is exec.LookPath that skips any PATH entry leading back to this very
-// binary, through a symlink or a hardlink. Each candidate still goes through
-// LookPath, so PATHEXT and the exec bit work as before. A relative entry is
-// skipped, since LookPath's ErrDot never let one run. Also returns the entries
-// skipped as ours.
-func lookTool(name string) (found string, ours []string) {
+// lookTool is exec.LookPath that skips any PATH entry leading back to this binary, by
+// link or hardlink, any batch file, and relative entries. Also says what it skipped.
+func lookTool(name string) toolFound {
 	return walkTool(name, nil)
 }
 
 // walkTool is lookTool taking only a candidate take accepts, when take isn't nil.
-func walkTool(name string, take func(string) bool) (found string, ours []string) {
+func walkTool(name string, take func(string) bool) (hit toolFound) {
 	var self os.FileInfo
 	if exe, err := os.Executable(); err == nil {
 		self, _ = os.Stat(exe) // couldn't tell is not "it's us"
@@ -344,10 +469,16 @@ func walkTool(name string, take func(string) bool) (found string, ours []string)
 		if err != nil {
 			continue
 		}
+		if batchFile(path) {
+			if !slices.Contains(hit.batch, path) {
+				hit.batch = append(hit.batch, path)
+			}
+			continue
+		}
 		if self != nil {
 			if fi, err := os.Stat(path); err == nil && os.SameFile(self, fi) {
-				if !slices.Contains(ours, path) {
-					ours = append(ours, path)
+				if !slices.Contains(hit.ours, path) {
+					hit.ours = append(hit.ours, path)
 				}
 				continue
 			}
@@ -355,9 +486,24 @@ func walkTool(name string, take func(string) bool) (found string, ours []string)
 		if take != nil && !take(path) {
 			continue
 		}
-		return path, ours
+		hit.path = path
+		return hit
 	}
-	return "", ours
+	return hit
+}
+
+// batchFile says whether Windows would run path through cmd, which reads the
+// command line again by its own rules: an argument holding & runs what follows,
+// and %NAME% expands. Go quotes only for the program's own parser, and cmd has no
+// quoting that is safe for every argument, so a batch file is passed over like
+// gitsby itself (2026111910222873).
+func batchFile(path string) bool {
+	return runtime.GOOS == "windows" && batchName(path)
+}
+
+func batchName(path string) bool {
+	ext := filepath.Ext(path)
+	return strings.EqualFold(ext, ".bat") || strings.EqualFold(ext, ".cmd")
 }
 
 // handover runs the tool with our stdio and leaves with its exit code - the
@@ -366,6 +512,7 @@ func walkTool(name string, take func(string) bool) (found string, ours []string)
 func (a *app) handover(name, path string, args []string) error {
 	cmd := exec.Command(path, args...)
 	cmd.Args[0] = name
+	cmd.Env = toolEnv(name, args...)
 	if err := stdio(cmd).Run(); err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {

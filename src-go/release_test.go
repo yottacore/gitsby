@@ -9,7 +9,12 @@
 
 package main
 
-import "testing"
+import (
+	"os/exec"
+	"testing"
+
+	"github.com/yottacore/gitsby/internal/kit/gittest"
+)
 
 func TestNextVersion(t *testing.T) { // [dbfrk]
 	tests := []struct {
@@ -59,6 +64,30 @@ func TestNewestReleaseTag(t *testing.T) { // [dcnqj]
 	}
 }
 
+// The lists are in the order git's tag scan gives, versionsort.suffix=- and all. It
+// put v3.0.0.rc1 above v3.0.0, so the next version came out as v3.0.0 again, and a
+// failed push was finished on the candidate's tag rather than the release's.
+func TestNewestReleaseTagDotCandidate(t *testing.T) { // [dfj8g]
+	tests := []struct {
+		sorted []string
+		want   string
+	}{
+		{[]string{"v3.0.0.rc1", "v3.0.0", "v3.0.0-rc.2"}, "v3.0.0"},
+		{[]string{"v3.0.0.rc1.2", "v3.0.0.rc1", "v3.0.0"}, "v3.0.0"},
+		{[]string{"3.0.0.rc1", "3.0.0"}, "3.0.0"},
+		{[]string{"v3.0.0.rc1", "3.0.0"}, "3.0.0"},
+		{[]string{"v3.0.0.rc1", "v3.0.0-rc.2"}, "v3.0.0.rc1"}, // a tie keeps git's order
+		{[]string{"v3.0.0-rc.2", "v3.0.0-rc.1"}, "v3.0.0-rc.2"},
+		{[]string{"v3.0.1", "v3.0.0.rc1", "v3.0.0"}, "v3.0.1"},
+		{[]string{"v1.2.1", "v1.2"}, "v1.2.1"},
+	}
+	for _, tc := range tests {
+		if got := newestReleaseTag(tc.sorted); got != tc.want {
+			t.Errorf("newestReleaseTag(%q) = %q, want %q", tc.sorted, got, tc.want)
+		}
+	}
+}
+
 // Every new tag used to gain a 'v', so a repo tagged 1.4.2 went on with v1.4.3.
 func TestNextReleaseTag(t *testing.T) { // [dcnqp]
 	tests := []struct{ latest, want string }{
@@ -87,6 +116,50 @@ func TestReleaseVersionShape(t *testing.T) { // [dbfrm]
 	}
 }
 
+// A version git can't tag passed, and 'release' stopped at 'git tag' with the
+// release merge already on main. Each short suffix from these pieces that passes
+// has to be a tag git takes, and the ones it refuses have to be refused here.
+func TestReleaseVersionGitCanTag(t *testing.T) { // [df4yj]
+	for _, bad := range []string{"1.2.3.lock", "1.2.3-rc.lock", "1.2.3-a..b", "1.2.3-", "1.2.3.", "1.2.3-a.", "1.2.3rc1"} {
+		if releaseVersionOK(bad) {
+			t.Errorf("%q was accepted", bad)
+		}
+	}
+	for _, ok := range []string{"1.2.3", "1.2.3-beta.1", "1.2.3.4", "1.2.3-lock", "1.2.3-x.lock1", "1.2.3--a"} {
+		if !releaseVersionOK(ok) {
+			t.Errorf("%q was refused", ok)
+		}
+	}
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	pieces := []string{"-", ".", "a", "0", "lock"}
+	suffixes := []string{""}
+	for n, from := 0, 0; n < 3; n++ {
+		to := len(suffixes)
+		for _, s := range suffixes[from:to] {
+			for _, p := range pieces {
+				suffixes = append(suffixes, s+p)
+			}
+		}
+		from = to
+	}
+	accepted := 0
+	for _, s := range suffixes {
+		ver := "1.2.3" + s
+		if !releaseVersionOK(ver) {
+			continue
+		}
+		accepted++
+		if err := exec.Command("git", "check-ref-format", "refs/tags/v"+ver).Run(); err != nil {
+			t.Errorf("%q passes, and git can't tag it", ver)
+		}
+	}
+	if accepted < 20 {
+		t.Errorf("only %d of %d versions passed, so git was asked about too few", accepted, len(suffixes))
+	}
+}
+
 // A tag named like a branch the guard reads must not stand in for it. Each case
 // has unreleased work, so the guard has to let the release go ahead.
 func TestReleaseGuardBesideSameNamedTags(t *testing.T) { // [ddgc1]
@@ -100,23 +173,23 @@ func TestReleaseGuardBesideSameNamedTags(t *testing.T) { // [ddgc1]
 		{"local dev", "local", []string{"dev"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, clone := gitTestRepo(t)
-			runGit(t, clone, "tag", "-a", "v1.0.0", "-m", "v1.0.0")
+			_, clone := gittest.Repo(t)
+			gittest.Git(t, clone, "tag", "-a", "v1.0.0", "-m", "v1.0.0")
 			for _, tag := range tc.tags {
-				runGit(t, clone, "tag", tag)
+				gittest.Git(t, clone, "tag", tag)
 			}
 			if tc.dev != "" {
-				runGit(t, clone, "checkout", "-q", "-b", "dev")
-				runGit(t, clone, "commit", "-q", "--allow-empty", "-m", "unreleased")
+				gittest.Git(t, clone, "checkout", "-q", "-b", "dev")
+				gittest.Git(t, clone, "commit", "-q", "--allow-empty", "-m", "unreleased")
 				if tc.dev == "push" {
-					runGit(t, clone, "push", "-q", "-u", "origin", "dev")
+					gittest.Git(t, clone, "push", "-q", "-u", "origin", "dev")
 				}
-				runGit(t, clone, "checkout", "-q", "main")
+				gittest.Git(t, clone, "checkout", "-q", "main")
 			} else {
-				runGit(t, clone, "commit", "-q", "--allow-empty", "-m", "unreleased")
-				runGit(t, clone, "push", "-q", "origin", "refs/heads/main")
+				gittest.Git(t, clone, "commit", "-q", "--allow-empty", "-m", "unreleased")
+				gittest.Git(t, clone, "push", "-q", "origin", "refs/heads/main")
 			}
-			runGit(t, clone, "remote", "set-head", "origin", "main")
+			gittest.Git(t, clone, "remote", "set-head", "origin", "main")
 			t.Chdir(clone)
 			a := newApp(newPrinter())
 			a.rel = releasePlan{tag: "v1.0.1", bumped: true}

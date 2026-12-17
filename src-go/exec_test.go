@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/yottacore/gitsby/internal/kit/gittest"
 )
 
 // A gh that is this binary, by link, comes before the real one on PATH and is
@@ -46,13 +48,15 @@ func TestLookToolSkipsSelf(t *testing.T) { // [de89d]
 	sep := string(os.PathListSeparator)
 	t.Setenv("PATH", rel+sep+link+sep+realDir)
 
-	found, ours := lookTool("gh")
+	hit := lookTool("gh")
+	found, ours := hit.path, hit.ours
 	if found != filepath.Join(realDir, "gh") || !slices.Equal(ours, []string{filepath.Join(link, "gh")}) {
 		t.Errorf("found %q, ours %q", found, ours)
 	}
 
 	t.Setenv("PATH", link+sep+link+string(filepath.Separator))
-	found, ours = lookTool("gh")
+	hit = lookTool("gh")
+	found, ours = hit.path, hit.ours
 	if found != "" || len(ours) != 1 {
 		t.Errorf("only ourselves on PATH: found %q, ours %q", found, ours)
 	}
@@ -90,6 +94,7 @@ func TestRawRefusesInsideRaw(t *testing.T) { // [de89e]
 		if err == nil || err.Error() != silentExit(0).Error() {
 			t.Errorf("passing over: %v", err)
 		}
+		// A failed read is empty, which fails the check too.
 		if got, _ := os.ReadFile(ran); string(got) != "real\n" {
 			t.Errorf("the next gh didn't run: %q", got)
 		}
@@ -217,12 +222,8 @@ func TestToolCmdSkipsSelf(t *testing.T) { // [de89z]
 // No spawn outside exec.go, so none can skip toolCmd's lookup. A new call site
 // running a tool by bare name is how 2026102111572785 came back after raw's fix.
 func TestOneSpawnSite(t *testing.T) { // [de8a0]
-	files, err := filepath.Glob("*.go")
-	if err != nil || len(files) < 10 {
-		t.Fatalf("found %d sources: %v", len(files), err)
-	}
-	for _, file := range files {
-		if file == "exec.go" || strings.HasSuffix(file, "_test.go") {
+	for _, file := range binarySources(t) {
+		if file == "exec.go" {
 			continue
 		}
 		src, err := os.ReadFile(file)
@@ -234,5 +235,226 @@ func TestOneSpawnSite(t *testing.T) { // [de8a0]
 				t.Errorf("%s calls %s; use toolCmd or findTool in exec.go", file, call)
 			}
 		}
+	}
+}
+
+// Where a raw tool's own options put it, read as the tool reads them: git up to its
+// command, -C on from the last -C, a separate value for an option that takes one.
+func TestToolRepoOf(t *testing.T) { // [dffz8]
+	t.Setenv("GIT_DIR", "")
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	abs := func(p string) string { return filepath.Join(wd, p) }
+	other := filepath.Join(t.TempDir(), "other")
+	cases := []struct {
+		tool string
+		args []string
+		want toolRepo
+	}{
+		{"git", []string{"status"}, toolRepo{}},
+		{"git", []string{"-C", other, "status"}, toolRepo{dir: other}},
+		{"git", []string{"-C", "a", "-C", "b", "log"}, toolRepo{dir: filepath.Join("a", "b")}},
+		{"git", []string{"-C", "a", "-C", other}, toolRepo{dir: other}},
+		{"git", []string{"-C", "", "status"}, toolRepo{}},
+		{"git", []string{"-c", "-C", "status"}, toolRepo{}},
+		{"git", []string{"-c", "x.y=1", "-C", "a", "status"}, toolRepo{dir: "a"}},
+		{"git", []string{"--namespace", "-C", "status"}, toolRepo{}},
+		{"git", []string{"--git-dir=g", "--work-tree", "w", "status"}, toolRepo{gitDir: "g", workTree: "w"}},
+		{"git", []string{"--git-dir", "g", "--git-dir=h"}, toolRepo{gitDir: "h"}},
+		{"git", []string{"-C", "a", "--bare", "log"}, toolRepo{dir: "a", gitDir: abs("a")}},
+		{"git", []string{"--git-dir=g", "--bare"}, toolRepo{gitDir: "g"}},
+		{"git", []string{"log", "-C", "a"}, toolRepo{}},
+		{"git", []string{"--", "-C", "a"}, toolRepo{}},
+		{"git", []string{"-C"}, toolRepo{}},
+		{"tig", []string{"-C", "a", "-C", "b", "status"}, toolRepo{dir: filepath.Join("a", "b")}},
+		{"tig", []string{"status", "-C", "a"}, toolRepo{}},
+		{"lazygit", []string{"-p", "a"}, toolRepo{dir: abs("a"), workTree: abs("a"), gitDir: filepath.Join(abs("a"), ".git")}},
+		{"lazygit", []string{"status", "--path=" + other}, toolRepo{dir: other, workTree: other, gitDir: filepath.Join(other, ".git")}},
+		{"lazygit", []string{"-g", "g", "-w", "w"}, toolRepo{gitDir: abs("g"), dir: abs("w"), workTree: abs("w")}},
+		{"gh", []string{"-C", "a"}, toolRepo{}},
+	}
+	for _, c := range cases {
+		if got := toolRepoOf(c.tool, c.args); got != c.want {
+			t.Errorf("toolRepoOf(%s, %q) = %+v, want %+v", c.tool, c.args, got, c.want)
+		}
+	}
+}
+
+// git's -C options end where a chdir per -C ends, so raw takes that folder's account.
+// On Windows that takes in C:foo and \foo after another -C. 2026112017135400.
+func TestToolRepoOfFollowsChdir(t *testing.T) { // [dfnev]
+	t.Setenv("GIT_DIR", "")
+	root := t.TempDir()
+	for _, dir := range []string{"a/b", "c", "top/foo"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := filepath.Join(root, "top")
+	t.Chdir(start)
+	vol := filepath.VolumeName(root)
+	rooted := root[len(vol):]
+	seqs := [][]string{
+		{".."}, {"..", "c"}, {"..", "a", "b"}, {filepath.Join(root, "a"), "b"}, {"..", filepath.Join(root, "c")}, {"foo", "..", "foo"},
+	}
+	if vol != "" {
+		seqs = append(seqs,
+			[]string{vol + "foo"}, []string{"..", vol + "top"}, []string{"..", vol + "c"}, []string{"..", "a", vol}, []string{vol + "foo", vol + ".."},
+			[]string{"..", filepath.Join(rooted, "top", "foo")}, []string{"foo", filepath.Join(rooted, "c")}, []string{vol + "..", filepath.Join(rooted, "a"), "b"},
+		)
+	}
+	where := func(dirs ...string) string {
+		t.Helper()
+		defer func() {
+			if err := os.Chdir(start); err != nil {
+				t.Fatal(err)
+			}
+		}()
+		for _, d := range dirs {
+			if err := os.Chdir(d); err != nil {
+				return "<" + err.Error() + ">"
+			}
+		}
+		wd, err := os.Getwd()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return wd
+	}
+	for _, seq := range seqs {
+		var args []string
+		for _, d := range seq {
+			args = append(args, "-C", d)
+		}
+		r := toolRepoOf("git", append(args, "status"))
+		want := where(seq...)
+		if strings.HasPrefix(want, "<") {
+			t.Fatalf("git %q leads nowhere: %s", args, want)
+		}
+		if got := where(r.dir); got != want {
+			t.Errorf("git %q: toolRepoOf gives %q, which is %s, but git would be in %s", args, r.dir, got, want)
+		}
+		if r = toolRepoOf("tig", append(args, "status")); where(r.dir) != where(seq...) {
+			t.Errorf("tig %q: toolRepoOf gives %q", args, r.dir)
+		}
+	}
+}
+
+// A batch file is told by its extension alone, in any case, and only on Windows,
+// where cmd runs it. The refusal for a tool found only as one names it.
+func TestBatchFile(t *testing.T) { // [dfhmh]
+	for name, want := range map[string]bool{
+		"git.bat": true, "git.BAT": true, "git.cmd": true, "git.Cmd": true,
+		"git": false, "git.exe": false, "git.batch": false, "git.bat.exe": false, "bat": false, "cmd": false,
+	} {
+		if got := batchName(filepath.Join("dir", name)); got != want {
+			t.Errorf("%s: got %v", name, got)
+		}
+		if got := batchFile(name); got != (want && runtime.GOOS == "windows") {
+			t.Errorf("%s on %s: got %v", name, runtime.GOOS, got)
+		}
+	}
+	err := notInPath("git", nil, []string{"/a/git.bat", "/b/git.cmd"})
+	if err == nil || !strings.Contains(err.Error(), "'/a/git.bat', '/b/git.cmd' are batch files") {
+		t.Errorf("two: %v", err)
+	}
+	err = notInPath("git", []string{"/c/git"}, []string{"/a/git.bat"})
+	if err == nil || !strings.Contains(err.Error(), "'/c/git' is "+meName+" itself. '/a/git.bat' is a batch file") {
+		t.Errorf("with ours: %v", err)
+	}
+	if err = notInPath("git", nil, nil); err == nil || err.Error() != "Not found in path: git" {
+		t.Errorf("neither: %v", err)
+	}
+}
+
+// git reads a relative GIT_DIR or GIT_WORK_TREE from the folder -C takes it to, so from a subfolder topGit named no repo, and the unstage after git add --all failed with the dropped submodule still staged. GIT_INDEX_FILE is read from the top either way, so it stays as given. No git run with -C on the top goes around topGit (2026120718074483).
+func TestTopGitReadsRelativeGitDir(t *testing.T) { // [dgb31]
+	for _, file := range binarySources(t) {
+		src, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := strings.Count(string(src), `"-C", a.workTop`); n > 0 && filepath.Base(file) != "exec.go" {
+			t.Errorf("%s runs git -C on the top %d times outside topGit", file, n)
+		}
+	}
+	_, clone := gittest.Repo(t)
+	sub := filepath.Join(clone, "d")
+	if err := os.Mkdir(sub, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(clone, "top.txt"), []byte("t\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Git(t, clone, "add", "top.txt")
+	gittest.Git(t, clone, "commit", "-q", "-m", "top")
+	t.Chdir(sub)
+	want, _ := os.Stat(clone)
+	for _, tc := range []struct{ gitDir, workTree string }{
+		{"../.git", ".."},
+		{filepath.Join(clone, ".git"), ".."},
+		{"../.git", clone},
+	} {
+		t.Setenv("GIT_DIR", tc.gitDir)
+		t.Setenv("GIT_WORK_TREE", tc.workTree)
+		t.Setenv("GIT_INDEX_FILE", ".git/index")
+		a := newApp(newPrinter())
+		if err := a.enterRepo(); err != nil || a.workTop == "" {
+			t.Fatalf("GIT_DIR=%s GIT_WORK_TREE=%s: enterRepo: top %q, %v", tc.gitDir, tc.workTree, a.workTop, err)
+		}
+		top, ok := a.topOutOK("rev-parse", "--show-toplevel")
+		if got, err := os.Stat(top); !ok || err != nil || !os.SameFile(got, want) {
+			t.Errorf("GIT_DIR=%s GIT_WORK_TREE=%s: topGit read %q, want %s", tc.gitDir, tc.workTree, top, clone)
+		}
+		if out, ok := a.topOutOK("ls-files", "--", "top.txt"); !ok || out == "" {
+			t.Errorf("GIT_DIR=%s GIT_WORK_TREE=%s: topGit read no index: %q", tc.gitDir, tc.workTree, out)
+		}
+		if err := a.stepTop("cat-file", "-e", "HEAD:top.txt"); err != nil {
+			t.Errorf("GIT_DIR=%s GIT_WORK_TREE=%s: stepTop: %v", tc.gitDir, tc.workTree, err)
+		}
+	}
+}
+
+func TestOtherGitLeavesThisRepo(t *testing.T) { // [dg6b0]
+	gittest.Isolate(t)
+	here, other := t.TempDir(), t.TempDir()
+	for _, dir := range []string{here, other} {
+		if out, err := toolCmd("git", "init", "-q", dir).CombinedOutput(); err != nil {
+			t.Fatalf("git init %s: %v %s", dir, err, out)
+		}
+	}
+	// The list follows git's own, so a variable a newer or older git lists fails here. Read before the super prefix below, which stops git 2.39's rev-parse.
+	listed := runLines("git", "rev-parse", "--local-env-vars")
+	if !slices.Contains(listed, "GIT_DIR") {
+		t.Errorf("git rev-parse --local-env-vars gave %q", listed)
+	}
+	for _, name := range listed {
+		if name != "GIT_CONFIG_PARAMETERS" && name != "GIT_CONFIG_COUNT" && !slices.Contains(repoEnvVars, name) {
+			t.Errorf("repoEnvVars lacks %s", name)
+		}
+	}
+	t.Setenv("GIT_DIR", filepath.Join(here, ".git"))
+	t.Setenv("GIT_WORK_TREE", here)
+	t.Setenv("GIT_INDEX_FILE", filepath.Join(here, ".git", "index"))
+	t.Setenv("GIT_CONFIG_PARAMETERS", "'gitsby.probe'='kept'")
+	// Before 2.40 git dies on most commands with this set. Newer git ignores it.
+	t.Setenv("GIT_INTERNAL_SUPER_PREFIX", "sub/")
+	gitDir, ok := otherOutOK(other, "rev-parse", "--absolute-git-dir")
+	want, _ := os.Stat(filepath.Join(other, ".git"))
+	if got, err := os.Stat(gitDir); !ok || err != nil || !os.SameFile(got, want) {
+		t.Errorf("otherGit read %q, want %s/.git", gitDir, other)
+	}
+	if got := otherOut(other, "config", "gitsby.probe"); got != "kept" {
+		t.Errorf("otherGit dropped the -c settings: got %q", got)
+	}
+	got := withoutRepoEnv([]string{"GIT_DIR=x", "git_dir=y", "GIT_DIRX=z", "GIT_INTERNAL_SUPER_PREFIX=p", "GIT_CONFIG_COUNT=1"})
+	want2 := []string{"git_dir=y", "GIT_DIRX=z", "GIT_CONFIG_COUNT=1"}
+	if runtime.GOOS == "windows" {
+		want2 = want2[1:]
+	}
+	if !slices.Equal(got, want2) {
+		t.Errorf("withoutRepoEnv = %q, want %q", got, want2)
 	}
 }

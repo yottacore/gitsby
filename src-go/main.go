@@ -1,5 +1,5 @@
 // gitsby, compiled. Built out against cicd/test.bash from the first commit, and now
-// carrying the whole command surface. Argument parsing, the gates every command passes
+// has the whole command surface. Argument parsing, the gates every command passes
 // through, and the state -> plan -> confirm -> run -> state frame the mutating ones share.
 
 // Copyright © 2026 Jim Collier [ID: 2უNაɘ«҂թȹɤξπ๙¿ձϖ]
@@ -13,9 +13,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/yottacore/gitsby/internal/kit/tty"
 )
 
 const meName = "gitsby"
@@ -36,6 +39,13 @@ const (
 )
 
 func main() {
+	// Before anything prints: git reads this one's stdout as a credential answer.
+	if ghCredential(os.Args[1:], os.Stdin, os.Stdout) {
+		return
+	}
+	if code, took := ghTelemetry(os.Args[1:], os.Stdin); took {
+		os.Exit(code)
+	}
 	out := newPrinter()
 	if err := borrowedName(os.Args[0]); err != nil {
 		os.Exit(reportExit(out, err))
@@ -52,7 +62,7 @@ func borrowedName(argv0 string) error {
 	base := filepath.Base(argv0)
 	name := strings.TrimSuffix(strings.ToLower(base), ".exe")
 	if slices.Contains(rawTools, name) || name == "tea-cli" {
-		return usagef("Started as '%s', which is the name of a tool '%s raw %s' runs. Rename or remove that link or copy, and run %s by its own name.", base, meName, name, meName)
+		return usagef("Started as '%s', which is the name of a tool '%s' runs. Rename or remove that link or copy, and run %s by its own name.", base, pasteLine(runtime.GOOS, meName+" raw", name), meName)
 	}
 	return nil
 }
@@ -85,6 +95,12 @@ func run(out *printer, argv []string) error {
 	}
 	switch strings.ToLower(argv[0]) {
 	case "-h", "--help", "help":
+		// 'help br create' asks about br create, as '-h' after it does.
+		if block := helpFor(argv[1:]); block != nil {
+			a.printCmdHelp(block)
+			out.clean("")
+			return nil
+		}
 		a.printHelp()
 		return nil
 	case "-v", "--ver", "--version", "version":
@@ -136,6 +152,10 @@ func run(out *printer, argv []string) error {
 	if err := a.settleAccount(); err != nil {
 		return err
 	}
+	// Before the fetch, which a refused run doesn't need.
+	if err := a.refusePendingOp(); err != nil {
+		return err
+	}
 	a.freshenRemote()
 	if err := a.settleBranchNames(); err != nil {
 		return err
@@ -172,7 +192,11 @@ func (a *app) settleCommand(argv []string) error {
 	if info != "" {
 		switch info {
 		case "help":
-			a.printHelp()
+			if block := helpFor(argv); block != nil {
+				a.printCmdHelp(block)
+			} else {
+				a.printHelp()
+			}
 		case "about":
 			a.printAbout()
 		case "donate":
@@ -199,7 +223,7 @@ func (a *app) settleCommand(argv []string) error {
 	if a.cmd, err = sortCommand(a.cmd, &a.opt); err != nil {
 		return err
 	}
-	if err := checkStagedFlag(a.cmd, a.opt); err != nil {
+	if err := checkOptionsUsed(typedName(a.cmd), a.opt); err != nil {
 		return err
 	}
 	// Whether -q was typed, captured before the rule below writes the same field -
@@ -208,7 +232,8 @@ func (a *app) settleCommand(argv []string) error {
 	// No tty = nobody to answer a prompt. Read-only commands just go quiet;
 	// mutating ones fail closed (require an explicit -q) so piped/cron input can't
 	// silently auto-confirm.
-	if !isTTY(os.Stdin) {
+	// A terminal, not just a character device, since /dev/null is one and has to fail closed too.
+	if !tty.IsTerminal(os.Stdin) {
 		if a.cmd.mutating && !a.opt.quiet {
 			return usagef("No terminal to confirm on; re-run with -q to proceed without prompts.")
 		}
@@ -222,21 +247,25 @@ func (a *app) settleCommand(argv []string) error {
 	return nil
 }
 
-// enterRepo settles whether we are inside a work tree, and refuses the commands
-// that need one. Every command does - except the repo ones: clone works anywhere,
-// and create/connect exist precisely to turn a plain directory into one.
-// 'whoami' too: which account a folder belongs to is worth asking before there
-// is a repo in it.
+// enterRepo settles whether we are inside a work tree, and refuses the commands that
+// need one. clone, create, connect and whoami don't.
 func (a *app) enterRepo() error {
-	// One call, four answers. The exit code is no use here: rev-parse answers all
-	// of these in text and exits zero either way, so success says only that we are
-	// somewhere git understands - which a bare repo and the .git directory itself
-	// both are, and neither is a place where any of this means anything. A bare one
-	// answers true to --is-inside-git-dir as well, so it has to be named first.
-	// The top level comes fourth, for folder matching. Outside a work tree git
-	// refuses that one and exits nonzero after printing the other three, so the
-	// output is read whatever the exit code says.
-	out, _ := toolCmd("git", "rev-parse", "--is-inside-work-tree", "--is-inside-git-dir", "--is-bare-repository", "--show-toplevel").Output()
+	// One call, 4 answers, read from the text, since rev-parse exits 0 in a bare repo or
+	// .git too, and nonzero outside a work tree after printing the first 3. Bare goes
+	// first. In a work tree the same call also locates what a stopped operation leaves
+	// behind, which saves pendingOp a spawn.
+	args := []string{"rev-parse", "--is-inside-work-tree", "--is-inside-git-dir", "--is-bare-repository", "--show-toplevel"}
+	for _, name := range opFiles {
+		args = append(args, "--git-path", name)
+	}
+	// git reads its sparse patterns from here, so without the file add refuses and
+	// skips nothing, and refuseSparseAdd needs no spawn to say so.
+	args = append(args, "--git-path", "info/sparse-checkout")
+	// Where a submodule's git dir lives, so goneSubmodules can tell one from a repo made by hand.
+	args = append(args, "--git-path", "modules")
+	// Last, and shared by every worktree: where each linked one keeps its git dir.
+	args = append(args, "--git-path", "worktrees")
+	out, _ := toolCmd("git", args...).Output()
 	var answers []string
 	for _, line := range splitLines(string(out)) {
 		if line != "" {
@@ -244,10 +273,11 @@ func (a *app) enterRepo() error {
 		}
 	}
 	top := ""
-	if len(answers) == 4 && answers[0] == "true" {
-		top, answers = answers[3], answers[:3]
+	if n := len(opFiles); len(answers) == 7+n && answers[0] == "true" {
+		top, a.opPaths, a.sparseFile, a.modulesDir, a.worktreesDir, answers = answers[3], answers[4:4+n], answers[4+n], answers[5+n], answers[6+n], answers[:3]
 	}
-	a.git.contextDir.set(topOrWorkingDir(top))
+	a.workTop = top
+	a.git.contextDir.set(contextOf(top))
 	if len(answers) == 3 {
 		if answers[2] == "true" {
 			return usagef("This is a bare repository: no working tree, so there is nothing here to commit, switch or push. Work in a clone of it instead.")
@@ -264,20 +294,16 @@ func (a *app) enterRepo() error {
 	return usagef("Not inside a git repository. Change to a git project directory first.")
 }
 
-// settleAccount points this run at the account whose folder this is, before
-// anything reaches the network: the fetch afterwards authenticates, so getting
-// this wrong here gets it wrong for the whole command. It also validates
-// --config/GITSBY_CONFIG, so it stays ahead of every other refusal - the same
-// contract the scripts keep.
+// settleAccount points this run at the folder's account before anything reaches the
+// network. It also checks --config and GITSBY_CONFIG, so it stays ahead of every other
+// refusal.
 func (a *app) settleAccount() error {
 	acctDir, acctURL := a.contextDir(), a.originURL()
 	switch {
 	case a.cmd.name == "repo-clone":
-		// The clone lands somewhere else, and it is that folder's rules that pick the
-		// account - not the rules for whatever repo the cwd happens to sit inside.
-		// Nothing stands in for them here: the owner of the repo being cloned is no
-		// evidence it is ours, which is the whole difference between fetching a copy
-		// of something and owning it. Unresolved leaves gh on its own account.
+		// A clone's account comes from its destination's rules. The owner of the repo
+		// being cloned is no evidence it's ours, so unresolved leaves gh on its own
+		// account.
 		acctDir, acctURL = absDir(a.cloneDestDir()), ""
 	case acctURL == "" && (a.cmd.name == "repo-create" || a.cmd.name == "repo-connect") && a.cmd.arg != "":
 		// These have no origin to read an owner from, but the repo they are about to
@@ -309,11 +335,9 @@ func (a *app) freshenRemote() {
 	a.fetchRemote()
 }
 
-// settleBranchNames resolves the two branch names every command downstream hands
-// git. They can't change mid-command, so they settle once, post-fetch so
-// origin/HEAD is fresh. status, whoami and br list run without a resolvable
-// default branch on purpose: they mutate nothing and are the commands you run to
-// see what is wrong, so they report "unknown" instead of refusing.
+// settleBranchNames resolves the 2 branch names once, after the fetch. status, whoami
+// and br list say "unknown" with no default branch, since they're how you see what's
+// wrong.
 func (a *app) settleBranchNames() error {
 	if !a.inRepo {
 		return nil
@@ -348,7 +372,7 @@ func (a *app) needsConfirmableBranch() bool {
 	return !strings.HasPrefix(a.cmd.name, "repo-") && !strings.HasPrefix(a.cmd.name, "account-")
 }
 
-// preflight is every refusal that has to land before a plan is shown: the
+// preflight is every refusal that has to come before a plan is shown: the
 // commands that exist to publish and can't, the ones whose argument is wrong, and
 // the ones whose work is decided up front.
 func (a *app) preflight() error {
@@ -369,15 +393,14 @@ func (a *app) preflight() error {
 		if err := a.requireOnline("sync", "Offline, '"+meName+" pullcom' skips the pull and just commits; run '"+meName+" sync' when you are back online."); err != nil {
 			return err
 		}
-		// Nobody is there to read the warning, so -q refuses instead.
-		if a.opt.quiet && a.directPush() {
-			return usagef("%s Nothing was done. Re-run with --direct if that is intended, or move the work to a branch with '%s br create <branch-name>'.", a.directPushText(), meName)
+		if err := a.refuseDirectPush(); err != nil {
+			return err
 		}
 	case "release":
 		// With no remote at all the check below never trips - there is nothing to find
 		// unreachable - and the tag would be cut, pushed nowhere, and reported as done.
 		if !a.hasOrigin() {
-			return usagef("No 'origin' remote, and a release nobody can fetch isn't one. Connect one first: %s repo connect <url | owner/name>", meName)
+			return usagef("No 'origin' remote, and a release nobody can fetch isn't one. Connect one first: %s repo connect <url>, or <owner/name> for a GitHub repo.", meName)
 		}
 		if err := a.requireOnline("release", "A release nobody can fetch isn't one."); err != nil {
 			return err
@@ -388,6 +411,10 @@ func (a *app) preflight() error {
 				return err
 			}
 		}
+	}
+	// Ahead of release's and pr's own checks, which read origin's branches.
+	if err := a.refuseNarrowFetch(); err != nil {
+		return err
 	}
 	// The release version resolves up front so the preview and the command agree,
 	// and so bad input dies early.
@@ -416,6 +443,21 @@ func (a *app) preflight() error {
 	if err := a.preflightBranch(); err != nil {
 		return err
 	}
+	if err := a.refuseHeldBranch(); err != nil {
+		return err
+	}
+	if err := a.refusePlannedPushes(); err != nil {
+		return err
+	}
+	if err := a.refuseGoneBranch(); err != nil {
+		return err
+	}
+	if err := a.refuseMergePushesOwn(); err != nil {
+		return err
+	}
+	if err := a.refuseSparseAdd(); err != nil {
+		return err
+	}
 	return a.stagedPreflight()
 }
 
@@ -425,37 +467,125 @@ func (a *app) preflightBranch() error {
 	switch a.cmd.name {
 	case "br-create":
 		if a.cmd.arg == "" {
-			return syntaxUsage("No branch name given.", "br create <new branch name>",
-				placeholder{"<new branch name>", "The branch to create off " + mergeTargetLabel + ", e.g. login-form."})
+			return usageOf("br create").refuse("No branch name given.")
 		}
-		return a.checkNewBranchName(a.cmd.arg)
+		if err := a.checkNewBranchName(a.cmd.arg); err != nil {
+			return err
+		}
+		return a.refuseUnbornBase(a.mergeTarget())
 	case "br-hotfix":
 		if a.cmd.arg == "" {
-			return syntaxUsage("No name given.", "br hotfix <name>",
-				placeholder{"<name>", "The fix's branch name, e.g. crash-on-start. It is created as hotfix/<name>, off the default branch."})
+			return usageOf("br hotfix").refuse("No name given.")
 		}
 		// The prefix is the marker, so put it on ourselves - and accept it if the user
 		// typed it.
 		a.cmd.arg = "hotfix/" + strings.TrimPrefix(a.cmd.arg, "hotfix/")
-		return a.checkNewBranchName(a.cmd.arg)
+		if err := a.checkNewBranchName(a.cmd.arg); err != nil {
+			return err
+		}
+		return a.refuseUnbornBase(a.defaultBranch())
 	case "br-merge":
 		// Merging ends in 'git branch -d', so a leftover main/master must be refused
 		// here for the same reason br prune never lists one - and up front, not after a
 		// destructive plan was shown.
 		if a.isProtectedBranch("") {
+			// On the default branch, with origin's dev lacking it, as after a hotfix run that stopped short of its back-merge, the merge the other way is what's owed.
+			if cur, dev := a.currentBranch(), a.mergeTarget(); cur == a.defaultBranch() && cur != dev && a.branchExistsRemote(cur) && a.branchExistsRemote(dev) && !runOK("git", "merge-base", "--is-ancestor", "refs/remotes/origin/"+cur, "refs/remotes/origin/"+dev) {
+				return usagef("'%s' is a protected branch; landing it would delete it. But '%s' doesn't have all of it, as after a hotfix that never merged back. Merge it there:\n  %s\n  %s", cur, dev, pasteLine(runtime.GOOS, "git checkout", dev), pasteLine(runtime.GOOS, "git merge --no-ff", "origin/"+cur))
+			}
 			return usagef("'%s' is a protected branch; landing it would delete it. Run this from a work branch instead.", a.currentBranch())
+		}
+		if err := a.refuseUnrelatedMerge(); err != nil {
+			return err
+		}
+		// Its delete names the branch the park push goes to. Ahead of refusePlannedPushes,
+		// since after its 'sync --direct' the delete would still name dev.
+		if a.hasOrigin() {
+			if _, err := a.parkHead(a.currentBranch()); err != nil {
+				return err
+			}
 		}
 	case "br-switch":
 		if a.cmd.arg != "" && !a.branchExistsLocal(a.cmd.arg) && !a.branchExistsRemote(a.cmd.arg) {
-			return usagef("No branch '%s' locally or on origin. To create it: %s br create %s", a.cmd.arg, meName, a.cmd.arg)
+			if a.hasOrigin() && !a.fetchSees(a.cmd.arg) {
+				return narrowFetchRefusal("whether origin has a '" + a.cmd.arg + "'")
+			}
+			if strings.HasPrefix(a.cmd.arg, "-") {
+				return usagef("No branch '%s' locally or on origin, and a branch name can't start with a dash.", a.cmd.arg)
+			}
+			return usagef("No branch '%s' locally or on origin. To create it: %s", a.cmd.arg, pasteLine(runtime.GOOS, meName+" br create", a.cmd.arg))
+		}
+		// After '--' the target can start with a dash, and checkout would read it as an
+		// option. One made by raw git or a clone exists, so it gets past the check above.
+		if err := refuseOptionShapedRefs(a.cmd.arg); err != nil {
+			return err
 		}
 		// Refusing a dirty protected branch belongs here too, before the plan is shown
 		// and confirmed.
-		if a.currentBranch() != a.switchTarget() && a.isProtectedBranch("") && runOut("git", "status", "--porcelain") != "" {
+		if a.currentBranch() != a.switchTarget() && a.isProtectedBranch("") && a.treeDirty() {
 			return usagef("Working tree has changes on '%s'; won't auto-commit to a protected branch. Carry them to a new branch (%s br create <name>), or commit them here deliberately (%s pullcom) first.", a.currentBranch(), meName, meName)
 		}
+		// A clean one can still be ahead, and the park push would send that.
+		return a.refuseDirectPush()
 	}
 	return nil
+}
+
+// refuseUnbornBase: br create and br hotfix start the new branch at the base's
+// commit. When the run stands on the base and it has no commit yet, 'checkout -b'
+// only renames the unborn branch, and the push of HEAD then fails. Origin having
+// one doesn't help, since standing on the base skips the checkout.
+func (a *app) refuseUnbornBase(base string) error {
+	if base == "" || a.branchExistsLocal(base) {
+		return nil
+	}
+	if base != a.currentBranch() {
+		if a.branchExistsRemote(base) {
+			return nil
+		}
+		return usagef("No branch '%s' locally or on origin, so there is nothing to start '%s' from.", base, a.cmd.arg)
+	}
+	switch {
+	case a.branchExistsRemote(base):
+		return usagef("'%s' has no commits here yet, so there is nothing to start '%s' from. Origin has one; bringing it here is raw-git territory.", base, a.cmd.arg)
+	case a.hasOrigin():
+		return usagef("'%s' has no commits yet, so there is nothing to start '%s' from. Publish the first commit with: %s repo connect", base, a.cmd.arg, meName)
+	}
+	return usagef("'%s' has no commits yet, so there is nothing to start '%s' from. Make the first commit with: %s pullcom", base, a.cmd.arg, meName)
+}
+
+// refuseUnrelatedMerge: git won't merge a branch that shares no commit with its
+// target, and it says so only after the park push and the checkout, which leaves
+// the run on the target. An unborn branch's first commit starts a history of its
+// own. The target is read where the merge will find it: the local branch, else
+// origin's, which the checkout tracks. With neither, the checkout's own error says so.
+func (a *app) refuseUnrelatedMerge() error {
+	branch := a.currentBranch()
+	if branch == "" { // detached, refused once the state is shown
+		return nil
+	}
+	target := a.branchTarget(branch)
+	refs := a.branchRefs()
+	targetRef := "refs/heads/" + target
+	if refs.tip[targetRef] == "" {
+		targetRef = "refs/remotes/origin/" + target
+	}
+	if refs.tip[targetRef] == "" {
+		return nil
+	}
+	if refs.tip["refs/heads/"+branch] == "" {
+		return usagef("'%s' has no commits yet, so its first would share no history with '%s', and git won't merge that. Nothing was done. To start it from '%s' with the work so far: %s, then %s",
+			branch, target, target, pasteLine(runtime.GOOS, "git switch", target), pasteLine(runtime.GOOS, meName+" br create", branch))
+	}
+	if runOK("git", "merge-base", "refs/heads/"+branch, targetRef) {
+		return nil
+	}
+	// A shallow clone can cut off the commit they share, and git refuses the same way.
+	if runOut("git", "rev-parse", "--is-shallow-repository") == "true" {
+		return usagef("'%s' shares no history with '%s' in this shallow clone, so git won't merge it. Nothing was done. Fetch the rest first: git fetch --unshallow", branch, target)
+	}
+	return usagef("'%s' shares no history with '%s', so git won't merge it. Nothing was done. Joining unrelated histories is raw-git territory: git merge --no-ff --allow-unrelated-histories",
+		branch, target)
 }
 
 // settleTarget resolves what each remaining command is about to act on, before
@@ -493,17 +623,18 @@ func (a *app) settleTarget() (bool, error) {
 		return a.settleRepoClone()
 	case "repo-create", "repo-connect":
 		// Resolve what we're publishing to before the preview, so the plan is real.
-		return false, a.settleRepoConnect()
+		if err := a.settleRepoConnect(); err != nil {
+			return false, err
+		}
+		// Its push onto an origin already set is known only now. It commits first.
+		return false, a.refusePlannedPushes()
 	}
 	return false, nil
 }
 
-// settleGh works out which commands go through gh, which of those WRITE through
-// it, and which url the ssh identity should be read from. For pr that's the origin
-// we already have. repo create and connect have no origin yet - but the one they
-// are about to set is knowable, because gh never uses a host alias: it builds
-// 'git@github.com:owner/name.git' from its own protocol setting. So the identity
-// that repo will live with afterward can be checked before we start.
+// settleGh works out which commands go through gh, which of those write through it, and
+// which url to read the ssh identity from. repo create and connect build the one gh will
+// set.
 func (a *app) settleGh() error {
 	switch a.cmd.name {
 	case "whoami":
@@ -547,11 +678,8 @@ func (a *app) settleGh() error {
 			}
 		}
 	}
-	// Start the round trips here, all at once, and read each where it is used: in
-	// turn the identity block waited on the sum of them. Only where the answer is
-	// read: the identity block names gh's account, and a write compares against it.
-	// A bare 'pr' or 'pr <n>' prints neither. tea's answer is a local file, so it
-	// is simply asked.
+	// Start the round trips at once, and read each where it's used. Only where read: the
+	// identity block names gh's account, and a write compares against it.
 	if a.remote.isCommand && (a.remote.isWrite || a.identityWillPrint()) {
 		if a.remote.tool == toolGh {
 			a.askGhLoginAhead()
@@ -608,14 +736,9 @@ func (a *app) identityGate() (identityMismatch, error) {
 			return found, usagef("%s Nothing was done. Re-run with --any-identity if that is intended.", found.text)
 		}
 	}
-	// The same question for the commands that push with git rather than write
-	// through a git host CLI - 'sync' above all, which sends your work to a remote and
-	// compared nothing at all. Asked of the account's login ON THIS HOST: 'ghAccount'
-	// is a GitHub login and says nothing about who you are anywhere else, so keying
-	// this on it alone left every non-GitHub account uncompared. Only for an account
-	// that was CONFIGURED or asked for: one inferred from the remote's owner says
-	// nothing about who you are, and would fire for every single-account user cloning
-	// somebody else's repo.
+	// The same check for commands that push with git, sync above all. Asked of the login
+	// on this host, and only for a configured or asked-for account, not one taken from
+	// the owner.
 	acctWho := a.accountWho(a.originHost())
 	if !a.pushesToRemote() || a.opt.anyIdentity || found.text != "" ||
 		acctWho == "" || (!a.acct.explicit && a.acct.name == "") {
@@ -669,7 +792,7 @@ func (a *app) runMutating(mismatch identityMismatch) error {
 	// on its own terms.
 	if !strings.HasPrefix(a.cmd.name, "repo-") && a.isOffline() {
 		a.out.clean("")
-		a.out.clean("WARNING: remote unreachable - nothing will be pushed; the work stays local.")
+		a.out.clean("WARNING: Remote unreachable - nothing will be pushed; the work stays local.")
 	}
 	// Last thing before the prompt, so it can't scroll away above the plan.
 	if mismatch.text != "" {
@@ -684,12 +807,22 @@ func (a *app) runMutating(mismatch identityMismatch) error {
 		}
 		a.out.clean("  Continue only if that is what you mean. (--any-identity silences this.)")
 	}
-	if !a.opt.quiet && a.directPush() {
-		a.out.clean("")
-		a.out.warn("WARNING: " + a.directPushText())
-		a.out.warn("  To keep it off '" + a.currentBranch() + "', answer n and run '" + meName + " br create <branch-name>'. (The '--direct' flag silences this warning.)")
-	}
 	if !a.opt.quiet {
+		if push, committed := a.directPush(); push {
+			a.out.clean("")
+			a.out.warn("WARNING: " + a.directPushText())
+			a.out.warn("  To keep it off '" + a.directTarget() + "', answer n and run " + a.keepOffText(committed) + ". (The '--direct' flag silences this warning.)")
+		}
+		if target := a.mergePushesOwn(); target != "" {
+			a.out.clean("")
+			a.out.warn("WARNING: " + a.ownPushText(target))
+			a.out.warn("  To keep them off '" + target + "', answer n and run " + a.ownPushOff(target) + ". To push them as they are first, run " + a.ownPushOn(target) + ".")
+		}
+		if gone := a.pushesGoneBranch(); gone != "" {
+			a.out.clean("")
+			a.out.warn("WARNING: " + a.goneBranchText(gone))
+			a.out.warn("  To leave it gone, answer n and run " + a.goneBranchLeave() + ". ('git branch --unset-upstream' first publishes it as new, without this warning.)")
+		}
 		a.out.clean("")
 		if !a.out.confirm("Continue? (y|n): ") {
 			a.out.status("User aborted.")
@@ -707,7 +840,7 @@ func (a *app) runMutating(mismatch identityMismatch) error {
 		// nothing
 	case a.cmd.name == "repo-clone":
 		// the after-status would show the wrong (current) directory
-		a.out.status("Cloned into '" + a.cloneDirShown() + "'.")
+		a.out.statusNotes("Cloned.", noteLines("File", a.cloneDirShown()))
 	default:
 		a.showStatus(false)
 	}
@@ -719,7 +852,7 @@ func (a *app) runMutating(mismatch identityMismatch) error {
 
 // showBeforeState leads the plan with what the repo looks like now. clone, and
 // create/connect from a plain dir, have no repo state to show; a smaller header
-// stands in.
+// stands in. create/connect list what they publish either way.
 func (a *app) showBeforeState() error {
 	switch {
 	case a.writesAccounts():
@@ -747,6 +880,9 @@ func (a *app) showBeforeState() error {
 			return errDetached()
 		}
 		a.showStatus(true)
+		if a.tgt.connectMode == "create" || a.tgt.connectMode == "add" {
+			a.showTreeToPublish()
+		}
 	}
 	return nil
 }
@@ -804,26 +940,27 @@ func (a *app) cmdPassthrough(tool string, args []string) error {
 	// Not findTool: a tool file whose run is already on the chain is a wrapper that
 	// started us, so the next one on PATH is the tool it wraps.
 	name, path := "", ""
-	var ours, passed []string
+	var ours, batch, passed []string
 	for _, try := range names {
-		found, skipped := walkTool(try, func(cand string) bool {
+		hit := walkTool(try, func(cand string) bool {
 			if rawOnChain(a.rawActive, rawEntry(try, cand, args)) {
 				passed = append(passed, cand)
 				return false
 			}
 			return true
 		})
-		ours = append(ours, skipped...)
-		if found != "" {
-			name, path = try, found
+		ours = append(ours, hit.ours...)
+		batch = append(batch, hit.batch...)
+		if hit.path != "" {
+			name, path = try, hit.path
 			break
 		}
 	}
 	if path == "" && len(passed) > 0 {
-		return usagef("Looping: '%s' is already running under a 'raw %s' above this one, and there's no other %s after it on PATH. A %s on PATH that calls '%s raw %s' does that.", strings.Join(passed, "', '"), tool, tool, tool, meName, tool)
+		return usagef("Looping: '%s' is already running under a 'raw %s' above this one, and there's no other %s after it on PATH. A %s on PATH that calls '%s' does that.", strings.Join(passed, "', '"), tool, tool, tool, pasteLine(runtime.GOOS, meName+" raw", tool))
 	}
 	if path == "" {
-		return notInPath(tool, ours)
+		return notInPath(tool, ours, batch)
 	}
 	chain, err := rawNest(a.rawActive, name, rawEntry(name, path, args))
 	if err != nil {
@@ -841,8 +978,20 @@ func (a *app) cmdPassthrough(tool string, args []string) error {
 	if err := setEnv(rawActiveVar, chain+" "+rawProbing); err != nil {
 		return err
 	}
+	// Read first, since a --config typed relative means the folder raw started in.
+	if err := a.cfg.load(a.opt); err != nil {
+		return err
+	}
+	// The account is the one of the repo the tool works in, which its -C or
+	// --git-dir can put somewhere else. Every git call the account work makes runs
+	// there. Left again before the handover, which reads those options itself.
+	leave := enterToolRepo(toolRepoOf(name, args))
+	defer leave()
 	if err := a.resolveAccount(a.contextDir(), a.originURL()); err != nil {
 		return err
+	}
+	if name == "gh" {
+		a.acct.ghArgs = args
 	}
 	if err := a.selectAccount(true); err != nil {
 		return err
@@ -850,36 +999,59 @@ func (a *app) cmdPassthrough(tool string, args []string) error {
 	warned := false
 	if !a.acct.bypassed {
 		switch tool {
+		case "gh":
+			if a.acct.ghElsewhere != "" && !a.opt.quiet {
+				a.out.errorf("not acting as the account: gh is pointed at %s, and the account's token is for %s", printable(a.acct.ghElsewhere), a.acct.credHost)
+				warned = true
+			}
+			if a.acct.ghStateHost != "" && !a.opt.quiet {
+				a.out.errorf("not acting as the account: %s, and the account's token is for %s", a.acct.ghStateHost, a.acct.credHost)
+				warned = true
+			}
+			if a.acct.ghToken {
+				args = ghScopeAuth(args, a.acct.ghAliases, strings.ToLower(a.acct.credHost))
+			}
 		case "tea", "tea-cli":
 			var err error
 			if warned, err = a.teaAsAccount(path); err != nil {
 				return err
 			}
 		case "glab":
-			gave, err := a.hostTokenEnv("GITLAB_TOKEN", "GITLAB_HOST")
-			if err != nil {
-				return err
+			gave, elsewhere := a.glabTokenEnv(args)
+			if elsewhere != "" && !a.opt.quiet {
+				a.out.errorf("not acting as the account: glab is pointed at %s, and the account's token is for %s", printable(elsewhere), a.acct.credHost)
+				warned = true
+			}
+			if a.acct.glabWhy != "" && !a.opt.quiet {
+				a.out.errorf("not acting as the account: %s, and the account's token is for %s", a.acct.glabWhy, a.acct.credHost)
+				warned = true
 			}
 			if gave {
 				args = glabScopeAuth(args, a.acct.credHost)
-				if err := a.glabRemoteHost(); err != nil {
-					return err
-				}
+				a.glabRemoteHost()
 			}
 		}
 	}
-	// One line, on stderr, so a pipeline reading stdout sees only the tool.
-	// Silence is what '-q' is for.
-	// The same test the identity block uses: a name inferred from the remote's owner
-	// is not a claim that we act as them, and saying so tells a single-account user
-	// about a feature they never asked for.
+	if name == "gh" {
+		readGhAliases(args)
+	}
+	// One line on stderr, so stdout holds only the tool. Not for a name taken from the
+	// remote's owner, the same test the identity block uses.
 	who := a.acct.ghWho
 	if who == "" {
 		who = a.accountWho(a.acct.credHost)
 	}
-	if !a.opt.quiet && !a.acct.bypassed && !warned && who != "" && a.accountDecidedSomething() {
-		a.out.errorf("acting as %s (from %s)", who, a.accountSourceText())
+	switch {
+	case a.opt.quiet || a.acct.bypassed || warned:
+	case a.acct.otherHost || a.acct.noToken:
+		// No token went anywhere, so the line says what the identity block's Account line says, not who it would have been (2026120313540119).
+		a.out.errorf("not acting as %s: %s (from %s)", a.accountSubject(), a.rawUnappliedText(), a.acct.source)
+	case who != "" && a.accountDecidedSomething():
+		a.out.errorf("acting as %s (from %s)", who, a.acct.source)
 	}
+	// Back in the folder raw started in, which the chain entry and the tool's own
+	// relative paths are measured from.
+	leave()
 	// For the arguments handed over, which glab's may not be, so a wrapper's raw
 	// finds its run on the chain.
 	if chain, err = rawNest(a.rawActive, name, rawEntry(name, path, args)); err != nil {
@@ -889,6 +1061,158 @@ func (a *app) cmdPassthrough(tool string, args []string) error {
 		return err
 	}
 	return a.handover(name, path, args)
+}
+
+// toolRepo is where a raw tool's own options say it works: the folder its -C
+// options lead to, and a git dir and work tree given as options. Empty where they
+// say nothing.
+type toolRepo struct{ dir, gitDir, workTree string }
+
+// gitArgOpts are git's options before the command that take the next word as their
+// value when no '=' joins it.
+var gitArgOpts = map[string]bool{"-C": true, "-c": true, "--git-dir": true, "--work-tree": true, "--namespace": true, "--config-env": true, "--super-prefix": true, "--attr-source": true}
+
+// toolRepoOf reads those options the way the tool does. git takes them up to its
+// command, each -C from where the last one left it, and a relative git dir or work
+// tree from the last -C. tig takes -C only first. lazygit takes its own anywhere,
+// relative to where it started.
+func toolRepoOf(tool string, args []string) toolRepo {
+	var r toolRepo
+	switch tool {
+	case "git":
+		for i := 0; i < len(args) && strings.HasPrefix(args[i], "-") && args[i] != "--"; i++ {
+			name, value, joined := args[i], "", false
+			if strings.HasPrefix(name, "--") {
+				name, value, joined = strings.Cut(name, "=")
+			}
+			if gitArgOpts[name] && !joined {
+				if i+1 >= len(args) {
+					break
+				}
+				i++
+				value = args[i]
+			}
+			switch name {
+			case "-C":
+				// git skips an empty one.
+				if value != "" {
+					r.dir = joinDir(r.dir, value)
+				}
+			case "--git-dir":
+				r.gitDir = value
+			case "--work-tree":
+				r.workTree = value
+			case "--bare":
+				// The folder git is in at that point, unless a git dir is already given.
+				if r.gitDir == "" && os.Getenv("GIT_DIR") == "" {
+					r.gitDir, _ = filepath.Abs(joinDir(r.dir, ".")) // empty when no folder can be named, as git would fail too
+				}
+			}
+		}
+	case "tig":
+		for i := 0; i+1 < len(args) && args[i] == "-C"; i += 2 {
+			r.dir = joinDir(r.dir, args[i+1])
+		}
+	case "lazygit":
+		for i := 0; i < len(args) && args[i] != "--"; i++ {
+			name, value, joined := strings.Cut(args[i], "=")
+			switch name {
+			case "-p", "--path", "-w", "--work-tree", "-g", "--git-dir":
+			default:
+				continue
+			}
+			if !joined {
+				if i+1 >= len(args) {
+					break
+				}
+				i++
+				value = args[i]
+			}
+			abs, err := filepath.Abs(value)
+			if err != nil {
+				continue
+			}
+			switch name {
+			case "-p", "--path":
+				r.dir, r.workTree, r.gitDir = abs, abs, filepath.Join(abs, ".git")
+			case "-w", "--work-tree":
+				r.dir, r.workTree = abs, abs
+			default:
+				r.gitDir = abs
+			}
+		}
+	}
+	return r
+}
+
+// joinDir is where a chdir to next ends up from dir, as git's -C does it.
+func joinDir(dir, next string) string {
+	if dir == "" || filepath.IsAbs(next) {
+		return next
+	}
+	// Windows only: C:foo is from that drive's folder, and \foo from the root of the
+	// drive git is on by then. Neither is under dir.
+	vol := filepath.VolumeName(next)
+	if vol == "" && (next == "" || !os.IsPathSeparator(next[0])) {
+		return filepath.Join(dir, next)
+	}
+	base, err := filepath.Abs(dir)
+	if err != nil {
+		return next
+	}
+	switch baseVol := filepath.VolumeName(base); {
+	case vol == "":
+		return baseVol + next
+	case strings.EqualFold(vol, baseVol):
+		return filepath.Join(base, next[len(vol):])
+	}
+	// Another drive's: the move takes it from that drive's current folder, as git
+	// does unless an earlier -C was on that drive.
+	return next
+}
+
+// enterToolRepo moves this run to r for the account work, and gives back what
+// undoes it, safe to call more than once. A folder it can't enter stays put, and
+// the tool says why when it gets there.
+func enterToolRepo(r toolRepo) (leave func()) {
+	if r == (toolRepo{}) {
+		return func() {}
+	}
+	start, err := os.Getwd()
+	if err != nil {
+		return func() {}
+	}
+	moved := r.dir != "" && os.Chdir(r.dir) == nil
+	var undo []func()
+	for _, kv := range [][2]string{{"GIT_DIR", r.gitDir}, {"GIT_WORK_TREE", r.workTree}} {
+		if kv[1] == "" {
+			continue
+		}
+		old, had := os.LookupEnv(kv[0])
+		if os.Setenv(kv[0], kv[1]) != nil {
+			continue
+		}
+		undo = append(undo, func() {
+			if had {
+				_ = os.Setenv(kv[0], old) // put back what was there a moment ago
+			} else {
+				_ = os.Unsetenv(kv[0])
+			}
+		})
+	}
+	done := false
+	return func() {
+		if done {
+			return
+		}
+		done = true
+		for _, f := range undo {
+			f()
+		}
+		if moved {
+			_ = os.Chdir(start) // the folder raw started in, entered a moment ago
+		}
+	}
 }
 
 func (a *app) cmdBrList() {
