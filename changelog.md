@@ -118,6 +118,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - A glab shell alias that points `GITLAB_API_HOST` at another host, such as `!GITLAB_API_HOST=other.example glab api user`, no longer gets the account's token under `raw glab`. The alias's value beat Gitsby's pin, so the token went to that host. Gitsby now reads glab's aliases the way glab expands them, and reads a shell alias's text by the same rule as a gh one's. An alias that names another host, sets anything else such as `API_PROTOCOL`, or has a part Gitsby can't follow runs as glab's own login, and `raw glab` says why.
 
+- `raw glab release download` no longer sends the account's token to the host of each asset link. glab fetches every link with the token set, and the link is picked by anyone who can make a release on the project. So a link to another host got the token, and so did a link on the GitLab host that redirects there. It now runs with glab's own login.
+
 - `raw gh skill publish` no longer sends a github.com or `*.ghe.com` account's token to the host of the repo's `upstream` remote, which gh picks ahead of `origin`. It runs as gh's own login now.
 
 - On a `*.ghe.com` account, a gh built with its own update check, such as Homebrew's, no longer sends the account's token to api.github.com when it looks for a newer gh. gh makes no update check there under Gitsby.

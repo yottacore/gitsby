@@ -218,7 +218,7 @@ func hostTokenEnv(tool, tokenVar, hostVar string) bool {
 // token on the account's host, and API_PROTOCOL keeps it on https. A run pointed at some other host gets nothing and
 // runs as plain glab would; that host comes back so the caller can say so. A run
 // through an alias that names another host, or one gitsby can't read, gets nothing
-// either, and a.acct.glabWhy says why.
+// either, and so does a glabReplyHosts command. a.acct.glabWhy says why.
 func (a *app) glabTokenEnv(args []string) (gave bool, elsewhere string) {
 	host, token := granted()
 	if token == "" || isGitHubHost(host) {
@@ -236,17 +236,15 @@ func (a *app) glabTokenEnv(args []string) (gave bool, elsewhere string) {
 		return false, x
 	}
 	// Only a first word that isn't a glab command can be an alias, so a built-in doesn't start glab.
-	if len(args) > 0 && !slices.Contains(glabBuiltins, args[0]) {
-		if a.acct.glabAliases == nil {
-			out, ok := runOutOK("glab", "alias", "list")
-			if a.acct.glabAliases, ok = parseGlabAliases(out, ok); !ok {
-				a.acct.glabWhy = "gitsby can't read glab's aliases"
-				return false, ""
-			}
-		}
-		if a.acct.glabWhy = glabRunWhy(args, a.acct.glabAliases, a.acct.credHost, 0); a.acct.glabWhy != "" {
+	if len(args) > 0 && !slices.Contains(glabBuiltins, args[0]) && a.acct.glabAliases == nil {
+		out, ok := runOutOK("glab", "alias", "list")
+		if a.acct.glabAliases, ok = parseGlabAliases(out, ok); !ok {
+			a.acct.glabWhy = "gitsby can't read glab's aliases"
 			return false, ""
 		}
+	}
+	if a.acct.glabWhy = glabRunWhy(args, a.acct.glabAliases, a.acct.credHost, 0); a.acct.glabWhy != "" {
+		return false, ""
 	}
 	if !hostTokenEnv("glab", "GITLAB_TOKEN", "GITLAB_HOST") {
 		return false, ""
@@ -290,12 +288,9 @@ func parseGlabAliases(out string, listed bool) (map[string]string, bool) {
 	return aliases, true
 }
 
-// glabRunWhy returns why glab mustn't get the token for args, or "" when it may. Args are refused when they name another host, start with an alias that does as glab 1.53 expands it, or start with a word glab has no command or alias for, which only makes glab fail. glab expands only the first word, one level. A shell alias runs its text through sh, so the text goes through shellLines as a gh one's does. Each glab line there is read the same way, up to 8 deep, since that glab expands its own first word again (2026121520333401).
+// glabRunWhy returns why glab mustn't get the token for args, or "" when it may. Args are refused when they name another host or run a glabReplyHosts command, start with an alias that does as glab 1.53 expands it, or start with a word glab has no command or alias for, which only makes glab fail. glab expands only the first word, one level. A shell alias runs its text through sh, so the text goes through shellLines as a gh one's does. Each glab line there is read the same way, up to 8 deep, since that glab expands its own first word again (2026121520333401).
 func glabRunWhy(args []string, aliases map[string]string, host string, depth int) string {
-	if x := hostElsewhere(glabNamedHosts(args), host); x != "" {
-		return "glab is pointed at " + printable(x)
-	}
-	if why := glabAliasChangeWhy(args, depth); why != "" {
+	if why := glabLineWhy(args, host, depth); why != "" {
 		return why
 	}
 	if len(args) == 0 || slices.Contains(glabBuiltins, args[0]) {
@@ -315,10 +310,7 @@ func glabRunWhy(args []string, aliases map[string]string, host string, depth int
 		if run == nil {
 			return "gitsby can't read the glab alias " + printable(name)
 		}
-		if x := hostElsewhere(glabNamedHosts(run), host); x != "" {
-			return "glab is pointed at " + printable(x) + ", through the glab alias " + printable(name)
-		}
-		if why := glabAliasChangeWhy(run, depth); why != "" {
+		if why := glabLineWhy(run, host, depth); why != "" {
 			return why + ", through the glab alias " + printable(name)
 		}
 		return ""
@@ -339,6 +331,25 @@ func glabRunWhy(args []string, aliases map[string]string, host string, depth int
 		}
 	}
 	return ""
+}
+
+// glabLineWhy returns why glab mustn't get the token for one glab line, after any alias is expanded: the line names another host, changes glab's aliases inside a shell alias, or runs a glabReplyHosts command.
+func glabLineWhy(args []string, host string, depth int) string {
+	if x := hostElsewhere(glabNamedHosts(args), host); x != "" {
+		return "glab is pointed at " + printable(x)
+	}
+	if why := glabAliasChangeWhy(args, depth); why != "" {
+		return why
+	}
+	if at := glabCommandWords(args); len(at) == 2 {
+		return glabReplyHosts[args[at[0]]+" "+args[at[1]]]
+	}
+	return ""
+}
+
+// glabReplyHosts lists glab 1.53's commands that fetch a URL named in the host's reply, with the token set whatever host that URL is on. Go keeps glab's Private-Token header on a redirect, so a link on the account's own host can still pass the token on to another host, and checking the links first doesn't help. glab gets no token for these, as gh doesn't for ghStateHosts (2026121613311401).
+var glabReplyHosts = map[string]string{
+	"release download": "glab release download fetches each asset from the host its link names",
 }
 
 // glabAliasChangeWhy is why a glab line in a shell alias, depth above 0, can't be followed when it changes glab's aliases, since the lines after it would run ones gitsby didn't read. Asked of a line as written and after a plain alias's expansion (2026121612194946).
