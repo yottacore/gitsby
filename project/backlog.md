@@ -97,6 +97,60 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Closed: 20261216-171500
 	- Commit: b639857
 
+- A push to main can die after the pre-push gate passes, and a retry runs the whole gate again
+	- ID: 2026121813060890
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261218-130608
+	- Opened by:
+	- Related IDs: 2026121813061000, 2026121813061110
+	- Target OS: Linux
+	- Steps to reproduce [Bug]: Push a release commit to main over ssh, so the hook runs `cicd.bash --merge-gate` with stage 7 on every box.
+	- Incorrect behavior [Bug]: The gate passed on 4a927b8 after 2h25m, then git died at the push with exit -1 and printed nothing. A retry runs the whole gate again, since the hook keeps no record of a commit that passed.
+	- Expected behavior [Bug]: The push goes out once the gate passes. If it doesn't, a retry of the same commit doesn't wait on another full gate.
+	- Reproduced [Bug]: 2026-12-17 on b23, during the v3.0.0-rc.1 cut. Pushed in the end with `--no-verify`.
+	- Possible cause [Bug]: git opens the ssh connection before it runs the hook. The `github_jim-collier` alias has `ServerAliveInterval 0`, so GitHub likely dropped the idle connection, and git died of SIGPIPE writing the pack. Unproven. A retry with `ServerAliveInterval=60` never reached the push (2026121813061000).
+	- Note: A fix could record the commit a gate passed in the gate's folder, and skip the gate for that commit on the next push. Or gitsby could push with ssh keepalives on.
+	- Estimated effort: Low
+	- Origin: The v3.0.0-rc.1 cut. Since vmDebARM64 joined the merge gate (PR #109, 2026-12-08), the gate takes over 2 hours.
+
+- A Wine crash after the windows/arm64 Go tests pass fails vmDebARM64
+	- ID: 2026121813061000
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261218-130610
+	- Opened by:
+	- Related IDs: 2026121813060890
+	- Target OS: Linux
+	- Steps to reproduce [Bug]: Run stage 7 on vmDebARM64. It's intermittent.
+	- Incorrect behavior [Bug]: wine printed the suite's PASS, then segfaulted on exit, so remote-tests.bash read exit 139 and failed the box with no failing test named.
+	- Expected behavior [Bug]: A run whose suite ends in PASS with no failing test, and that then crashes in Wine, gets one retry or a note rather than a failure. A crash before PASS still fails, as [defv6] wants.
+	- Reproduced [Bug]: 2026-12-17 on vmDebARM64, in the second merge gate on 4a927b8. The first gate on the same commit passed there. details.md has a Wine segfault on exit from 2026-11-10, but that one followed a test failure.
+	- Estimated effort: Low
+	- Origin: The v3.0.0-rc.1 cut.
+
+- The merge gate's spawn baseline goes stale between pushes to main
+	- ID: 2026121813061110
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261218-130611
+	- Opened by:
+	- Related IDs: 2026121813060890
+	- Target OS: Linux
+	- Steps to reproduce [Bug]: Raise a spawn count on dev on purpose, record it with `--record` in the main checkout, then push to main.
+	- Incorrect behavior [Bug]: The gate in `.git/gitsby-gate` reads its own spawn baseline, untouched since the last push to main. [df052] went 37 -> 42 on purpose (Code Review 20261110b item 40), and the rc.1 push failed on it 5 weeks later, after the full run had passed.
+	- Expected behavior [Bug]: A deliberate rise, recorded on dev, doesn't fail the next push to main.
+	- Reproduced [Bug]: 2026-12-17 on b23, at the v3.0.0-rc.1 cut. Fixed for now by running `spawn-count.bash --record` in the gate's folder.
+	- Note: A fix could have the gate read the main checkout's newest baseline, or let the expected counts in spawn-count.bash alone decide it.
+	- Estimated effort: Low
+	- Origin: The v3.0.0-rc.1 cut.
+
 - The image's shellcheck and CodeQL files are owned by uid 1001, the run's uid on b23
 	- ID: 2026121611272870
 	- Type: Bug
