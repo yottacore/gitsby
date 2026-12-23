@@ -109,6 +109,12 @@ func (a *app) branchExistsLocal(branch string) bool {
 	return ok
 }
 
+// headHasCommit: a detached HEAD always has one, and a branch with none isn't in the refs yet.
+func (a *app) headHasCommit() bool {
+	cur := a.currentBranch()
+	return cur == "" || a.branchExistsLocal(cur)
+}
+
 func (a *app) branchExistsRemote(branch string) bool {
 	_, ok := a.branchRefs().origin[branch]
 	return ok

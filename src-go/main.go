@@ -335,19 +335,16 @@ func (a *app) freshenRemote() {
 	a.fetchRemote()
 }
 
-// settleBranchNames resolves the 2 branch names once, after the fetch. status, whoami
-// and br list say "unknown" with no default branch, since they're how you see what's
-// wrong.
+// settleBranchNames resolves the 2 branch names once, after the fetch. status, whoami and br list say "unknown" with no default branch, since they're how you see what's wrong.
 func (a *app) settleBranchNames() error {
 	if !a.inRepo {
 		return nil
 	}
 	dflt, target := a.defaultBranch(), a.mergeTarget()
-	if !a.needsConfirmableBranch() || !runOK("git", "rev-parse", "-q", "--verify", "HEAD") {
+	if !a.needsConfirmableBranch() || !a.headHasCommit() {
 		return nil
 	}
-	// These are the names every command downstream hands git in a leading argument
-	// position.
+	// These are the names every command downstream hands git in a leading argument position.
 	if err := refuseOptionShapedRefs(a.currentBranch(), dflt, target); err != nil {
 		return err
 	}
