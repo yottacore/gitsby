@@ -1166,6 +1166,27 @@ func TestGlabCommandPastFlagValues(t *testing.T) { // [dgb0x]
 	}
 }
 
+// 'glab project' is 'glab repo' by another name, checked against glab 1.53. An empty --hostname names nothing, and hid any host after it.
+func TestGlabNamedHostsMissed(t *testing.T) { // [dh15b]
+	own := "gitlab.example.test"
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"project", "view", "other.test/g/p"}, "other.test"},
+		{[]string{"project", "clone", "other.test/g/p"}, "other.test"},
+		{[]string{"--page", "2", "project", "clone", "other.test/g/p"}, "other.test"},
+		{[]string{"project", "view", own + "/g/p"}, ""},
+		{[]string{"api", "user", "--hostname", "", "-R", "other.test/g/p"}, "other.test"},
+		{[]string{"api", "user", "--hostname=", "-R", "other.test/g/p"}, "other.test"},
+		{[]string{"api", "user", "--hostname", ""}, ""},
+	} {
+		if got := hostElsewhere(glabNamedHosts(c.args), own); got != c.want {
+			t.Errorf("%q is pointed at %q, want %q", c.args, got, c.want)
+		}
+	}
+}
+
 // glab sends GITLAB_TOKEN to whatever host it's pointed at, so the token goes only
 // with the API pinned to the account's host, and not at all when pointed elsewhere.
 func TestGlabTokenEnvStaysHome(t *testing.T) { // [df4w5]
