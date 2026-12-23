@@ -192,7 +192,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- ID: 2026120313540504
 	- Type: Enhancement
 	- Status: Queued
-	- Target version: v3.0.0
+	- Target version: Post-v3.0.0
 	- Priority [Feature|Enhancement] | Severity [Bug]: Low
 	- Opened: 20261203-135405
 	- Opened by:
@@ -211,19 +211,25 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Requirements [Feature]:
 		- Check similar CLI projects for settings and implementation ideas.
 		- Borrow code from other projects if possible.
-		- Only ask at program startup (according to schedule) with only one instance.
+		- Never update without prompting.
+		- Rather than prompting to update, check whether an update is available, and suggest running `gitsby upgrade` for a user install, or `sudo gitsby upgrade` for a system install.
+		- Only check at program startup (according to schedule) with only one instance.
+		- Be careful about security vulnerabilities with this approach.
+		- Dogfood versions shouldn't be able to enable this.
 		- Works for all OS versions.
 		- Settings (in config):
 			- Check for updates on launch: Off by default.
-			- Frequency: 1 month by default.
+			- Frequency: Monthly by default.
+				- Hourly: Only for prerelease versions. Otherwise it's an alias for daily.
+				- Daily, weekly, monthly, quarterly, or yearly.
 			- Versions:
 				- Major releases: Off by default.
 				- Minor releases: On by default.
 				- Patch releases: On by default.
 				- Prereleases: Off by default.
-		- Auto-install: Not a setting. Code tunable. Necessarily on without a service.
 	- Progress log:
 		- 2026-12-23: Added requirements, and moved from Post-v3.0.0 to v3.0.0.
+		- 2026-12-23: Changed from installing an update to suggesting `gitsby upgrade`. The auto-install line no longer applies.
 
 - `raw gh` loops forever when `gh` on PATH leads back to gitsby
 	- ID: 2026101916533300
