@@ -205,16 +205,25 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- ID: 2026120313150233
 	- Type: Enhancement
 	- Status: Queued
-	- Target version: Post-v3.0.0
+	- Target version: v3.0.0
 	- Opened: 20261203-131502
 	- Opened by: jim-collier
 	- Requirements [Feature]:
+		- Check similar CLI projects for settings and implementation ideas.
 		- Borrow code from other projects if possible.
-		- Settings:
-			- Check for updates on launch? Off by default. Works for all OS versions.
-				- Next major versions: Off by default.
-				- Pre-release versions: Off by default.
-				- Auto-install? Not a setting. Code tunable. Necessarily on without a service. Works for all OS versions.
+		- Only ask at program startup (according to schedule) with only one instance.
+		- Works for all OS versions.
+		- Settings (in config):
+			- Check for updates on launch: Off by default.
+			- Frequency: 1 month by default.
+			- Versions:
+				- Major releases: Off by default.
+				- Minor releases: On by default.
+				- Patch releases: On by default.
+				- Prereleases: Off by default.
+		- Auto-install: Not a setting. Code tunable. Necessarily on without a service.
+	- Progress log:
+		- 2026-12-23: Added requirements, and moved from Post-v3.0.0 to v3.0.0.
 
 - `raw gh` loops forever when `gh` on PATH leads back to gitsby
 	- ID: 2026101916533300
