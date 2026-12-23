@@ -85,38 +85,31 @@ func run(out *printer, argv []string) error {
 	a := newApp(out)
 	defer a.endProbes()
 
-	// Only the command slot counts for help and the version - scanning the whole
-	// argv would make a message like "add -v flag" silently short-circuit.
+	// Only the command slot counts for help and the version - scanning the whole argv would make a message like "add -v flag" silently short-circuit.
 	if len(argv) == 0 {
 		a.printHelp()
 		// The scripts' exit trap adds one more blank on any nonzero path.
 		out.forceClean("")
 		return silentExit(1)
 	}
+	asked := ""
 	switch strings.ToLower(argv[0]) {
 	case "-h", "--help", "help":
-		// 'help br create' asks about br create, as '-h' after it does.
-		if block := helpFor(argv[1:]); block != nil {
-			a.printCmdHelp(block)
-			out.clean("")
-			return nil
-		}
-		a.printHelp()
-		return nil
+		asked = "help"
 	case "-v", "--ver", "--version", "version":
-		a.printVersion()
-		return nil
+		asked = "version"
 	case "--about", "about":
-		a.printAbout()
-		return nil
+		asked = "about"
 	case "--donate", "donate":
-		a.printDonate()
+		asked = "donate"
+	}
+	if asked != "" {
+		// 'help br create' asks about br create, as '-h' after it does.
+		a.answerInfo(asked, argv[1:])
 		return nil
 	}
 
-	// 'raw <tool>' hands everything after the tool to the real thing, verbatim, as
-	// the account this folder belongs to. Scanned ahead of the main parser and of
-	// the git PATH check - 'raw gh' must work without git installed.
+	// 'raw <tool>' hands everything after the tool to the real thing, verbatim, as the account this folder belongs to. Scanned ahead of the main parser and of the git PATH check - 'raw gh' must work without git installed.
 	tool, ptArgs, err := scanPassthrough(argv, &a.opt)
 	if err != nil {
 		return err
@@ -125,25 +118,29 @@ func run(out *printer, argv []string) error {
 		return a.cmdPassthrough(tool, ptArgs)
 	}
 
-	// --version after a command is the same one line, so it answers ahead of the
-	// blank below.
-	if _, _, info, err := parseArgs(argv); err == nil && info == "version" {
-		a.printVersion()
+	opt, cmd, info, badArgs := parseArgs(argv)
+	// --version after a command is the same one line, so it answers ahead of the blank below.
+	if badArgs == nil && info == "version" {
+		a.answerInfo(info, argv)
 		return nil
 	}
 
-	// Breathing room after the shell prompt (the matching trailing blank is at each
-	// exit path). After the passthrough, which owns its own output.
+	// Breathing room after the shell prompt (the matching trailing blank is at each exit path). After the passthrough, which owns its own output.
 	out.clean("")
 
 	if err := mustBeInPath("git"); err != nil {
 		return err
 	}
-	if err := a.settleCommand(argv); err != nil {
-		return err
+	if badArgs != nil {
+		return badArgs
 	}
-	if a.cmd.name == "" { // help was asked for, and printed
+	a.opt, a.cmd = opt, cmd
+	if info != "" {
+		a.answerInfo(info, argv)
 		return nil
+	}
+	if err := a.settleCommand(); err != nil {
+		return err
 	}
 	a.printBanner()
 	if err := a.enterRepo(); err != nil {
@@ -180,32 +177,29 @@ func run(out *printer, argv []string) error {
 	return a.runMutating(mismatch)
 }
 
-// settleCommand parses the argument list and settles which command this is: the
-// flat name, its arguments, and whether it mutates anything. An empty command
-// name on return means help was asked for and has already printed.
-func (a *app) settleCommand(argv []string) error {
-	opt, cmd, info, err := parseArgs(argv)
-	if err != nil {
-		return err
-	}
-	a.opt, a.cmd = opt, cmd
-	if info != "" {
-		switch info {
-		case "help":
-			if block := helpFor(argv); block != nil {
-				a.printCmdHelp(block)
-			} else {
-				a.printHelp()
-			}
-		case "about":
-			a.printAbout()
-		case "donate":
-			a.printDonate()
+// answerInfo prints what info asks for: the version, about, donate, or help on the command words name, else the whole screen. The version gets no blank line around it, since scripts read it.
+func (a *app) answerInfo(info string, words []string) {
+	switch info {
+	case "version":
+		a.printVersion()
+		return
+	case "help":
+		if block := helpFor(words); block != nil {
+			a.printCmdHelp(block)
+		} else {
+			a.printHelp()
 		}
-		a.out.clean("")
-		a.cmd.name = ""
-		return nil
+	case "about":
+		a.printAbout()
+	case "donate":
+		a.printDonate()
 	}
+	a.out.clean("")
+}
+
+// settleCommand settles which command the parsed arguments give: the flat name, its arguments, and whether it mutates anything.
+func (a *app) settleCommand() error {
+	var err error
 	// Both visibilities given is a contradiction, not a precedence question - and
 	// silently picking one would publish a repo the caller believes is the other.
 	if a.opt.sawPublic && a.opt.sawPrivate {
