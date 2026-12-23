@@ -33,6 +33,19 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- A remote on `ssh.github.com` isn't taken as GitHub
+	- ID: 2026122315382547
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0
+	- Priority|Severity: Avg
+	- Opened: 20261223-153825
+	- Opened by:
+	- Steps to reproduce: Use a remote such as `ssh://git@ssh.github.com:443/<owner>/<repo>.git`, the form GitHub documents for networks that block port 22, then run `gitsby pr`.
+	- Incorrect behavior: `isGitHubHost` says no to the host, checked with a probe test. By reading, `pr` then looks for Gitea's CLI and gives the hint to install it. An ssh alias whose HostName is `ssh.github.com` ends the same way. `isGitLabHost` goes through `serviceHost` first, and `isGitHubHost` doesn't.
+	- Expected behavior: The remote is taken as GitHub. `isGitHubHost` also picks which tool gets a token, at about 20 call sites, so each one needs a look first.
+	- Origin: Style and performance pass 20261223, area 11.
+
 - [df033] fails on dev, since gfs-rotate.bash has a shellcheck disable with no reason
 	- ID: 2026121616582201
 	- Type: Bug
