@@ -916,51 +916,18 @@ func (a *app) dispatch() error {
 	return nil
 }
 
-// cmdPassthrough runs the real tool as the account this folder belongs to, then
-// gets out of its way entirely. No preview, no confirmation, no fetch: this is
-// somebody else's command run under the right identity, and a script piping its
-// output must get that output and nothing else.
+// cmdPassthrough runs the real tool as the account this folder belongs to, then gets out of its way entirely. No preview, no confirmation, no fetch: this is somebody else's command run under the right identity, and a script piping its output must get that output and nothing else.
 func (a *app) cmdPassthrough(tool string, args []string) error {
-	names := []string{tool}
-	if tool == "tea" || tool == "tea-cli" {
-		// Either spelling runs whichever one is installed, the typed one first.
-		names = []string{tool, teaNames[0]}
-		if tool == teaNames[0] {
-			names[1] = teaNames[1]
-		}
-	}
-	// Not findTool: a tool file whose run is already on the chain is a wrapper that
-	// started us, so the next one on PATH is the tool it wraps.
-	name, path := "", ""
-	var ours, batch, passed []string
-	for _, try := range names {
-		hit := walkTool(try, func(cand string) bool {
-			if rawOnChain(a.rawActive, rawEntry(try, cand, args)) {
-				passed = append(passed, cand)
-				return false
-			}
-			return true
-		})
-		ours = append(ours, hit.ours...)
-		batch = append(batch, hit.batch...)
-		if hit.path != "" {
-			name, path = try, hit.path
-			break
-		}
-	}
-	if path == "" && len(passed) > 0 {
-		return usagef("Looping: '%s' is already running under a 'raw %s' above this one, and there's no other %s after it on PATH. A %s on PATH that calls '%s' does that.", strings.Join(passed, "', '"), tool, tool, tool, pasteLine(runtime.GOOS, meName+" raw", tool))
-	}
-	if path == "" {
-		return notInPath(tool, ours, batch)
+	name, path, passed, err := a.pickRawTool(tool, args)
+	if err != nil {
+		return err
 	}
 	chain, err := rawNest(a.rawActive, name, rawEntry(name, path, args))
 	if err != nil {
 		return err
 	}
 	if rawProbed(chain) || len(passed) > 0 {
-		// The raw above did the account work, for these arguments in this folder, or
-		// is only checking a tool. Its environment is the one to keep.
+		// The raw above did the account work, for these arguments in this folder, or is only checking a tool. Its environment is the one to keep.
 		if err := setEnv(rawActiveVar, chain); err != nil {
 			return err
 		}
@@ -974,30 +941,71 @@ func (a *app) cmdPassthrough(tool string, args []string) error {
 	if err := a.cfg.load(a.opt); err != nil {
 		return err
 	}
-	// The account is the one of the repo the tool works in, which its -C or
-	// --git-dir can put somewhere else. Every git call the account work makes runs
-	// there. Left again before the handover, which reads those options itself.
+	if args, err = a.actForTool(tool, name, path, args); err != nil {
+		return err
+	}
+	// For the arguments handed over, which glab's may not be, so a wrapper's raw finds its run on the chain.
+	if chain, err = rawNest(a.rawActive, name, rawEntry(name, path, args)); err != nil {
+		return err
+	}
+	if err := setEnv(rawActiveVar, chain); err != nil {
+		return err
+	}
+	return a.handover(name, path, args)
+}
+
+// pickRawTool is the tool file to run and the name it goes by. passed is the files it went past: one whose run is already on the chain is a wrapper that started us, so the next on PATH is the tool it wraps. findTool doesn't know that.
+func (a *app) pickRawTool(tool string, args []string) (name, path string, passed []string, err error) {
+	names := []string{tool}
+	if tool == "tea" || tool == "tea-cli" {
+		// Either spelling runs whichever one is installed, the typed one first.
+		names = []string{tool, teaNames[0]}
+		if tool == teaNames[0] {
+			names[1] = teaNames[1]
+		}
+	}
+	var ours, batch []string
+	for _, try := range names {
+		hit := walkTool(try, func(cand string) bool {
+			if rawOnChain(a.rawActive, rawEntry(try, cand, args)) {
+				passed = append(passed, cand)
+				return false
+			}
+			return true
+		})
+		if hit.path != "" {
+			return try, hit.path, passed, nil
+		}
+		ours = append(ours, hit.ours...)
+		batch = append(batch, hit.batch...)
+	}
+	if len(passed) > 0 {
+		return "", "", nil, usagef("Looping: '%s' is already running under a 'raw %s' above this one, and there's no other %s after it on PATH. A %s on PATH that calls '%s' does that.", strings.Join(passed, "', '"), tool, tool, tool, pasteLine(runtime.GOOS, meName+" raw", tool))
+	}
+	return "", "", nil, notInPath(tool, ours, batch)
+}
+
+// actForTool points the tool at the account of the repo it works in, which its -C or --git-dir can put somewhere else, and gives back the args to run it with. Every git call the account work makes runs there, and the tool itself starts in the folder raw did, which the chain entry and its own relative paths are measured from.
+func (a *app) actForTool(tool, name, path string, args []string) ([]string, error) {
 	leave := enterToolRepo(toolRepoOf(name, args))
 	defer leave()
 	if err := a.resolveAccount(a.contextDir(), a.originURL()); err != nil {
-		return err
+		return nil, err
 	}
 	if name == "gh" {
 		a.acct.ghArgs = args
 	}
 	if err := a.selectAccount(true); err != nil {
-		return err
+		return nil, err
 	}
 	warned := false
 	if !a.acct.bypassed {
 		switch tool {
 		case "gh":
-			if a.acct.ghElsewhere != "" && !a.opt.quiet {
-				a.out.errorf("not acting as the account: gh is pointed at %s, and the account's token is for %s", printable(a.acct.ghElsewhere), a.acct.credHost)
-				warned = true
+			if a.acct.ghElsewhere != "" {
+				warned = a.notActing("gh is pointed at " + printable(a.acct.ghElsewhere))
 			}
-			if a.acct.ghStateHost != "" && !a.opt.quiet {
-				a.out.errorf("not acting as the account: %s, and the account's token is for %s", a.acct.ghStateHost, a.acct.credHost)
+			if a.notActing(a.acct.ghStateHost) {
 				warned = true
 			}
 			if a.acct.ghToken {
@@ -1006,16 +1014,14 @@ func (a *app) cmdPassthrough(tool string, args []string) error {
 		case "tea", "tea-cli":
 			var err error
 			if warned, err = a.teaAsAccount(path); err != nil {
-				return err
+				return nil, err
 			}
 		case "glab":
 			gave, elsewhere := a.glabTokenEnv(args)
-			if elsewhere != "" && !a.opt.quiet {
-				a.out.errorf("not acting as the account: glab is pointed at %s, and the account's token is for %s", printable(elsewhere), a.acct.credHost)
-				warned = true
+			if elsewhere != "" {
+				warned = a.notActing("glab is pointed at " + printable(elsewhere))
 			}
-			if a.acct.glabWhy != "" && !a.opt.quiet {
-				a.out.errorf("not acting as the account: %s, and the account's token is for %s", a.acct.glabWhy, a.acct.credHost)
+			if a.notActing(a.acct.glabWhy) {
 				warned = true
 			}
 			if gave {
@@ -1027,8 +1033,7 @@ func (a *app) cmdPassthrough(tool string, args []string) error {
 	if name == "gh" {
 		readGhAliases(args)
 	}
-	// One line on stderr, so stdout holds only the tool. Not for a name taken from the
-	// remote's owner, the same test the identity block uses.
+	// One line on stderr, so stdout holds only the tool. Not for a name taken from the remote's owner, the same test the identity block uses.
 	who := a.acct.ghWho
 	if who == "" {
 		who = a.accountWho(a.acct.credHost)
@@ -1041,18 +1046,16 @@ func (a *app) cmdPassthrough(tool string, args []string) error {
 	case who != "" && a.accountDecidedSomething():
 		a.out.errorf("acting as %s (from %s)", who, a.acct.source)
 	}
-	// Back in the folder raw started in, which the chain entry and the tool's own
-	// relative paths are measured from.
-	leave()
-	// For the arguments handed over, which glab's may not be, so a wrapper's raw
-	// finds its run on the chain.
-	if chain, err = rawNest(a.rawActive, name, rawEntry(name, path, args)); err != nil {
-		return err
+	return args, nil
+}
+
+// notActing says why the tool goes without the account's token, and whether it said so. Nothing under -q, or with no why.
+func (a *app) notActing(why string) bool {
+	if why == "" || a.opt.quiet {
+		return false
 	}
-	if err := setEnv(rawActiveVar, chain); err != nil {
-		return err
-	}
-	return a.handover(name, path, args)
+	a.out.errorf("not acting as the account: %s, and the account's token is for %s", why, a.acct.credHost)
+	return true
 }
 
 // toolRepo is where a raw tool's own options say it works: the folder its -C
@@ -1163,9 +1166,7 @@ func joinDir(dir, next string) string {
 	return next
 }
 
-// enterToolRepo moves this run to r for the account work, and gives back what
-// undoes it, safe to call more than once. A folder it can't enter stays put, and
-// the tool says why when it gets there.
+// enterToolRepo moves this run to r for the account work, and gives back what undoes it. A folder it can't enter stays put, and the tool says why when it gets there.
 func enterToolRepo(r toolRepo) (leave func()) {
 	if r == (toolRepo{}) {
 		return func() {}
@@ -1192,12 +1193,7 @@ func enterToolRepo(r toolRepo) (leave func()) {
 			}
 		})
 	}
-	done := false
 	return func() {
-		if done {
-			return
-		}
-		done = true
 		for _, f := range undo {
 			f()
 		}
