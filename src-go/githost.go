@@ -501,7 +501,7 @@ func ghNamedHosts(args []string) []string {
 	for _, i := range at {
 		words = append(words, args[i])
 	}
-	place, hasRow := ghRepoPlaces[strings.Join(append([]string{ghGroup(firstOr(words))}, words[min(1, len(words)):]...), " ")]
+	place, hasRow := ghRepoPlaces[ghCommandKey(words)]
 	bare := ghRepoHost
 	switch {
 	case hasRow && place.colon:
@@ -537,7 +537,7 @@ func ghNamedHosts(args []string) []string {
 	}
 	// Past a group's first letter, a letter takes a value as the command's ghShortValues row says, so '-tRevert docs/a/b' is a title. An h is --hostname only in the auth commands. Elsewhere it's --help, or repo create's --homepage, so a word such as '-lpriority:high' doesn't name host 'igh'.
 	auth := ghGroup(firstOr(words)) == "auth"
-	shorts, known := ghShortValues[strings.Join(append([]string{ghGroup(firstOr(words))}, words[min(1, len(words)):len(at)]...), " ")]
+	shorts, known := ghShortValues[ghCommandKey(words[:len(at)])]
 	groupTakes := func(name string) bool {
 		if known {
 			return name == "-R" || strings.Contains(shorts, name[1:])
@@ -711,6 +711,14 @@ func firstOr(words []string) string {
 		return ""
 	}
 	return words[0]
+}
+
+// ghCommandKey is command words as the gh tables key them: the group under its own name, then the subcommand.
+func ghCommandKey(words []string) string {
+	if len(words) == 0 {
+		return ""
+	}
+	return strings.Join(append([]string{ghGroup(words[0])}, words[1:]...), " ")
 }
 
 // ghBuiltin is whether gh 2.96 has the command words name, as ghBuiltins lists them. A group ghBuiltins gives no subcommands for counts whatever follows it.
