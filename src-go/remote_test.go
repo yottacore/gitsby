@@ -324,6 +324,27 @@ func TestSSHLoginIsPerRemote(t *testing.T) { // [dd5gd]
 	}
 }
 
+// A host answers with its own spelling of a login, and logins there aren't case-sensitive, so 'Acme-Dev' in the config and 'acme-dev' from the key are one account.
+func TestIdentityGateFoldsLoginCase(t *testing.T) { // [dh15c]
+	url := "git@github.com:acme/proj.git"
+	for keyWho, refused := range map[string]bool{"acme-dev": false, "Acme-Dev": false, "other-dev": true} {
+		a := newApp(newPrinter())
+		a.cmd.name, a.cmd.mutating, a.opt.quiet = "sync", true, true
+		a.acct.name, a.acct.ghWho, a.acct.explicit = "work", "Acme-Dev", true
+		a.cfg.values = map[string]string{}
+		a.git.originURL.set(url)
+		a.git.originRef.set(remoteRef{host: "github.com", owner: "acme", name: "proj"})
+		a.remote.sshLogins = map[string]string{url: keyWho}
+		found, err := a.identityGate()
+		if (err != nil) != refused || (found.text != "") != refused {
+			t.Errorf("a key for %s: %q, %v, want refused %v", keyWho, found.text, err, refused)
+		}
+	}
+	if got := identityMismatchText("gh", "Acme-Dev", "acme-dev"); got != "" {
+		t.Errorf("identityMismatchText for one login in 2 cases = %q, want none", got)
+	}
+}
+
 // Only a mismatch both sides KNOW about counts: '?' means we couldn't tell, which
 // is not the same as being wrong.
 func TestIdentityMismatchText(t *testing.T) { // [dbfrs]

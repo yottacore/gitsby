@@ -63,7 +63,7 @@ func (a *app) resolveAccount(dir, url string) error {
 			// Keep the config account when one claims this folder, so its key and
 			// identity still apply. Dropped only when it names a different login.
 			a.acct.name = a.cfg.accountForDir(dir)
-			if acctWho := a.cfg.value(a.acct.name, "ghAccount"); acctWho != "" && acctWho != a.acct.ghWho {
+			if acctWho := a.cfg.value(a.acct.name, "ghAccount"); acctWho != "" && !sameLogin(acctWho, a.acct.ghWho) {
 				a.acct.name = ""
 			}
 			return nil
@@ -1145,7 +1145,7 @@ func (a *app) selectAccount(skipGhProbe bool) error {
 		// login. Display only, so skipped when no block prints. '?' means gh held no
 		// account.
 		if a.acct.ghToken && !skipGhProbe {
-			if active := a.ghActiveLogin(credHost); active != a.acct.ghWho && active != "?" {
+			if active := a.ghActiveLogin(credHost); !sameLogin(active, a.acct.ghWho) && active != "?" {
 				a.acct.switchedFrom = active
 			}
 		}

@@ -721,10 +721,7 @@ func (a *app) hostCLIWho() string {
 	return "?"
 }
 
-// identityGate: a write through a host's CLI, acting as another account than the key git pushes
-// with is a wrong-account mistake waiting to happen, and it is outward-facing.
-// Refuse it unattended (nobody is there to read a warning); warn interactively,
-// right before the prompt. --any-identity means the difference is intended.
+// identityGate: a write through a host's CLI, acting as another account than the key git pushes with is a wrong-account mistake waiting to happen, and it is outward-facing. Refuse it unattended (nobody is there to read a warning); warn interactively, right before the prompt. --any-identity means the difference is intended.
 func (a *app) identityGate() (identityMismatch, error) {
 	var found identityMismatch
 	if a.remote.isWrite && !a.opt.anyIdentity {
@@ -736,16 +733,14 @@ func (a *app) identityGate() (identityMismatch, error) {
 			return found, usagef("%s Nothing was done. Re-run with --any-identity if that is intended.", found.text)
 		}
 	}
-	// The same check for commands that push with git, sync above all. Asked of the login
-	// on this host, and only for a configured or asked-for account, not one taken from
-	// the owner.
+	// The same check for commands that push with git, sync above all. Asked of the login on this host, and only for a configured or asked-for account, not one taken from the owner.
 	acctWho := a.accountWho(a.originHost())
 	if !a.pushesToRemote() || a.opt.anyIdentity || found.text != "" ||
 		acctWho == "" || (!a.acct.explicit && a.acct.name == "") {
 		return found, nil
 	}
 	pushLogin := a.sshLogin(a.originURL())
-	if pushLogin == "" || pushLogin == "?" || pushLogin == acctWho {
+	if pushLogin == "" || pushLogin == "?" || sameLogin(pushLogin, acctWho) {
 		return found, nil
 	}
 	found.text = "This folder's account is '" + acctWho + "', but origin's key authenticates as '" + pushLogin + "'."

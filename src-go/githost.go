@@ -1426,7 +1426,7 @@ func (a *app) teaAsAccount(cli string) (bool, error) {
 		return false, nil
 	}
 	got, failure := a.hostLogin(cli, a.acct.credHost)
-	if failure != "" || got == "" || strings.EqualFold(got, want) {
+	if failure != "" || got == "" || sameLogin(got, want) {
 		return false, nil
 	}
 	why := "This tea is older than 0.11 and ignores the account's token."
