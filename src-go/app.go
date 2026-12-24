@@ -238,6 +238,9 @@ type app struct {
 	set   *accountSetTarget
 	split *treeSplit // --staged only
 
+	// The check for a newer release, where this run makes it.
+	update *ahead[updateNews]
+
 	// Measured once: measuring twice in one run would only let the plan and the after-shot wrap differently.
 	termWidth cached[int]
 

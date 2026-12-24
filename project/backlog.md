@@ -360,7 +360,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 - Auto-update feature
 	- ID: 2026120313150233
 	- Type: Enhancement
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0
 	- Opened: 20261203-131502
 	- Opened by: jim-collier
@@ -386,6 +386,69 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Progress log:
 		- 2026-12-23: Added requirements, and moved from Post-v3.0.0 to v3.0.0.
 		- 2026-12-23: Changed from installing an update to suggesting `gitsby upgrade`. The auto-install line no longer applies.
+		- 2026-12-24: Split into 2026122410240357, the upgrade command, and 2026122410240487, the check at startup. Both are closed.
+	- Closed reason: Done
+	- Branch: dec24-2026120313150233
+	- Decisions:
+		- The version settings decide what a bare upgrade takes too, so it goes to the release the check named. Where the defaults would pick another, as under sudo with root's settings, the line gives the version.
+		- gh and npm's update-notifier were read for the design. Nothing was copied. See each child.
+	- Test case: See its children, 2026122410240357 and 2026122410240487.
+	- Acceptance signoff: Self-closed: both parts are done and tested.
+	- Closed: 20261224-111516
+
+- Feature: Add `gitsby upgrade`, which replaces the installed program with a newer release
+	- ID: 2026122410240357
+	- Type: Feature
+	- Status: Closed
+	- Target version: v3.0.0
+	- Priority|Severity: Avg
+	- Opened: 20261224-102403
+	- Opened by:
+	- Parent ID: 2026120313150233
+	- Target OS: All
+	- Closed reason: Done
+	- Branch: dec24-2026120313150233
+	- Requirements [Feature]:
+		- `gitsby upgrade [version]` shows the installed program, the release it would go to and the steps, then asks. It replaces the program only with a file that matches the release's SHA256SUMS and runs.
+	- Decisions:
+		- The transport is `curl`, as in the installers. Go's HTTP client brought in the crypto module and encoding/json, which [df024], [df025] and [df04r] keep out per 2026110708000101. It would have taken the binary from 4.8 to 8.9 MB. With curl it is 4.9 MB. If that is wrong, one function changes.
+		- With no version it takes minor and patch releases, and names a newer major version or pre-release with the command that takes it. A typed version has to be newer, since the installers already take any tag. A build from between releases refuses.
+		- The checksum is worked out in our own code, since the tool for it differs on every OS and a crypto import is what [df025] keeps out. The tests hold it to crypto/sha256.
+		- No code was borrowed. The sister project with a Go updater is GPL, and this is MIT. Its order of steps was followed, with the new program naming its own version before the swap.
+		- 20261224: [ddj3j] wants 11 commands in the help and the README, where it wanted 10.
+	- Test case: Go [dh28k] to [dh28w], [dh298] and [dh29a]. test.bash [dh28x] and [dh28y], and [ddj3j] for the command count.
+	- Acceptance signoff: Self-closed: the intent was clear, and its tests passed here and on Windows.
+	- Closed: 20261224-110021
+	- Verified: The quick gate passed with every area. The Go tests also passed on b29w, where the program replaced was running. A beta.1 build went to rc.1 from the published release here. The tests fail with the checksum, the version check, the https rule, the .curlrc option or the tag check taken out.
+	- Verified: 20261224: its Go tests passed on b26 as well.
+	- Swept: every place that gives the number of commands: README.md twice, and [ddj3j]. design.md, workflows.md and contributing.md give none.
+
+- Feature: Say at startup when a newer release is out, and which command installs it
+	- ID: 2026122410240487
+	- Type: Feature
+	- Status: Closed
+	- Target version: v3.0.0
+	- Priority|Severity: Avg
+	- Opened: 20261224-102404
+	- Opened by:
+	- Parent ID: 2026120313150233
+	- Target OS: All
+	- Closed reason: Done
+	- Branch: dec24-2026120313150233
+	- Prereq IDs: 2026122410240357
+	- Requirements [Feature]:
+		- With `check: on` under `updates:` in the accounts file, a run at a terminal asks for the release list when a check is due, and ends with a line naming the newer release and the command that installs it.
+	- Decisions:
+		- The settings are a block in the accounts file, since that is the one config file there is. A 2.x flat file can't hold them.
+		- The check gets 3 seconds from the start of the command, beside it. A failed one says nothing and waits an hour. gh does much the same: once a day, a state file, and nothing said on a failure.
+		- The line shows once per check rather than on every run until the upgrade, so at the default that's once a month. If that's too easy to miss, the release found would have to be stored too.
+		- A dev build is told by its version. A build made on a release's own tag, dogfood included, has that release's version and counts as it.
+		- It stays quiet under sudo, since where sudo keeps HOME it would leave root's file in the user's cache folder, and no later check could write it.
+	- Against: The non-goal "Keeping state". The time of the last check is one file in the cache folder, about no repo, and only with the check on. design.md says so there.
+	- Test case: Go [dh28z] and [dh290] to [dh293]. test.bash [dh294] to [dh297] and [dh29w].
+	- Verified: The quick gate passed with every area. The Go tests also passed on b29w and b26. A beta.1 build at a terminal named rc.1 from the published releases, and said nothing on the next run. Offline it ended after 3 seconds. The Go tests fail with the release build test, the lock, the note of the try, the hourly rule or the version in the command taken out. [dh29w] failed before the stdout test went in.
+	- Acceptance signoff: Self-closed: the requirements were clear, and its tests passed here, on Windows and on macOS.
+	- Closed: 20261224-111516
 
 - `raw gh` loops forever when `gh` on PATH leads back to gitsby
 	- ID: 2026101916533300

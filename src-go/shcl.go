@@ -36,6 +36,10 @@ const configHeader = "# " + meName + ` accounts: which login, key and author to 
 # Full detail: ` + homeURL + `/blob/main/accounts.md
 #
 # protocol: https   # for every account that doesn't say
+#
+# To be told when a new release is out, which is off unless you say so:
+# updates:
+#   check: on
 `
 
 // isFlatConfig tells the old layout from the current one: 'key = value' lines
@@ -108,6 +112,8 @@ func (c *config) loadDoc(text string, doc *shcl.Document) {
 			top := func(d *shcl.Document) []binding { return bindings(d, name, name) }
 			c.values[name] = c.protocolValue(name, c.lastBinding(everyBinding(text, top(doc), top)).value)
 			c.listNested(doc, name, name, name)
+		case "updates":
+			c.loadUpdates(text, doc)
 		case "account":
 		default:
 			c.unknown = append(c.unknown, name)

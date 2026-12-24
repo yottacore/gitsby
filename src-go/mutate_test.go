@@ -299,7 +299,7 @@ func TestPlannedPushesEveryCommand(t *testing.T) { // [dfk0z]
 	gittest.Git(t, clone, "push", "-q", "-u", "origin", "feat")
 	t.Chdir(clone)
 	want := map[string][]string{"sync": {"park"}, "br-switch": {"park"}, "br-create": {"park"}, "br-hotfix": {"park"}, "br-merge": {"park", "merge"}, "pr create": {"park"}, "release": {"park", "release"}, "repo-create": {"connect"}, "repo-connect": {"connect"}}
-	noPush := map[string]bool{"pullcom": true, "br-prune": true, "pr ok": true, "repo-clone": true, "repo-url": true, "account-apply": true, "account-set": true, "account-unset": true}
+	noPush := map[string]bool{"pullcom": true, "br-prune": true, "pr ok": true, "repo-clone": true, "repo-url": true, "account-apply": true, "account-set": true, "account-unset": true, "upgrade": true}
 	seen := map[string]bool{}
 	for _, u := range usages {
 		if u.cmd == "raw" {

@@ -21,5 +21,8 @@ func TestMain(m *testing.M) { // [de545]
 	if ghCredential(os.Args[1:], os.Stdin, os.Stdout) {
 		os.Exit(0)
 	}
+	if standIn(os.Args[1:]) {
+		os.Exit(0)
+	}
 	leakcheck.Main(m)
 }

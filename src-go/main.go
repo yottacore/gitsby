@@ -140,12 +140,17 @@ func run(out *printer, argv []string) error {
 		return err
 	}
 	a.printBanner()
+	// Ahead of everything about a repo or an account, since it has to do with neither.
+	if a.cmd.name == "upgrade" {
+		return a.cmdUpgrade()
+	}
 	if err := a.enterRepo(); err != nil {
 		return err
 	}
 	if err := a.settleAccount(); err != nil {
 		return err
 	}
+	a.startUpdateCheck()
 	// Before the fetch, which a refused run doesn't need.
 	if err := a.refusePendingOp(); err != nil {
 		return err
@@ -168,10 +173,15 @@ func run(out *printer, argv []string) error {
 	if err != nil {
 		return err
 	}
-	if !a.cmd.mutating {
-		return a.runReadOnly()
+	if a.cmd.mutating {
+		err = a.runMutating(mismatch)
+	} else {
+		err = a.runReadOnly()
 	}
-	return a.runMutating(mismatch)
+	if err == nil {
+		a.tellUpdate()
+	}
+	return err
 }
 
 // answerInfo prints what info asks for: the version, about, donate, or help on the command words name, else the whole screen. The version gets no blank line around it, since scripts read it.

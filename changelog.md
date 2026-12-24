@@ -24,6 +24,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## vNEXT
 
+### Added
+
+- `gitsby upgrade` replaces Gitsby with a newer release. It shows the plan and asks, and the download has to match the release's `SHA256SUMS` before anything is replaced. It stays on the same major version, and takes another one, or a pre-release, by its number.
+
+- Gitsby can say when a newer release is out, and which command installs it. It's off by default. `check: on` under `updates:` in the accounts file turns it on, and the same block says how often to look and which releases count.
+
 ### Changed
 
 - Several commands start fewer git processes: `status` starts 9 where it started 11, and a bare `release` with nothing new starts 14 where it started 19.
