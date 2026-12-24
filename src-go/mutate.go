@@ -1004,7 +1004,7 @@ func (a *app) pushDestIn(refs branchRefs, branch string) pushDest {
 		// git does it.
 		d.ref = own
 	default:
-		switch runOut("git", "config", "--get", "push.default") {
+		switch a.pushDefault() {
 		case "current", "matching":
 			d.ref = own
 		case "upstream", "tracking", "nothing":
@@ -1055,12 +1055,22 @@ func (a *app) newBranchPush(branch string) pushRefs {
 	return p
 }
 
-// pushConfig is every setting newBranchPush reads, in one call, as 'key value'
-// lines with the section and key in lower case.
+// pushConfig is every setting pushDefault and newBranchPush read, in one call, as 'key value' lines with the section and key in lower case.
 func (a *app) pushConfig() []string {
 	return a.git.pushConfig.get(func() []string {
-		return runLines("git", "config", "--get-regexp", `^(remote\.pushdefault|branch\..*\.pushremote|remote\..*\.push)$`)
+		return runLines("git", "config", "--get-regexp", `^(push\.default|remote\.pushdefault|branch\..*\.pushremote|remote\..*\.push)$`)
 	})
+}
+
+// pushDefault is push.default, the last one set, as git takes it. "" when none is.
+func (a *app) pushDefault() string {
+	last := ""
+	for _, line := range a.pushConfig() {
+		if key, value, _ := strings.Cut(line, " "); key == "push.default" {
+			last = value
+		}
+	}
+	return last
 }
 
 // parkHead is the branch on origin the park push sends the current branch to. pr create opens its pull request from it, and br merge deletes it once merged. A branch can track one of another name, or push to another remote, so the current branch's name could be an older branch on origin, or none. Asked whether or not anything is left to push, since both need it either way.

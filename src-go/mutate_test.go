@@ -115,6 +115,41 @@ func TestPushArgs(t *testing.T) { // [df52f]
 	}
 }
 
+// Each guard before the plan, the plan and the prompt build the pushes again, and on a branch tracking one of another name each build asked for push.default. Counted from git's own trace. The last one set wins, as it does for git.
+func TestPushDefaultAskedOnce(t *testing.T) { // [dh192]
+	_, clone := gittest.Repo(t)
+	gittest.Git(t, clone, "checkout", "-q", "-b", "feat")
+	gittest.Git(t, clone, "push", "-q", "origin", "feat:up")
+	gittest.Git(t, clone, "branch", "-q", "--set-upstream-to", "origin/up")
+	gittest.Git(t, clone, "config", "push.default", "simple")
+	gittest.Git(t, clone, "config", "--add", "push.default", "upstream")
+	trace := filepath.Join(t.TempDir(), "trace")
+	t.Chdir(clone)
+	a := newApp(newPrinter())
+	a.cmd.name = "sync"
+	t.Setenv("GIT_TRACE", trace)
+	pushes := a.plannedPushes()
+	a.directPush()
+	line := a.pushLine("park", "feat")
+	t.Setenv("GIT_TRACE", "0")
+	if len(pushes) != 1 || line != "git push (branch 'feat', to 'up') *" {
+		t.Errorf("plannedPushes() = %+v, pushLine() = %q, want one push to 'up'", pushes, line)
+	}
+	calls, err := os.ReadFile(trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	for _, call := range strings.Split(string(calls), "\n") {
+		if strings.Contains(strings.ReplaceAll(call, "\\", ""), "push.default") {
+			asked++
+		}
+	}
+	if asked != 1 {
+		t.Errorf("push.default asked %d times, want 1:\n%s", asked, calls)
+	}
+}
+
 // After a step dropped branchRefs, the push step reads the local branches' push
 // fields alone, and gets what branchRefs has for them, so the push is the same
 // either way. The whole query isn't run for it.
