@@ -82,10 +82,7 @@ func parseRemoteText(url string) (ref remoteRef, viaSSH bool) {
 	return ref, viaSSH
 }
 
-// splitRemoteURL is the pure text half: the host as written, the path after it,
-// and whether the spelling was one ssh would resolve an alias for. Kept apart from
-// parseRemote so the alias lookup - the only part that costs a process - has one
-// place it can be skipped.
+// splitRemoteURL is the pure text half: the host as written, the path after it, and whether the spelling was one ssh would resolve an alias for. Kept apart from parseRemote so the alias lookup - the only part that costs a process - has one place it can be skipped.
 func splitRemoteURL(url string) (host, path string, viaSSH bool) {
 	switch {
 	case isSSHURL(url):
@@ -93,14 +90,14 @@ func splitRemoteURL(url string) (host, path string, viaSSH bool) {
 		_, host, _ = splitSSHHostPort(hostPort)
 		return hostOrNothing(host, strings.TrimPrefix(rest, "/"), true)
 	case isDrivePath(url):
-		return "", "", false // a Windows drive path, not 'host:path'
+		return "", "", false // ahead of the '://' test, since 'C://srv/repo' is a drive path too
 	case len(url) > 0 && isLetter(url[0]) && strings.Contains(url, "://"):
 		host, path = splitURLForm(url)
 		return hostOrNothing(host, path, false)
 	default:
-		// scp-like '[user@]host:path', where the path starts after a bracketed host's ']', as git reads it. A colon at position zero is not a host.
-		colon := sshHostEnd(url, ':')
-		if colon < 1 {
+		// scp-like '[user@]host:path', where the path starts after a bracketed host's ']', as git reads it.
+		colon := scpHostEnd(url)
+		if colon < 0 {
 			return "", "", false
 		}
 		_, host, _ = splitSSHHostPort(url[:colon])

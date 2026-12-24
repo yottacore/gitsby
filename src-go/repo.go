@@ -50,22 +50,12 @@ var ownerNameRE = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 // for no repo.
 var lsRemoteAbsentRE = regexp.MustCompile(`does not appear to be a git repository|Repository not found\.|(?m:^fatal: repository '.*' not found$)|could not read (?:Username|Password) for '|Authentication failed for '`)
 
-// isLocalPath: a remote that is a directory on this machine, rather than
-// something to connect to.
+// isLocalPath: a remote that is a directory on this machine, rather than something to connect to.
 func isLocalPath(url string) bool {
 	if url == "" {
 		return false
 	}
-	if isDrivePath(url) { // a Windows drive path is not 'host:path'
-		return true
-	}
-	if strings.Contains(url, "://") {
-		return false
-	}
-	if strings.Index(url, ":") >= 1 { // scp-like host:path, with or without a user
-		return false
-	}
-	return true
+	return isDrivePath(url) || (!strings.Contains(url, "://") && scpHostEnd(url) < 0)
 }
 
 // sameRemote: whether 2 remote URLs name the same place. git stores a local path in the

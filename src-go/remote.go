@@ -68,11 +68,9 @@ func sshRemote(url string) (user, host, port string) {
 		hostPort, _ = sshURLParts(url)
 	case strings.Contains(url, "://"): // https/git/file: no ssh identity involved
 		return "", "", ""
-	case isDrivePath(url): // a Windows drive path, not 'host:path'
-		return "", "", ""
-	default: // scp-like: [user@]host:path, a colon at position zero being no host
-		end := sshHostEnd(url, ':')
-		if end < 1 {
+	default:
+		end := scpHostEnd(url)
+		if end < 0 {
 			return "", "", ""
 		}
 		hostPort = url[:end]
@@ -129,6 +127,15 @@ func hexValue(c byte) byte {
 		return c - 'A' + 10
 	}
 	return c - '0'
+}
+
+// scpHostEnd is where the host of an scp-like '[user@]host:path' ends, or -1 for a path on this machine. As in git's url_is_local_not_ssh, a '/' ahead of the first ':' makes it a path, and so does a Windows drive. A colon at position zero is no host.
+func scpHostEnd(url string) int {
+	colon := strings.IndexByte(url, ':')
+	if slash := strings.IndexByte(url, '/'); colon < 1 || isDrivePath(url) || (slash >= 0 && slash < colon) {
+		return -1
+	}
+	return sshHostEnd(url, ':')
 }
 
 // sshHostEnd is where git ends an ssh remote's host and port: the first sep after the ']' of a bracketed host, as git's host_end finds one, or the first sep at all. -1 for none.
@@ -194,9 +201,7 @@ func isSSHPort(p string) bool {
 	return err == nil && strings.Trim(p, "0123456789") == "" && n < 65536
 }
 
-// sshTarget is the host to ask ssh about, pulled out of a remote URL. Empty for
-// https and local-path remotes - and for a Windows drive path, which is not
-// 'host:path' however much it looks like one.
+// sshTarget is the host to ask ssh about, pulled out of a remote URL. Empty for https and local-path remotes - and for a Windows drive path, which is not 'host:path' however much it looks like one.
 func sshTarget(url string) string {
 	_, host, _ := sshRemote(url)
 	return host

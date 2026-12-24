@@ -461,6 +461,23 @@ func TestIsLocalPathAndSameRemote(t *testing.T) { // [dbfrw]
 	}
 }
 
+// git reads a '/' ahead of the first ':' as a path on this machine, and gitsby took what came before the ':' for an ssh host.
+func TestPathWithAColonIsLocal(t *testing.T) { // [dh1br]
+	for _, url := range []string{"/srv/a:b/acme/proj.git", "./a:b/r.git", "../x/a:b", "/srv/git@h:o/r.git", "C:/srv/acme/proj.git", "C://srv/acme/proj.git"} {
+		if host, _, viaSSH := splitRemoteURL(url); host != "" || viaSSH {
+			t.Errorf("splitRemoteURL(%q) = host %q, viaSSH %v, want neither", url, host, viaSSH)
+		}
+		if sshTarget(url) != "" || sshDest(url) != nil || !isLocalPath(url) || urlTransport(url) != "" || remoteTarget(url) != "" {
+			t.Errorf("%q read as ssh", url)
+		}
+	}
+	for _, url := range []string{"a:b/r.git", "hh:/srv/r.git", "git@h:o/r.git", "[git@host:2222]:o/r.git", "[::1]:o/r.git"} {
+		if sshTarget(url) == "" || isLocalPath(url) {
+			t.Errorf("%q read as local", url)
+		}
+	}
+}
+
 func TestCloneDestDir(t *testing.T) { // [dbfrx]
 	tests := []struct{ url, dir, want string }{
 		{"https://github.com/o/hello.git", "", "hello"},
