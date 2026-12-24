@@ -33,6 +33,32 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- With `submodule.recurse` on, a branch switch throws away edits inside a submodule
+	- ID: 2026122323144980
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0
+	- Priority|Severity: High
+	- Opened: 20261223-231449
+	- Opened by:
+	- Steps to reproduce: Turn `submodule.recurse` on, edit a tracked file inside a submodule, then run `gitsby br switch` to a branch with another commit of that submodule.
+	- Incorrect behavior: The plan lists the submodule as changed, the run exits 0, and the edit is gone. `treeDirty` leaves a submodule's own edits out on purpose. By reading, every command that goes through `checkout` does this.
+	- Expected behavior: The edit is kept. Refusing, or running the checkout with `--no-recurse-submodules`, needs a call first.
+	- Origin: Style and performance pass 20261223, area 15.
+
+- `br create` and `br hotfix` lose a staged file where the base has a file named like its folder
+	- ID: 2026122323144953
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0
+	- Priority|Severity: High
+	- Opened: 20261223-231449
+	- Opened by:
+	- Steps to reproduce: On `main`, stage a new file `foo/x`, with a plain file `foo` on `dev`. Run `gitsby br create new1`.
+	- Incorrect behavior: It exits 0 with a clean tree, and `foo/x` is gone. git's own checkout drops it without a word.
+	- Expected behavior: It's refused before the plan, as `--staged` runs are. `pathsInTheWay` in staged.go fits it.
+	- Origin: Style and performance pass 20261223, area 15.
+
 - `-m ""` is dropped without a word
 	- ID: 2026122322181176
 	- Type: Bug
