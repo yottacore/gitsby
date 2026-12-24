@@ -531,7 +531,7 @@ func (a *app) handover(name, path string, args []string) error {
 	cmd := named(exec.Command(path, args...), name, nil)
 	if !isWindows() && !a.rawAsChild {
 		// Whether it exists was settled before the handover, so whatever this is, it isn't that.
-		return usageWrapf(syscall.Exec(path, cmd.Args, cmd.Environ()), "Couldn't run '%s'", name)
+		return usageWrapf(syscall.Exec(path, cmd.Args, cmd.Environ()), "Couldn't run '%s'", name) // #nosec G204 G702 -- running the tool named is what raw is for
 	}
 	defer holdInterrupts()()
 	if err := stdio(cmd).Run(); err != nil {
