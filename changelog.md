@@ -22,6 +22,52 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 -->
 
+## vNEXT - DATE
+
+### Changed
+
+- Several commands start fewer git processes: `status` starts 9 where it started 11, and a bare `release` with nothing new starts 14 where it started 19.
+
+- With tea, `pr <number>` stops at the page where the pull request would be. For an issue's number it used to read up to 100 pages first. With tea before 0.12.0, a number missing from inside its page now gets "Can't read PR" where it used to say to update tea.
+
+### Fixed
+
+- `--staged` refuses a pull or a checkout that would drop a staged file. With `foo/x` staged and a file `foo` on the other branch, git drops `foo/x` without a word, so `pullcom --staged` and `br create --staged` lost it. It also refuses before anything is committed when an untracked file is in the way, and no longer refuses over a submodule's own edits, which git brings along.
+
+- `sync` and `pullcom` stop when git can't check for conflicts. A failed check read as no conflicts, so a conflicted file was staged with its markers, and a later run could commit and push them.
+
+- A branch name git can't keep beside another, such as `zed/x` beside `zed`, is refused before anything runs. `br switch` used to commit and push the work, fail at the checkout, and leave older files staged for the next `sync`.
+
+- `br prune` and the other commands that take no arguments refuse a word after an empty one. `br prune "" keepme`, which a script with an unset variable can run, dropped the word and pruned.
+
+- A tag that isn't a version no longer stops a bare `release`. With a tag such as `demo` on the default branch's tip, it said there was nothing new since `demo`.
+
+- `release v` is refused. It read as no version, so with `-q` it tagged and pushed the next patch.
+
+- Ctrl+C in git's editor or pager, or in a tool run by `raw`, no longer ends Gitsby and leaves that program on the terminal. On Linux, macOS, and FreeBSD, `raw` gives the tool's own exit status when a signal ended it.
+
+- A name or email the repo sets through an included file, or through the worktree's own config, is kept. The account's used to replace it.
+
+- An account's login is compared without its letter case. `sync -q` was refused for `Acme-Dev` when the key answered as `acme-dev`.
+
+- An origin that is a local path with a colon in it, such as `/srv/a:b/acme/proj.git`, is read as a path. It was taken for an ssh host, and `repo url https` rewrote it to a URL that went nowhere.
+
+- The header of `repo clone` describes the repo being cloned. It described the one it was run from, and outside a repo its fix would have set the account's host to `origin`.
+
+- `repo connect` says a repo doesn't exist whatever language git speaks. In another language it said it couldn't get an answer.
+
+- When git can't list the files to publish, `repo connect` and `repo create` say why. The list was missing, or the folder was called empty.
+
+- `raw glab` reads `project` as `repo`, so it says when `project view` names another host. An empty `--hostname` no longer hides a host after it.
+
+- A `pathContains` rule with a doubled slash matches. In a flat accounts file, a line with nothing ahead of its `=` is listed with the ignored ones.
+
+- `br hotfix`'s note on whether to release reads every file name. A name with an accent in it counted as code, and a script renamed to `.md` counted as documentation.
+
+- `pr ok` counts a branch git can't check as unpushed, so it isn't deleted.
+
+- `raw` works in any letter case, and `raw help` gets the refusal for an unknown tool.
+
 ## v3.0.0-rc.1 - 2026-12-17
 
 ### Added
