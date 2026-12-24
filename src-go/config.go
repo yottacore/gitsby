@@ -201,16 +201,13 @@ const (
 	ruleOtherVar    = "only '~', '${HOME}' and '%USERPROFILE%' are expanded"
 )
 
-// canonPath gives a directory one spelling, so a config written on one machine
-// matches the same tree on another, and so a rule and the folder it claims are
-// compared on the same terms.
+// canonPath gives a directory one spelling, so a config written on one machine matches the same tree on another, and so a rule and the folder it claims are compared on the same terms.
 func canonPath(p string) string {
 	if p == "" {
 		return ""
 	}
 	p = pathSpelling(p)
-	// resolveLinks folds a doubled slash only when part of the path exists. A
-	// leading pair stays, since it names a UNC share.
+	// resolveLinks folds a doubled slash only when part of the path exists. A leading pair stays, since it names a UNC share.
 	lead := ""
 	if strings.HasPrefix(p, "//") {
 		lead = "/"
@@ -282,15 +279,13 @@ func typedAbs(p string) (string, error) {
 	return filepath.Abs(filepath.FromSlash(p))
 }
 
-// canonSegment folds a 'pathContains' run of folder names the same way canonPath
-// folds a path, so the two are compared on the same terms. No filesystem involved:
-// the whole point is that this rule names no machine.
+// canonSegment folds a 'pathContains' run of folder names the same way canonPath folds a path, so the two are compared on the same terms. No filesystem involved: the whole point is that this rule names no machine.
 func canonSegment(s string) string {
 	if s == "" {
 		return ""
 	}
 	s = strings.ReplaceAll(s, "\\", "/")
-	s = strings.Trim(s, "/")
+	s = strings.Trim(slashRunRE.ReplaceAllString(s, "/"), "/") // a doubled slash matched nothing
 	if isWindows() {
 		s = strings.ToLower(s)
 	}

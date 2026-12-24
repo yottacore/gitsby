@@ -274,6 +274,9 @@ func TestCanonSegment(t *testing.T) { // [dbfr6]
 	for _, tc := range []struct{ in, want string }{
 		{"/a/b/", "a/b"},
 		{`a\b`, "a/b"},
+		{"a//b", "a/b"},
+		{`a\\b`, "a/b"},
+		{"//a///b//", "a/b"},
 		{"", ""},
 	} {
 		if got := canonSegment(tc.in); got != tc.want {
