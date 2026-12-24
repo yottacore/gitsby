@@ -395,6 +395,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Test case: See its children, 2026122410240357 and 2026122410240487.
 	- Acceptance signoff: Self-closed: both parts are done and tested.
 	- Closed: 20261224-111516
+	- Commit: 04a701c
 
 - Feature: Add `gitsby upgrade`, which replaces the installed program with a newer release
 	- ID: 2026122410240357
@@ -422,6 +423,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: The quick gate passed with every area. The Go tests also passed on b29w, where the program replaced was running. A beta.1 build went to rc.1 from the published release here. The tests fail with the checksum, the version check, the https rule, the .curlrc option or the tag check taken out.
 	- Verified: 20261224: its Go tests passed on b26 as well.
 	- Swept: every place that gives the number of commands: README.md twice, and [ddj3j]. design.md, workflows.md and contributing.md give none.
+	- Commit: 04a701c
 
 - Feature: Say at startup when a newer release is out, and which command installs it
 	- ID: 2026122410240487
@@ -449,6 +451,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: The quick gate passed with every area. The Go tests also passed on b29w and b26. A beta.1 build at a terminal named rc.1 from the published releases, and said nothing on the next run. Offline it ended after 3 seconds. The Go tests fail with the release build test, the lock, the note of the try, the hourly rule or the version in the command taken out. [dh29w] failed before the stdout test went in.
 	- Acceptance signoff: Self-closed: the requirements were clear, and its tests passed here, on Windows and on macOS.
 	- Closed: 20261224-111516
+	- Commit: 04a701c
 
 - `raw gh` loops forever when `gh` on PATH leads back to gitsby
 	- ID: 2026101916533300
