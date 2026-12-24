@@ -185,6 +185,30 @@ func TestCachedRemembersAnEmptyAnswer(t *testing.T) { // [dbfrj]
 	}
 }
 
+// A step forgets what it could have moved, and keeps the 3 answers no step changes.
+func TestForgetKeepsWhatNoStepChanges(t *testing.T) { // [dh1hv]
+	var r repoState
+	for _, c := range []*cached[string]{&r.originURL, &r.coreSSHCommand, &r.currentBranch, &r.originHead, &r.ownTokenFile, &r.contextDir, &r.defaultBranch, &r.mergeTarget} {
+		c.set("x")
+	}
+	r.originRef.set(remoteRef{})
+	r.upstream.set(upstreamRef{})
+	r.branches.set(branchRefs{})
+	r.ownIdentity.set(map[string]bool{})
+	r.aheadBehind.set([2]int{1, 2})
+	r.originFetch.set(nil)
+	r.pushConfig.set(nil)
+	r.submoduleRecurse.set(true)
+	r.forget()
+	if r.originURL.known || r.originRef.known || r.coreSSHCommand.known || r.currentBranch.known || r.upstream.known || r.branches.known || r.originHead.known ||
+		r.ownTokenFile.known || r.ownIdentity.known || r.aheadBehind.known || r.contextDir.known || r.originFetch.known || r.pushConfig.known {
+		t.Errorf("a step's answer outlived it: %+v", r)
+	}
+	if !r.defaultBranch.known || !r.mergeTarget.known || !r.submoduleRecurse.known {
+		t.Errorf("an answer no step changes was dropped: %+v", r)
+	}
+}
+
 // A capture read as a whole and then split kept the interior carriage returns:
 // only the very end of the string had been trimmed. 'pr ok' read the PR's head
 // branch out of a two-line answer that way, so on a host that writes CRLF the
