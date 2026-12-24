@@ -4801,7 +4801,7 @@ GHEOF
 	mkdir -p "${abortShim}"
 	fStub "${abortShim}/git" <<-EOF
 		#!/usr/bin/env bash
-		if [[ "\${1:-} \${2:-}" == "merge --abort" ]]; then echo "fatal: abort refused for this check" >&2; exit 128; fi
+		if [[ " \$* " == *" merge --abort "* ]]; then echo "fatal: abort refused for this check" >&2; exit 128; fi
 		exec '$(command -v git)' "\$@"
 	EOF
 	fAssertOut "[ddf4b] a back-merge whose abort fails says dev is still mid-merge"  "^  Why:  'git merge --abort' failed, so 'dev' is still mid-merge\.$" \

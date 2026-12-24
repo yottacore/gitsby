@@ -34,6 +34,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `--staged` refuses a pull or a checkout that would drop a staged file. With `foo/x` staged and a file `foo` on the other branch, git drops `foo/x` without a word, so `pullcom --staged` and `br create --staged` lost it. It also refuses before anything is committed when an untracked file is in the way, and no longer refuses over a submodule's own edits, which git brings along.
 
+- `br create` and `br hotfix` from `main` or `dev` refuse a checkout that would drop a staged file. With `foo/x` staged and a file `foo` on the other branch, they finished without an error, and `foo/x` was gone.
+
+- With `submodule.recurse` on, a command that checks out a branch refuses when that would throw away edits inside a submodule. `br switch`, `br create`, `br hotfix`, `br merge`, `pr ok`, and `release` lost them without a word. Backing out of a merge that conflicts keeps them now too.
+
 - `sync` and `pullcom` stop when git can't check for conflicts. A failed check read as no conflicts, so a conflicted file was staged with its markers, and a later run could commit and push them.
 
 - A branch name git can't keep beside another, such as `zed/x` beside `zed`, is refused before anything runs. `br switch` used to commit and push the work, fail at the checkout, and leave older files staged for the next `sync`.

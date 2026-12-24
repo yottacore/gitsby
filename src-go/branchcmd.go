@@ -512,7 +512,7 @@ func (a *app) backOutMerge(stepErr error, from, into, returnTo string, settle []
 		return stepErr
 	}
 	// Not quietly: when it fails, git's own reason is the one that says what to fix.
-	if !a.inheritOK("git", "merge", "--abort") {
+	if !a.inheritOK("git", mergeAbortArgs...) {
 		a.out.resetBlank()
 		fix := []string{"Drop the merge:", "  git merge --abort"}
 		if returnTo != "" && returnTo != into {
@@ -539,6 +539,9 @@ func (a *app) backOutMerge(stepErr error, from, into, returnTo string, settle []
 		noteLines("Fix", append(fix, "Commit that, and run it again:", "  "+rerun)...),
 	}, nil)
 }
+
+// mergeAbortArgs keeps the edits inside submodules. The merge left the submodules alone, and with submodule.recurse on, the abort's reset drops the edits in every one.
+var mergeAbortArgs = []string{"-c", "submodule.recurse=false", "merge", "--abort"}
 
 // literalLines indents commands as literal lines of a note: never wrapped.
 func literalLines(cmds ...string) []string {
@@ -601,7 +604,7 @@ func (a *app) backMergeToDev() error {
 	}
 	// A failed abort leaves the tree mid-merge, which no later command should
 	// stumble on unwarned, so the run fails even though the hotfix itself is done.
-	if !a.inheritOK("git", "merge", "--abort") {
+	if !a.inheritOK("git", mergeAbortArgs...) {
 		a.out.resetBlank()
 		return refusalBlock("'"+mainBranch+"' would not merge cleanly into '"+devBranch+"', and backing the merge out failed.", [][]string{
 			noteLines("Why", "'git merge --abort' failed, so '"+devBranch+"' is still mid-merge."),

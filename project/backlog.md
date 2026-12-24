@@ -33,10 +33,25 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- With `submodule.recurse` on, a branch switch writes over an untracked file inside a submodule
+	- ID: 2026122410033643
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0
+	- Priority|Severity: High
+	- Opened: 20261224-100336
+	- Opened by:
+	- Related IDs: 2026122323144980
+	- Steps to reproduce: Turn `submodule.recurse` on, and check a submodule out on a commit without a file `n`. Make an untracked `n` in it, then run `gitsby br switch` to a branch whose commit of the submodule has an `n`.
+	- Incorrect behavior: The run exits 0, and the untracked file is gone, replaced by the submodule's own.
+	- Expected behavior: It's refused before the plan and names the submodule, as with edits to tracked files. An untracked file the other commit doesn't have is kept, and is no reason to refuse.
+	- Reproduced: 2026-12-24 on b23, git 2.51, local repos. Plain `git checkout` does the same.
+	- Origin: Found while working 2026122323144980, whose decision took every untracked file as kept. Confirmed.
+
 - With `submodule.recurse` on, a branch switch throws away edits inside a submodule
 	- ID: 2026122323144980
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0
 	- Priority|Severity: High
 	- Opened: 20261223-231449
@@ -47,12 +62,28 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Origin: Style and performance pass 20261223, area 15.
 	- Decisions:
 		- 2026-12-24, refuse. Losing work is ruled out by the first goal in design.md, and `--staged` runs already refuse here. Not `--no-recurse-submodules`: the setting asks for submodules to follow the branch, and it would leave them behind. An untracked file in the submodule, an unchanged submodule commit, and a pull all keep the edits, so none of those is refused.
+		- 2026-12-24, a branch that doesn't have the submodule is refused too. git stops that checkout itself, but only after the commit and the push.
+		- 2026-12-24, `--staged` follows the same rule, so it no longer refuses over an untracked file in the submodule, or a pull. [dh1km] expected a refusal over an untracked file with the setting on, and now expects none.
+		- 2026-12-24, a nested submodule moved to another commit counts as an edit, since the checkout moves it back without a word.
+		- 2026-12-24, a submodule git has as inactive is refused like any other, though git leaves it alone. Asking would cost a spawn for a rare setup, and the way out is to commit or stash there.
+		- 2026-12-24, an untracked file the other commit also has is written over. That goes past the rule above, so it is 2026122410033643.
 	- Related IDs: 2026122323144953
+	- Closed reason: Done
+	- Reproduced: 2026-12-24 on b23, git 2.51, local repos. Confirmed.
+	- Actual cause:
+		- With the setting on, git's checkout resets each submodule it moves. Nothing asked about edits inside one, except in a `--staged` run. `git merge --abort` resets every submodule the same way, even one no branch moved.
+	- Actual fix: refuseSubmoduleReset in recurse.go follows the command's checkouts, with the pulls between them, and refuses at the first that moves a submodule with edits to tracked files. Each checkout asks again right before it runs, for a merge that conflicts or one made on the git host. Backing out of a merge runs the abort with the setting off. design.md and the changelog say so.
+	- Test case: Go [dh27k] TestSubmoduleEditsStopCheckout, [dh27m] TestSubmoduleEditsRideAlong, [dh27n] TestSubmoduleEditsKeptWhenMergeBacksOut, [dh27p] TestSubmoduleEditsStopPrOk.
+	- Verified: [dh27k] and [dh27n] fail on the build before the fix and pass with it. [dh27m] is a guard, and fails with the `--staged`, left-behind or `br create` case dropped from the check. [dh27p] calls the new check, so it has no run before the fix. It covers the plan's side of `pr ok` only, with no git host. The quick gate with every area passed: test.bash 2717/0, fuzz 310/0, parity 32/0. gosec 26, as before.
+	- Swept: every checkout goes through `checkout` in branch.go, less `checkout -b` for a new branch, which moves nothing, and the one after a clone. checkoutsAhead lists them for `br create`, `br hotfix`, `br switch`, `br merge`, `release` and `pr ok`, and the walk adds the end of a release. Both `git merge --abort` calls, in backOutMerge and backMergeToDev.
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
+	- Branch: dec24-2026122323144953
+	- Closed: 20261224-102014
 
 - `br create` and `br hotfix` lose a staged file where the base has a file named like its folder
 	- ID: 2026122323144953
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0
 	- Priority|Severity: High
 	- Opened: 20261223-231449
@@ -61,6 +92,19 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Incorrect behavior: It exits 0 with a clean tree, and `foo/x` is gone. git's own checkout drops it without a word.
 	- Expected behavior: It's refused before the plan, as `--staged` runs are. `pathsInTheWay` in staged.go fits it.
 	- Origin: Style and performance pass 20261223, area 15.
+	- Closed reason: Done
+	- Reproduced: 2026-12-24 on b23, git 2.51, local repos. Confirmed.
+	- Actual cause:
+		- git's checkout drops a staged file, exit 0, where the other branch has a file named like its folder, or where the file that was there is gone from both. `br create` and `br hotfix` from `main` or `dev` commit nothing first, and only a `--staged` run read ahead.
+	- Actual fix: stagedPreflight also runs for `br create` and `br hotfix` off a protected branch without `--staged`, and refuses with the files named. The pull after it isn't checked there, since it stashes around the edits. design.md and the changelog say so.
+	- Decisions:
+		- The refusal takes every file git's checkout would drop or refuse, not only the ones it drops, so the run stops before its plan either way. A file staged the same as the other branch has it isn't in the way, since git takes it. `--staged` refused that one before, and now takes it too.
+	- Test case: Go [dh27q] TestCarriedFileInTheWay.
+	- Verified: [dh27q] fails on the build before the fix and passes with it. `br create` was compared with plain `git checkout` over all 512 mixes of `foo`, `foo/x` and `foo/y` in HEAD, dev and the index: it refused all 238 that git drops or refuses, and no other. The quick gate with every area passed: test.bash 2717/0, fuzz 310/0, parity 32/0. gosec 26, as before.
+	- Swept: every command in checkoutsAhead. `br create` and `br hotfix` off a protected branch are the only ones that check out with staged work in the tree. `br switch` refuses a dirty protected branch and `pr ok` a dirty tree. The rest commit first. A pull with `--autostash` leaves a conflict and keeps the stash, so nothing is lost there.
+	- Acceptance signoff: Self-closed: reproduced, its test failed before the fix and passes after, and the sweep is answered.
+	- Branch: dec24-2026122323144953
+	- Closed: 20261224-102014
 
 - `-m ""` is dropped without a word
 	- ID: 2026122322181176

@@ -317,6 +317,15 @@ The rule for where each push may go. A remote other than origin is one that `bra
 - A name git can't keep beside a branch that exists, such as `dev/x` beside `dev`, is refused before the plan too (2026-12-23). git finds it only at the checkout or the push, after the park push. A switch that stopped there left the older files staged, and the next `sync` committed them over the parked work.
 	- `br create` and `br hotfix` check the new name against the branches here and on origin. Every command that checks a branch out checks one it will make here from origin's.
 
+- `br create` and `br hotfix` from `main` or `dev` take the edits along to the new branch, so without `--staged` they are read ahead too (2026-12-24). git's checkout drops a staged file where the other branch has a file named like its folder, and exits 0. A file staged the same as the other branch has it isn't in the way. The pull after the checkout stashes around the edits, so nothing is refused for that.
+
+- With `submodule.recurse` on, a checkout that moves a submodule drops the edits to tracked files in it, and exits 0. So it's refused before the plan, and the refusal names the submodule (2026-12-24).
+	- It covers every command that checks a branch out, and every checkout it makes: the back-merge, the end of a release, and a branch the pull is about to move.
+	- It's refused only for a submodule with such edits that is at another commit on the other branch, or isn't on it. An untracked file is no reason to refuse, though git writes over one the other commit also has (2026122410033643). Neither is a pull, since `git submodule update` keeps the edits.
+	- Not `--no-recurse-submodules`. The setting asks for submodules to follow the branch, and that would leave them behind.
+	- Each checkout asks again right before it runs, and stops the run there. A merge that conflicts sends the run back to where it started, and a merge on the git host can bring in a commit the plan couldn't read.
+	- Backing a merge out runs `git merge --abort` with the setting off. Its reset drops the edits in every submodule, even one no branch moved, and the merge itself never touches a submodule's checkout.
+
 - `--staged` commits the index only, and its pulls go without `--autostash` (2026-10-05).
 	- It is a flag on `pullcom`, `sync`, `pr create`, `release`, and the branch commands that commit before they move. Any other command refuses it, since ignoring it would sweep in the edits it was typed to keep out. It is opt-in: a file staged long ago would otherwise make a commit quietly smaller.
 	- Git reapplies its autostash without `--index`. Staged work comes back unstaged, and a file staged and then edited again loses its staged copy, so the commit after the pull would take nothing. Checked on git 2.51, and git's current source still applies it that way.
@@ -324,7 +333,7 @@ The rule for where each push may go. A remote other than origin is one that `bra
 	- Committing the staged part before the pull was the other choice. It would leave a branch whose remote had moved ahead diverged, which is the case pulling first exists to avoid.
 	- So the run reads ahead. A pull or checkout that git would refuse over the edits left in the tree is refused before the plan. The checkouts come after the commit and the push, and finding out there would leave the run half done.
 	- git doesn't refuse every one that loses work. With `foo/x` staged and a file `foo` on the other branch, its merge and its checkout drop `foo/x` without a word. So a file where the other branch has a folder is refused before the plan too, and so is the other way around (2026-12-23).
-	- A submodule's own edits don't stop a run, since git leaves them where they are. With `submodule.recurse` on, a checkout resets them, so then it's refused. A submodule whose move is staged counts like any other staged file.
+	- A submodule's own edits don't stop a run, since git leaves them where they are. `submodule.recurse` changes that for a checkout, with or without `--staged`, as below. A submodule whose move is staged counts like any other staged file.
 	- It's also refused when git can't say what is staged, or can't compare the tree with the branch being checked out.
 	- A pull from a remote other than origin can't be read ahead, since the fetch covers origin only. Git refuses that one itself, with nothing changed.
 	- On a checkout the edits left behind come along, the way plain git carries them. `br create` from `main` or `dev` commits nothing, so there the staged part comes along too, still staged.

@@ -313,7 +313,12 @@ func (a *app) checkoutDisp(branch string) string {
 	return "git " + strings.Join(a.checkoutArgs(branch), " ")
 }
 
-func (a *app) checkout(branch string) error { return a.step("git", a.checkoutArgs(branch)...) }
+func (a *app) checkout(branch string) error {
+	if err := a.guardSubmodules(branch); err != nil {
+		return err
+	}
+	return a.step("git", a.checkoutArgs(branch)...)
+}
 
 // isProtectedBranch: main/master/dev - branches WIP should never be
 // auto-committed to, or deleted. Empty means the current one.

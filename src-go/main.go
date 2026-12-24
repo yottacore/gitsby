@@ -446,6 +446,9 @@ func (a *app) preflight() error {
 	if err := a.refuseSparseAdd(); err != nil {
 		return err
 	}
+	if err := a.refuseSubmoduleReset(); err != nil {
+		return err
+	}
 	return a.stagedPreflight()
 }
 
