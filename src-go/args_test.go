@@ -258,8 +258,7 @@ func TestCollapseCommandRefusesInternalTokens(t *testing.T) { // [dbfqs]
 	}
 }
 
-// The noun shift is what makes 'br list extra' complain about the extra rather
-// than about 'list'.
+// The noun shift is what makes 'br list extra' complain about the extra rather than about 'list'.
 func TestSortCommandShiftedPositionals(t *testing.T) { // [dbfqt]
 	_, cmd, _, err := parseArgs([]string{"br", "list", "extra"})
 	if err != nil {
@@ -272,6 +271,19 @@ func TestSortCommandShiftedPositionals(t *testing.T) { // [dbfqt]
 	opt := defaultOptions()
 	if _, err := sortCommand(cmd, &opt); err == nil {
 		t.Error("'br list extra' was accepted")
+	}
+}
+
+// An empty argument, such as an unset variable, hid the word after it, so 'br prune "" keepme' pruned.
+func TestSortCommandRefusesAWordAfterAnEmptyOne(t *testing.T) { // [dh1ht]
+	for _, name := range []string{"status", "whoami", "br list", "account list", "account apply", "br prune"} {
+		want := "'" + meName + " " + name + "' takes no arguments (got 'extra')"
+		if _, _, err := settleArgs(append(strings.Fields(name), "", "extra")...); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: err = %v, want %q", name, err, want)
+		}
+		if _, _, err := settleArgs(append(strings.Fields(name), "")...); err != nil {
+			t.Errorf("%s: an empty argument alone was refused: %v", name, err)
+		}
 	}
 }
 

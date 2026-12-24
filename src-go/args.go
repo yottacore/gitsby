@@ -9,6 +9,7 @@
 package main
 
 import (
+	"cmp"
 	"regexp"
 	"slices"
 	"strings"
@@ -296,35 +297,25 @@ func collapseCommand(cmd command) (command, error) {
 	return cmd, nil
 }
 
-// sortCommand validates each command's argument shape and settles whether it
-// mutates. Trailing arguments are rejected everywhere, so silently ignoring one
-// anywhere would make a typo look like it did what you meant.
+// sortCommand validates each command's argument shape and settles whether it mutates. Trailing arguments are rejected everywhere, so silently ignoring one anywhere would make a typo look like it did what you meant.
 func sortCommand(cmd command, opt *options) (command, error) {
 	switch cmd.name {
-	case "status", "whoami", "br-list":
-		// br list's extra goes in cmd.arg too, after the noun shift, so one test
-		// covers both.
-		cmd.mutating = false
-		if cmd.arg != "" {
-			return cmd, usagef("'%s %s' takes no arguments (got '%s').", meName, strings.Replace(cmd.name, "br-list", "br list", 1), cmd.arg)
-		}
-	case "account-list":
-		cmd.mutating = false
-		if cmd.arg != "" {
-			return cmd, usagef("'%s account list' takes no arguments (got '%s').", meName, cmd.arg)
-		}
-	case "account-apply":
-		if cmd.arg != "" {
-			return cmd, usagef("'%s account apply' takes no arguments (got '%s').", meName, cmd.arg)
+	case "status", "whoami", "br-list", "account-list", "account-apply", "br-prune":
+		cmd.mutating = cmd.name == "account-apply" || cmd.name == "br-prune"
+		// The first that isn't empty, or an unset variable ahead of a typo hides it.
+		if extra := cmp.Or(cmd.arg, cmd.arg2, cmd.arg3, cmd.arg4); extra != "" {
+			why := ""
+			if cmd.name == "br-prune" {
+				why = "; it prunes every branch already merged"
+			}
+			return cmd, usagef("'%s %s' takes no arguments (got '%s')%s.", meName, typedName(cmd), extra, why)
 		}
 	case "account-set":
-		// Three words exactly. A missing value would otherwise read as a request to
-		// set the key empty, which is a different thing from what anybody typed.
+		// Three words exactly. A missing value would otherwise read as a request to set the key empty, which is a different thing from what anybody typed.
 		if cmd.arg == "" || cmd.arg2 == "" || cmd.arg3 == "" {
 			return cmd, accountSetUsage()
 		}
-		// Returns here rather than falling through: this is the one command whose
-		// third positional is a value it wants, and the tail below rejects one.
+		// Returns here rather than falling through: this is the one command whose third positional is a value it wants, and the tail below rejects one.
 		return cmd, nil
 	case "account-unset":
 		if cmd.arg == "" || cmd.arg2 == "" {
@@ -364,12 +355,6 @@ func sortCommand(cmd command, opt *options) (command, error) {
 			return cmd, usagef("Unexpected extra argument '%s'; quote your commit message.", cmd.arg2)
 		}
 	case "repo-clone": // the only one with a second argument of its own (the target directory)
-	case "br-prune":
-		// Takes nothing: what it deletes is decided by repo state, never by a name
-		// on the command line.
-		if cmd.arg != "" {
-			return cmd, usagef("'%s br prune' takes no arguments (got '%s'); it prunes every branch already merged.", meName, cmd.arg)
-		}
 	case "br-create", "br-hotfix", "br-switch", "release", "repo-create", "repo-connect":
 		if cmd.arg2 != "" {
 			return cmd, usagef("Unexpected extra argument '%s'.", cmd.arg2)
