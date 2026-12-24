@@ -634,10 +634,7 @@ func (a *app) backMergeToDev() error {
 // backMergeDisp is the back-merge as the plan and the step both name it.
 func backMergeDisp(ref string) string { return "git merge --no-ff " + ref }
 
-// warnHotfixTouchedCode: a hotfix that changes more than documentation leaves the
-// default branch with something no tag contains, so the latest release may
-// stop matching it. Documentation is read from the branch and needs no release.
-// It used to watch this project's own source folder, which no other repo has.
+// warnHotfixTouchedCode: a hotfix that changes more than documentation leaves the default branch with something no tag contains, so the latest release may stop matching it. Documentation is read from the branch and needs no release. It used to watch this project's own source folder, which no other repo has.
 func (a *app) warnHotfixTouchedCode(workBranch, targetBranch string) {
 	// A repo that never tagged a release has none to fall out of step with.
 	if newestReleaseTag(releaseTags()) == "" {
@@ -649,14 +646,14 @@ func (a *app) warnHotfixTouchedCode(workBranch, targetBranch string) {
 		base = "refs/remotes/origin/" + targetBranch
 	}
 	// Paths come back from the top of the tree, wherever this runs from.
-	out, ok := runOutOK("git", diffArgs("--name-only", base+"...refs/heads/"+workBranch)...)
+	files, ok := changedPathsOK(base + "...refs/heads/" + workBranch)
 	switch {
 	case !ok:
 		a.out.clean("")
 		a.out.status("NOTE: Couldn't tell whether this hotfix changes more than documentation.")
 		a.out.clean("  If it does, '" + targetBranch + "' will have changes that no tag contains.")
 		a.out.clean("  Cut a patch release when you're ready: " + meName + " release")
-	case !docsOnly(splitLines(out)):
+	case !docsOnly(files):
 		a.out.clean("")
 		a.out.status("NOTE: This hotfix changes more than documentation.")
 		a.out.clean("  '" + targetBranch + "' will have changes that no tag contains, so the latest release's")
@@ -664,8 +661,7 @@ func (a *app) warnHotfixTouchedCode(workBranch, targetBranch string) {
 	}
 }
 
-// docsOnly guesses from the names alone whether every changed file is
-// documentation. A wrong guess costs one note too many or too few.
+// docsOnly guesses from the names alone whether every changed file is documentation. A wrong guess costs one note too many or too few.
 func docsOnly(files []string) bool {
 	for _, file := range files {
 		lower := strings.ToLower(file)

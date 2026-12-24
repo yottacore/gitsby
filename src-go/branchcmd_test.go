@@ -37,6 +37,42 @@ func TestDocsOnly(t *testing.T) { // [dcnqz]
 	}
 }
 
+// git quotes a name with a letter outside ASCII, and lists only the new name of a moved file. Read that way, a docs change got the note and a tool moved into docs didn't.
+func TestHotfixNoteReadsNamesWhole(t *testing.T) { // [dh1a4]
+	_, clone := gittest.Repo(t)
+	t.Chdir(clone)
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		gittest.Git(t, clone, "add", name)
+	}
+	write("tool.py", strings.Repeat("print('a tool')\n", 20))
+	gittest.Git(t, clone, "commit", "-q", "-m", "tool")
+	gittest.Git(t, clone, "tag", "v1.0.0")
+	gittest.Git(t, clone, "checkout", "-q", "-b", "hotfix/docs")
+	write("docs/é.png", "a picture")
+	write("Übersicht.md", "words")
+	gittest.Git(t, clone, "commit", "-q", "-m", "docs")
+	gittest.Git(t, clone, "checkout", "-q", "-b", "hotfix/move", "main")
+	if err := os.MkdirAll("docs", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Git(t, clone, "mv", "tool.py", "docs/tool.md")
+	gittest.Git(t, clone, "commit", "-q", "-m", "move")
+	for branch, want := range map[string]bool{"hotfix/docs": false, "hotfix/move": true} {
+		p, out, _ := testPrinter()
+		newApp(p).warnHotfixTouchedCode(branch, "main")
+		if got := strings.Contains(out.String(), "changes more than documentation"); got != want {
+			t.Errorf("%s: noted %v, want %v: %q", branch, got, want, out.String())
+		}
+	}
+}
+
 // A repo started with 'git init -b <name>' and never cloned has no origin/HEAD and
 // none of the usual names, and guessing "main" there named a branch that did not
 // exist. A lone branch is the default by elimination, and an unborn one by the

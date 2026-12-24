@@ -63,14 +63,20 @@ func pathSet(lists ...[]string) map[string]bool {
 
 // changedPaths is 'git diff --name-only' over args, with paths from the top.
 func changedPaths(args ...string) []string {
-	out := runOut("git", diffArgs(append([]string{"--name-only", "-z", "--no-renames"}, args...)...)...)
+	paths, _ := changedPathsOK(args...) // a list git can't give reads as empty
+	return paths
+}
+
+// changedPathsOK is changedPaths that also says whether git could tell.
+func changedPathsOK(args ...string) ([]string, bool) {
+	out, ok := runOutOK("git", diffArgs(append([]string{"--name-only", "-z", "--no-renames"}, args...)...)...)
 	var paths []string
 	for _, path := range strings.Split(out, "\x00") {
 		if path != "" {
 			paths = append(paths, path)
 		}
 	}
-	return paths
+	return paths, ok
 }
 
 func pathsIn(paths []string, set map[string]bool) []string {
