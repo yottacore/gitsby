@@ -478,7 +478,7 @@ func TestPrViewArgsPerTool(t *testing.T) { // [dd5ga]
 	}
 }
 
-// tea's detail view, pulls <n>, prints its own layout whatever --fields and --output say, in every release, so readPr finds the PR in the list, a page at a time. tea before 0.12.0 drops --page and --limit and repeats the first page, and a PR past it is refused naming the release that pages. A number above the newest is refused off the first page, with either tea, and one missing below it after the last page (2026120718074692).
+// tea's detail view, pulls <n>, prints its own layout whatever --fields and --output say, in every release, so readPr finds the PR in the list, a page at a time. tea before 0.12.0 drops --page and --limit and repeats the first page, and a PR past it is refused naming the release that pages. A number above the newest is refused off the first page, with either tea, and one missing below it after the page it would be on (2026120718074692).
 func TestReadTeaPr(t *testing.T) { // [dganx]
 	teaLog := logCalls(t, "tea", `case "$1 $2" in "pulls list") ;; *) printf '\n  # #1 Some title (open)\n  @me created 2026-12-07 15:52\t**dev** <- **b1**\n' ; exit 0 ;; esac
 page=1 ; limit=30
@@ -507,7 +507,9 @@ done`)
 		{"121", "", "", "", false, 1, "There's no PR #121. The newest is #120."},
 		{"0121", "", "", "", false, 1, "There's no PR #0121. The newest is #120."},
 		{"99999999999999999999999", "", "", "", false, 4, "Can't read PR #99999999999999999999999"},
-		{"30", "", "", "", false, 4, "Can't read PR #30"},
+		{"30", "", "", "", false, 2, "Can't read PR #30"},
+		{"30", "1", "", "", false, 2, "update tea to 0.12.0 or later"},
+		{"0", "", "", "", false, 4, "Can't read PR #0"},
 		{"120", "", "b120", "open", false, 1, ""},
 		{"100", "1", "b100", "open", false, 1, ""},
 		{"121", "1", "", "", false, 1, "There's no PR #121."},

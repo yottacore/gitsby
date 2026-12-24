@@ -675,11 +675,7 @@ func ownOpenPr(tool hostTool, out, prBranch string) string {
 	return readGhOwnPr(out)
 }
 
-// readPr asks the git host which branch a PR proposes, which one it goes into,
-// whether it's still open, and whether the branch is on another repo, such as a
-// fork. A fork's branch can share a name with one of origin's, main included, so
-// the name alone doesn't say which. A nil error is "we got an answer"; the caller
-// refuses with the error, before the plan.
+// readPr asks the git host which branch a PR proposes, which one it goes into, whether it's still open, and whether the branch is on another repo, such as a fork. A fork's branch can share a name with one of origin's, main included, so the name alone doesn't say which. A nil error is "we got an answer"; the caller refuses with the error, before the plan.
 func (a *app) readPr() (head, base, state string, fork bool, err error) {
 	if a.pr.tool == toolGlab {
 		out, ran := runOutOK(a.pr.cli, a.glabArgs("mr", "view", a.pr.num, "--output", "json")...)
@@ -699,8 +695,7 @@ func (a *app) readPr() (head, base, state string, fork bool, err error) {
 		if err != nil {
 			return "", "", "", false, err
 		}
-		// tea puts the fork's owner before the branch, and 'delete:' for a fork
-		// that's gone. A branch name can't hold a colon.
+		// tea puts the fork's owner before the branch, and 'delete:' for a fork that's gone. A branch name can't hold a colon.
 		head = record["head"]
 		return headBranchName(head), record["base"], record["state"], strings.Contains(head, ":"), nil
 	}
@@ -726,6 +721,8 @@ const (
 // readTeaPr finds the PR in tea's list, newest first, a page at a time. tea's detail view, pulls <n>, ignores --fields and --output in every release up to 0.16.0, and 0.12.0 and later answer only json there, without the fork's owner. Before 0.12.0 tea drops --page and --limit and lists the Gitea's first page alone, so a second page that starts where the first did says so (2026120619033412).
 func (a *app) readTeaPr(fields string) (map[string]string, error) {
 	want := strings.TrimLeft(a.pr.num, "0")
+	n, numErr := strconv.ParseUint(a.pr.num, 10, 64)
+	numbered := numErr == nil
 	first := ""
 	for page := 1; page <= teaPrPages; page++ {
 		out, ran := runOutOK(a.pr.cli, append(teaArgs("pulls", "list"), "--state", "all", "--fields", fields, "--output", "tsv", "--limit", strconv.Itoa(teaPrPage), "--page", strconv.Itoa(page))...)
@@ -736,10 +733,8 @@ func (a *app) readTeaPr(fields string) (map[string]string, error) {
 		if page == 1 {
 			first = records[0]["index"]
 			// Gitea lists by creation time, newest first, and hands out numbers in that order, so nothing above the first can be a PR. Said at once, rather than after every page, or as tea before 0.12.0's refusal (2026120718074692).
-			if n, err := strconv.ParseUint(want, 10, 64); err == nil {
-				if newest, err := strconv.ParseUint(strings.TrimLeft(first, "0"), 10, 64); err == nil && n > newest {
-					return nil, usagef("There's no PR #%s. The newest is #%s.", a.pr.num, first)
-				}
+			if newest, err := strconv.ParseUint(first, 10, 64); err == nil && numbered && n > newest {
+				return nil, usagef("There's no PR #%s. The newest is #%s.", a.pr.num, first)
 			}
 		} else if records[0]["index"] == first {
 			return nil, usagef("Can't find PR #%s in the newest pull requests %s lists, and tea before 0.12.0 lists no more than those. Check the number, or update tea to 0.12.0 or later.", a.pr.num, a.pr.cli)
@@ -749,12 +744,15 @@ func (a *app) readTeaPr(fields string) (map[string]string, error) {
 				return record, nil
 			}
 		}
+		// Past where it would be, as with an issue's number, since issues share the count.
+		if last, err := strconv.ParseUint(records[len(records)-1]["index"], 10, 64); err == nil && numbered && n > last {
+			break
+		}
 	}
 	return nil, a.errPrUnread()
 }
 
-// prAcceptPreflight is 'pr ok <n>', which runs from anywhere: ask gh which branch the PR
-// proposes and whether it's still open, with no fallback to the current branch.
+// prAcceptPreflight is 'pr ok <n>', which runs from anywhere: ask gh which branch the PR proposes and whether it's still open, with no fallback to the current branch.
 func (a *app) prAcceptPreflight(prBranch string) error {
 	head, base, state, fork, err := a.readPr()
 	if err != nil {
