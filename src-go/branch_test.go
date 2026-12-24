@@ -205,10 +205,7 @@ func TestSwitchTargetWithLeadingDash(t *testing.T) { // [df520]
 		"-no":  "can't start with a dash",
 		"main": "",
 	} {
-		_, cmd, _, err := parseArgs([]string{"br", "switch", "--", target})
-		if err == nil {
-			cmd, err = collapseCommand(cmd)
-		}
+		cmd, _, err := settleArgs("br", "switch", "--", target)
 		if err != nil {
 			t.Fatalf("%q: parse: %v", target, err)
 		}
@@ -256,10 +253,7 @@ func TestUnbornBase(t *testing.T) { // [dfhjw]
 			gittest.Git(t, repo, "fetch", "-q", "origin")
 		}
 		t.Chdir(repo)
-		_, cmd, _, err := parseArgs(tt.args)
-		if err == nil {
-			cmd, err = collapseCommand(cmd)
-		}
+		cmd, _, err := settleArgs(tt.args...)
 		if err != nil {
 			t.Fatalf("%s: parse: %v", tt.name, err)
 		}
