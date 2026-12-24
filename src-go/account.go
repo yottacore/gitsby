@@ -50,12 +50,12 @@ func (a *app) resolveAccount(dir, url string) error {
 		a.acct.source, a.acct.explicit = "the GITSBY_ACCOUNT environment variable", true
 		return nil
 	}
-	// git config answers for the repo we stand in, so not for a clone's destination,
-	// which has no config yet. The folder rules below are matched against any path.
+	// git config answers for the repo we stand in, so not for a clone's destination, which has no config yet. The folder rules below are matched against any path.
 	if dir == a.contextDir() {
-		// core.sshCommand comes on the same read, since the ssh -G read of an ssh remote's host needs it next, and a call of its own cost every such run a spawn (2026120718074598).
-		entries := gitConfigEntries("gitsby.ghAccount", "core.sshCommand")
+		// core.sshCommand comes on the same read, since the ssh -G read of an ssh remote's host needs it next, and a call of its own cost every such run a spawn (2026120718074598). The identity keys too, for selectAccount.
+		entries := gitConfigEntries("gitsby.ghAccount", "core.sshCommand", "user.name", "user.email")
 		a.git.coreSSHCommand.set(lastConfigValue(entries, "core.sshCommand"))
+		a.git.ownIdentity.set(repoIdentityKeys(entries))
 		scope, fromGit := entriesOutsideFragments(entries, a.cfg.includeDir(), "gitsby.ghAccount")
 		if fromGit != "" {
 			// Led by "the" so the sentence form doesn't capitalize the key.
@@ -1208,24 +1208,18 @@ func (a *app) selectAccount(skipGhProbe bool) error {
 		}
 		a.acct.usedSSHKey = sshKey
 	}
-	// Commit identity, unless the repo sets its own. Asked per key, since these reach
-	// git as '-c' does, which outranks the repo's own.
-	acctEmail := a.cfg.value(a.acct.name, "email")
-	acctUser := a.cfg.value(a.acct.name, "name")
-	if acctEmail != "" || acctUser != "" {
-		pinned := localIdentityKeys()
-		if acctUser != "" && !pinned["user.name"] {
-			if err := gitConfigEnv("user.name", acctUser); err != nil {
-				return err
-			}
-			a.acct.usedIdentity = true
+	// Commit identity, unless the repo sets its own. Asked per key, since these reach git as '-c' does, which outranks the repo's own.
+	for _, id := range []struct{ key, value string }{
+		{"user.name", a.cfg.value(a.acct.name, "name")},
+		{"user.email", a.cfg.value(a.acct.name, "email")},
+	} {
+		if id.value == "" || a.ownIdentity()[id.key] {
+			continue
 		}
-		if acctEmail != "" && !pinned["user.email"] {
-			if err := gitConfigEnv("user.email", acctEmail); err != nil {
-				return err
-			}
-			a.acct.usedIdentity = true
+		if err := gitConfigEnv(id.key, id.value); err != nil {
+			return err
 		}
+		a.acct.usedIdentity = true
 	}
 	return nil
 }
@@ -1283,16 +1277,20 @@ func (a *app) ghRunArgs() ([]string, bool) {
 	return run, run != nil
 }
 
-// localIdentityKeys names which of the two identity keys THIS repo sets for
-// itself, ignoring the global and system files an account rule is entitled to
-// fill in. Both in one call: asking twice would cost a second git for an answer
-// that arrives in the same listing.
-func localIdentityKeys() map[string]bool {
-	pinned := map[string]bool{}
-	for _, line := range runLines("git", "config", "--local", "--name-only", "--get-regexp", `^user\.(name|email)$`) {
-		pinned[strings.ToLower(strings.TrimSpace(line))] = true
+// ownIdentity is repoIdentityKeys for this repo. resolveAccount has it already, unless GITSBY_ACCOUNT or a clone kept it from reading git config.
+func (a *app) ownIdentity() map[string]bool {
+	return a.git.ownIdentity.get(func() map[string]bool { return repoIdentityKeys(gitConfigEntries("user.name", "user.email")) })
+}
+
+// repoIdentityKeys is which of user.name and user.email the repo or its worktree sets, whose value an account mustn't replace. By scope, since git gives a file .git/config includes the scope 'local', and 'git config --local' reads neither that file nor config.worktree.
+func repoIdentityKeys(entries []gitConfigEntry) map[string]bool {
+	own := map[string]bool{}
+	for _, e := range entries {
+		if (e.key == "user.name" || e.key == "user.email") && (e.scope == "local" || e.scope == "worktree") {
+			own[e.key] = true
+		}
 	}
-	return pinned
+	return own
 }
 
 // ghLogin names the account gh's token belongs to. gh talks to the API over https

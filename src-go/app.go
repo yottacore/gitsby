@@ -91,10 +91,7 @@ type command struct {
 	mutating bool
 }
 
-// repoState keeps the answers a run asks git for more than once. Each is asked
-// once and remembered; a step that could move any of them forgets them on its
-// way out, so the after-shot reads what the step left behind rather than what
-// preceded it.
+// repoState keeps the answers a run asks git for more than once. Each is asked once and remembered; a step that could move any of them forgets them on its way out, so the after-shot reads what the step left behind rather than what preceded it.
 type repoState struct {
 	originURL      cached[string]
 	originRef      cached[remoteRef]
@@ -104,6 +101,7 @@ type repoState struct {
 	branches       cached[branchRefs]
 	originHead     cached[string]
 	ownTokenFile   cached[string]
+	ownIdentity    cached[map[string]bool]
 	aheadBehind    cached[[2]int]
 	contextDir     cached[string]
 	defaultBranch  cached[string]
@@ -114,10 +112,7 @@ type repoState struct {
 	submoduleRecurse cached[bool]
 }
 
-// forget drops every answer a step could have invalidated. The two branch names
-// are deliberately not among them: main settles both once, post-fetch, and no
-// step of ours renames a default branch or invents a dev. Nor is
-// submodule.recurse, which no step changes.
+// forget drops every answer a step could have invalidated. The two branch names are deliberately not among them: main settles both once, post-fetch, and no step of ours renames a default branch or invents a dev. Nor is submodule.recurse, which no step changes.
 func (r *repoState) forget() {
 	r.originURL.forget()
 	r.originRef.forget()
@@ -127,6 +122,7 @@ func (r *repoState) forget() {
 	r.branches.forget()
 	r.originHead.forget()
 	r.ownTokenFile.forget()
+	r.ownIdentity.forget()
 	r.aheadBehind.forget()
 	r.contextDir.forget()
 	r.originFetch.forget()
