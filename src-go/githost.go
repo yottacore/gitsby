@@ -914,7 +914,7 @@ func ghShellStateHostAt(args []string, aliases map[string]string, host string, g
 	return "a gh alias runs too many others to read"
 }
 
-// ghShellCommands are the commands other than gh that a gh shell alias's text may run and keep the token: each takes no host, starts no gh, and leaves nothing a later line reads. Kept small on purpose, since anything else gets no token (2026120915392201).
+// ghShellCommands are the commands other than the tool itself that a gh or glab shell alias's text may run and keep the token: each takes no host, starts no gh or glab, and leaves nothing a later line reads. Kept small on purpose, since anything else gets no token (2026120915392201).
 var ghShellCommands = []string{"cat", "cut", "echo", "grep", "head", "jq", "printf", "tail", "tr", "wc"}
 
 // shellAssignRE is a NAME= that sh reads as an assignment ahead of a command.
@@ -1011,7 +1011,7 @@ func shellLines(text string, args []string, tool shellTool) (lines [][]string, e
 	return lines, envHosts, ""
 }
 
-// shellRead reads a gh shell alias's text for ghShellLines, a word at a time.
+// shellRead reads a gh or glab shell alias's text for shellLines, a word at a time.
 type shellRead struct {
 	s      string
 	i      int
