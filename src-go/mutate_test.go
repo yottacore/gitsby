@@ -889,6 +889,44 @@ func TestTreeDirtyStatusFails(t *testing.T) { // [dg3k4]
 	}
 }
 
+// A git diff that fails gave no output either, which read as no conflicts, so add staged the markers and marked the file resolved.
+func TestConflictCheckFails(t *testing.T) { // [dh191]
+	_, clone := gittest.Repo(t)
+	file := filepath.Join(clone, "f.txt")
+	write := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("base\n")
+	gittest.Git(t, clone, "add", "f.txt")
+	gittest.Git(t, clone, "commit", "-q", "-m", "base")
+	t.Chdir(clone)
+	a := newApp(newPrinter())
+	a.cmd.name, a.opt.message = "sync", "m"
+	if err := a.cmdCommit(); err != nil {
+		t.Errorf("cmdCommit() on a clean tree = %v, want no refusal", err)
+	}
+
+	write("mine\n")
+	gittest.Git(t, clone, "stash", "-q")
+	write("theirs\n")
+	gittest.Git(t, clone, "commit", "-q", "-m", "theirs", "f.txt")
+	pop := exec.Command("git", "stash", "pop", "-q")
+	pop.Dir = clone
+	if pop.Run() == nil {
+		t.Fatal("the stash pop didn't conflict")
+	}
+	gittest.Git(t, clone, "config", "diff.orderFile", filepath.Join(clone, "missing"))
+	if err := a.cmdCommit(); err == nil || !strings.Contains(err.Error(), "Couldn't check for unresolved conflicts") || !strings.Contains(err.Error(), "'gitsby sync'") {
+		t.Errorf("cmdCommit() with git diff failing = %v, want a refusal that names the check and the command", err)
+	}
+	if gittest.Git(t, clone, "ls-files", "--unmerged") == "" {
+		t.Error("cmdCommit staged the conflicted file")
+	}
+}
+
 // gitSite is one git call or argument list in src-go: where it is, and the words
 // after the subcommand, with "" for any that isn't a string literal.
 type gitSite struct {

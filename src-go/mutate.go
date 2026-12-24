@@ -22,10 +22,7 @@ import (
 )
 
 func (a *app) cmdCommit() error {
-	// Never stage a conflicted tree. 'git add --all' marks a conflicted file
-	// resolved, so the markers themselves would be committed, and then pushed by
-	// sync. Ordinary use reaches this: a pull whose autostash reapply conflicts
-	// still exits 0, so nothing upstream of here notices.
+	// Never stage a conflicted tree. 'git add --all' marks a conflicted file resolved, so the markers themselves would be committed, and then pushed by sync. Ordinary use reaches this: a pull whose autostash reapply conflicts still exits 0, so nothing upstream of here notices.
 	if err := a.refuseConflicts("nothing was committed", a.rerunText()); err != nil {
 		return err
 	}
@@ -181,17 +178,18 @@ func (a *app) refusePendingOp() error {
 	}, nil)
 }
 
-// refuseConflicts stops on any unmerged path, and names the stash git kept.
-// stopped says what didn't happen, and rerun is the command to run once they're
-// settled.
+// refuseConflicts stops on any unmerged path, and names the stash git kept. stopped says what didn't happen, and rerun is the command to run once they're settled. A diff that failed isn't a clean one, or add would stage the markers.
 func (a *app) refuseConflicts(stopped, rerun string) error {
-	conflicted := runLines("git", diffArgs("--name-only", "--diff-filter=U")...)
-	if len(conflicted) == 0 {
+	out, ok := runOutOK("git", diffArgs("--name-only", "--diff-filter=U")...)
+	if !ok {
+		return usagef("Couldn't check for unresolved conflicts, since 'git diff' failed; %s. Run it to see why, then run '%s' again.", stopped, rerun)
+	}
+	if out == "" {
 		return nil
 	}
 	a.out.clean("")
 	a.out.status("Unresolved conflicts; " + stopped + ":")
-	a.showLines(conflicted)
+	a.showLines(splitLines(out))
 	if a.opt.staged { // nothing was stashed
 		return usagef("Resolve those, then run '%s' again.", rerun)
 	}
