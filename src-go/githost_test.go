@@ -142,9 +142,7 @@ func TestHeadBranchName(t *testing.T) { // [dbg61]
 	}
 }
 
-// An account's credentials are only credentials where that account banks. A config
-// that never mentions a host means github.com, because that is all there was when
-// every such config was written.
+// An account's credentials are only credentials where that account banks. A config that never mentions a host means github.com, because that is all there was when every such config was written.
 func TestAccountServesHost(t *testing.T) { // [dbg62]
 	tests := []struct {
 		name, configured, host string
@@ -173,9 +171,7 @@ func TestAccountServesHost(t *testing.T) { // [dbg62]
 	}
 }
 
-// The variable a token is exported under. A Gitea token must never end up in
-// GH_TOKEN: gh reads that one, and every child process would inherit a credential
-// for a host gh will happily try to use it on.
+// The variable a token is exported under. A Gitea token must never end up in GH_TOKEN: gh reads that one, and every child process would inherit a credential for a host gh will happily try to use it on.
 func TestTokenEnvVar(t *testing.T) { // [dbg63]
 	if got := tokenEnvVar("github.com"); got != "GH_TOKEN" {
 		t.Errorf("tokenEnvVar(github.com) = %q, want GH_TOKEN", got)
@@ -1452,13 +1448,8 @@ func TestGhCopilotGetsNoToken(t *testing.T) { // [dgq0e]
 	}
 }
 
-// The helper account apply writes checks the host in sh, since git runs it without
-// us. It has to agree with sameService on every host as git hands it over.
+// The helper account apply writes checks the host in sh, since git runs it without us. It has to agree with sameService on every host as git hands it over.
 func TestFragmentHelperHostCheck(t *testing.T) { // [dfh5x]
-	sh, err := exec.LookPath("sh")
-	if err != nil {
-		t.Skip("no sh")
-	}
 	fakeTool(t, "git", `case "$*" in
 "config --global --includes --get gitsby.host") echo "$FAKE_TOKEN_HOST" ;;
 "config --global --includes --get gitsby.ghTokenFile") echo "$FAKE_TOKEN_FILE" ;;
@@ -1468,7 +1459,6 @@ esac`)
 		t.Fatal(err)
 	}
 	t.Setenv("FAKE_TOKEN_FILE", file)
-	helper := strings.TrimPrefix(fragmentHelper(false), "!")
 	for _, c := range []struct{ asked, tokenHost string }{
 		{"gitea.example.test", "gitea.example.test"},
 		{"Gitea.Example.TEST", "gitea.example.test"},
@@ -1484,17 +1474,28 @@ esac`)
 		{"", "git.example.test"},
 	} {
 		t.Setenv("FAKE_TOKEN_HOST", c.tokenHost)
-		cmd := exec.Command(sh, "-c", helper+` "$@"`, "helper", "get")
-		cmd.Stdin = strings.NewReader("protocol=https\nhost=" + c.asked + "\n\n")
-		out, err := cmd.Output()
-		if err != nil {
-			t.Fatalf("%q: %v", c.asked, err)
-		}
-		gave, want := strings.Contains(string(out), "password=tok_helper"), sameService(c.asked, c.tokenHost)
+		gave, want := helperGives(t, fragmentHelper(false), c.asked), sameService(c.asked, c.tokenHost)
 		if gave != want {
 			t.Errorf("asked for %q with gitsby.host %q: gave a token %v, sameService says %v", c.asked, c.tokenHost, gave, want)
 		}
 	}
+}
+
+// helperGives runs a git config helper in sh, as git does, and says whether it gave a token for host.
+func helperGives(t *testing.T, helper, host string, env ...string) bool {
+	t.Helper()
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	cmd := exec.Command(sh, "-c", strings.TrimPrefix(helper, "!")+` "$@"`, "helper", "get")
+	cmd.Env = append(os.Environ(), env...)
+	cmd.Stdin = strings.NewReader("protocol=https\nhost=" + host + "\n\n")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("%q: %v", host, err)
+	}
+	return strings.Contains(string(out), "password=tok_")
 }
 
 func TestServiceHost(t *testing.T) { // [de9k6]
@@ -1683,13 +1684,19 @@ func credFill(t *testing.T, env []string, host string, cfg ...string) string {
 // credFillAs is credFill for a remote on protocol, as git asks for an http:// one.
 func credFillAs(t *testing.T, env []string, protocol, host string, cfg ...string) string {
 	t.Helper()
+	return credAsk(t, env, "protocol="+protocol+"\nhost="+host+"\n\n", cfg...)
+}
+
+// credAsk is credFill for a whole request, as git credential fill reads it.
+func credAsk(t *testing.T, env []string, request string, cfg ...string) string {
+	t.Helper()
 	var args []string
 	for _, c := range cfg {
 		args = append(args, "-c", c)
 	}
 	cmd := toolCmd("git", append(args, "credential", "fill")...)
 	cmd.Env = append(env, "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS=")
-	cmd.Stdin = strings.NewReader("protocol=" + protocol + "\nhost=" + host + "\n\n")
+	cmd.Stdin = strings.NewReader(request)
 	out, err := cmd.Output()
 	// No helper answering is a plain exit 128. A git that never started would read as that and pass every "gets nothing" case.
 	var exit *exec.ExitError
@@ -2272,21 +2279,7 @@ func TestHelpersTakeHTTPSPort(t *testing.T) { // [dgb0w]
 			t.Errorf("gitsby's helper, asked for %s: %q, want the grant's token", host, got)
 		}
 	}
-	sh, err := exec.LookPath("sh")
-	if err != nil {
-		t.Skip("no sh")
-	}
 	// git asks a helper only for a port its key matches, so the helper is run by hand for the rest.
-	ask := func(helper, host string, env ...string) bool {
-		cmd := exec.Command(sh, "-c", strings.TrimPrefix(helper, "!")+` "$@"`, "helper", "get")
-		cmd.Env = append(os.Environ(), env...)
-		cmd.Stdin = strings.NewReader("protocol=https\nhost=" + host + "\n\n")
-		out, err := cmd.Output()
-		if err != nil {
-			t.Fatalf("%s: %v", host, err)
-		}
-		return strings.Contains(string(out), "password=tok_")
-	}
 	fakeTool(t, "git", `case "$*" in
 "config --global --includes --get gitsby.host") echo ghe.example.test ;;
 "config --global --includes --get gitsby.ghTokenFile") echo "$FAKE_TOKEN_FILE" ;;
@@ -2308,10 +2301,10 @@ esac`)
 		return out.String() != ""
 	}
 	for host, want := range map[string]bool{"ghe.example.test:443": true, "ghe.example.test:": true, "ghe.example.test:8443": false, "ghe.example.test:4430": false, "ghe.example.test:1443": false, "ghe.example.test:443x": false, "other.test:443": false, ":443": false} {
-		if got := ask(grantHelper, host); got != want {
+		if got := helperGives(t, grantHelper, host); got != want {
 			t.Errorf("gitsby's helper, asked for %s: gave %v, want %v", host, got, want)
 		}
-		if got := ask(fragmentHelper(false), host, "FAKE_TOKEN_FILE="+file); got != want {
+		if got := helperGives(t, fragmentHelper(false), host, "FAKE_TOKEN_FILE="+file); got != want {
 			t.Errorf("the fragment helper, asked for %s: gave %v, want %v", host, got, want)
 		}
 		if got := gh(host); got != want {
@@ -2332,15 +2325,7 @@ func TestGitTokenGapMatchesGit(t *testing.T) { // [dgc1y]
 		"https://ghe.example.test:0443/acme/proj.git", "https://bob:pw@ghe.example.test:8443/acme/proj.git", "http://ghe.example.test/acme/proj.git",
 		"http://ghe.example.test:443/acme/proj.git",
 	} {
-		cmd := toolCmd("git", "credential", "fill")
-		cmd.Env = append(toolEnv("git"), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS=")
-		cmd.Stdin = strings.NewReader("url=" + url + "\n\n")
-		out, err := cmd.Output()
-		var exit *exec.ExitError
-		if err != nil && !errors.As(err, &exit) {
-			t.Fatalf("git credential fill didn't run: %v", err)
-		}
-		gotToken := strings.Contains(string(out), "password=tok_grant")
+		gotToken := credAsk(t, toolEnv("git"), "url="+url+"\n\n") == "password=tok_grant"
 		if gap := gitTokenGap(url); gotToken != (gap == "") {
 			t.Errorf("%s: git got the token %v, but gitTokenGap says %q", url, gotToken, gap)
 		}
@@ -2388,8 +2373,7 @@ func credApprove(t *testing.T, env []string, host, password string) {
 func TestCallerParamsHelperCleared(t *testing.T) { // [dg69z]
 	credFixture(t)
 	stored := filepath.Join(t.TempDir(), "stored")
-	// A quote and a '!' in the value, which git closes out of the quoting.
-	// A key with no value, which git writes with no '=', ahead of the helper.
+	// A quote and a '!' in the value, which git closes out of the quoting. A key with no value, which git writes with no '=', ahead of the helper.
 	params := paramsFromGit(t, "advice.detachedHead", "core.abbrev=12", `credential.helper=!f(){ case $1 in get) echo username=u; echo password=tok_params ;; store) cat >> "`+stored+`" ;; esac; echo "'" > /dev/null; }; f`)
 	t.Setenv("GIT_CONFIG_PARAMETERS", params)
 	for _, k := range []string{"GIT_CONFIG_KEY_3", "GIT_CONFIG_VALUE_3", "GIT_CONFIG_KEY_4", "GIT_CONFIG_VALUE_4"} {
