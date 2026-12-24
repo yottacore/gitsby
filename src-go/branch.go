@@ -103,6 +103,17 @@ func (a *app) branchExistsLocal(branch string) bool {
 	return ok
 }
 
+// nameClash is a branch git can't keep beside one called name, as dev and dev/x, since one would be both a file and a folder under refs. The first by name, or empty.
+func nameClash[V any](name string, branches map[string]V) string {
+	clash := ""
+	for have := range branches {
+		if (strings.HasPrefix(have, name+"/") || strings.HasPrefix(name, have+"/")) && (clash == "" || have < clash) {
+			clash = have
+		}
+	}
+	return clash
+}
+
 // headHasCommit: a listed branch has one. Not listed proves nothing, since the listing can fail or have the name in another case, so ask git.
 func (a *app) headHasCommit() bool {
 	return a.branchExistsLocal(a.currentBranch()) || runOK("git", "rev-parse", "-q", "--verify", "HEAD")

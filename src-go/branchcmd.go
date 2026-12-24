@@ -20,10 +20,7 @@ import (
 	"strings"
 )
 
-// checkNewBranchName vets the name given to br create/hotfix. Git owns the rules
-// for what a ref may be called, so ask git rather than keep a second copy of them.
-// It prints the name it vetted, which for @{-1} and the like is another branch's,
-// already taken. So a name that comes back changed is refused here, before the park.
+// checkNewBranchName vets the name given to br create/hotfix. Git owns the rules for what a ref may be called, so ask git rather than keep a second copy of them. It prints the name it vetted, which for @{-1} and the like is another branch's, already taken. So a name that comes back changed is refused here, before the park.
 func (a *app) checkNewBranchName(name string) error {
 	if runOut("git", "check-ref-format", "--branch", name) != name {
 		return usagef("'%s' is not a valid branch name.", name)
@@ -48,8 +45,14 @@ func (a *app) checkNewBranchName(name string) error {
 	if a.branchExistsRemote(name) {
 		return usagef("Branch '%s' already exists on origin; use: %s", name, pasteLine(runtime.GOOS, meName+" br switch", name))
 	}
-	// Origin may have it unfetched, and if not, its first push makes a branch the
-	// fetch never updates, which reads as gone from then on.
+	// git finds this only at the checkout -b or the push, after the park push.
+	if have := nameClash(name, a.branchRefs().local); have != "" {
+		return usagef("Can't make a branch '%s', since there is a branch '%s' here and git can't keep both names. Pick another name, or rename that one first.", name, have)
+	}
+	if have := nameClash(name, a.branchRefs().origin); have != "" {
+		return usagef("Can't make a branch '%s', since origin has a branch '%s' and git can't keep both names. Pick another name, or rename that one first.", name, have)
+	}
+	// Origin may have it unfetched, and if not, its first push makes a branch the fetch never updates, which reads as gone from then on.
 	if a.hasOrigin() && !a.fetchSees(name) {
 		return narrowFetchRefusal("whether origin has a '" + name + "'")
 	}
@@ -105,8 +108,7 @@ func (a *app) checkoutsAhead() []string {
 	return out
 }
 
-// refuseHeldBranch: git won't check out a branch another worktree has, or is
-// rebasing or bisecting, and finds that only at the checkout, after the park push.
+// refuseHeldBranch: git won't check out a branch another worktree has, or is rebasing or bisecting, and finds that only at the checkout, after the park push. The same goes for one of origin's whose name can't sit beside a branch here.
 func (a *app) refuseHeldBranch() error {
 	ahead := a.checkoutsAhead()
 	if len(ahead) == 0 {
@@ -114,6 +116,10 @@ func (a *app) refuseHeldBranch() error {
 	}
 	held := a.heldElsewhere(ahead)
 	for _, branch := range ahead {
+		// That checkout changes the files before it fails on the name, so the next commit would undo the park.
+		if have := nameClash(branch, a.branchRefs().local); have != "" && !a.branchExistsLocal(branch) {
+			return usagef("Can't check out '%s' from origin, since there is a branch '%s' here and git can't keep both names. Nothing was done. Rename that one first:\n  %s <new-name>", branch, have, pasteLine(runtime.GOOS, "git branch -m", have))
+		}
 		where, ok := held[branch]
 		what, fix := "checked out", "Switch that worktree to another branch, then run this again."
 		if !ok {
@@ -128,8 +134,7 @@ func (a *app) refuseHeldBranch() error {
 		}
 		fixes := []string{fix}
 		if !pathExists(where) {
-			// git keeps the branch for a worktree whose folder was deleted by hand,
-			// and prune passes over a locked one, such as one on a drive that's out.
+			// git keeps the branch for a worktree whose folder was deleted by hand, and prune passes over a locked one, such as one on a drive that's out.
 			fixes = []string{"That folder is gone, so 'git worktree prune' frees the branch. Then run this again."}
 			if a.worktreeLocked(where) {
 				fixes = lockedWorktreeFix(runtime.GOOS, nativePath(where))
