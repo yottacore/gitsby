@@ -966,3 +966,28 @@ func TestOld2xBrokenByte(t *testing.T) { // [dfg5b]
 		t.Error("the kept copy isn't the file as it was")
 	}
 }
+
+// Each pass over a 2.x file keeps a line's ending and indent, empties a line of odd spaces, and names the first line it can't spell.
+func TestReady2xPassesKeepTheRest(t *testing.T) { // [dh1aw]
+	broken := func(text string) (string, int) { return broken2xBytes(text), 0 }
+	for _, tc := range []struct {
+		name string
+		pass func(string) (string, int)
+		in   string
+		want string
+		bad  int
+	}{
+		{"broken value", broken, "\tname: a\xff\xfe # b\x87\r\nx: y\n", "\tname: a\uFFFD\uFFFD # b\x87\r\nx: y\n", 0},
+		{"broken item", broken, "* \xff\r\n", "* \xff\r\n", 0},
+		{"odd spaces", trim2xEdges, "\tname:\u00a0x\u00a0\r\n", "\tname: x \r\n", 0},
+		{"blank line", trim2xEdges, "a: w\r\n \t\u00a0\r\n\t\f\n\t\n", "a: w\r\n\r\n\n\t\n", 0},
+		{"backslash gap", trim2xEdges, "x: y\nd: a\\ , b\nd: c\\ , d\n", "x: y\nd: a\\ , b\nd: c\\ , d\n", 2},
+		{"quote run", quote2xRuns, "\tname: O\"Br#2 \r\n", "\tname: 'O\"Br#2' \r\n", 0},
+		{"item lists", quote2xRuns, "* a, O\"B#c\n* \n* # c\n", "* a, O\"B#c\n* \n* # c\n", 0},
+		{"no quote fits", quote2xRuns, "x: y\nn: O\"B'#c\nn: O\"B'#d\n", "x: y\nn: O\"B'#c\nn: O\"B'#d\n", 2},
+	} {
+		if got, bad := tc.pass(tc.in); got != tc.want || bad != tc.bad {
+			t.Errorf("%s: %q, line %d, want %q, line %d", tc.name, got, bad, tc.want, tc.bad)
+		}
+	}
+}
