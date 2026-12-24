@@ -33,6 +33,20 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- The `git merge --abort` line a failed back-out prints drops submodule edits with `submodule.recurse` on
+	- ID: 2026122410210632
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0
+	- Priority|Severity: Avg
+	- Opened: 20261224-102106
+	- Opened by:
+	- Related IDs: 2026122323144980
+	- Steps to reproduce: Turn `submodule.recurse` on, edit a tracked file in a submodule, and run the `git merge --abort` line that `br merge` or `release` prints when it couldn't back out a merge.
+	- Incorrect behavior: By reading, git throws away the edits in every submodule. gitsby's own two calls turn the setting off since 2026122323144980, but the printed lines don't.
+	- Expected behavior: The printed line has the same setting turned off.
+	- Origin: The worker's report on 2026122323144980.
+
 - With `submodule.recurse` on, a branch switch writes over an untracked file inside a submodule
 	- ID: 2026122410033643
 	- Type: Bug
@@ -79,6 +93,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
 	- Branch: dec24-2026122323144953
 	- Closed: 20261224-102014
+	- Commit: 19a8c40
 
 - `br create` and `br hotfix` lose a staged file where the base has a file named like its folder
 	- ID: 2026122323144953
@@ -105,6 +120,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Acceptance signoff: Self-closed: reproduced, its test failed before the fix and passes after, and the sweep is answered.
 	- Branch: dec24-2026122323144953
 	- Closed: 20261224-102014
+	- Commit: 19a8c40
 
 - `-m ""` is dropped without a word
 	- ID: 2026122322181176
