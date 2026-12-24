@@ -238,3 +238,55 @@ func TestReleaseBareV(t *testing.T) { // [dh1gd]
 		t.Errorf("resolveRelease() with 'v' = %v, tag %q, want a refusal naming it", err, a.rel.tag)
 	}
 }
+
+// What a release that stopped part way has left, by where the 4 branches sit. A branch that went its own way, or on past the release, is no part of one.
+func TestUnpushedRelease(t *testing.T) { // [dh1h6]
+	_, clone := gittest.Repo(t)
+	gittest.Git(t, clone, "remote", "set-head", "origin", "main")
+	gittest.Git(t, clone, "checkout", "-q", "--detach")
+	for _, at := range []string{"first", "aside"} {
+		gittest.Git(t, clone, "commit", "-q", "--allow-empty", "-m", at)
+		gittest.Git(t, clone, "branch", at)
+	}
+	gittest.Git(t, clone, "checkout", "-q", "--detach", "first")
+	for _, at := range []string{"release", "past"} {
+		gittest.Git(t, clone, "commit", "-q", "--allow-empty", "-m", at)
+		gittest.Git(t, clone, "branch", at)
+	}
+	gittest.Git(t, clone, "tag", "v1.0.0", "release")
+	t.Chdir(clone)
+	for _, tc := range []struct {
+		mainAt, dev, onOrigin string // onOrigin is origin's dev
+		left                  int
+	}{
+		{"first", "release", "first", leftMain},
+		{"", "", "", leftMain},
+		{"past", "release", "first", leftNone},
+		{"aside", "release", "first", leftNone},
+		{"release", "release", "release", leftNone},
+		{"release", "release", "first", leftDevPush},
+		{"release", "release", "aside", leftNone},
+		{"release", "first", "first", leftDev},
+		{"release", "first", "aside", leftNone},
+		{"release", "first", "release", leftNone},
+		{"release", "past", "first", leftNone},
+		{"release", "aside", "first", leftNone},
+		{"release", "", "first", leftNone},
+		{"release", "first", "", leftNone},
+	} {
+		for ref, at := range map[string]string{"refs/heads/main": "release", "refs/remotes/origin/main": tc.mainAt, "refs/heads/dev": tc.dev, "refs/remotes/origin/dev": tc.onOrigin} {
+			if at == "" {
+				gittest.Git(t, clone, "update-ref", "-d", ref)
+			} else {
+				gittest.Git(t, clone, "update-ref", ref, "refs/heads/"+at)
+			}
+		}
+		want := ""
+		if tc.left != leftNone {
+			want = "v1.0.0"
+		}
+		if tag, left := newApp(newPrinter()).unpushedRelease(); tag != want || left != tc.left {
+			t.Errorf("origin's main at %q, dev at %q, origin's dev at %q: unpushedRelease() = %q, %d, want %q, %d", tc.mainAt, tc.dev, tc.onOrigin, tag, left, want, tc.left)
+		}
+	}
+}
