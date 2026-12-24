@@ -323,6 +323,9 @@ The rule for where each push may go. A remote other than origin is one that `bra
 	- A plain fast-forward keeps the index as it is. Where it would change a file that has edits here, git refuses and changes nothing.
 	- Committing the staged part before the pull was the other choice. It would leave a branch whose remote had moved ahead diverged, which is the case pulling first exists to avoid.
 	- So the run reads ahead. A pull or checkout that git would refuse over the edits left in the tree is refused before the plan. The checkouts come after the commit and the push, and finding out there would leave the run half done.
+	- git doesn't refuse every one that loses work. With `foo/x` staged and a file `foo` on the other branch, its merge and its checkout drop `foo/x` without a word. So a file where the other branch has a folder is refused before the plan too, and so is the other way around (2026-12-23).
+	- A submodule's own edits don't stop a run, since git leaves them where they are. With `submodule.recurse` on, a checkout resets them, so then it's refused. A submodule whose move is staged counts like any other staged file.
+	- It's also refused when git can't say what is staged, or can't compare the tree with the branch being checked out.
 	- A pull from a remote other than origin can't be read ahead, since the fetch covers origin only. Git refuses that one itself, with nothing changed.
 	- On a checkout the edits left behind come along, the way plain git carries them. `br create` from `main` or `dev` commits nothing, so there the staged part comes along too, still staged.
 	- `release` reads ahead every pull and checkout up to the default branch. A file that passes is the same on every branch read so far, so the merge, the move back to `dev` and the last checkout can't touch it either. Only the index counts as work to release, so a level repo with edits left out of it has nothing new.

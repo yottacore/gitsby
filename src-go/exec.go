@@ -141,16 +141,22 @@ func firstLine(said string) string {
 
 // listed runs a command for its lines, or gives back why it failed, so an empty list isn't read as "none" when the tool couldn't say.
 func listed(cmd *exec.Cmd) (lines []string, failure string) {
+	out, failure := outputOf(cmd)
+	if out == "" {
+		return nil, failure
+	}
+	return splitLines(strings.TrimRight(out, "\r\n")), ""
+}
+
+// outputOf is a command's output as it came, or why it failed.
+func outputOf(cmd *exec.Cmd) (out, failure string) {
 	var errText bytes.Buffer
 	cmd.Stderr = &errText
-	out, err := cmd.Output()
+	got, err := cmd.Output()
 	if err != nil {
-		return nil, cmp.Or(firstLine(errText.String()), err.Error())
+		return "", cmp.Or(firstLine(errText.String()), err.Error())
 	}
-	if len(out) == 0 {
-		return nil, ""
-	}
-	return splitLines(strings.TrimRight(string(out), "\r\n")), ""
+	return string(got), ""
 }
 
 // runLines is runOut split into lines, empties dropped.

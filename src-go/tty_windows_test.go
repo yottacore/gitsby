@@ -17,8 +17,7 @@ import (
 	"github.com/yottacore/gitsby/internal/kit/tty"
 )
 
-// Under ssh the test's own stdout is a pipe, so the console is opened by name.
-// PowerShell's RawUI reads the same window by its own path, as a second opinion.
+// Under ssh the test's own stdout is a pipe, so the console is opened by name. PowerShell's RawUI reads the same window by its own path, as a second opinion.
 func TestTerminalWidthAsksTheConsole(t *testing.T) { // [dfng4]
 	conout, err := os.OpenFile("CONOUT$", os.O_RDWR, 0)
 	if err != nil {
@@ -48,11 +47,7 @@ func TestTerminalWidthAsksTheConsole(t *testing.T) { // [dfng4]
 	if want < 40 {
 		want = 100
 	}
-	stdout := os.Stdout
-	os.Stdout = conout
-	got := newApp(newPrinter()).terminalWidth()
-	os.Stdout = stdout
-	if got != want {
+	if got := widthOn(conout); got != want {
 		t.Errorf("terminalWidth() = %d with a %d-column console, want %d", got, cols, want)
 	}
 }

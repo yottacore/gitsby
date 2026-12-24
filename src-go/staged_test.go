@@ -9,8 +9,13 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/yottacore/gitsby/internal/kit/gittest"
 )
 
 func TestParseArgsStaged(t *testing.T) { // [ddht8]
@@ -68,5 +73,244 @@ func TestParseStatusZ(t *testing.T) { // [ddhta]
 	}
 	if empty := parseStatusZ(""); len(empty.staged)+len(empty.left) != 0 {
 		t.Errorf("a clean tree read as %+v", empty)
+	}
+}
+
+// stagedRepo is a clone standing on dev, with feat behind it by whatever change makes, and feat checked out.
+func stagedRepo(t *testing.T, change func(clone string)) string {
+	t.Helper()
+	_, clone := gittest.Repo(t)
+	unsetEnv(t, "GITSBY_CONFIG", "GH_TOKEN", "GITEA_TOKEN")
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	putFile(t, clone, "a.txt", "a\n")
+	gittest.Git(t, clone, "add", "a.txt")
+	gittest.Git(t, clone, "commit", "-q", "-m", "a")
+	gittest.Git(t, clone, "branch", "-q", "feat")
+	gittest.Git(t, clone, "switch", "-q", "-c", "dev")
+	change(clone)
+	gittest.Git(t, clone, "commit", "-q", "-m", "dev's")
+	gittest.Git(t, clone, "push", "-q", "-u", "origin", "main", "dev", "feat")
+	gittest.Git(t, clone, "switch", "-q", "feat")
+	t.Chdir(clone)
+	return clone
+}
+
+func putFile(t *testing.T, clone, name, body string) {
+	t.Helper()
+	file := filepath.Join(clone, filepath.FromSlash(name))
+	if err := os.MkdirAll(filepath.Dir(file), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A file where the target has a folder, or in a folder where it has a file, stops a checkout after the commit and the push. git's own merge and checkout drop a staged one without a word.
+func TestStagedRefusesFileInTheWay(t *testing.T) { // [dh1kk]
+	for _, tc := range []struct{ name, theirs, ours, words string }{
+		{"left where dev has a file", "foo", "foo/x", "br switch dev"},
+		{"left where dev has a folder", "foo/y", "foo", "br switch dev"},
+		{"staged where dev has a file", "foo", "foo/x", "pullcom"},
+	} {
+		clone := stagedRepo(t, func(clone string) {
+			putFile(t, clone, tc.theirs, "theirs\n")
+			gittest.Git(t, clone, "add", tc.theirs)
+		})
+		putFile(t, clone, tc.ours, "ours\n")
+		if tc.words == "pullcom" {
+			gittest.Git(t, clone, "add", tc.ours)
+			gittest.Git(t, clone, "branch", "-q", "--set-upstream-to", "origin/dev")
+		} else {
+			putFile(t, clone, "s.txt", "s\n")
+			gittest.Git(t, clone, "add", "s.txt")
+		}
+		head := gittest.Git(t, clone, "rev-parse", "HEAD")
+		p, _, _ := testPrinter()
+		err := run(p, append(strings.Fields(tc.words), "--staged", "-q", "-m", "m"))
+		if err == nil || !strings.Contains(err.Error(), "would overwrite edits here") || !strings.Contains(err.Error(), tc.ours) {
+			t.Errorf("%s: err = %v, want a refusal naming %s", tc.name, err, tc.ours)
+		}
+		if now := gittest.Git(t, clone, "rev-parse", "HEAD"); now != head {
+			t.Errorf("%s: HEAD moved", tc.name)
+		}
+		if body, err := os.ReadFile(filepath.Join(clone, filepath.FromSlash(tc.ours))); err != nil || string(body) != "ours\n" {
+			t.Errorf("%s: %s = %q, %v", tc.name, tc.ours, body, err)
+		}
+	}
+}
+
+// git carries a submodule's own edits over a checkout, so they're no reason to refuse. With submodule.recurse on it throws them away.
+func TestStagedCarriesSubmoduleEdits(t *testing.T) { // [dh1km]
+	sub, _ := gittest.Repo(t)
+	clone := stagedRepo(t, func(clone string) {
+		gittest.Git(t, clone, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "sub")
+		gittest.Git(t, clone, "commit", "-q", "-m", "sub")
+		gittest.Git(t, clone, "branch", "-q", "-f", "feat")
+		gittest.Git(t, clone, "-C", "sub", "commit", "-q", "--allow-empty", "-m", "bump")
+		gittest.Git(t, clone, "add", "sub")
+	})
+	gittest.Git(t, clone, "submodule", "-q", "update")
+	putFile(t, clone, "sub/new.txt", "mine\n")
+	a := newApp(newPrinter())
+	a.workTop = clone
+	split, failure := readTreeSplit()
+	if failure != "" || !slices.Equal(split.left, []string{"sub"}) {
+		t.Fatalf("left = %q, %q, want sub", split.left, failure)
+	}
+	a.split = &split
+	if err := a.stagedCheckoutCheck("dev", split.left, true); err != nil {
+		t.Errorf("refused over a submodule's own edits: %v", err)
+	}
+	gittest.Git(t, clone, "config", "submodule.recurse", "true")
+	a = newApp(newPrinter())
+	a.workTop = clone
+	a.split = &split
+	if err := a.stagedCheckoutCheck("dev", split.left, true); err == nil {
+		t.Error("not refused with submodule.recurse on")
+	}
+}
+
+// git does stop on a plain file where the submodule goes, and on a staged move of a submodule the pull moves too.
+func TestStagedRefusesOverSubmodule(t *testing.T) { // [dh1kp]
+	sub, _ := gittest.Repo(t)
+	add := func(clone string) {
+		gittest.Git(t, clone, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "sub")
+	}
+	try := func(name, clone string, words ...string) {
+		t.Helper()
+		head := gittest.Git(t, clone, "rev-parse", "HEAD")
+		p, _, _ := testPrinter()
+		if err := run(p, append(words, "--staged", "-q", "-m", "m")); err == nil || !strings.Contains(err.Error(), "would overwrite edits here") {
+			t.Errorf("%s: err = %v, want a refusal", name, err)
+		}
+		if now := gittest.Git(t, clone, "rev-parse", "HEAD"); now != head {
+			t.Errorf("%s: HEAD moved", name)
+		}
+	}
+
+	clone := stagedRepo(t, add)
+	if err := os.Rename(filepath.Join(clone, "sub"), filepath.Join(t.TempDir(), "sub")); err != nil {
+		t.Fatal(err)
+	}
+	putFile(t, clone, "sub", "mine\n")
+	putFile(t, clone, "s.txt", "s\n")
+	gittest.Git(t, clone, "add", "s.txt")
+	try("a file where dev has the submodule", clone, "br", "switch", "dev")
+
+	clone = stagedRepo(t, func(clone string) {
+		add(clone)
+		gittest.Git(t, clone, "commit", "-q", "-m", "sub")
+		gittest.Git(t, clone, "branch", "-q", "-f", "feat")
+		gittest.Git(t, clone, "-C", "sub", "commit", "-q", "--allow-empty", "-m", "theirs")
+		gittest.Git(t, clone, "add", "sub")
+	})
+	gittest.Git(t, clone, "submodule", "-q", "update")
+	gittest.Git(t, clone, "-C", "sub", "commit", "-q", "--allow-empty", "-m", "ours")
+	gittest.Git(t, clone, "add", "sub")
+	gittest.Git(t, clone, "branch", "-q", "--set-upstream-to", "origin/dev")
+	try("a staged move of the submodule", clone, "pullcom")
+}
+
+func TestStagedRefusesWhenGitCannotSay(t *testing.T) { // [dh1kn]
+	clone := stagedRepo(t, func(clone string) {
+		putFile(t, clone, "a.txt", "b\n")
+		gittest.Git(t, clone, "add", "a.txt")
+	})
+	putFile(t, clone, "a.txt", "mine\n")
+	putFile(t, clone, "s.txt", "s\n")
+	gittest.Git(t, clone, "add", "s.txt")
+	gittest.Git(t, clone, "config", "status.showStash", "bogus")
+	try := func(want string) {
+		t.Helper()
+		p, _, _ := testPrinter()
+		if err := run(p, []string{"br", "switch", "dev", "--staged", "-q", "-m", "m"}); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %v, want %q", err, want)
+		}
+	}
+	try("Couldn't tell what is staged")
+	gittest.Git(t, clone, "config", "--unset", "status.showStash")
+	tree := strings.TrimSpace(gittest.Git(t, clone, "rev-parse", "dev^{tree}"))
+	if err := os.Remove(filepath.Join(clone, ".git", "objects", tree[:2], tree[2:])); err != nil {
+		t.Fatal(err)
+	}
+	try("Couldn't tell whether 'git checkout dev' would overwrite edits here")
+}
+
+// On a branch with no commit yet there's no HEAD to compare, but git still checks dev out and brings the staged file along.
+func TestStagedCreateFromUnbornBranch(t *testing.T) { // [dh1m3]
+	clone := stagedRepo(t, func(clone string) {
+		putFile(t, clone, "b.txt", "theirs\n")
+		gittest.Git(t, clone, "add", "b.txt")
+	})
+	gittest.Git(t, clone, "branch", "-q", "-D", "main")
+	gittest.Git(t, clone, "switch", "-q", "--orphan", "main")
+	putFile(t, clone, "n.txt", "ours\n")
+	gittest.Git(t, clone, "add", "n.txt")
+	p, _, _ := testPrinter()
+	if err := run(p, []string{"br", "create", "zed", "--staged", "-q"}); err != nil {
+		t.Fatalf("br create --staged: %v", err)
+	}
+	if got := strings.TrimSpace(gittest.Git(t, clone, "status", "--porcelain")); got != "A  n.txt" {
+		t.Errorf("status = %q, want n.txt still staged", got)
+	}
+	if got := strings.TrimSpace(gittest.Git(t, clone, "branch", "--show-current")); got != "zed" {
+		t.Errorf("on %q, want zed", got)
+	}
+}
+
+// git writes out all of dev there, so a file in the way is still refused, staged or not. One staged the same as dev's isn't in the way.
+func TestStagedUnbornBranchInTheWay(t *testing.T) { // [dh1ma]
+	for _, tc := range []struct {
+		name, theirs, ours, body string
+		stage, refused           bool
+	}{
+		{"staged where dev has a file", "foo", "foo/x", "ours\n", true, true},
+		{"staged where dev has a folder", "foo/y", "foo", "ours\n", true, true},
+		{"staged, not the same as dev's", "foo", "foo", "ours\n", true, true},
+		{"untracked, and dev has one", "foo", "foo", "ours\n", false, true},
+		{"staged, the same as dev's", "foo", "foo", "theirs\n", true, false},
+	} {
+		clone := stagedRepo(t, func(clone string) {
+			putFile(t, clone, tc.theirs, "theirs\n")
+			gittest.Git(t, clone, "add", tc.theirs)
+		})
+		gittest.Git(t, clone, "branch", "-q", "-D", "main")
+		gittest.Git(t, clone, "switch", "-q", "--orphan", "main")
+		putFile(t, clone, tc.ours, tc.body)
+		if tc.stage {
+			gittest.Git(t, clone, "add", tc.ours)
+		}
+		p, _, _ := testPrinter()
+		err := run(p, []string{"br", "create", "zed", "--staged", "-q"})
+		on := strings.TrimSpace(gittest.Git(t, clone, "branch", "--show-current"))
+		if tc.refused && (err == nil || !strings.Contains(err.Error(), "'git checkout dev' would overwrite edits here.") || on != "main") {
+			t.Errorf("%s: on %s, err = %v, want a refusal", tc.name, on, err)
+		}
+		if !tc.refused && (err != nil || on != "zed") {
+			t.Errorf("%s: on %s, err = %v, want zed", tc.name, on, err)
+		}
+		if body, err := os.ReadFile(filepath.Join(clone, filepath.FromSlash(tc.ours))); err != nil || string(body) != tc.body {
+			t.Errorf("%s: %s = %q, %v", tc.name, tc.ours, body, err)
+		}
+	}
+}
+
+func TestStagedHotfixFromUnbornBranch(t *testing.T) { // [dh1mb]
+	clone := stagedRepo(t, func(clone string) {
+		putFile(t, clone, "b.txt", "theirs\n")
+		gittest.Git(t, clone, "add", "b.txt")
+	})
+	gittest.Git(t, clone, "branch", "-q", "-D", "dev")
+	gittest.Git(t, clone, "switch", "-q", "--orphan", "dev")
+	putFile(t, clone, "n.txt", "ours\n")
+	gittest.Git(t, clone, "add", "n.txt")
+	p, _, _ := testPrinter()
+	if err := run(p, []string{"br", "hotfix", "zed", "--staged", "-q"}); err != nil {
+		t.Fatalf("br hotfix --staged: %v", err)
+	}
+	if got := strings.TrimSpace(gittest.Git(t, clone, "status", "--porcelain")); got != "A  n.txt" {
+		t.Errorf("status = %q, want n.txt still staged", got)
 	}
 }
