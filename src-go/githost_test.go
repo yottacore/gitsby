@@ -1906,7 +1906,6 @@ func TestGhPathOnlyWhileGhHoldsTheToken(t *testing.T) { // [dgayr]
 	if err != nil {
 		t.Fatal(err)
 	}
-	logFile := logCalls(t, "gh", `[ "$1 $2" = "alias list" ] && echo 'co: pr checkout'`)
 	t.Setenv("GH_PATH", "")
 	for _, grant := range []func(){
 		func() { testGrant(t, "ghe.example.test", "tok_grant") },
@@ -1918,10 +1917,6 @@ func TestGhPathOnlyWhileGhHoldsTheToken(t *testing.T) { // [dgayr]
 			if got := envValue(toolEnv("gh", args...), "GH_PATH"); got != "" {
 				t.Errorf("gh %q with gh holding no grant: GH_PATH %q, want none", args, got)
 			}
-		}
-		readGhAliases([]string{"co", "1"})
-		if n := callsTo(t, logFile, "alias list"); n != 0 {
-			t.Errorf("gh co 1 with gh holding no grant read the aliases %d times", n)
 		}
 	}
 	testGrant(t, "github.com", "tok_gh")
@@ -2117,40 +2112,88 @@ func TestGhActiveLoginAsksOverTheHostsToken(t *testing.T) { // [dh17j]
 	}
 }
 
-// raw gh reads gh's aliases only while it holds a grant, and only for a command word that isn't one of gh's own, so 'raw gh pr list' and 'raw gh api' cost no extra start of gh.
+// raw gh reads gh's aliases only for a host gh serves, and only for a command word that isn't one of gh's own, so 'raw gh pr list' and 'raw gh api' cost no extra start of gh.
 func TestGhAliasesReadOnlyWhenOneMayRun(t *testing.T) { // [dg7gm]
 	logFile := logCalls(t, "gh", `[ "$1 $2" = "alias list" ] && echo 'co: pr checkout'`)
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("GH_PATH", "")
-	read := func(args ...string) (int, string) {
+	for _, v := range []string{"GH_PATH", "GH_HOST", "GH_REPO"} {
+		t.Setenv(v, "")
+	}
+	t.Setenv("GH_PROMPT_DISABLED", "1")
+	// grant is what selectAccount does once it has a token for a host gh serves.
+	grant := func(args ...string) (int, string) {
 		t.Helper()
 		if err := os.WriteFile(logFile, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		readGhAliases(args)
+		const host = "ghe.example.test"
+		testGrant(t, host, "tok_grant")
+		a := newApp(newPrinter())
+		a.acct.credHost, a.acct.ghArgs = host, args
+		a.ghMayHold(host)
+		if a.acct.ghToken {
+			grantGh(host, "tok_grant")
+			if a.acct.ghAliases != nil {
+				grantGhAliases(a.acct.ghAliases)
+			}
+		}
 		return callsTo(t, logFile, "alias list"), envValue(toolEnv("gh", args...), "GH_PATH")
 	}
-	if n, _ := read("co", "1"); n != 0 {
-		t.Errorf("with no grant, gh co 1 read the aliases %d times", n)
-	}
-	testGhGrant(t, "ghe.example.test", "tok_grant")
 	for _, args := range [][]string{{"pr", "list"}, {"api", "user"}, {"repo", "sync"}, {"--version"}, {}, {"run", "ls"}, {"ext", "ls"}} {
-		if n, _ := read(args...); n != 0 {
+		if n, _ := grant(args...); n != 0 {
 			t.Errorf("gh %q read the aliases %d times, want none", args, n)
 		}
 	}
 	for _, args := range [][]string{{"co", "1"}, {"pr", "c"}, {"my-ext"}, {"run", "x"}} {
-		testGhGrant(t, "ghe.example.test", "tok_grant")
-		n, ghPath := read(args...)
+		n, ghPath := grant(args...)
 		if n != 1 {
 			t.Errorf("gh %q read the aliases %d times, want once", args, n)
 		}
 		if want := map[bool]string{true: self}[args[0] == "co"]; ghPath != want {
 			t.Errorf("gh %q: GH_PATH %q, want %q", args, ghPath, want)
 		}
+	}
+}
+
+// Under a Gitea account gh holds no token, so raw gh never reads its aliases, and an alias gets no GH_PATH.
+func TestGhAliasesNotReadUnderAGiteaAccount(t *testing.T) { // [dh17k]
+	logFile := logCalls(t, "gh", `[ "$1 $2" = "alias list" ] && echo 'co: pr checkout'`)
+	for _, v := range []string{"GH_PATH", "GH_HOST", "GH_REPO", "GIT_CONFIG_PARAMETERS", userEnvVar} {
+		t.Setenv(v, "")
+	}
+	// selectAccount sets these for the process, so t.Setenv is here to put them back.
+	t.Setenv("GIT_CONFIG_COUNT", "0")
+	for _, n := range []string{"0", "1"} {
+		t.Setenv("GIT_CONFIG_KEY_"+n, "")
+		t.Setenv("GIT_CONFIG_VALUE_"+n, "")
+	}
+	t.Setenv("GITSBY_ACCOUNT", "work")
+	t.Cleanup(func() { setGrant("", "") })
+	t.Chdir(t.TempDir())
+	tokenFile := filepath.Join(t.TempDir(), "gitea.token")
+	if err := os.WriteFile(tokenFile, []byte("tok_gt\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := newApp(newPrinter())
+	loadConfigFile(t, a.cfg, &a.opt, "account: work\n\thost: gitea.example.test\n\tuser: bob\n\ttokenfile: "+filepath.ToSlash(tokenFile)+"\n")
+	a.acct.ghArgs = []string{"co", "1"}
+	if err := a.resolveAccount(a.contextDir(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.selectAccount(true); err != nil {
+		t.Fatal(err)
+	}
+	if host, token := granted(); host != "gitea.example.test" || token != "tok_gt" {
+		t.Fatalf("the run holds %q for %q, want the Gitea account's token", token, host)
+	}
+	if got := envValue(toolEnv("gh", "co", "1"), "GH_PATH"); got != "" {
+		t.Errorf("gh co 1: GH_PATH %q, want none", got)
+	}
+	if n := callsTo(t, logFile, "alias list"); n != 0 {
+		t.Errorf("gh co 1 read the aliases %d times, want none", n)
 	}
 }
 
