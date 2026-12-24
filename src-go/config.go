@@ -639,9 +639,7 @@ func flatLines(text string) []flatLine {
 	return out
 }
 
-// wholeFlat is true for a file v2.1.0 could read whole: every line blank, a
-// comment, or 'key = value' with a key it took, and no Format line or 2.x footer.
-// Any other line keeps the file as it is, where the ignored list names that line.
+// wholeFlat is true for a file v2.1.0 could read whole: every line blank, a comment, or 'key = value' with a key it took, and no Format line or 2.x footer. Any other line keeps the file as it is, where the ignored list names that line.
 func wholeFlat(text string) bool {
 	if _, ok := shcl.FormatVersion(text); ok || oldFormat(text) > 0 {
 		return false
@@ -661,11 +659,9 @@ func wholeFlat(text string) bool {
 // give more than once.
 type acctKey struct{ acct, field string }
 
-// loadFlat reads the old layout: flat 'key = value' lines, '#' comments, blank
-// lines ignored. The reader the scripted builds had, kept as it was.
+// loadFlat reads the old layout: flat 'key = value' lines, '#' comments, blank lines ignored. The reader the scripted builds had, kept as it was apart from the ignored list.
 func (c *config) loadFlat(text string) {
-	// A key given twice is read from its last line, and the earlier lines that said
-	// something else are listed, the same as in the current layout.
+	// A key given twice is read from its last line, and the earlier lines that said something else are listed, the same as in the current layout.
 	var protocols []binding
 	given := map[acctKey][]binding{}
 	var keys []acctKey
@@ -679,11 +675,10 @@ func (c *config) loadFlat(text string) {
 		}
 		key, value := line.key, parseConfigValue(line.raw)
 		if key == "" {
+			c.unknown = append(c.unknown, line.text)
 			continue
 		}
-		// An account name becomes a file name under the include directory, so hold
-		// it to characters that cannot climb out of there. A stray slash is an
-		// ordinary typo, and 'account apply' wrote the fragment wherever it pointed.
+		// An account name becomes a file name under the include directory, so hold it to characters that cannot climb out of there. A stray slash is an ordinary typo, and 'account apply' wrote the fragment wherever it pointed.
 		acct, field, ok := splitAccountKey(key)
 		if !ok {
 			if key == "protocol" {
