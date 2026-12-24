@@ -20,7 +20,7 @@
 <table style="border: none; border-collapse: collapse;">
 	<tr style="border: none; border-collapse: collapse;">
 		<td style="border: none; border-collapse: collapse;"><img src="assets/logo.png" alt="Logo" width="512"/></td>
-		<td style="border: none;">A simple, safe, opinionated Git wrapper for everyday work: ten commands instead of eighty-odd, and a workflow the tool enforces rather than a convention you're asked to remember.<br /><br />Every command that changes anything shows you the exact Git it will run, and asks first.<br /><br />It also knows which of your GitHub accounts owns which folder, so work and personal repos stay separate.</td>
+		<td style="border: none;">A simple, safe, opinionated Git wrapper for everyday work: eleven commands instead of eighty-odd, and a workflow the tool enforces rather than a convention you're asked to remember.<br /><br />Every command that changes anything shows you the exact Git it will run, and asks first.<br /><br />It also knows which of your GitHub accounts owns which folder, so work and personal repos stay separate.</td>
 	</tr>
 </table>
 
@@ -47,6 +47,7 @@
 	- [Is it in my package manager?](#is-it-in-my-package-manager)
 	- [The one-liners](#the-one-liners)
 	- [Where it goes](#where-it-goes)
+	- [Upgrading](#upgrading)
 	- [Without the installer](#without-the-installer)
 	- [Or check it yourself](#or-check-it-yourself)
 	- [Coming from 2.x](#coming-from-2x)
@@ -61,7 +62,7 @@
 
 Git has more than eighty porcelain commands, because it supports every workflow, every team size, and every hard edge-case of conflict resolution. That flexibility is the whole reason it's complex.
 
-Gitsby has ten - about two dozen counting subcommands. It gets there three ways:
+Gitsby has eleven - about two dozen counting subcommands. It gets there three ways:
 
 - By applying one opinionated workflow and ignoring the myriad other ways of doing the same thing.
 
@@ -112,6 +113,7 @@ What you reach for daily is a one-word command. Everything else is grouped under
 | `account set`   | `<account> <key> <value>` | Set one key of one account in the accounts file, e.g. `account set github.com_my-work-login path ~/dev/work`. Run it bare for the keys it takes.
 | `account unset` | `<account> <key>`         | Remove one key from one account, every line of it, e.g. `account unset github.com_my-work-login host`.
 | `account apply` |                           | Teach plain `git` the same folder rules, so `git` outside Gitsby behaves identically.
+| `upgrade`       | `[version]`               | Replace Gitsby itself with a newer release, checked against its published `SHA256SUMS`. See [Upgrading](#upgrading).
 | `raw`           | `<tool> <arguments ...>`  | Run `git`, `gh`, `tea`, `glab`, `lazygit` or `tig` as the account this folder belongs to. Everything after the tool's name is the tool's, verbatim.
 
 `pullcom` was once called `update`, and `br merge` was `br land`. The old spellings still work and always will, so nothing you have typed or scripted stops working. `pullcom` also answers to `pull`, and to anything between it and the full word.
@@ -265,6 +267,40 @@ On Windows the PowerShell installer also puts that directory on your PATH, since
 For anything else - installing for everyone, taking an older release, or naming the architecture yourself - download the installer and run it with `--help`.
 
 Either installer takes the newest full release that has a binary in it. Until there is one, that means the newest pre-release, and the installer says so. After that, a pre-release is installed with `--release dev`, which takes the newest release of either kind, or by naming its tag with `--tag`.
+
+### Upgrading
+
+~~~bash
+gitsby upgrade
+~~~
+
+It finds the newest release, shows the installed program and the version that would replace it, and asks first. The download has to match the release's `SHA256SUMS` and run on your machine before it takes the old one's place, so a failed upgrade leaves you with what you had. For a copy installed for everyone, run `sudo gitsby upgrade`, or on Windows run it from a terminal opened as administrator.
+
+Without a version, it stays on your major version and skips pre-releases. When a newer major version or a pre-release is out, the output names it and the command that installs it, such as `gitsby upgrade 4.0.0`. It never goes back to an older release, but the installers can, with `--tag`. It downloads with `curl`, which Windows and macOS come with.
+
+Gitsby can also tell you when a release is out. That's off until you turn it on, in the same file your [accounts](accounts.md) go in, at the top level:
+
+~~~yaml
+updates:
+	check: on
+	frequency: monthly
+	major: off
+	minor: on
+	patch: on
+	prerelease: off
+~~~
+
+Only `check: on` is needed. The rest are the defaults.
+
+- `frequency` takes `hourly`, `daily`, `weekly`, `monthly`, `quarterly`, or `yearly`. Hourly is for people running a pre-release, and on a full release it means daily.
+
+- `major`, `minor`, `patch`, and `prerelease` set which releases you hear about, and which ones `gitsby upgrade` installs when you don't type a version.
+
+- When a check is due, the next command you run at a terminal also asks GitHub for the release list. If a newer release is out, the last lines name it and the command that installs it. The check never installs anything, and you don't see a message when it fails.
+
+- There's no check with `-q`, `--no-fetch`, or `raw`, or when the output goes to a pipe or a file. A build from between releases doesn't check either.
+
+The time of the last check is saved in `gitsby/update-check` in your cache folder. You can delete that file whenever you like.
 
 ### Without the installer
 

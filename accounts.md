@@ -14,6 +14,7 @@ Nothing here is required. With no configuration Gitsby uses whichever account `g
 - [Cloning](#cloning)
 - [Teaching plain git the same rules](#teaching-plain-git-the-same-rules)
 - [Scripts](#scripts)
+- [The updates block](#the-updates-block)
 - [Which account are you acting as?](#which-account-are-you-acting-as)
 
 ## Setting it up
@@ -173,6 +174,10 @@ A git that `gh`, `glab` or `tea` starts, such as the one cloning a submodule, ke
 `lazygit` and `tig` run git underneath, so they get the account the same way `git` does. gitui isn't on the list because it doesn't go through git, and wouldn't see the account at all.
 
 `GITSBY_ACCOUNT` overrides the folder for one run, or for a whole script's environment. It takes either an account name from the config file or a bare GitHub login.
+
+## The updates block
+
+The same file can have one block that isn't about accounts. `updates` turns on a check for new releases, and its settings are in the README, under [Upgrading](README.md#upgrading).
 
 ## Which account are you acting as?
 

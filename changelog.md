@@ -24,6 +24,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## vNEXT
 
+### Added
+
+- `gitsby upgrade` replaces Gitsby with a newer release. It shows the plan and asks, and the download has to match the release's `SHA256SUMS` before anything is replaced. Without a version, it stays on the same major version. Type the number to go to another major version or a pre-release.
+
+- Gitsby can tell you when a newer release is out, and which command installs it. It's off by default. `check: on` under `updates:` in the accounts file turns it on, and the same block says how often to look and which releases count.
+
 ### Changed
 
 - Several commands start fewer git processes: `status` starts 9 where it started 11, and a bare `release` with nothing new starts 14 where it started 19.
@@ -33,6 +39,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - `--staged` refuses a pull or a checkout that would drop a staged file. With `foo/x` staged and a file `foo` on the other branch, git drops `foo/x` without a word, so `pullcom --staged` and `br create --staged` lost it. It also refuses before anything is committed when an untracked file is in the way, and no longer refuses over a submodule's own edits, which git brings along.
+
+- `br create` and `br hotfix` from `main` or `dev` refuse a checkout that would drop a staged file. With `foo/x` staged and a file `foo` on the other branch, they finished without an error, and `foo/x` was gone.
+
+- With `submodule.recurse` on, a command that checks out a branch refuses when that would throw away edits inside a submodule. `br switch`, `br create`, `br hotfix`, `br merge`, `pr ok`, and `release` lost them without a word. Backing out of a merge that conflicts keeps them now too.
 
 - `sync` and `pullcom` stop when git can't check for conflicts. A failed check read as no conflicts, so a conflicted file was staged with its markers, and a later run could commit and push them.
 

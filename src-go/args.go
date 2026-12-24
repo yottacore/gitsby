@@ -365,7 +365,7 @@ func sortCommand(cmd command, opt *options) (command, error) {
 			return cmd, usagef("Unexpected extra argument '%s'; quote your commit message.", cmd.arg2)
 		}
 	case "repo-clone": // the only one with a second argument of its own (the target directory)
-	case "br-create", "br-hotfix", "br-switch", "release", "repo-create", "repo-connect":
+	case "br-create", "br-hotfix", "br-switch", "release", "repo-create", "repo-connect", "upgrade":
 		if cmd.arg2 != "" {
 			return cmd, usagef("Unexpected extra argument '%s'.", cmd.arg2)
 		}

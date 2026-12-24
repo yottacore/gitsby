@@ -212,14 +212,10 @@ func (a *app) goneFix() []string {
 	return []string{"To keep it as a submodule:", "  git submodule add <url> <folder>", "Then run this again."}
 }
 
-// submoduleUpdateArgs is the update git pull runs after its merge when
-// submodule.recurse is set.
+// submoduleUpdateArgs is the update git pull runs after its merge when submodule.recurse is set.
 var submoduleUpdateArgs = []string{"submodule", "update", "--recursive", "--checkout"}
 
-// pullStep is the pull for a branch with an upstream. git merge never reads
-// submodule.recurse, so a merge standing in for git pull is followed by the update
-// git pull runs with it set (2026112118463121). A failed update only warns, as the
-// commit already leaves out a submodule that is still behind.
+// pullStep is the pull for a branch with an upstream. git merge never reads submodule.recurse, so a merge standing in for git pull is followed by the update git pull runs with it set (2026112118463121). A failed update only warns, as the commit already leaves out a submodule that is still behind.
 func (a *app) pullStep(extra ...string) error {
 	args := a.pullArgs(extra...)
 	if err := a.step("git", args...); err != nil {
@@ -234,9 +230,7 @@ func (a *app) pullStep(extra ...string) error {
 	return nil
 }
 
-// submoduleRecurse: submodule.recurse is set, so a pull updates the submodules
-// too. Asked only where there is a .gitmodules, so a repo without submodules
-// spends no spawn on it.
+// submoduleRecurse: submodule.recurse is set, so a pull or a checkout moves the submodules too. Asked only where there is a .gitmodules, so a repo without submodules spends no spawn on it.
 func (a *app) submoduleRecurse() bool {
 	if a.workTop == "" || !pathExists(filepath.Join(a.workTop, ".gitmodules")) {
 		return false
@@ -571,9 +565,7 @@ func indexDiffers() bool {
 	return !runOK("git", diffArgs("--cached", "--quiet")...)
 }
 
-// stagesTree: this run's commit step stages the whole tree with 'git add --all', the
-// way dispatch reaches cmdCommit. br create and br hotfix off a protected branch
-// carry the tree along instead, and --staged never stages.
+// stagesTree: this run's commit step stages the whole tree with 'git add --all', the way dispatch reaches cmdCommit. br create and br hotfix off a protected branch carry the tree along instead, and --staged never stages.
 func (a *app) stagesTree() bool {
 	if !a.inRepo || a.opt.staged {
 		return false
@@ -584,11 +576,16 @@ func (a *app) stagesTree() bool {
 	case "br-switch":
 		return a.currentBranch() != a.switchTarget()
 	case "br-create", "br-hotfix":
-		return !a.isProtectedBranch("")
+		return !a.carriesTree()
 	case "pr":
 		return a.pr.sub == "create"
 	}
 	return false
+}
+
+// carriesTree: br create or br hotfix off a protected branch, which commits nothing and takes the tree along, the staged part too.
+func (a *app) carriesTree() bool {
+	return (a.cmd.name == "br-create" || a.cmd.name == "br-hotfix") && a.isProtectedBranch("")
 }
 
 // refuseSparseAdd: in a sparse checkout, 'git add --all' leaves out files outside

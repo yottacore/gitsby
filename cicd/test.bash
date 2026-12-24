@@ -2165,9 +2165,9 @@ fReadmeRecipeMatches(){ local line="" both="" flags="" ld=""
 	flags="${both%%|*}"; ld="${both#*|}"
 	line="$(grep -m1 '^CGO_ENABLED=0 GOAMD64=v1 go build ' "${root}/README.md")" || return 1
 	[[ -n "${flags}" && -n "${ld}" && "${line}" == *" build ${flags} -ldflags \"${ld} -X main.version="* && "${line}" == *' -X main.buildEpoch=$(git -c log.showSignature=false log -1 --format=%ct)" '* ]] ;}
-fHelpCountsTen(){ local help="" n=""; help="$("${gitsby}" --help)"
+fHelpCountsEleven(){ local help="" n=""; help="$("${gitsby}" --help)"
 	n="$(awk '/^Options:/{exit} /^Common commands:/{f=1} f && /^  [a-z]/{print $1}' <<< "${help}" | sort -u | wc -l)"
-	[[ "${n// /}" == "10" ]] && grep -qF 'Gitsby has ten' "${here}/../README.md" ;}
+	[[ "${n// /}" == "11" ]] && grep -qF 'Gitsby has eleven' "${here}/../README.md" ;}
 ## Each command and its placeholders, 1 per line, from the help and from the README's
 ## Commands table. A help line too long for its column starts its text with them.
 fHelpSyntaxes(){ local help=""; help="$("${gitsby}" --help)" || return 1
@@ -2198,6 +2198,29 @@ fBuildSitesCapped(){ local sites=""; sites="$(fBuildSites)" || return 1
 fSparseRefused(){ [[ "${1}" == 1 && "${2}" == *"File: out/o.txt"* && "${2}" != *"Going to do"* ]] && grep -qF -- "add --all --dry-run" "${3}/trace" && git -C "${3}/w" diff --cached --quiet; }
 fNoSparseReads(){ [[ -s "${1}" ]] && ! grep -qE -- "add --all --dry-run|core\.sparseCheckout" "${1}"; }
 
+## The startup check, through the real binary on a terminal. Every try goes to a dead proxy, so it only leaves a note of the try. The binary gets a release version, since a dev build never checks, and the control is the same run on a dev build.
+fUpdateCheckChecks(){
+	local dir="${work}/$1-upd" name=""
+	if ((hasPty)) && command -v go >/dev/null 2>&1; then
+		mkdir -p "${dir}"
+		printf 'updates:\n\tcheck: on\n' > "${dir}/on.shcl"
+		for name in 9.9.9 9.9.9-3-gabc1234; do
+			(cd "${root}/src-go" && go build -p "${BUILD_JOBS:-2}" -ldflags "-X main.version=${name}" -o "${dir}/${name}" .) >/dev/null 2>&1 || true
+		done
+		## <binary> <accounts file> <case>: a command with no repo needed, on a pty, with a cache folder of its own.
+		fUpdateRun(){ script -qec "env XDG_CACHE_HOME='${dir}/$3' GITSBY_CONFIG='$2' SUDO_UID= '${dir}/$1' ${4:-} account" /dev/null < /dev/null > "${dir}/$3.out" 2>&1 && grep -q 'Accounts\|account' "${dir}/$3.out" ;}
+		fUpdateNoted(){ grep -qx 'checked 0' "${dir}/$1/gitsby/update-check" && grep -qE '^tried [1-9][0-9]+$' "${dir}/$1/gitsby/update-check" && [[ ! -e "${dir}/$1/gitsby/update-check.lock" ]] ;}
+		fAssert "[dh294] turned on, a run at a terminal notes that it tried"  eval "fUpdateRun 9.9.9 '${dir}/on.shcl' on && fUpdateNoted on"
+		fAssert "[dh295] by default nothing is asked or noted"                eval "fUpdateRun 9.9.9 '${GITSBY_CONFIG}' off && [[ ! -e '${dir}/off' ]]"
+		fAssert "[dh296] a dev build can't turn it on"                        eval "fUpdateRun 9.9.9-3-gabc1234 '${dir}/on.shcl' dev && [[ ! -e '${dir}/dev' ]]"
+		fAssert "[dh297] -q and --no-fetch leave it out"                      eval "fUpdateRun 9.9.9 '${dir}/on.shcl' quiet -q && fUpdateRun 9.9.9 '${dir}/on.shcl' nofetch --no-fetch && [[ ! -e '${dir}/quiet' && ! -e '${dir}/nofetch' ]]"
+		script -qec "env XDG_CACHE_HOME='${dir}/piped' GITSBY_CONFIG='${dir}/on.shcl' SUDO_UID= '${dir}/9.9.9' account | cat" /dev/null < /dev/null > "${dir}/piped.out" 2>&1 || true
+		fAssert "[dh29w] into a pipe, such as a pager, it's left out too"   eval "grep -q 'account' '${dir}/piped.out' && [[ ! -e '${dir}/piped' ]]"
+	else
+		fSkipBlock "the startup check for a release (no pty, or no go)"
+	fi
+}
+
 fRunSuite(){
 	fEcho_Clean "suite: ${1} (${gitsby})"
 
@@ -2213,7 +2236,11 @@ fRunSuite(){
 	fAssertOut  "[ddk4f] help says repo connect takes owner/name"  '^  repo connect .*owner/name' "${gitsby}" --help
 	fAssertOut  "[ddk4g] help gives account set its args"       '^  account set \.*: <account> <key> <value>\. ' "${gitsby}" --help
 	fAssertOut  "[ddk4h] help gives account unset its args"     '^  account unset \.*: <account> <key>\. ' "${gitsby}" --help
-	fAssert     "[ddj3j] README's command count matches the help" fHelpCountsTen
+	fAssert     "[ddj3j] README's command count matches the help" fHelpCountsEleven
+	## A dev build refuses it. A release build, as when a release is cut, gets as far as the dead proxy.
+	fAssertOut  "[dh28x] upgrade needs no repo, and says why it can't" 'development build|Couldn.t get the list of releases' bash -c "cd / && '${gitsby}' -q upgrade"
+	fUpdateCheckChecks "${1}"
+	fAssertFail "[dh28y] upgrade asks, so it refuses with no terminal" bash -c "cd / && '${gitsby}' upgrade < /dev/null"
 	fAssert     "[df4ee] README's Commands table and the help name the same commands and placeholders" diff <(fHelpSyntaxes) <(fReadmeSyntaxes)
 	fAssert     "[df4f7] README's exit status table is the UI style guide's" fExitTablesMatch
 	## A pasted step line has to run as shown, so it quotes what the plan quotes.
@@ -4801,7 +4828,7 @@ GHEOF
 	mkdir -p "${abortShim}"
 	fStub "${abortShim}/git" <<-EOF
 		#!/usr/bin/env bash
-		if [[ "\${1:-} \${2:-}" == "merge --abort" ]]; then echo "fatal: abort refused for this check" >&2; exit 128; fi
+		if [[ " \$* " == *" merge --abort "* ]]; then echo "fatal: abort refused for this check" >&2; exit 128; fi
 		exec '$(command -v git)' "\$@"
 	EOF
 	fAssertOut "[ddf4b] a back-merge whose abort fails says dev is still mid-merge"  "^  Why:  'git merge --abort' failed, so 'dev' is still mid-merge\.$" \
@@ -13094,3 +13121,5 @@ fEcho_Clean "passed: ${pass}, failed: ${fail}, skipped: ${skips}"
 ##		- 20261215 JC: raw gh gives a gh extension no token, run by name, through extension exec or through an alias, and says why, [dgp4j] [dgp4k].
 ##		- 20261223 JC: raw becomes the tool off Windows, so its PID, its signals and its exit status are the tool's, [dh1dt] to [dh1dw].
 ##		- 20261223 JC: Ctrl+C in the commit editor or in br list's pager doesn't end gitsby, [dh1dx] [dh1dy].
+##		- 20261224 JC: README's command count is 11, with upgrade, [ddj3j]. upgrade runs outside a repo, and refuses with no terminal, [dh28x] [dh28y].
+##		- 20261224 JC: The startup check for a newer release asks only when turned on, on a release build at a terminal, [dh294] to [dh297] and [dh29w].

@@ -61,6 +61,8 @@ var usages = []cmdUsage{
 
 	{cmd: "sync", args: "[message]", group: grpLess, help: "Pull, commit, and push (pullcom, plus the push). Do infrequently.", defs: []placeholder{messageDef}},
 	{cmd: "whoami", group: grpLess, help: "Show account, ssh key, commit author, git host login."},
+	{cmd: "upgrade", args: "[version]", group: grpLess, help: "Replace gitsby itself with a newer release. Asks first.",
+		defs: []placeholder{{"[version]", "A release to go to, e.g. 4.0.0. Without it, the newest release that the updates settings in the accounts file allow. By default that's a full release of this major version."}}},
 
 	{cmd: "br merge", args: "[message]", group: grpAdmin, help: "Merge current branch into " + mergeTargetLabel + " (--no-ff), push, delete it local + remote.",
 		defs: []placeholder{{"[message]", "The merge commit's message. Without it, git's editor opens, or under -q one is made up."}}},

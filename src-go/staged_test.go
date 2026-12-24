@@ -141,7 +141,7 @@ func TestStagedRefusesFileInTheWay(t *testing.T) { // [dh1kk]
 	}
 }
 
-// git carries a submodule's own edits over a checkout, so they're no reason to refuse. With submodule.recurse on it throws them away.
+// git carries a submodule's own edits over a checkout, so they're no reason to refuse. With submodule.recurse on it keeps an untracked file, and TestSubmoduleEditsStopCheckout has the edits it doesn't.
 func TestStagedCarriesSubmoduleEdits(t *testing.T) { // [dh1km]
 	sub, _ := gittest.Repo(t)
 	clone := stagedRepo(t, func(clone string) {
@@ -167,8 +167,73 @@ func TestStagedCarriesSubmoduleEdits(t *testing.T) { // [dh1km]
 	a = newApp(newPrinter())
 	a.workTop = clone
 	a.split = &split
-	if err := a.stagedCheckoutCheck("dev", split.left, true); err == nil {
-		t.Error("not refused with submodule.recurse on")
+	if err := a.stagedCheckoutCheck("dev", split.left, true); err != nil {
+		t.Errorf("refused over an untracked file with submodule.recurse on: %v", err)
+	}
+}
+
+// Without --staged, br create and br hotfix off a protected branch still carry the tree, and git's checkout drops a staged file with a file in its folder's place.
+func TestCarriedFileInTheWay(t *testing.T) { // [dh27q]
+	theirs := func(name, body string) func(string) {
+		return func(clone string) {
+			putFile(t, clone, name, body)
+			gittest.Git(t, clone, "add", name)
+		}
+	}
+	for _, tc := range []struct {
+		name, words, ours, body string
+		change, setup           func(clone string)
+		refused                 bool
+	}{
+		{"br create, a file where the folder is", "br create zed", "foo/x", "ours\n", theirs("foo", "theirs\n"), nil, true},
+		{"br create, a folder where the file is", "br create zed", "foo", "ours\n", theirs("foo/y", "theirs\n"), nil, true},
+		{"br create, the file gone from dev", "br create zed", "a.txt/x", "ours\n", func(clone string) { gittest.Git(t, clone, "rm", "-q", "a.txt") }, func(clone string) { gittest.Git(t, clone, "rm", "-q", "a.txt") }, true},
+		{"br create, the same file", "br create zed", "foo", "theirs\n", theirs("foo", "theirs\n"), nil, false},
+		{"br create, the same file where HEAD has a folder", "br create zed", "a.txt", "theirs\n", func(clone string) {
+			theirs("a.txt", "theirs\n")(clone)
+			gittest.Git(t, clone, "commit", "-q", "-m", "a file")
+			gittest.Git(t, clone, "switch", "-q", "main")
+			gittest.Git(t, clone, "rm", "-q", "a.txt")
+			theirs("a.txt/y", "y\n")(clone)
+			gittest.Git(t, clone, "commit", "-q", "-m", "a folder")
+			gittest.Git(t, clone, "switch", "-q", "dev")
+			theirs("b.txt", "b\n")(clone)
+		}, func(clone string) { gittest.Git(t, clone, "rm", "-q", "a.txt/y") }, true},
+		{"br create, the same folder where HEAD has a file", "br create zed", "a.txt/x", "theirs\n", func(clone string) {
+			gittest.Git(t, clone, "rm", "-q", "a.txt")
+			theirs("a.txt/x", "theirs\n")(clone)
+		}, func(clone string) { gittest.Git(t, clone, "rm", "-q", "a.txt") }, false},
+		{"br create, another file", "br create zed", "bar/x", "ours\n", theirs("foo", "theirs\n"), nil, false},
+		{"br hotfix, a file where the folder is", "br hotfix zed", "foo/x", "ours\n", theirs("b.txt", "b\n"), func(clone string) {
+			gittest.Git(t, clone, "switch", "-q", "main")
+			theirs("foo", "theirs\n")(clone)
+			gittest.Git(t, clone, "commit", "-q", "-m", "main's")
+			gittest.Git(t, clone, "switch", "-q", "dev")
+		}, true},
+	} {
+		clone := stagedRepo(t, tc.change)
+		from := "main"
+		if strings.HasPrefix(tc.words, "br hotfix") {
+			from = "dev"
+		}
+		gittest.Git(t, clone, "switch", "-q", from)
+		if tc.setup != nil {
+			tc.setup(clone)
+		}
+		putFile(t, clone, tc.ours, tc.body)
+		gittest.Git(t, clone, "add", tc.ours)
+		p, _, _ := testPrinter()
+		err := run(p, append(strings.Fields(tc.words), "-q"))
+		on := strings.TrimSpace(gittest.Git(t, clone, "branch", "--show-current"))
+		if tc.refused && (err == nil || !strings.Contains(err.Error(), "would overwrite edits here.") || !strings.Contains(err.Error(), tc.ours) || strings.Contains(err.Error(), "--staged") || on != from) {
+			t.Errorf("%s: on %s, err = %v, want a refusal naming %s", tc.name, on, err, tc.ours)
+		}
+		if !tc.refused && (err != nil || on == from) {
+			t.Errorf("%s: on %s, err = %v, want the new branch", tc.name, on, err)
+		}
+		if body, err := os.ReadFile(filepath.Join(clone, filepath.FromSlash(tc.ours))); err != nil || string(body) != tc.body {
+			t.Errorf("%s: %s = %q, %v", tc.name, tc.ours, body, err)
+		}
 	}
 }
 
