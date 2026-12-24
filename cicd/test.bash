@@ -198,20 +198,28 @@ fKeyFixture(){ local ky="$1"
 	git clone --quiet "${ky}/origin.git" "${ky}/c" 2> /dev/null
 	( cd "${ky}/c" && awk 'BEGIN { for (i = 0; i < 40000; i++) print "line", i }' > long.txt && git add long.txt && git commit --quiet -m long && git push --quiet -u origin main )
 }
+fAwait(){ local i=0; for ((i = 0; i < 200; i++)); do [[ ! -e "$1" ]] || return 0; sleep 0.05; done ;}
 ## Puts INT and PIPE back to default for a run, since a suite started with one ignored passes that down. Only GNU env can.
 declare -a sigDefault=(env)
 if env --default-signal=INT,PIPE true 2> /dev/null; then sigDefault=(env "--default-signal=INT,PIPE"); fi
-## <dir> <the stand-in's exit status> <gitsby args...>. Sends INT to the run's whole group once the stand-in is up, as a terminal does, and prints gitsby's exit status, whether it ended before or after the stand-in, and what the stand-in left. It answers 'y' to a prompt.
-fKeyRun(){ local ky="$1" keyRc="$2" pid="" i=0 rc=0 ended=after; shift 2
+## <dir> <the stand-in's exit status> <gitsby args...>. Sends INT to the run's whole group once the stand-in is up, as a terminal does, and prints gitsby's exit status, whether it ended before or after the stand-in, and what the stand-in left.
+fKeyRun(){ local ky="$1" keyRc="$2" pid="" rc=0 ended=after; shift 2
 	rm -f -- "${ky:?}/up" "${ky:?}/done"
 	set -m
-	( cd "${ky}/c" && exec "${sigDefault[@]}" KEY_RC="${keyRc}" GIT_EDITOR="${ky}/key" PATH="${ky}/bin:${PATH}" "${goBin}" "$@" ) <<< y > "${ky}/out" 2>&1 &
+	( cd "${ky}/c" && exec "${sigDefault[@]}" KEY_RC="${keyRc}" PATH="${ky}/bin:${PATH}" "${goBin}" "$@" ) < /dev/null > "${ky}/out" 2>&1 &
 	pid=$!
 	set +m
-	for ((i = 0; i < 200; i++)); do [[ -e "${ky}/up" ]] && break; sleep 0.05; done
+	fAwait "${ky}/up"
 	kill -INT -- "-${pid}"; wait "${pid}" 2> /dev/null || rc=$?
 	[[ -e "${ky}/done" ]] || ended=before
-	for ((i = 0; i < 100; i++)); do [[ -e "${ky}/done" ]] && break; sleep 0.05; done
+	fAwait "${ky}/done"
+	echo "${rc} ${ended} $(cat "${ky}/done" 2> /dev/null || true)"
+}
+## The same on a pty, for a command that asks first: it answers 'y', and types Ctrl+C once the stand-in is up.
+fKeyRunPty(){ local ky="$1" rc=0 ended=after; shift
+	rm -f -- "${ky:?}/up" "${ky:?}/done"
+	{ echo y; fAwait "${ky}/up"; printf '\003'; fAwait "${ky}/done"; } | GIT_EDITOR="${ky}/key" script -qec "cd '${ky}/c' && exec ${sigDefault[*]} '${goBin}' $*" /dev/null > "${ky}/out" 2>&1 || rc=$?
+	[[ -e "${ky}/done" ]] || ended=before
 	echo "${rc} ${ended} $(cat "${ky}/done" 2> /dev/null || true)"
 }
 fRawKeepsPid(){ local ky="$1" both=""
@@ -8173,8 +8181,17 @@ LGEOF
 		fAssert "[dh1dt] raw becomes the tool, under the PID it was started as"  fRawKeepsPid "${ky}"
 		fAssert "[dh1dv] a reader that quits early ends raw git with the exit status plain git gives"  fRawPipeStatus "${ky}"
 		fAssert "[dh1dw] Ctrl+C under raw goes to the tool, and raw ends when it does, with its exit status"  bash -c "[[ '$(fKeyRun "${ky}" 7 -q raw git standin-key)' == '7 after 1' ]]"
+		## git starts a pager only at a terminal, so the stand-in is git itself.
+		fAssert "[dh1dy] Ctrl+C in the pager br list goes through is the pager's, and gitsby waits for it"  bash -c "[[ '$(fKeyRun "${ky}" 0 br list)' == '0 after 1' ]]"
 	else
-		fSkipBlock "signals under raw (no process groups)"
+		fSkipBlock "Ctrl+C and the exit status (no process groups)"
+	fi
+	if ((hasPty)); then
+		fKeyFixture "${work}/$1-edit"
+		echo more > "${work}/$1-edit/c/more.txt"
+		fAssert "[dh1dx] Ctrl+C in the commit editor is the editor's, and sync goes on to push the commit"  bash -c "[[ '$(fKeyRunPty "${work}/$1-edit" sync)' == '0 after 1' && \"\$(git -C '${work}/$1-edit/origin.git' log -1 --format=%s main)\" == typed ]]"
+	else
+		fSkipBlock "Ctrl+C in the commit editor (no pty)"
 	fi
 	## A tool on PATH that leads back to gitsby, by link or by a 'raw <tool>' wrapper, must reach
 	## the next one, not loop. Each wrapper quits past 8 starts. With only the link on PATH the
@@ -13076,3 +13093,4 @@ fEcho_Clean "passed: ${pass}, failed: ${fail}, skipped: ${skips}"
 ##		- 20261210 JC: [dg5jg] counts a run's name only in the function that sets it, or file-wide when set at the top level, and reads unquoted values, += and a value continued with a backslash. A git key such as alias.w= names no variable, [dgc2q].
 ##		- 20261215 JC: raw gh gives a gh extension no token, run by name, through extension exec or through an alias, and says why, [dgp4j] [dgp4k].
 ##		- 20261223 JC: raw becomes the tool off Windows, so its PID, its signals and its exit status are the tool's, [dh1dt] to [dh1dw].
+##		- 20261223 JC: Ctrl+C in the commit editor or in br list's pager doesn't end gitsby, [dh1dx] [dh1dy].

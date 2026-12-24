@@ -115,6 +115,18 @@ func TestRawRefusesInsideRaw(t *testing.T) { // [de89e]
 	}
 }
 
+// A git that a signal ended was reported as "failed (exit -1)". It's 128 and the signal's number, as a shell gives it.
+func TestExitCodeOfASignal(t *testing.T) { // [dh1dz]
+	if isWindows() {
+		t.Skip("no signals")
+	}
+	for script, want := range map[string]int{"exit 3": 3, "kill -TERM $$": 143, "kill -KILL $$": 137} {
+		if got := exitCode(toolCmd("sh", "-c", script).Run()); got != want {
+			t.Errorf("%s: %d, want %d", script, got, want)
+		}
+	}
+}
+
 // Only a repeat is on the chain: other arguments, another folder or another tool
 // file nest, as a hook calling 'raw git' under 'raw git commit' does. Under the
 // probe mark the tool file alone is a match, and the mark stays last.

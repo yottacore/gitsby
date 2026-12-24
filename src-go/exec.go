@@ -171,30 +171,31 @@ func runLines(name string, args ...string) []string {
 	return lines
 }
 
-// exitCode reads a failed command's status. A tool that never started counts as
-// a plain failure - the PATH check upstream is what catches a missing one.
+// exitCode reads a failed command's status, 128 and the signal's number for one a signal ended, as a shell gives it. A tool that never started counts as a plain failure - the PATH check upstream is what catches a missing one.
 func exitCode(err error) int {
 	if err == nil {
 		return 0
 	}
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
+		if ws, ok := exitErr.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+			return 128 + int(ws.Signal())
+		}
 		return exitErr.ExitCode()
 	}
 	return 1
 }
 
-// stdio wires a command to our own streams, for the ones whose output IS the
-// point.
+// stdio wires a command to our own streams, for the ones whose output IS the point.
 func stdio(cmd *exec.Cmd) *exec.Cmd {
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	return cmd
 }
 
-// inherit streams a command straight to our stdio and carries on regardless -
-// for listings whose output IS the point and whose failure has nothing to add.
+// inherit streams a command straight to our stdio and carries on regardless - for listings whose output IS the point and whose failure has nothing to add.
 func (a *app) inherit(name string, args ...string) {
 	a.git.forget()
+	defer holdInterrupts()() // git branch goes through the pager
 	_ = stdio(toolCmd(name, args...)).Run()
 }
 
@@ -204,9 +205,7 @@ func (a *app) inheritRC(name string, args ...string) int {
 	return exitCode(stdio(toolCmd(name, args...)).Run())
 }
 
-// inheritOK is inherit that still answers whether it worked - for the steps whose
-// failure is survivable but worth a word (a remote branch somebody else already
-// deleted).
+// inheritOK is inherit that still answers whether it worked - for the steps whose failure is survivable but worth a word (a remote branch somebody else already deleted).
 func (a *app) inheritOK(name string, args ...string) bool {
 	return a.inheritRC(name, args...) == 0
 }
