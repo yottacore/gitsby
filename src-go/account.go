@@ -603,19 +603,6 @@ func grantGhAliases(aliases map[string]string) {
 	runGrant.g.ghAliases = aliases
 }
 
-// readGhAliases reads gh's aliases for raw gh args that may start with one, while gh holds the run's grant, so an alias such as gh's default 'co' gets GH_PATH as the command it stands for does (2026120419332699). Not otherwise, since it costs a start of gh, nor again when ghArgHosts read them for the grant.
-func readGhAliases(args []string) {
-	runGrant.Lock()
-	holds, read := runGrant.g.ghHolds(), runGrant.g.ghAliases != nil
-	runGrant.Unlock()
-	if !holds || read || ghStartsGit(args) || !ghMayBeAlias(args) {
-		return
-	}
-	if out, ok := runOutOK("gh", "alias", "list"); ok {
-		grantGhAliases(parseGhAliases(out))
-	}
-}
-
 // ghAliasUnread is what parseGhAliases keeps for an alias whose value it can't read, such as a YAML block, and for 2 names of one alias that differ. It reads as a shell alias, so it gets no GH_PATH, and ghShellStateHost gives it no token (2026120915392201).
 const ghAliasUnread = "!"
 
@@ -1135,23 +1122,17 @@ func (a *app) selectAccount(skipGhProbe bool) error {
 	onGitHubHost := isGitHubHost(credHost)
 	switch {
 	case token != "":
-		// gh gets the token in its own variable only while it's pointed nowhere else,
-		// since gh hands that to every host its rule covers, whatever host the token
-		// came from. Backlog 2026111910223233. grantGh pins gh to the host with it.
+		// gh gets the token in its own variable only while it's pointed nowhere else, since gh hands that to every host its rule covers, whatever host the token came from. Backlog 2026111910223233. grantGh pins gh to the host with it.
 		if onGitHubHost {
 			a.ghMayHold(credHost)
 		}
-		// Asked before the token is exported, or the API answers with that token's
-		// login. Display only, so skipped when no block prints. '?' means gh held no
-		// account.
+		// Asked before the token is exported, or the API answers with that token's login. Display only, so skipped when no block prints. '?' means gh held no account.
 		if a.acct.ghToken && !skipGhProbe {
 			if active := a.ghActiveLogin(credHost); !sameLogin(active, a.acct.ghWho) && active != "?" {
 				a.acct.switchedFrom = active
 			}
 		}
-		// Granted whenever a token was found, not only when it replaces a different
-		// active account: the helper below reads it when git runs it, and the
-		// reset that precedes it has already evicted any credential manager.
+		// Granted whenever a token was found, not only when it replaces a different active account: the helper below reads it when git runs it, and the reset that precedes it has already evicted any credential manager.
 		setGrant(credHost, token)
 		if a.acct.ghToken {
 			grantGh(credHost, token)
