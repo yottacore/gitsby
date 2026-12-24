@@ -48,6 +48,22 @@ func TestPullArgsFor(t *testing.T) { // [ddf65]
 	}
 }
 
+// setConfig sets git config in dir for one case. What was there before comes back when the case ends, so nothing it sets reaches the next one.
+func setConfig(t *testing.T, dir string, kvs [][2]string) {
+	t.Helper()
+	for _, kv := range kvs {
+		get := exec.Command("git", "config", "--local", "--get", kv[0]) // #nosec G204 -- git, with the test's own key
+		get.Dir = dir
+		was, err := get.Output()
+		back := []string{"config", kv[0], strings.TrimSuffix(string(was), "\n")}
+		if err != nil {
+			back = []string{"config", "--unset", kv[0]}
+		}
+		gittest.Git(t, dir, "config", kv[0], kv[1])
+		t.Cleanup(func() { gittest.Git(t, dir, back...) })
+	}
+}
+
 // pushArgs is the step's push as git's arguments.
 func (a *app) pushArgs() ([]string, error) {
 	p, err := a.stepPush()
@@ -57,9 +73,7 @@ func (a *app) pushArgs() ([]string, error) {
 	return p.args(), nil
 }
 
-// The push names the branch and where it goes, read the way a bare push would
-// read it, so no push.default or push refspec can add another branch to it. A nil
-// want is a push git would refuse.
+// The push names the branch and where it goes, read the way a bare push would read it, so no push.default or push refspec can add another branch to it. A nil want is a push git would refuse.
 func TestPushArgs(t *testing.T) { // [df52f]
 	origin, clone := gittest.Repo(t)
 	gittest.Git(t, clone, "checkout", "-q", "-b", "feat")
@@ -99,15 +113,9 @@ func TestPushArgs(t *testing.T) { // [df52f]
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			gittest.Git(t, clone, "checkout", "-q", tc.branch)
-			for _, kv := range tc.config {
-				gittest.Git(t, clone, "config", kv[0], kv[1])
-			}
+			setConfig(t, clone, tc.config)
 			a := newApp(newPrinter())
 			got, err := a.pushArgs()
-			for _, kv := range tc.config {
-				gittest.Git(t, clone, "config", "--unset", kv[0])
-			}
-			gittest.Git(t, clone, "config", "branch.feat.merge", "refs/heads/feat")
 			if !slices.Equal(got, tc.want) || (err != nil) != (tc.want == nil) {
 				t.Errorf("pushArgs() = %q, %v, want %q", got, err, tc.want)
 			}
@@ -150,9 +158,7 @@ func TestPushDefaultAskedOnce(t *testing.T) { // [dh192]
 	}
 }
 
-// After a step dropped branchRefs, the push step reads the local branches' push
-// fields alone, and gets what branchRefs has for them, so the push is the same
-// either way. The whole query isn't run for it.
+// After a step dropped branchRefs, the push step reads the local branches' push fields alone, and gets what branchRefs has for them, so the push is the same either way. The whole query isn't run for it.
 func TestPushStepRefs(t *testing.T) { // [dfr1g]
 	origin, clone := gittest.Repo(t)
 	gittest.Git(t, clone, "checkout", "-q", "-b", "feat")
@@ -182,9 +188,7 @@ func TestPushStepRefs(t *testing.T) { // [dfr1g]
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			gittest.Git(t, clone, "checkout", "-q", tc.branch)
-			for _, kv := range tc.config {
-				gittest.Git(t, clone, "config", kv[0], kv[1])
-			}
+			setConfig(t, clone, tc.config)
 			step := newApp(newPrinter())
 			refs := step.stepPushRefs()
 			stepArgs, stepErr := step.pushArgs()
@@ -192,10 +196,6 @@ func TestPushStepRefs(t *testing.T) { // [dfr1g]
 			plan := newApp(newPrinter())
 			whole := plan.branchRefs()
 			planArgs, planErr := plan.pushArgs()
-			for _, kv := range tc.config {
-				gittest.Git(t, clone, "config", "--unset", kv[0])
-			}
-			gittest.Git(t, clone, "config", "branch.feat.remote", "origin")
 			if stepRan {
 				t.Errorf("the push step ran the whole branchRefs query")
 			}
@@ -214,10 +214,7 @@ func TestPushStepRefs(t *testing.T) { // [dfr1g]
 	}
 }
 
-// The plan's push line names where the step sends it: the remote when it isn't
-// origin, and the branch when it isn't the current one's name. Checked against the
-// step's own arguments, so the two can't drift. An empty want is a push git would
-// refuse, which names only the branch, since nothing goes.
+// The plan's push line names where the step sends it: the remote when it isn't origin, and the branch when it isn't the current one's name. Checked against the step's own arguments, so the two can't drift. An empty want is a push git would refuse, which names only the branch, since nothing goes.
 func TestPlannedPushDisp(t *testing.T) { // [dfk0y]
 	origin, clone := gittest.Repo(t)
 	gittest.Git(t, clone, "checkout", "-q", "-b", "feat")
@@ -247,17 +244,10 @@ func TestPlannedPushDisp(t *testing.T) { // [dfk0y]
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			gittest.Git(t, clone, "checkout", "-q", tc.branch)
-			for _, kv := range tc.config {
-				gittest.Git(t, clone, "config", kv[0], kv[1])
-			}
+			setConfig(t, clone, tc.config)
 			a := newApp(newPrinter())
 			p := a.currentPush("park")
 			args, err := a.pushArgs()
-			for _, kv := range tc.config {
-				gittest.Git(t, clone, "config", "--unset", kv[0])
-			}
-			gittest.Git(t, clone, "config", "branch.feat.remote", "origin")
-			gittest.Git(t, clone, "config", "branch.feat.merge", "refs/heads/feat")
 			if tc.want == "" {
 				// preflight refused what it could, so the step's refusal comes after a
 				// commit, a merge or a tag.
@@ -423,17 +413,12 @@ func TestOtherBranchPushes(t *testing.T) { // [dfq6b]
 				gittest.Git(t, clone, "branch", "-q", "--track", "dev", "origin/dev")
 			}
 			gittest.Git(t, clone, "checkout", "-q", tc.from)
-			for _, kv := range tc.config {
-				gittest.Git(t, clone, "config", kv[0], kv[1])
-			}
 			t.Cleanup(func() {
 				gittest.Git(t, clone, "checkout", "-q", "feat")
-				for _, kv := range tc.config {
-					gittest.Git(t, clone, "config", "--unset", kv[0])
-				}
-				gittest.Git(t, clone, "config", "branch.main.merge", "refs/heads/main")
 				gittest.Git(t, clone, "branch", "-q", "-D", "dev")
 			})
+			// After the cleanup above, so it's undone first: deleting dev takes branch.dev.* with it.
+			setConfig(t, clone, tc.config)
 			a := newApp(newPrinter())
 			a.cmd.name, a.pr.sub = tc.cmd, tc.sub
 			if tc.sub == "ok" {
@@ -551,21 +536,11 @@ func TestPushElsewhere(t *testing.T) { // [dg50m]
 					continue
 				}
 				t.Run(sc.name+", "+p.kind+" of "+p.branch+", "+way.name, func(t *testing.T) {
-					config := way.config(p.branch)
-					for _, kv := range config {
-						gittest.Git(t, clone, "config", kv[0], kv[1])
-					}
+					setConfig(t, clone, way.config(p.branch))
 					a := newRun(sc.from, sc.cmd, sc.sub, sc.arg)
 					pushes := a.plannedPushes()
 					err := refusal(a)
 					gittest.Git(t, clone, "checkout", "-q", "feat")
-					for _, kv := range config {
-						if strings.HasSuffix(kv[0], ".remote") {
-							gittest.Git(t, clone, "config", kv[0], "origin")
-						} else {
-							gittest.Git(t, clone, "config", "--unset", kv[0])
-						}
-					}
 					leaves, pointed := false, false
 					for _, q := range pushes {
 						elsewhere := q.remote != "origin" && !q.first
@@ -664,16 +639,9 @@ func TestPrCreateHead(t *testing.T) { // [dfh76]
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			gittest.Git(t, clone, "checkout", "-q", tc.branch)
-			for _, kv := range tc.config {
-				gittest.Git(t, clone, "config", kv[0], kv[1])
-			}
+			setConfig(t, clone, tc.config)
 			a := newApp(newPrinter())
 			got, err := a.prCreateHead(tc.branch)
-			for _, kv := range tc.config {
-				gittest.Git(t, clone, "config", "--unset", kv[0])
-			}
-			gittest.Git(t, clone, "config", "branch.feat.remote", "origin")
-			gittest.Git(t, clone, "config", "branch.feat.merge", "refs/heads/feat")
 			if got != tc.want || (err != nil) != (tc.want == "") {
 				t.Errorf("prCreateHead() = %q, %v, want %q", got, err, tc.want)
 			}
@@ -771,18 +739,11 @@ func TestMergeHead(t *testing.T) { // [dfhg7]
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			for _, kv := range tc.config {
-				gittest.Git(t, clone, "config", kv[0], kv[1])
-			}
+			setConfig(t, clone, tc.config)
 			a := newApp(newPrinter())
 			a.cmd.name = "br-merge"
 			got, err := a.parkHead("feat")
 			head := a.mergeHead()
-			for _, kv := range tc.config {
-				gittest.Git(t, clone, "config", "--unset", kv[0])
-			}
-			gittest.Git(t, clone, "config", "branch.feat.remote", "origin")
-			gittest.Git(t, clone, "config", "branch.feat.merge", "refs/heads/feat")
 			if got != tc.want || (err != nil) != (tc.refusal != "") || (err != nil && !strings.Contains(err.Error(), tc.refusal)) {
 				t.Errorf("parkHead() = %q, %v, want %q, %q", got, err, tc.want, tc.refusal)
 			}
