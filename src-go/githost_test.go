@@ -667,18 +667,14 @@ func TestAccountWho(t *testing.T) { // [dbg6d]
 	}
 }
 
-// The write gate reads whichever CLI this run goes through. Unknown must stay
-// unknown: a tea with no login for the host has said nothing about who you are, and
-// refusing on that would refuse every machine that never configured one.
+// The write gate reads whichever CLI this run goes through. Unknown must stay unknown: a tea with no login for the host has said nothing about who you are, and refusing on that would refuse every machine that never configured one.
 func TestHostCLIWho(t *testing.T) { // [dcpv3]
 	none := newApp(newPrinter())
 	none.remote.tool = toolNone
 	if got := none.hostCLIWho(); got != "?" {
 		t.Errorf("hostCLIWho with no tool = %q, want ?", got)
 	}
-	// A tea that answers nothing is '?', not the empty string - the mismatch test
-	// reads '?' as "couldn't tell" and an empty name would too, but only one of them
-	// survives being concatenated into a message.
+	// A tea that answers nothing is '?', not the empty string - the mismatch test reads '?' as "couldn't tell" and an empty name would too, but only one of them survives being concatenated into a message.
 	tea := newApp(newPrinter())
 	tea.remote.tool, tea.remote.cli = toolTea, "tea"
 	tea.host.login.set(hostAnswer{})
@@ -784,16 +780,8 @@ func testGhGrant(t *testing.T, host, token string) {
 	grantFor("gh", "GH_ENTERPRISE_TOKEN="+token)
 }
 
-// grantVar is the value tool gets for key from the grant, the last one given.
-func grantVar(tool, key string) string {
-	value := ""
-	for _, kv := range grantEnv(tool) {
-		if k, v, _ := strings.Cut(kv, "="); k == key {
-			value = v
-		}
-	}
-	return value
-}
+// grantVar is the value tool gets for key from the grant.
+func grantVar(tool, key string) string { return envValue(grantEnv(tool), key) }
 
 // ghCallerHost is the GH_HOST a caller has for an account on host: none for github.com, or the host.
 func ghCallerHost(host string) string {
@@ -1636,10 +1624,7 @@ func TestFixKeysAreSetFields(t *testing.T) { // [df366]
 	}
 }
 
-// One grant per run: each host CLI gets its own variable in its own environment,
-// the tools that run git get the helper's, and nothing goes into the process's own.
-// gh's variable in git's environment went on to any Enterprise host through the
-// helper 'gh auth setup-git' writes (2026112017135870).
+// One grant per run: each host CLI gets its own variable in its own environment, the tools that run git get the helper's, and nothing goes into the process's own. gh's variable in git's environment went on to any Enterprise host through the helper 'gh auth setup-git' writes (2026112017135870).
 func TestGrantGoesOnlyToItsTool(t *testing.T) { // [dfjxb]
 	testGrant(t, "ghe.example.test", "tok_grant")
 	grantFor("gh", "GH_ENTERPRISE_TOKEN=tok_grant")
@@ -1785,33 +1770,42 @@ func envValue(env []string, key string) string {
 	return value
 }
 
-// gh gets GH_PATH naming gitsby only for its commands that start a git with gh's helper, and only while the run holds a grant. Elsewhere gh runs GH_PATH as gh itself: auth setup-git writes it into the git config, and extensions and codespace run it (2026120317325583).
-func TestGhPathOnlyForGitCommands(t *testing.T) { // [dg6n6]
+// ownGhPath clears the caller's GH_PATH, and returns the one gitsby gives gh, which is this binary.
+func ownGhPath(t *testing.T) string {
+	t.Helper()
+	t.Setenv("GH_PATH", "")
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("GH_PATH", "")
+	return self
+}
+
+// wantGhPath wants gh to get want as GH_PATH for each of these command lines, or none when it's "".
+func wantGhPath(t *testing.T, want string, cmds ...[]string) {
+	t.Helper()
+	for _, args := range cmds {
+		if got := envValue(toolEnv("gh", args...), "GH_PATH"); got != want {
+			t.Errorf("gh %q: GH_PATH %q, want %q", args, got, want)
+		}
+	}
+}
+
+// gh gets GH_PATH naming gitsby only for its commands that start a git with gh's helper, and only while the run holds a grant. Elsewhere gh runs GH_PATH as gh itself: auth setup-git writes it into the git config, and extensions and codespace run it (2026120317325583).
+func TestGhPathOnlyForGitCommands(t *testing.T) { // [dg6n6]
+	self := ownGhPath(t)
 	testGhGrant(t, "ghe.example.test", "tok_grant")
 	takes := [][]string{
 		{"repo", "sync"}, {"repo", "clone", "o/r", "--", "--recurse-submodules"}, {"repo", "fork", "--clone"}, {"repo", "create", "x", "--source", ".", "--push"}, {"repo", "new"},
 		{"pr", "checkout", "1"}, {"pr", "co", "1"}, {"pr", "create"}, {"pr", "new"}, {"pr", "merge", "1"}, {"pr", "-R", "o/r", "checkout", "1"}, {"pr", "--repo=o/r", "checkout", "1"},
 		{"issue", "develop", "1", "--checkout"}, {"gist", "clone", "abc"}, {"extension", "install", "o/gh-x"}, {"ext", "upgrade", "--all"}, {"extensions", "upgrade", "x"}, {"skill", "publish"}, {"skills", "publish"},
 	}
-	for _, args := range takes {
-		if got := envValue(toolEnv("gh", args...), "GH_PATH"); got != self {
-			t.Errorf("gh %v: GH_PATH %q, want %q", args, got, self)
-		}
-	}
+	wantGhPath(t, self, takes...)
 	leaves := [][]string{
 		nil, {"auth", "setup-git"}, {"auth", "login"}, {"auth", "git-credential", "get"}, {"api", "user"}, {"repo", "view"}, {"pr", "list"}, {"co", "1"}, {"x", "repo", "sync"},
 		{"extension", "exec", "x"}, {"codespace", "ssh"}, {"skill", "install", "o/r"}, {"repo", "--", "sync"}, {"-R", "repo", "sync"},
 	}
-	for _, args := range leaves {
-		if got := envValue(toolEnv("gh", args...), "GH_PATH"); got != "" {
-			t.Errorf("gh %v: GH_PATH %q, want none", args, got)
-		}
-	}
+	wantGhPath(t, "", leaves...)
 	for _, tool := range []string{"git", "glab", "tea"} {
 		if got := envValue(toolEnv(tool, "repo", "clone", "o/r"), "GH_PATH"); got != "" {
 			t.Errorf("%s repo clone: GH_PATH %q, want none", tool, got)
@@ -1829,28 +1823,16 @@ func TestGhPathOnlyForGitCommands(t *testing.T) { // [dg6n6]
 
 // gh finds its command words as cobra 1.10's Find does: a flag with no '=' before them takes the next word as its value unless it's a bool of that level, and a flag cobra doesn't know takes one too. So 'pr -b xx checkout' is pr checkout, and gitsby reads it the same, for GH_PATH, for an alias, and for the hosts gh is pointed at (2026120718074386).
 func TestGhCommandPastFlagValues(t *testing.T) { // [dgayq]
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("GH_PATH", "")
+	self := ownGhPath(t)
 	testGhGrant(t, "ghe.example.test", "tok_grant")
 	grantGhAliases(parseGhAliases(ghAliasList))
 	takes := [][]string{
 		{"pr", "-b", "xx", "checkout", "1"}, {"pr", "--branch", "xx", "checkout", "1"}, {"repo", "--branch", "main", "sync"}, {"--zz", "x", "pr", "checkout"}, {"pr", "--zz=1", "checkout"}, {"pr", "-bxx", "checkout", "1"},
 		{"", "pr", "checkout", "1"}, {"pr", "", "checkout"}, {"-b", "xx", "co", "1"}, {"pr", "-b", "xx", "c", "1"}, {"-R", "o/r", "pr", "-b", "xx", "checkout"},
 	}
-	for _, args := range takes {
-		if got := envValue(toolEnv("gh", args...), "GH_PATH"); got != self {
-			t.Errorf("gh %q: GH_PATH %q, want %q", args, got, self)
-		}
-	}
+	wantGhPath(t, self, takes...)
 	leaves := [][]string{{"--version", "pr", "checkout", "1"}, {"pr", "--version", "checkout"}, {"pr", "-b", "checkout"}, {"pr", "--branch", "checkout", "1"}, {"-b", "pr", "checkout"}, {"pr", "-b", "xx", "list"}, {"-b", "co", "1"}}
-	for _, args := range leaves {
-		if got := envValue(toolEnv("gh", args...), "GH_PATH"); got != "" {
-			t.Errorf("gh %q: GH_PATH %q, want none", args, got)
-		}
-	}
+	wantGhPath(t, "", leaves...)
 	if !ghMayBeAlias([]string{"-b", "xx", "co", "1"}) {
 		t.Error("gh -b xx co 1: not read as an alias")
 	}
@@ -1872,11 +1854,7 @@ func TestGhCommandPastFlagValues(t *testing.T) { // [dgayq]
 
 // gh gets GH_PATH only while it holds the grant's token. Pointed at another host, or under a Gitea or GitLab account, gh acts as its own login, so its own helper answers as under plain gh, where gitsby's would answer only the grant's host and give the clone or push nothing (2026120718074366).
 func TestGhPathOnlyWhileGhHoldsTheToken(t *testing.T) { // [dgayr]
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("GH_PATH", "")
+	self := ownGhPath(t)
 	for _, grant := range []func(){
 		func() { testGrant(t, "ghe.example.test", "tok_grant") },
 		func() { testGrant(t, "gitea.example.test", "tok_gt"); grantFor("tea", "GITEA_TOKEN=tok_gt") },
@@ -1920,28 +1898,16 @@ sh1: '!echo hi $1'
 
 // An alias for one of gh's commands that start a git with gh's helper, such as gh's default 'co' for 'pr checkout', gets GH_PATH as the command does. A shell alias doesn't, since what it starts may run GH_PATH as gh, nor one gh would refuse (2026120419332699).
 func TestGhPathThroughAliases(t *testing.T) { // [dg7gj]
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("GH_PATH", "")
+	self := ownGhPath(t)
 	testGhGrant(t, "ghe.example.test", "tok_grant")
 	if got := envValue(toolEnv("gh", "co", "1"), "GH_PATH"); got != "" {
 		t.Fatalf("gh co 1 with no aliases read: GH_PATH %q, want none", got)
 	}
 	grantGhAliases(parseGhAliases(ghAliasList))
 	takes := [][]string{{"co", "1"}, {"co"}, {"c2", "1"}, {"-R", "o/r", "co", "1"}, {"pr", "c", "1"}, {"pr", "-R", "o/r", "c", "1"}, {"p", "checkout", "1"}, {"p", "co"}, {"cr"}, {"@sq"}, {"quoted"}, {"run", "x"}}
-	for _, args := range takes {
-		if got := envValue(toolEnv("gh", args...), "GH_PATH"); got != self {
-			t.Errorf("gh %q: GH_PATH %q, want %q", args, got, self)
-		}
-	}
+	wantGhPath(t, self, takes...)
 	leaves := [][]string{{"sh1", "x"}, {"ml"}, {"q"}, {"colon"}, {"hash"}, {"loop"}, {"need", "checkout"}, {"p", "list"}, {"pr", "list"}, {"pr", "co2"}, {"run", "ls"}, {"none", "1"}, {"auth", "setup-git"}, {"--", "co"}}
-	for _, args := range leaves {
-		if got := envValue(toolEnv("gh", args...), "GH_PATH"); got != "" {
-			t.Errorf("gh %q: GH_PATH %q, want none", args, got)
-		}
-	}
+	wantGhPath(t, "", leaves...)
 	if got := envValue(toolCmd("gh", "co", "1").Env, "GH_PATH"); got != self {
 		t.Errorf("toolCmd gh co 1: GH_PATH %q, want %q", got, self)
 	}
@@ -1982,11 +1948,7 @@ func TestParseGhAliases(t *testing.T) { // [dg7gk]
 
 // gh 2.96 files a nested alias under its group, so one set as 'ext zz' runs for each of the group's names, and gets GH_PATH under each as gh runs it. Two names for one alias that say different things run either one as gh picks, so neither gets GH_PATH (2026120510143856).
 func TestGhNestedAliasUnderEachGroupName(t *testing.T) { // [dg7hc]
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("GH_PATH", "")
+	self := ownGhPath(t)
 	testGhGrant(t, "ghe.example.test", "tok_grant")
 	aliases := parseGhAliases("ext zz: pr checkout\nskills zs: repo sync\nextensions zl: pr list\next dup: pr checkout\nextension dup: '!echo x'\next same: pr checkout\nextensions  same: pr checkout\n")
 	want := map[string]string{"extension zz": "pr checkout", "skill zs": "repo sync", "extension zl": "pr list", "extension dup": "!", "extension same": "pr checkout"}
@@ -2032,11 +1994,7 @@ end: "pr \"
 	if !maps.Equal(got, want) {
 		t.Errorf("parseGhAliases:\n got %q\nwant %q", got, want)
 	}
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("GH_PATH", "")
+	self := ownGhPath(t)
 	testGhGrant(t, "ghe.example.test", "tok_grant")
 	grantGhAliases(got)
 	if got := envValue(toolEnv("gh", "esc"), "GH_PATH"); got != self {
@@ -2085,11 +2043,7 @@ func TestGhActiveLoginAsksOverTheHostsToken(t *testing.T) { // [dh17j]
 // raw gh reads gh's aliases only for a host gh serves, and only for a command word that isn't one of gh's own, so 'raw gh pr list' and 'raw gh api' cost no extra start of gh.
 func TestGhAliasesReadOnlyWhenOneMayRun(t *testing.T) { // [dg7gm]
 	logFile := logCalls(t, "gh", `[ "$1 $2" = "alias list" ] && echo 'co: pr checkout'`)
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("GH_PATH", "")
+	self := ownGhPath(t)
 	// grant is what selectAccount does once it has a token for a host gh serves.
 	grant := func(args ...string) (int, string) {
 		t.Helper()
