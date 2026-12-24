@@ -641,10 +641,7 @@ func TestTeaPrDiff(t *testing.T) { // [dgaqv]
 	}
 }
 
-// Which login the identity gate compares against. 'ghAccount' is a GitHub login and
-// says nothing about who you are anywhere else, so keying the gate on it alone left
-// every non-GitHub account uncompared - which is a gate that quietly stopped
-// guarding rather than one that said it could not.
+// Which login the identity gate compares against. 'ghAccount' is a GitHub login and says nothing about who you are anywhere else, so keying the gate on it alone left every non-GitHub account uncompared - which is a gate that quietly stopped guarding rather than one that said it could not.
 func TestAccountWho(t *testing.T) { // [dbg6d]
 	tests := []struct {
 		name, ghAccount, user, host, want string
@@ -1006,18 +1003,17 @@ func ghAuthStatusHost(args []string) (host string, walks, fails bool) {
 // Every 'auth status' command line, built from words that spell a host flag, an empty host, the account's host, another host and a '--', that raw gh gives the token to has gh check the account's host alone after ghScopeAuth. gh takes an empty --hostname as none, and checks every host in hosts.yml with the token (2026120915011314). The joined short flags of 2026120915392201 are left out.
 func TestGhScopeAuthEmptyHost(t *testing.T) { // [dgdfg]
 	h := "ghe.example.test"
-	pool := []string{"--hostname", "--hostname=", "-h", "", h, "GHE.example.test", "other.test", "-t", "-a", "--"}
+	walkGhAuthStatus(t, h, []string{"--hostname", "--hostname=", "-h", "", h, "GHE.example.test", "other.test", "-t", "-a", "--"})
+}
+
+// walkGhAuthStatus tries every 'auth status' command line of up to 4 words from pool that raw gh gives the token for h to, and wants gh to check h alone after ghScopeAuth.
+func walkGhAuthStatus(t *testing.T, h string, pool []string) {
+	t.Helper()
 	n, checked, bad := 0, 0, 0
 	var walk func(args []string)
 	walk = func(args []string) {
 		n++
-		gave := true
-		for _, x := range ghNamedHosts(args) {
-			if !sameService(x, h) {
-				gave = false
-			}
-		}
-		if gave {
+		if hostElsewhere(ghNamedHosts(args), h) == "" {
 			out := ghScopeAuth(args, nil, h)
 			if got, walks, fails := ghAuthStatusHost(out); !fails {
 				checked++
@@ -1046,41 +1042,7 @@ func TestGhScopeAuthEmptyHost(t *testing.T) { // [dgdfg]
 // The walk of [dgdfg] again, with the host joined to its flag: '-h=', '-h=x', '-hx' and '--hostname=x', whose last one gh takes as the host, and '-h=' as the host '='.
 func TestGhScopeAuthJoinedHost(t *testing.T) { // [dgdgb]
 	h := "ghe.example.test"
-	pool := []string{"-h=", "-h=" + h, "-h" + h, "-hother.test", "--hostname=" + h, "--hostname=other.test", "--hostname=", "-h", "", h, "-t", "--"}
-	n, checked, bad := 0, 0, 0
-	var walk func(args []string)
-	walk = func(args []string) {
-		n++
-		gave := true
-		for _, x := range ghNamedHosts(args) {
-			if !sameService(x, h) {
-				gave = false
-			}
-		}
-		if gave {
-			out := ghScopeAuth(args, nil, h)
-			if got, walks, fails := ghAuthStatusHost(out); !fails {
-				checked++
-				if walks || !sameService(got, h) {
-					if bad++; bad <= 8 {
-						t.Errorf("%q -> %q: gh checks %q with the token (every host in hosts.yml when empty)", args, out, got)
-					}
-				}
-			}
-		}
-		if len(args) < 6 {
-			for _, w := range pool {
-				walk(append(slices.Clip(args), w))
-			}
-		}
-	}
-	walk([]string{"auth", "status"})
-	if bad > 0 {
-		t.Errorf("%d of %d command lines that reach gh with the token have it check another host", bad, checked)
-	}
-	if checked < 100 {
-		t.Fatalf("only %d of %d command lines reached gh, so the walk checks next to nothing", checked, n)
-	}
+	walkGhAuthStatus(t, h, []string{"-h=", "-h=" + h, "-h" + h, "-hother.test", "--hostname=" + h, "--hostname=other.test", "--hostname=", "-h", "", h, "-t", "--"})
 }
 
 // ghScopeAuth leaves a host that sameService takes as the account's, so real gh 2.96 must ask no other host for any spelling of it: case, a URL, 'www.', 'ssh.' and the joined forms. gh compares the host as typed, so it asks nothing for the first 4 (checked 2026-12-09).
@@ -2582,8 +2544,7 @@ func TestSplitRemoteURLHostEnds(t *testing.T) { // [dfjxd]
 	}
 }
 
-// An account whose host was ignored names no host its token is for, so it gets no
-// token and no helper anywhere, rather than github.com's (2026112017135838).
+// An account whose host was ignored names no host its token is for, so it gets no token and no helper anywhere, rather than github.com's (2026112017135838).
 func TestIgnoredHostBanksNowhere(t *testing.T) { // [dfjxe]
 	file := filepath.ToSlash(filepath.Join(t.TempDir(), "gt.tok"))
 	for _, host := range []string{"https://gitea.example.test", "gitea.example.test:3000"} {
@@ -2607,9 +2568,7 @@ func TestIgnoredHostBanksNowhere(t *testing.T) { // [dfjxe]
 	}
 }
 
-// gh answers 'auth token --user' for GH_HOST's host when none is named, so a
-// github.com account took the token gh holds for the same login on Enterprise
-// (2026112017135855).
+// gh answers 'auth token --user' for GH_HOST's host when none is named, so a github.com account took the token gh holds for the same login on Enterprise (2026112017135855).
 func TestGhTokenAskedForItsHost(t *testing.T) { // [dfjxf]
 	fakeTool(t, "gh", `echo "$*"`)
 	if got := probeGhToken("github.com", "jim"); got != "auth token --user jim --hostname github.com" {
