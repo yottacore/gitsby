@@ -122,8 +122,7 @@ func TestAccountApplyPlanTargets(t *testing.T) { // [dbfqg]
 	}
 }
 
-// A fragment is named for the host and the login, so the same login on two hosts
-// gets two files. Sharing both falls back to the account name as well.
+// A fragment is named for the host and the login, so the same login on two hosts gets two files. Sharing both falls back to the account name as well.
 func TestFragmentNames(t *testing.T) { // [ddatd]
 	cfg := planFor(t, `
 account.a.host = gitea.com
@@ -153,9 +152,7 @@ account.f.ghAccount = shared
 	}
 }
 
-// A name with the account added can be another account's own: work and personal
-// both log in as jim, and jim_work has no login. Both wrote github.com_jim_work,
-// and the later one won. The plain name stays put, and the added one takes a number.
+// A name with the account added can be another account's own: work and personal both log in as jim, and jim_work has no login. Both wrote github.com_jim_work, and the later one won. The plain name stays put, and the added one takes a number.
 func TestFragmentNamesNeverShare(t *testing.T) { // [dfgwd]
 	cfg := planFor(t, `
 account.personal.ghAccount = jim
@@ -173,7 +170,7 @@ account.jim_work.email = jw@example.com
 			t.Errorf("fragment for %s = %q, want %q", name, got[name], file)
 		}
 	}
-	// Every mix of a few names and logins that run into each other.
+	// Every mix of a few names and logins that run into each other. In the current layout, since the flat one is converted and saved on each load.
 	names := []string{"jim", "work", "jim_work", "work_2", "jim_work_2"}
 	logins := []string{"", "jim", "Jim", "jim_work"}
 	tried := 0
@@ -196,9 +193,9 @@ account.jim_work.email = jw@example.com
 			for i, n := range picked {
 				login := logins[c/pow(len(logins), i)%len(logins)]
 				if login == "" {
-					body.WriteString("account." + n + ".email = " + n + "@example.com\n")
+					body.WriteString("account: " + n + "\n\temail: " + n + "@example.com\n")
 				} else {
-					body.WriteString("account." + n + ".ghAccount = " + login + "\n")
+					body.WriteString("account: " + n + "\n\tghaccount: " + login + "\n")
 				}
 			}
 			files := writeConfig(t, body.String()).fragmentNames()
@@ -228,9 +225,7 @@ func pow(b, e int) int {
 	return n
 }
 
-// However the accounts file is named, the fragments go in the folder holding it.
-// Joined with backslashes on Windows, or named with no folder, they went under
-// the file itself and apply refused.
+// However the accounts file is named, the fragments go in the folder holding it. Joined with backslashes on Windows, or named with no folder, they went under the file itself and apply refused.
 func TestIncludeDir(t *testing.T) { // [dcnmw]
 	dir := t.TempDir()
 	t.Chdir(dir)
