@@ -209,54 +209,22 @@ func TestRemoteReachesEndWithWindowsOwnSSH(t *testing.T) { // [dfkxx]
 	if !isReadableFile(winSSH) || !inPath("ssh") {
 		t.Skip("no Windows OpenSSH at " + winSSH)
 	}
-	for _, name := range []string{"GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT"} {
-		t.Setenv(name, "")
-		if err := os.Unsetenv(name); err != nil {
-			t.Fatal(err)
-		}
-	}
+	unsetEnv(t, "GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT")
 	_, clone := gittest.Repo(t)
 	gittest.Git(t, clone, "config", "core.sshCommand", winSSH)
-	saved := stallSeconds
-	stallSeconds = 3
-	t.Cleanup(func() { stallSeconds = saved })
+	stallAfter(t, 3)
 	t.Chdir(clone)
 	p, _, _ := testPrinter()
 	for _, server := range []struct {
 		name  string
 		greet bool
 	}{{"closes at once", false}, {"is quiet after its banner", true}} {
-		listener, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Skip("no loopback listener:", err)
+		banner := ""
+		if server.greet {
+			banner = "SSH-2.0-OpenSSH_9.9\r\n"
 		}
-		var mu sync.Mutex
-		var held []net.Conn
-		go func() {
-			for {
-				conn, err := listener.Accept()
-				if err != nil {
-					return
-				}
-				if !server.greet {
-					_ = conn.Close()
-					continue
-				}
-				_, _ = conn.Write([]byte("SSH-2.0-OpenSSH_9.9\r\n")) // a failed write only ends that ssh sooner
-				mu.Lock()
-				held = append(held, conn)
-				mu.Unlock()
-			}
-		}()
-		release := func() {
-			_ = listener.Close()
-			mu.Lock()
-			for _, conn := range held {
-				_ = conn.Close()
-			}
-			mu.Unlock()
-		}
-		port := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
+		addr, release := quietServer(t, banner, !server.greet)
+		port := strconv.Itoa(addr.Port)
 		// An ssh that hung is ended by its port, or it holds the test's folders.
 		endHung := func() {
 			ps := "Get-CimInstance Win32_Process -Filter \"Name='ssh.exe'\" | Where-Object { $_.CommandLine -like '*-p " + port + " *' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"
@@ -506,7 +474,7 @@ func TestRemoteEnvKeepsTheConnectTimeoutOnOurOwnSSHCommand(t *testing.T) { // [d
 
 	ours := &app{}
 	want := "GIT_SSH_COMMAND=ssh -i /keys/work -o IdentitiesOnly=yes" + sshStallWords
-	if !hasEnv(ours.remoteEnv(), want) {
+	if !slices.Contains(ours.remoteEnv(), want) {
 		t.Errorf("remoteEnv() dropped the connect timeout from our own ssh command")
 	}
 
@@ -518,50 +486,14 @@ func TestRemoteEnvKeepsTheConnectTimeoutOnOurOwnSSHCommand(t *testing.T) { // [d
 	}
 }
 
-// An http remote that takes the connection and never answers held the fetch, and
-// every command behind it, until stopped: remoteEnv gave ssh a connect timeout and
-// http nothing. Each way the run reaches origin unseen has to give up on its own.
+// An http remote that takes the connection and never answers held the fetch, and every command behind it, until stopped: remoteEnv gave ssh a connect timeout and http nothing. Each way the run reaches origin unseen has to give up on its own.
 func TestRemoteReachesGiveUpOnAStalledHTTPRemote(t *testing.T) { // [dfhez]
 	_, clone := gittest.Repo(t)
-	for _, name := range []string{"GIT_HTTP_LOW_SPEED_LIMIT", "GIT_HTTP_LOW_SPEED_TIME", "http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"} {
-		t.Setenv(name, "")
-		if err := os.Unsetenv(name); err != nil {
-			t.Fatal(err)
-		}
-	}
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Skip("no loopback listener:", err)
-	}
-	var mu sync.Mutex
-	var held []net.Conn
-	go func() {
-		for {
-			conn, err := listener.Accept()
-			if err != nil {
-				return
-			}
-			mu.Lock()
-			held = append(held, conn)
-			mu.Unlock()
-		}
-	}()
-	// Closing lets a git that never gave up see the end, so a failure ends too.
-	release := func() {
-		_ = listener.Close()
-		mu.Lock()
-		for _, conn := range held {
-			_ = conn.Close()
-		}
-		mu.Unlock()
-	}
-	t.Cleanup(release)
-
-	url := "http://" + listener.Addr().String() + "/stalled.git"
+	unsetEnv(t, "GIT_HTTP_LOW_SPEED_LIMIT", "GIT_HTTP_LOW_SPEED_TIME", "http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY")
+	addr, release := quietServer(t, "", false)
+	url := "http://" + addr.String() + "/stalled.git"
 	gittest.Git(t, clone, "remote", "set-url", "origin", url)
-	saved := stallSeconds
-	stallSeconds = 2
-	t.Cleanup(func() { stallSeconds = saved })
+	stallAfter(t, 2)
 	t.Chdir(clone)
 	p, _, _ := testPrinter()
 	a := newApp(p)
@@ -587,40 +519,19 @@ func TestRemoteReachesGiveUpOnAStalledHTTPRemote(t *testing.T) { // [dfhez]
 			}
 		}},
 	} {
-		done := make(chan struct{})
-		go func() {
-			reach.run()
-			close(done)
-		}()
-		select {
-		case <-done:
-		case <-time.After(30 * time.Second):
-			t.Errorf("the %s was still waiting on a stalled remote after 30 s", reach.name)
-			release()
-			// A client that ignores the close too would hold the whole binary here.
-			select {
-			case <-done:
-			case <-time.After(10 * time.Second):
-				t.Fatalf("the %s was still waiting 10 s after the remote closed", reach.name)
-			}
+		if !givesUp(t, reach.name, reach.run, release) {
 			return
 		}
 	}
 }
 
-// The low-speed limit rides every way out of remoteEnv, the ssh early returns
-// included, and a limit the caller set is left exactly as it was.
+// The low-speed limit rides every way out of remoteEnv, the ssh early returns included, and a limit the caller set is left exactly as it was.
 func TestRemoteEnvHTTPStallLimit(t *testing.T) { // [dfhf0]
-	for _, name := range []string{"GIT_HTTP_LOW_SPEED_LIMIT", "GIT_HTTP_LOW_SPEED_TIME"} {
-		t.Setenv(name, "")
-		if err := os.Unsetenv(name); err != nil {
-			t.Fatal(err)
-		}
-	}
+	unsetEnv(t, "GIT_HTTP_LOW_SPEED_LIMIT", "GIT_HTTP_LOW_SPEED_TIME")
 	t.Setenv("GIT_SSH_COMMAND", "ssh -i /keys/work")
 	limit, wait := "GIT_HTTP_LOW_SPEED_LIMIT=1", "GIT_HTTP_LOW_SPEED_TIME=30"
 	for _, a := range []*app{{}, {userSSHCommand: true}} {
-		if env := a.remoteEnv(); !hasEnv(env, limit) || !hasEnv(env, wait) {
+		if env := a.remoteEnv(); !slices.Contains(env, limit) || !slices.Contains(env, wait) {
 			t.Errorf("remoteEnv() with userSSHCommand=%v has no http low-speed limit", a.userSSHCommand)
 		}
 	}
@@ -644,48 +555,12 @@ func TestRemoteReachesGiveUpOnAStalledSSHRemote(t *testing.T) { // [dfk1m]
 		t.Skip("no ssh on PATH")
 	}
 	_, clone := gittest.Repo(t)
-	for _, name := range []string{"GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT"} {
-		t.Setenv(name, "")
-		if err := os.Unsetenv(name); err != nil {
-			t.Fatal(err)
-		}
-	}
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Skip("no loopback listener:", err)
-	}
-	var mu sync.Mutex
-	var held []net.Conn
-	go func() {
-		for {
-			conn, err := listener.Accept()
-			if err != nil {
-				return
-			}
-			_, _ = conn.Write([]byte("SSH-2.0-OpenSSH_9.9\r\n")) // a failed write only ends that ssh sooner
-			mu.Lock()
-			held = append(held, conn)
-			mu.Unlock()
-		}
-	}()
-	// Closing lets an ssh that never gave up see the end, so a failure ends too.
-	// Windows' own ssh ignores that as well, so the wait after it is bounded.
-	release := func() {
-		_ = listener.Close()
-		mu.Lock()
-		for _, conn := range held {
-			_ = conn.Close()
-		}
-		mu.Unlock()
-	}
-	t.Cleanup(release)
-
-	port := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
+	unsetEnv(t, "GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT")
+	addr, release := quietServer(t, "SSH-2.0-OpenSSH_9.9\r\n", false)
+	port := strconv.Itoa(addr.Port)
 	url := "ssh://git@127.0.0.1:" + port + "/stalled.git"
 	gittest.Git(t, clone, "remote", "set-url", "origin", url)
-	saved := stallSeconds
-	stallSeconds = 3
-	t.Cleanup(func() { stallSeconds = saved })
+	stallAfter(t, 3)
 	t.Chdir(clone)
 	p, _, _ := testPrinter()
 	a := newApp(p)
@@ -727,41 +602,17 @@ func TestRemoteReachesGiveUpOnAStalledSSHRemote(t *testing.T) { // [dfk1m]
 			}
 		}},
 	} {
-		done := make(chan struct{})
-		go func() {
-			reach.run()
-			close(done)
-		}()
-		select {
-		case <-done:
-		case <-time.After(30 * time.Second):
-			t.Errorf("the %s was still waiting on a stalled remote after 30 s", reach.name)
-			release()
-			// A client that ignores the close too would hold the whole binary here.
-			select {
-			case <-done:
-			case <-time.After(10 * time.Second):
-				t.Fatalf("the %s was still waiting 10 s after the remote closed", reach.name)
-			}
+		if !givesUp(t, reach.name, reach.run, release) {
 			return
 		}
 	}
 }
 
-// Windows' own ssh gave up on a stalled server and never exited, so the login probe
-// waited on it past every limit ssh was given. The probe ends an ssh like that
-// itself, the look-ahead included, and a child the ssh left holding its output too.
+// Windows' own ssh gave up on a stalled server and never exited, so the login probe waited on it past every limit ssh was given. The probe ends an ssh like that itself, the look-ahead included, and a child the ssh left holding its output too.
 func TestSSHLoginProbeEndsAnSSHThatIgnoresItsLimits(t *testing.T) { // [dfk3h]
 	fakeTool(t, "ssh", "sleep 600") // a child, not exec, so the kill leaves the output held
-	for _, name := range []string{"GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT"} {
-		t.Setenv(name, "")
-		if err := os.Unsetenv(name); err != nil {
-			t.Fatal(err)
-		}
-	}
-	saved := stallSeconds
-	stallSeconds = 1
-	t.Cleanup(func() { stallSeconds = saved })
+	unsetEnv(t, "GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT")
+	stallAfter(t, 1)
 	const url = "git@127.0.0.1:stalled.git"
 	p, _, _ := testPrinter()
 	b := newApp(p)
@@ -794,12 +645,7 @@ func TestSSHStallOptionsAsSSHReadsThem(t *testing.T) { // [dfk1n]
 	if !inPath("ssh") {
 		t.Skip("no ssh on PATH")
 	}
-	for _, name := range []string{"GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT"} {
-		t.Setenv(name, "")
-		if err := os.Unsetenv(name); err != nil {
-			t.Fatal(err)
-		}
-	}
+	unsetEnv(t, "GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT")
 	for _, tc := range []struct {
 		core string
 		want []string
@@ -840,19 +686,15 @@ func TestGitSSHCommandBlank(t *testing.T) { // [dcnp4]
 		if got := a.gitSSHCommand(); got != "ssh" {
 			t.Errorf("gitSSHCommand() with %q = %q, want ssh", blank, got)
 		}
-		if !hasEnv(a.remoteEnv(), "GIT_SSH_COMMAND=ssh"+sshStallWords) {
+		if !slices.Contains(a.remoteEnv(), "GIT_SSH_COMMAND=ssh"+sshStallWords) {
 			t.Errorf("remoteEnv() with %q kept the blank command", blank)
 		}
 	}
 }
 
-// The probe reads a quoted command as plain ssh, and remoteEnv exported that, which
-// outranks core.sshCommand. The fetch ran with no key and read as offline.
+// The probe reads a quoted command as plain ssh, and remoteEnv exported that, which outranks core.sshCommand. The fetch ran with no key and read as offline.
 func TestRemoteEnvLeavesAQuotedSSHCommandToGit(t *testing.T) { // [dcnpy]
-	t.Setenv("GIT_SSH_COMMAND", "")
-	if err := os.Unsetenv("GIT_SSH_COMMAND"); err != nil {
-		t.Fatal(err)
-	}
+	unsetEnv(t, "GIT_SSH_COMMAND")
 	a := &app{}
 	a.git.coreSSHCommand.set(`ssh -i "/k y/key"`)
 	for _, entry := range a.remoteEnv() {
@@ -866,13 +708,10 @@ func TestRemoteEnvLeavesAQuotedSSHCommandToGit(t *testing.T) { // [dcnpy]
 // PowerShell build replaced it, so a repo that needed its own key fetched with the
 // default one and read as unreachable.
 func TestRemoteEnvAddsTheConnectTimeoutToTheRepoSSHCommand(t *testing.T) { // [deyth]
-	t.Setenv("GIT_SSH_COMMAND", "")
-	if err := os.Unsetenv("GIT_SSH_COMMAND"); err != nil {
-		t.Fatal(err)
-	}
+	unsetEnv(t, "GIT_SSH_COMMAND")
 	a := &app{}
 	a.git.coreSSHCommand.set("ssh -i /keys/repo -o IdentitiesOnly=yes")
-	if !hasEnv(a.remoteEnv(), "GIT_SSH_COMMAND=ssh -i /keys/repo -o IdentitiesOnly=yes"+sshStallWords) {
+	if !slices.Contains(a.remoteEnv(), "GIT_SSH_COMMAND=ssh -i /keys/repo -o IdentitiesOnly=yes"+sshStallWords) {
 		t.Errorf("remoteEnv() dropped the repo's own ssh command from the fetch")
 	}
 }
@@ -897,10 +736,7 @@ func TestSSHCommandOnlyAShellCanRead(t *testing.T) { // [dfg25]
 		"ssh -i k\ntrue",
 		"ssh -i k # work",
 	} {
-		t.Setenv("GIT_SSH_COMMAND", "")
-		if err := os.Unsetenv("GIT_SSH_COMMAND"); err != nil {
-			t.Fatal(err)
-		}
+		unsetEnv(t, "GIT_SSH_COMMAND")
 		a := &app{}
 		a.git.coreSSHCommand.set(cmd)
 		if got := a.gitSSHCommand(); got != "ssh" {
@@ -927,10 +763,7 @@ func TestSSHCommandOnlyAShellCanRead(t *testing.T) { // [dfg25]
 // GIT_SSH_COMMAND outranks GIT_SSH, so exporting one for the timeout ran PATH's ssh
 // in place of the user's program. The fetch read as offline while the push worked.
 func TestRemoteEnvLeavesGITSSHToGit(t *testing.T) { // [dfg26]
-	t.Setenv("GIT_SSH_COMMAND", "")
-	if err := os.Unsetenv("GIT_SSH_COMMAND"); err != nil {
-		t.Fatal(err)
-	}
+	unsetEnv(t, "GIT_SSH_COMMAND")
 	t.Setenv("GIT_SSH", "/opt/putty/plink")
 	a := &app{}
 	a.git.coreSSHCommand.set("")
@@ -942,7 +775,7 @@ func TestRemoteEnvLeavesGITSSHToGit(t *testing.T) { // [dfg26]
 	// git reads core.sshCommand ahead of GIT_SSH, so that one still gets the timeout.
 	a = &app{}
 	a.git.coreSSHCommand.set("ssh -i /keys/repo")
-	if !hasEnv(a.remoteEnv(), "GIT_SSH_COMMAND=ssh -i /keys/repo"+sshStallWords) {
+	if !slices.Contains(a.remoteEnv(), "GIT_SSH_COMMAND=ssh -i /keys/repo"+sshStallWords) {
 		t.Errorf("remoteEnv() dropped the timeout from a core.sshCommand that outranks GIT_SSH")
 	}
 }
@@ -950,10 +783,7 @@ func TestRemoteEnvLeavesGITSSHToGit(t *testing.T) { // [dfg26]
 // The probe asks as the program git runs. GIT_SSH is one path, never split, since
 // 'C:/Program Files/...' is the usual place for it.
 func TestSSHArgvRunsGITSSH(t *testing.T) { // [dfg27]
-	t.Setenv("GIT_SSH_COMMAND", "")
-	if err := os.Unsetenv("GIT_SSH_COMMAND"); err != nil {
-		t.Fatal(err)
-	}
+	unsetEnv(t, "GIT_SSH_COMMAND")
 	t.Setenv("GIT_SSH", "/opt/My Tools/ssh")
 	a := &app{}
 	a.git.coreSSHCommand.set("")
@@ -970,10 +800,7 @@ func TestSSHArgvRunsGITSSH(t *testing.T) { // [dfg27]
 // plink takes no '-o', so the timeout turned a working core.sshCommand into a
 // failed fetch, read as offline.
 func TestRemoteEnvLeavesPuTTYToGit(t *testing.T) { // [dfg28]
-	t.Setenv("GIT_SSH_COMMAND", "")
-	if err := os.Unsetenv("GIT_SSH_COMMAND"); err != nil {
-		t.Fatal(err)
-	}
+	unsetEnv(t, "GIT_SSH_COMMAND")
 	t.Setenv("GIT_SSH", "")
 	t.Setenv("GIT_SSH_VARIANT", "")
 	for _, cmd := range []string{"plink -batch -i /keys/work.ppk", "PLINK.EXE -batch", "C:/PuTTY/plink.exe -batch", "/usr/bin/tortoiseplink"} {
@@ -1035,15 +862,6 @@ func TestURLTransport(t *testing.T) { // [dfg2h]
 			t.Errorf("urlTransport(%q) = %q, want %q", url, got, want)
 		}
 	}
-}
-
-func hasEnv(env []string, want string) bool {
-	for _, entry := range env {
-		if entry == want {
-			return true
-		}
-	}
-	return false
 }
 
 // Where git's own ssh connects is the answer, read from what git hands a stand-in ssh, rather than a copy of git's rules: the port and the '[user@]host' sshDest gives every ssh gitsby runs about a remote. A bracketed scp-like host, or one with its port inside the brackets, went somewhere else (2026120313540184). So did an ssh:// URL with a '?@' or '#@', or a %XX escape, in its host part (2026120414055627). A git+ssh:// or ssh+git:// URL read as not ssh at all (2026120518363525).
@@ -1245,4 +1063,83 @@ func TestSSHConfigReadSkipsAWrappersWords(t *testing.T) { // [dgb0d]
 	if n := callsTo(t, wrapLog, host); n == 0 {
 		t.Errorf("git never handed autossh %s", host)
 	}
+}
+
+// unsetEnv takes names out of the environment for the test. t.Setenv is what puts the old values back.
+func unsetEnv(t *testing.T, names ...string) {
+	t.Helper()
+	for _, name := range names {
+		t.Setenv(name, "")
+		if err := os.Unsetenv(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// stallAfter shortens the wait for a remote that has gone quiet, for the test.
+func stallAfter(t *testing.T, seconds int) {
+	saved := stallSeconds
+	stallSeconds = seconds
+	t.Cleanup(func() { stallSeconds = saved })
+}
+
+// quietServer takes connections and says banner, if any, then nothing. With hangUp it closes each one at once. release closes them all, so a client that never gave up sees the end and a failure ends too. It runs at the end of the test as well.
+func quietServer(t *testing.T, banner string, hangUp bool) (addr *net.TCPAddr, release func()) {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Skip("no loopback listener:", err)
+	}
+	var mu sync.Mutex
+	var held []net.Conn
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			if hangUp {
+				_ = conn.Close()
+				continue
+			}
+			_, _ = conn.Write([]byte(banner)) // a failed write only ends that client sooner
+			mu.Lock()
+			held = append(held, conn)
+			mu.Unlock()
+		}
+	}()
+	release = func() {
+		_ = listener.Close()
+		mu.Lock()
+		defer mu.Unlock()
+		for _, conn := range held {
+			_ = conn.Close()
+		}
+	}
+	t.Cleanup(release)
+	return listener.Addr().(*net.TCPAddr), release
+}
+
+// givesUp runs one way of reaching a stalled remote, and says whether it ended by itself within 30 s.
+func givesUp(t *testing.T, name string, run, release func()) bool {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		run()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return true
+	case <-time.After(30 * time.Second):
+	}
+	t.Errorf("the %s was still waiting on a stalled remote after 30 s", name)
+	release()
+	// A client that ignores the close too would hold the whole binary here.
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("the %s was still waiting 10 s after the remote closed", name)
+	}
+	return false
 }
