@@ -122,41 +122,65 @@ func typedName(cmd command) string {
 
 var switchRegex = regexp.MustCompile(`^--?[^ -]`)
 
-func stripDashes(s string) string {
-	for strings.HasPrefix(s, "-") {
-		s = s[1:]
-	}
-	return s
-}
+func optName(arg string) string { return strings.TrimLeft(strings.ToLower(arg), "-") }
 
-// afterEq is the value of a joined option, from the argument as typed - the
-// normalized copy is for matching only, a file name or message keeps its case.
+// afterEq is the value of a joined option, from the argument as typed - the normalized copy is for matching only, a file name or message keeps its case.
 func afterEq(arg string) string { return arg[strings.Index(arg, "=")+1:] }
 
-// parseArgs fills the option and positional state. 'info' is help, version, about or
-// donate, from any position. -v is no option here, so it can't make a mutating command a
-// no-op.
+type argKind int
+
+const (
+	argWord    argKind = iota // a command or one of its arguments
+	argTaken                  // an option, with its value where it takes one
+	argPart                   // an option still waiting for its value, or the '--' that ends them
+	argUnknown                // an option that isn't in the table
+)
+
+// argReader reads the command line a word at a time, for each of the walks over it.
+type argReader struct {
+	pending *optSpec
+	typed   string // the last option as typed
+	endOpts bool
+}
+
+// read says what arg is. A value already waited for wins over the option test: '-m -Wall added' is a commit message.
+func (r *argReader) read(arg string) (kind argKind, spec *optSpec, value string) {
+	switch {
+	case r.pending != nil:
+		spec, r.pending = r.pending, nil
+		return argTaken, spec, arg
+	case arg == "--" && !r.endOpts:
+		r.endOpts = true
+		return argPart, nil, ""
+	case r.endOpts || !switchRegex.MatchString(arg):
+		return argWord, nil, ""
+	}
+	r.typed = arg
+	spec, joined := lookupOption(optName(arg))
+	switch {
+	case spec == nil:
+		return argUnknown, nil, ""
+	case spec.value && !joined:
+		r.pending = spec
+		return argPart, nil, ""
+	}
+	return argTaken, spec, afterEq(arg)
+}
+
+// parseArgs fills the option and positional state. 'info' is help, version, about or donate, from any position. -v is no option here, so it can't make a mutating command a no-op.
 func parseArgs(argv []string) (opt options, cmd command, info string, err error) {
-	const maxPositional = 5
 	opt = defaultOptions()
 	cmd = command{mutating: true}
-	lastSwitch := ""     // as typed, for the missing-value refusal
-	var pending *optSpec // an option still waiting for its value
-	endOpts := false     // past '--', where everything is positional
+	slots := []*string{&cmd.name, &cmd.arg, &cmd.arg2, &cmd.arg3, &cmd.arg4}
 	positional := 0
+	var r argReader
 	for _, arg := range argv {
-		switch {
-		case pending != nil:
-			// A value we are already waiting for wins over the option test:
-			// '-m -Wall added' is a commit message.
-			opt.apply(pending, arg)
-			pending = nil
-		case arg == "--" && !endOpts:
-			endOpts = true
-		case !endOpts && switchRegex.MatchString(arg):
-			t := stripDashes(strings.ToLower(arg))
-			lastSwitch = arg
-			switch t {
+		kind, spec, value := r.read(arg)
+		switch kind {
+		case argTaken:
+			opt.apply(spec, value)
+		case argUnknown:
+			switch t := optName(arg); t {
 			case "h", "help":
 				return opt, cmd, "help", nil
 			case "version", "ver":
@@ -167,36 +191,17 @@ func parseArgs(argv []string) (opt options, cmd command, info string, err error)
 				// Old spelling of --no-fetch, and a lie: it never stopped a push.
 				return opt, cmd, "", usagef("There is no --offline option. Offline is a state gitsby finds by trying, not one you declare; use --no-fetch to skip the pre-command fetch (pushes still go out).")
 			}
-			spec, joined := lookupOption(t)
-			switch {
-			case spec == nil:
-				return opt, cmd, "", usagef("Unexpected option in this context: '%s'.", arg)
-			case spec.value && !joined:
-				pending = spec
-			default:
-				opt.apply(spec, afterEq(arg))
-			}
-		default:
+			return opt, cmd, "", usagef("Unexpected option in this context: '%s'.", arg)
+		case argWord:
 			positional++
-			if positional > maxPositional {
-				return opt, cmd, "", usagef("Too many positional arguments: %d, for max of %d. If that was a message or title, quote it.", positional, maxPositional)
+			if positional > len(slots) {
+				return opt, cmd, "", usagef("Too many positional arguments: %d, for max of %d. If that was a message or title, quote it.", positional, len(slots))
 			}
-			switch positional {
-			case 1:
-				cmd.name = arg
-			case 2:
-				cmd.arg = arg
-			case 3:
-				cmd.arg2 = arg
-			case 4:
-				cmd.arg3 = arg
-			case 5:
-				cmd.arg4 = arg
-			}
+			*slots[positional-1] = arg
 		}
 	}
-	if pending != nil {
-		return opt, cmd, "", usagef("%s needs a value.", lastSwitch)
+	if r.pending != nil {
+		return opt, cmd, "", usagef("%s needs a value.", r.typed)
 	}
 	return opt, cmd, "", nil
 }
@@ -390,68 +395,48 @@ func sortCommand(cmd command, opt *options) (command, error) {
 	return cmd, nil
 }
 
-// scanPassthrough spots 'raw <tool>' ahead of the main parser, since past the tool name
-// the arguments are the tool's. -h and -v fall through to the main parser.
+// scanPassthrough spots 'raw <tool>' ahead of the main parser, since past the tool name the arguments are the tool's. -h and -v fall through to the main parser.
 func scanPassthrough(argv []string, opt *options) (string, []string, error) {
-	tool := ""
-	var ptArgs []string
-	var pending *optSpec
-	wantTool, endOpts := false, false
-scan:
-	for _, arg := range argv {
+	var r argReader
+	for i, arg := range argv {
+		kind, spec, value := r.read(arg)
 		switch {
-		case tool != "":
-			ptArgs = append(ptArgs, arg)
-		case pending != nil:
-			opt.apply(pending, arg)
-			pending = nil
-		case wantTool:
-			// 'raw --help' is a question about raw, for the main parser to answer.
-			if t := stripDashes(strings.ToLower(arg)); t == "h" || t == "help" {
-				wantTool = false
-				break scan
-			}
-			// Past the tool name every option is the tool's, so one typed here is
-			// ours arriving too late - not a subcommand nobody has heard of.
-			if strings.HasPrefix(arg, "-") {
-				return "", nil, usageOf("raw").refuse("'" + arg + "' is an option, and " + meName + "'s own options come before 'raw'.")
-			}
-			if !slices.Contains(rawTools, arg) && arg != "tea-cli" {
-				return "", nil, usagef("Unknown 'raw' subcommand '%s'. One of: %s.", arg, strings.Join(rawTools, ", "))
-			}
-			tool, wantTool = arg, false
-		case arg == "--" && !endOpts:
-			endOpts = true
-		case arg == "raw":
-			wantTool = true
-		case !strings.HasPrefix(arg, "-") || endOpts:
-			break scan
+		case kind == argTaken:
+			opt.apply(spec, value)
+		case kind == argPart:
+		case kind == argWord && strings.EqualFold(arg, "raw"):
+			return rawCall(argv[i+1:], *opt)
 		default:
-			// Anything not in the table, -h and -v among them, is the main parser's.
-			spec, joined := lookupOption(stripDashes(strings.ToLower(arg)))
-			switch {
-			case spec == nil:
-				break scan
-			case spec.value && !joined:
-				pending = spec
-			default:
-				opt.apply(spec, afterEq(arg))
-			}
+			return "", nil, nil
 		}
 	}
-	if wantTool {
-		return "", nil, usageOf("raw").refuse("")
-	}
-	if tool != "" {
-		if err := checkOptionsUsed("raw", *opt); err != nil {
-			return "", nil, err
-		}
-	}
-	return tool, ptArgs, nil
+	return "", nil, nil
 }
 
-// rawTools are what 'raw' fronts: git, the git host CLIs, and the front ends
-// that run git underneath. gitui is missing on purpose - it goes through libgit2,
-// which never reads the GIT_CONFIG_* the account is applied through. tea is also
-// taken as 'tea-cli', Debian's name for it.
+// rawCall splits what follows 'raw' into the tool and its arguments. No tool and no error leaves 'raw --help' to the main parser.
+func rawCall(words []string, opt options) (string, []string, error) {
+	if len(words) == 0 {
+		return "", nil, usageOf("raw").refuse("")
+	}
+	tool := words[0]
+	if strings.HasPrefix(tool, "-") {
+		if t := optName(tool); t == "h" || t == "help" {
+			return "", nil, nil
+		}
+		// Past the tool name every option is the tool's, so one typed here is ours arriving too late - not a subcommand nobody has heard of.
+		return "", nil, usageOf("raw").refuse("'" + tool + "' is an option, and " + meName + "'s own options come before 'raw'.")
+	}
+	if !isRawTool(tool) {
+		return "", nil, usagef("Unknown 'raw' subcommand '%s'. One of: %s.", tool, strings.Join(rawTools, ", "))
+	}
+	if err := checkOptionsUsed("raw", opt); err != nil {
+		return "", nil, err
+	}
+	return tool, words[1:], nil
+}
+
+// rawTools are what 'raw' fronts: git, the git host CLIs, and the front ends that run git underneath. gitui is missing on purpose - it goes through libgit2, which never reads the GIT_CONFIG_* the account is applied through.
 var rawTools = []string{"git", "gh", "tea", "glab", "lazygit", "tig"}
+
+// Debian names tea 'tea-cli'.
+func isRawTool(name string) bool { return slices.Contains(rawTools, name) || name == "tea-cli" }

@@ -461,6 +461,10 @@ func TestScanPassthrough(t *testing.T) { // [dbfqx]
 		{name: "option after raw is ours arriving late", argv: []string{"raw", "-q", "git"}, wantErr: true},
 		{name: "unknown tool", argv: []string{"raw", "svn"}, wantErr: true},
 		{name: "raw with nothing after it", argv: []string{"raw"}, wantErr: true},
+		{name: "raw help is no question about raw", argv: []string{"raw", "help"}, wantErr: true},
+		{name: "raw --help is the main parser's", argv: []string{"raw", "--help"}},
+		{name: "raw in any case", argv: []string{"-q", "RAW", "git", "status"}, tool: "git", args: []string{"status"}, wantQuie: true},
+		{name: "three dashes make no option", argv: []string{"---q", "raw", "git", "status"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
