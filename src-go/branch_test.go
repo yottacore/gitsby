@@ -96,6 +96,76 @@ func TestUnpushedWhenGitCantTell(t *testing.T) { // [dh1a5]
 	}
 }
 
+// With the branch list read, the upstream and the counts come from it rather than from git again. Both ways give the same answer, and a level branch asks nothing.
+func TestUpstreamFromTheList(t *testing.T) { // [dh1a6]
+	origin, clone := gittest.Repo(t)
+	git := func(args ...string) { t.Helper(); gittest.Git(t, clone, args...) }
+	git("push", "-q", "origin", "HEAD:refs/heads/doomed")
+	git("remote", "add", "other", origin)
+	git("fetch", "-q", "--all")
+	for branch, up := range map[string]string{"elsewhere": "other/main", "onlocal": "main", "gone": "origin/doomed", "ahead": "origin/main", "both": "origin/main"} {
+		git("branch", "-q", "--track", branch, up)
+	}
+	git("branch", "-q", "lone")
+	git("push", "-q", "origin", ":refs/heads/doomed")
+	git("checkout", "-q", "ahead")
+	git("commit", "-q", "--allow-empty", "-m", "mine")
+	git("checkout", "-q", "both")
+	git("commit", "-q", "--allow-empty", "-m", "mine too")
+	git("tag", "origin/main") // git's short name for the upstream is longer beside it
+	far := filepath.Join(filepath.Dir(clone), "far")
+	gittest.Git(t, filepath.Dir(clone), "clone", "-q", origin, far)
+	gittest.Git(t, far, "commit", "-q", "--allow-empty", "-m", "theirs")
+	gittest.Git(t, far, "push", "-q", "origin", "HEAD:refs/heads/news")
+	git("fetch", "-q", "origin")
+	git("branch", "-q", "--track", "behind", "origin/news")
+	git("update-ref", "refs/heads/behind", "main")
+	git("config", "branch.both.merge", "refs/heads/news")
+	t.Chdir(clone)
+	compare := func(state string, ahead, behind int, asks bool) {
+		t.Helper()
+		plain, listed := newApp(newPrinter()), newApp(newPrinter())
+		listed.branchRefs()
+		listed.currentBranch()
+		wantUp := plain.upstream()
+		wantAhead, wantBehind := plain.aheadBehind()
+		if wantAhead != ahead || wantBehind != behind {
+			t.Errorf("%s: git says ahead %d, behind %d, want %d and %d", state, wantAhead, wantBehind, ahead, behind)
+		}
+		gitLog := logGit(t)
+		if got := listed.upstream(); got != wantUp {
+			t.Errorf("%s: upstream() = %v with the list, %v without", state, got, wantUp)
+		}
+		if gotAhead, gotBehind := listed.aheadBehind(); gotAhead != wantAhead || gotBehind != wantBehind {
+			t.Errorf("%s: aheadBehind() = %d, %d with the list, %d, %d without", state, gotAhead, gotBehind, wantAhead, wantBehind)
+		}
+		if n := callsTo(t, gitLog, ""); (n != 0) != asks {
+			t.Errorf("%s: asked git %d times, want any = %v", state, n, asks)
+		}
+	}
+	for _, tc := range []struct {
+		branch        string
+		ahead, behind int
+		asks          bool
+	}{
+		{"main", 0, 0, false},
+		{"onlocal", 0, 0, false},
+		{"ahead", 1, 0, true},
+		{"behind", 0, 1, true},
+		{"both", 1, 1, true},
+		{"elsewhere", 0, 0, true},
+		{"lone", 0, 0, true},
+		{"gone", 0, 0, true},
+	} {
+		git("checkout", "-q", tc.branch)
+		compare(tc.branch, tc.ahead, tc.behind, tc.asks)
+	}
+	git("checkout", "-q", "--detach", "main")
+	compare("detached", 0, 0, true)
+	git("checkout", "-q", "--orphan", "unborn")
+	compare("unborn", 0, 0, true)
+}
+
 // git shortens a ref as far as it stays unambiguous, so a tag sharing the short name made origin's default read as "remotes/origin/main", and an unborn one as "heads/main". The name comes from the full ref, whatever tags exist.
 func TestDefaultBranchBesideSameNamedTag(t *testing.T) { // [ddgbx]
 	_, clone := gittest.Repo(t)
