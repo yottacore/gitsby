@@ -288,11 +288,34 @@ func TestPlannedPushDisp(t *testing.T) { // [dfk0y]
 	}
 }
 
-// Every mutating command that pushes lists its pushes in plannedPushes, which the
-// guards before the plan read. One left out commits and then has git refuse the
-// push, as release and repo connect did. noPush is the rest, so a new command
-// fails here until it's put on one side. pr ok pushes only dev's back-merge, which
-// TestOtherBranchPushes covers.
+// settleArgs reads a command line as main does, up to the command it runs, and stops at the first step that refuses it.
+func settleArgs(argv ...string) (command, options, error) {
+	opt, cmd, _, err := parseArgs(argv)
+	if err != nil {
+		return cmd, opt, err
+	}
+	if cmd, err = collapseCommand(cmd); err != nil {
+		return cmd, opt, err
+	}
+	cmd, err = sortCommand(cmd, &opt)
+	return cmd, opt, err
+}
+
+// settleUsage is the command a usages entry runs with the fewest words it takes, and whether any did. With a transport repo url mutates, so a list that mutates wins over a shorter one.
+func settleUsage(u cmdUsage) (cmd command, settled bool) {
+	for _, tail := range [][]string{nil, {"ssh"}, {"x", "y"}, {"x", "y", "z"}} {
+		got, _, err := settleArgs(append(strings.Fields(u.cmd), tail...)...)
+		if err == nil && (!settled || got.mutating) {
+			cmd, settled = got, true
+		}
+		if settled && cmd.mutating {
+			break
+		}
+	}
+	return cmd, settled
+}
+
+// Every mutating command that pushes lists its pushes in plannedPushes, which the guards before the plan read. One left out commits and then has git refuse the push, as release and repo connect did. noPush is the rest, so a new command fails here until it's put on one side. pr ok pushes only dev's back-merge, which TestOtherBranchPushes covers.
 func TestPlannedPushesEveryCommand(t *testing.T) { // [dfk0z]
 	_, clone := gittest.Repo(t)
 	gittest.Git(t, clone, "checkout", "-q", "-b", "feat")
@@ -305,22 +328,7 @@ func TestPlannedPushesEveryCommand(t *testing.T) { // [dfk0z]
 		if u.cmd == "raw" {
 			continue
 		}
-		var cmd command
-		settled := false
-		for _, tail := range [][]string{nil, {"ssh"}, {"x", "y"}, {"x", "y", "z"}} {
-			opt, got, _, err := parseArgs(append(strings.Fields(u.cmd), tail...))
-			if err == nil {
-				if got, err = collapseCommand(got); err == nil {
-					got, err = sortCommand(got, &opt)
-				}
-			}
-			if err == nil && (!settled || got.mutating) {
-				cmd, settled = got, true
-			}
-			if settled && cmd.mutating {
-				break
-			}
-		}
+		cmd, settled := settleUsage(u)
 		if !settled || !cmd.mutating {
 			continue
 		}
@@ -1470,9 +1478,7 @@ func TestPendingOpNamed(t *testing.T) { // [dfh53]
 	}
 }
 
-// Every mutating command refuses over a stopped operation, but for the few named
-// as never committing, pulling, switching or merging here. repo create and connect
-// commit the tree first, and finished a resolved merge or am under gitsby's message.
+// Every mutating command refuses over a stopped operation, but for the few named as never committing, pulling, switching or merging here. repo create and connect commit the tree first, and finished a resolved merge or am under gitsby's message.
 func TestPendingOpEveryCommitter(t *testing.T) { // [dfjzg]
 	_, clone := gittest.Repo(t)
 	gittest.Git(t, clone, "checkout", "-q", "-b", "side")
@@ -1489,23 +1495,7 @@ func TestPendingOpEveryCommitter(t *testing.T) { // [dfjzg]
 		if u.cmd == "raw" {
 			continue // handed to the tool before any of this runs
 		}
-		// The fewest words each takes, and with a transport repo url mutates.
-		var cmd command
-		settled := false
-		for _, tail := range [][]string{nil, {"ssh"}, {"x", "y"}, {"x", "y", "z"}} {
-			opt, got, _, err := parseArgs(append(strings.Fields(u.cmd), tail...))
-			if err == nil {
-				if got, err = collapseCommand(got); err == nil {
-					got, err = sortCommand(got, &opt)
-				}
-			}
-			if err == nil && (!settled || got.mutating) {
-				cmd, settled = got, true
-			}
-			if settled && cmd.mutating {
-				break
-			}
-		}
+		cmd, settled := settleUsage(u)
 		if !settled {
 			t.Fatalf("%s: no argument list settles", u.cmd)
 		}
@@ -1536,25 +1526,8 @@ func TestPendingOpEveryCommitter(t *testing.T) { // [dfjzg]
 	}
 }
 
-// A stop's advice names the command that ran, and reads back as that command, for
-// every one that commits or pulls. --staged stays, since a rerun without it commits
-// the whole tree. cmdCommit used to name pullcom for all of them,
-// which commits but doesn't push, switch or open the PR.
+// A stop's advice names the command that ran, and reads back as that command, for every one that commits or pulls. --staged stays, since a rerun without it commits the whole tree. cmdCommit used to name pullcom for all of them, which commits but doesn't push, switch or open the PR.
 func TestRerunNamesTheCommand(t *testing.T) { // [dfhh2]
-	settle := func(argv ...string) (command, options) {
-		t.Helper()
-		opt, cmd, _, err := parseArgs(argv)
-		if err == nil {
-			cmd, err = collapseCommand(cmd)
-		}
-		if err == nil {
-			cmd, err = sortCommand(cmd, &opt)
-		}
-		if err != nil {
-			t.Fatalf("%v: %v", argv, err)
-		}
-		return cmd, opt
-	}
 	for _, tc := range []struct {
 		argv []string
 		want string
@@ -1581,13 +1554,19 @@ func TestRerunNamesTheCommand(t *testing.T) { // [dfhh2]
 		{[]string{"repo", "connect", "o/n"}, "repo connect o/n"},
 		{[]string{"repo", "create", "o/n"}, "repo create o/n"},
 	} {
-		cmd, opt := settle(tc.argv...)
+		cmd, opt, err := settleArgs(tc.argv...)
+		if err != nil {
+			t.Fatalf("%v: %v", tc.argv, err)
+		}
 		got := (&app{cmd: cmd, opt: opt}).rerunText()
 		if got != meName+" "+tc.want {
 			t.Errorf("%v: rerun is %q, want %q", tc.argv, got, meName+" "+tc.want)
 			continue
 		}
-		back, backOpt := settle(strings.Fields(got)[1:]...)
+		back, backOpt, err := settleArgs(strings.Fields(got)[1:]...)
+		if err != nil {
+			t.Fatalf("%q: %v", got, err)
+		}
 		if back.name != cmd.name || backOpt.staged != opt.staged || (cmd.name != "pullcom" && cmd.name != "sync" && cmd.name != "br-merge" && back.arg != cmd.arg) {
 			t.Errorf("%v: %q reads back as %+v, not %+v", tc.argv, got, back, cmd)
 		}
@@ -1639,13 +1618,7 @@ func TestBehindFixNamesStaged(t *testing.T) { // [dfnav]
 		{"pullcom", "msg1"}, {"sync"}, {"br", "switch", "feat1"}, {"br", "create", "feat1"}, {"br", "hotfix", "hotfix/fix1"},
 		{"br", "merge"}, {"pr", "create", "title1"}, {"release", "v1.2.3"}, {"repo", "connect", "o/n"}, {"repo", "create", "o/n"},
 	} {
-		opt, cmd, _, err := parseArgs(argv)
-		if err == nil {
-			cmd, err = collapseCommand(cmd)
-		}
-		if err == nil {
-			cmd, err = sortCommand(cmd, &opt)
-		}
+		cmd, opt, err := settleArgs(argv...)
 		if err != nil {
 			t.Fatalf("%v: %v", argv, err)
 		}
@@ -1666,13 +1639,7 @@ func TestBehindFixNamesStaged(t *testing.T) { // [dfnav]
 			t.Errorf("%v: last line %q isn't a %s command", argv, last, meName)
 			continue
 		}
-		backOpt, back, _, err := parseArgs(words[1:])
-		if err == nil {
-			back, err = collapseCommand(back)
-		}
-		if err == nil {
-			back, err = sortCommand(back, &backOpt)
-		}
+		back, backOpt, err := settleArgs(words[1:]...)
 		if err == nil {
 			err = checkOptionsUsed(typedName(back), backOpt)
 		}
