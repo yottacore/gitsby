@@ -484,6 +484,25 @@ func TestAccountForDirThroughSymlink(t *testing.T) { // [dbfx2]
 	}
 }
 
+// A rule through a link in a home with a backslash in its name, as a domain user's can have, still finds the real folder.
+func TestAccountForDirLinkInBackslashHome(t *testing.T) { // [dh1ez]
+	if isWindows() {
+		t.Skip("no backslash in a folder name")
+	}
+	home := filepath.Join(t.TempDir(), `DOM\user`)
+	if err := os.MkdirAll(filepath.Join(home, "real"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := madeSymlink("real", filepath.Join(home, "dev")); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	t.Setenv("HOME", home)
+	cfg := writeConfig(t, "account.work.path = ~/dev\n")
+	if got := cfg.accountForDir(filepath.Join(home, "real")); got != "work" {
+		t.Errorf("accountForDir(real path) = %q, want %q", got, "work")
+	}
+}
+
 // A destination that does not exist yet still has to canonicalize - 'repo clone'
 // resolves its account against a folder git has never seen - so resolution stops
 // at the nearest ancestor that is really there and puts the rest back on.
