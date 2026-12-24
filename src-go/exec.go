@@ -27,17 +27,19 @@ import (
 	"syscall"
 )
 
-// runOut captures a command's stdout, trimmed. Any failure is simply no output -
-// most callers treat empty as "no answer", never as an error to report.
+// runOut captures a command's stdout, trimmed. Any failure is simply no output - most callers treat empty as "no answer", never as an error to report.
 func runOut(name string, args ...string) string {
 	out, _ := runOutOK(name, args...)
 	return out
 }
 
-// runOutOK is runOut that also says whether the command worked, for callers that must
-// tell a failed tool from an empty answer.
+// runOutOK is runOut that also says whether the command worked, for callers that must tell a failed tool from an empty answer.
 func runOutOK(name string, args ...string) (string, bool) {
-	out, err := toolCmd(name, args...).Output()
+	return outOK(toolCmd(name, args...))
+}
+
+func outOK(cmd *exec.Cmd) (string, bool) {
+	out, err := cmd.Output()
 	if err != nil {
 		return "", false
 	}
@@ -73,11 +75,7 @@ func otherOut(dir string, args ...string) string {
 }
 
 func otherOutOK(dir string, args ...string) (string, bool) {
-	out, err := otherGit(dir, args...).Output()
-	if err != nil {
-		return "", false
-	}
-	return strings.TrimRight(string(out), "\r\n"), true
+	return outOK(otherGit(dir, args...))
 }
 
 // topGit is git run with -C on this repo's top, for paths git gave from the top. git reads a relative GIT_DIR or GIT_WORK_TREE from the folder -C takes it to, so from a subfolder they named no repo, and those go in as git found them from here (2026120718074483).
@@ -88,11 +86,7 @@ func (a *app) topGit(args ...string) *exec.Cmd {
 }
 
 func (a *app) topOutOK(args ...string) (string, bool) {
-	out, err := a.topGit(args...).Output()
-	if err != nil {
-		return "", false
-	}
-	return strings.TrimRight(string(out), "\r\n"), true
+	return outOK(a.topGit(args...))
 }
 
 // envAtTop is env with a relative GIT_DIR or GIT_WORK_TREE made absolute. git reads the other repo variables, such as GIT_INDEX_FILE, from the top with or without -C.
@@ -210,12 +204,10 @@ func (a *app) inheritOK(name string, args ...string) bool {
 	return a.inheritRC(name, args...) == 0
 }
 
-// step announces and runs a command verbatim, with our stdio - the scripts' fRun.
-// Display copy is masked per argument, so a credentialed URL never prints its
-// token in the announcement or the failure.
+// step announces and runs a command verbatim, with our stdio - the scripts' fRun. Display copy is masked per argument, so a credentialed URL never prints its token in the announcement or the failure.
 func (a *app) step(name string, args ...string) error {
 	disp := stepDisp(name, args...)
-	return a.stepAs(disp, disp, name, args...)
+	return a.stepCmd(disp, disp, toolCmd(name, args...))
 }
 
 // stepDisp is how step shows a command: masked and quoted per argument, as the plan shows it.
@@ -248,35 +240,30 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// stepAs announces one thing and runs another, for the gh calls whose real
-// argument list has flags the plan never showed - echoing it verbatim would
-// contradict the preview. The failure names the command, not the arguments.
+// stepAs announces one thing and runs another, for the gh calls whose real argument list has flags the plan never showed - echoing it verbatim would contradict the preview. The failure names the command, not the arguments.
 func (a *app) stepAs(announce, label, name string, args ...string) error {
-	a.out.clean("")
-	a.out.status(announce + " ...")
-	if rc := a.inheritRC(name, args...); rc != 0 {
-		return &stepError{disp: label, code: rc}
-	}
-	a.out.resetBlank()
-	return nil
+	return a.stepCmd(announce, label, toolCmd(name, args...))
 }
 
 // stepOther is step for git in another repo, through otherGit.
 func (a *app) stepOther(dir string, args ...string) error {
-	return a.stepCmd(stepDisp("git", append([]string{"-C", dir}, args...)...), otherGit(dir, args...))
+	disp := stepDisp("git", append([]string{"-C", dir}, args...)...)
+	return a.stepCmd(disp, disp, otherGit(dir, args...))
 }
 
 // stepTop is step for git on this repo's top, through topGit.
 func (a *app) stepTop(args ...string) error {
-	return a.stepCmd(stepDisp("git", append([]string{"-C", a.workTop}, args...)...), a.topGit(args...))
+	disp := stepDisp("git", append([]string{"-C", a.workTop}, args...)...)
+	return a.stepCmd(disp, disp, a.topGit(args...))
 }
 
-func (a *app) stepCmd(disp string, cmd *exec.Cmd) error {
+// stepCmd is the one runner under every step.
+func (a *app) stepCmd(announce, label string, cmd *exec.Cmd) error {
 	a.out.clean("")
-	a.out.status(disp + " ...")
+	a.out.status(announce + " ...")
 	a.git.forget()
 	if rc := exitCode(stdio(cmd).Run()); rc != 0 {
-		return &stepError{disp: disp, code: rc}
+		return &stepError{disp: label, code: rc}
 	}
 	a.out.resetBlank()
 	return nil
