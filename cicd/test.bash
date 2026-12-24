@@ -173,6 +173,60 @@ fStubShim(){ ((isWindows)) && printf '@echo off\r\nbash "%s" %%*\r\n' "$1" > "$1
 ## Write a stub from stdin, runnable by both builds.
 fStub(){ cat > "$1"; chmod +x "$1"; fStubShim "$1" ;}
 
+## A program that takes Ctrl+C as a key, as an editor or a pager does. It marks <dir>/up, waits for the INT, stays another half second, and leaves 1 in <dir>/done if the INT came. With a file named, it types a line there. The git beside it is the real one apart from the few commands named.
+fKeyFixture(){ local ky="$1"
+	mkdir -p "${ky}/bin"
+	fStub "${ky}/key" <<-EOF
+		#!/usr/bin/env bash
+		got=0; trap 'got=1' INT
+		: > '${ky}/up'
+		for ((i = 0; i < 200 && ! got; i++)); do sleep 0.05; done
+		sleep 0.5
+		[[ -z "\${1:-}" ]] || echo typed > "\$1"
+		echo "\${got}" > '${ky}/done'
+		exit "\${KEY_RC:-0}"
+	EOF
+	fStub "${ky}/bin/git" <<-EOF
+		#!/usr/bin/env bash
+		case " \$* " in
+			*" standin-pid "*) echo "\$\$" ;;
+			*" standin-key "* | *" branch -a -vv "*) exec '${ky}/key' ;;
+			*) exec '$(command -v git)' "\$@" ;;
+		esac
+	EOF
+	git init --quiet --bare -b main "${ky}/origin.git"
+	git clone --quiet "${ky}/origin.git" "${ky}/c" 2> /dev/null
+	( cd "${ky}/c" && awk 'BEGIN { for (i = 0; i < 40000; i++) print "line", i }' > long.txt && git add long.txt && git commit --quiet -m long && git push --quiet -u origin main )
+}
+## Puts INT and PIPE back to default for a run, since a suite started with one ignored passes that down. Only GNU env can.
+declare -a sigDefault=(env)
+if env --default-signal=INT,PIPE true 2> /dev/null; then sigDefault=(env "--default-signal=INT,PIPE"); fi
+## <dir> <the stand-in's exit status> <gitsby args...>. Sends INT to the run's whole group once the stand-in is up, as a terminal does, and prints gitsby's exit status, whether it ended before or after the stand-in, and what the stand-in left. It answers 'y' to a prompt.
+fKeyRun(){ local ky="$1" keyRc="$2" pid="" i=0 rc=0 ended=after; shift 2
+	rm -f -- "${ky:?}/up" "${ky:?}/done"
+	set -m
+	( cd "${ky}/c" && exec "${sigDefault[@]}" KEY_RC="${keyRc}" GIT_EDITOR="${ky}/key" PATH="${ky}/bin:${PATH}" "${goBin}" "$@" ) <<< y > "${ky}/out" 2>&1 &
+	pid=$!
+	set +m
+	for ((i = 0; i < 200; i++)); do [[ -e "${ky}/up" ]] && break; sleep 0.05; done
+	kill -INT -- "-${pid}"; wait "${pid}" 2> /dev/null || rc=$?
+	[[ -e "${ky}/done" ]] || ended=before
+	for ((i = 0; i < 100; i++)); do [[ -e "${ky}/done" ]] && break; sleep 0.05; done
+	echo "${rc} ${ended} $(cat "${ky}/done" 2> /dev/null || true)"
+}
+fRawKeepsPid(){ local ky="$1" both=""
+	both="$( cd "${ky}/c" && PATH="${ky}/bin:${PATH}" bash -c 'echo "$$"; exec "$1" -q raw git standin-pid' _ "${goBin}" )"
+	[[ "${both%%$'\n'*}" =~ ^[0-9]+$ && "${both}" == "${both%%$'\n'*}"$'\n'"${both%%$'\n'*}" ]]
+}
+fRawPipeStatus(){ local ky="$1" how="" cmd=()
+	for how in raw plain; do
+		cmd=("${sigDefault[@]}" git); [[ "${how}" == plain ]] || cmd=("${sigDefault[@]}" "${goBin}" -q raw git)
+		: > "${ky}/${how}.rc"
+		( cd "${ky}/c" && { "${cmd[@]}" show HEAD:long.txt || echo "$?" > "${ky}/${how}.rc"; } 2> /dev/null | { read -r _; } ) || true
+	done
+	[[ -s "${ky}/plain.rc" ]] && cmp -s "${ky}/plain.rc" "${ky}/raw.rc"
+}
+
 ## A command of several steps, stopped after any one of them and run again, ends where a run never
 ## stopped does. fStopEach <dir> <fixture fn> <rerun prep fn> <gitsby args...> builds a fixture per
 ## stop, stops the run with SIGKILL just after its Nth git step that writes, runs the prep and the
@@ -8112,6 +8166,16 @@ LGEOF
 		bash -c "cd '${rh}' && env ${acEnv} '${goBin}' raw git -c user.name=t -c user.email=t@example.com commit -q -m one"
 	fAssert    "[de8ph] and its raw gets git's answer and nothing else"  bash -c "[[ \"\$(cat '${rh}.out')\" == main ]]"
 	fAssertOut "[de8pj] an alias that runs raw git under raw git works too"  '^main$'  bash -c "cd '${rh}' && env ${acEnv} '${goBin}' raw git nest"
+	## A tool under raw deals with its signals itself, as it does without gitsby.
+	if (( ! isWindows )); then
+		local ky="${work}/$1-key"
+		fKeyFixture "${ky}"
+		fAssert "[dh1dt] raw becomes the tool, under the PID it was started as"  fRawKeepsPid "${ky}"
+		fAssert "[dh1dv] a reader that quits early ends raw git with the exit status plain git gives"  fRawPipeStatus "${ky}"
+		fAssert "[dh1dw] Ctrl+C under raw goes to the tool, and raw ends when it does, with its exit status"  bash -c "[[ '$(fKeyRun "${ky}" 7 -q raw git standin-key)' == '7 after 1' ]]"
+	else
+		fSkipBlock "signals under raw (no process groups)"
+	fi
 	## A tool on PATH that leads back to gitsby, by link or by a 'raw <tool>' wrapper, must reach
 	## the next one, not loop. Each wrapper quits past 8 starts. With only the link on PATH the
 	## build runs directly. No links on Windows.
@@ -13011,3 +13075,4 @@ fEcho_Clean "passed: ${pass}, failed: ${fail}, skipped: ${skips}"
 ##		- 20261210 JC: [dg5jg] reads a run through a variable that holds one, such as glDRun or newBuild, [dgc2q]. [dcmk9] and [dgazc] go through fRefuses, and [dfjyt] runs under pipefail.
 ##		- 20261210 JC: [dg5jg] counts a run's name only in the function that sets it, or file-wide when set at the top level, and reads unquoted values, += and a value continued with a backslash. A git key such as alias.w= names no variable, [dgc2q].
 ##		- 20261215 JC: raw gh gives a gh extension no token, run by name, through extension exec or through an alias, and says why, [dgp4j] [dgp4k].
+##		- 20261223 JC: raw becomes the tool off Windows, so its PID, its signals and its exit status are the tool's, [dh1dt] to [dh1dw].

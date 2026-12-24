@@ -18,11 +18,13 @@ import (
 	"hash/fnv"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 )
 
 // runOut captures a command's stdout, trimmed. Any failure is simply no output -
@@ -518,11 +520,7 @@ func walkTool(name string, take func(string) bool) (hit toolFound) {
 	return hit
 }
 
-// batchFile says whether Windows would run path through cmd, which reads the
-// command line again by its own rules: an argument holding & runs what follows,
-// and %NAME% expands. Go quotes only for the program's own parser, and cmd has no
-// quoting that is safe for every argument, so a batch file is passed over like
-// gitsby itself (2026111910222873).
+// batchFile says whether Windows would run path through cmd, which reads the command line again by its own rules: an argument holding & runs what follows, and %NAME% expands. Go quotes only for the program's own parser, and cmd has no quoting that is safe for every argument, so a batch file is passed over like gitsby itself (2026111910222873).
 func batchFile(path string) bool {
 	return runtime.GOOS == "windows" && batchName(path)
 }
@@ -532,20 +530,29 @@ func batchName(path string) bool {
 	return strings.EqualFold(ext, ".bat") || strings.EqualFold(ext, ".cmd")
 }
 
-// handover runs the tool with our stdio and leaves with its exit code - the
-// portable stand-in for the scripts' exec, which cannot exist on Windows. path is
-// what runs; the tool still sees name as its argv[0].
+// holdInterrupts leaves Ctrl+C to a program that has the terminal to itself, such as git's editor or pager, until release. It reaches every program in the foreground, and gitsby ending on it left that one running on the terminal. Notify, not Ignore, which the program would inherit, and not where Ctrl+C was already off.
+func holdInterrupts() (release func()) {
+	if signal.Ignored(os.Interrupt) {
+		return func() {}
+	}
+	held := make(chan os.Signal, 1)
+	signal.Notify(held, os.Interrupt)
+	return func() { signal.Stop(held) }
+}
+
+// handover turns this process into the tool, so a signal, Ctrl+C included, and the exit status are between it and whoever started us. Waiting on a child instead, Ctrl+C ended gitsby first and left git's pager on the terminal, and a tool a signal killed came back as 255. path is what runs; the tool still sees name as its argv[0]. Windows has no exec, and a test can't be replaced, so those wait on a child.
 func (a *app) handover(name, path string, args []string) error {
-	cmd := exec.Command(path, args...)
-	cmd.Args[0] = name
-	cmd.Env = toolEnv(name, args...)
+	cmd := named(exec.Command(path, args...), name, nil)
+	if !isWindows() && !a.rawAsChild {
+		// Whether it exists was settled before the handover, so whatever this is, it isn't that.
+		return usageWrapf(syscall.Exec(path, cmd.Args, cmd.Environ()), "Couldn't run '%s'", name)
+	}
+	defer holdInterrupts()()
 	if err := stdio(cmd).Run(); err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
 			return silentExit(exitErr.ExitCode())
 		}
-		// Whether it exists was settled before the handover, so whatever this is,
-		// it isn't that.
 		return usageWrapf(err, "Couldn't run '%s'", name)
 	}
 	return silentExit(0)

@@ -90,7 +90,9 @@ func TestRawRefusesInsideRaw(t *testing.T) { // [de89e]
 
 	if runtime.GOOS != "windows" {
 		t.Setenv("PATH", wrapDir+string(os.PathListSeparator)+realDir)
-		err = newApp(newPrinter()).cmdPassthrough("gh", args)
+		a := newApp(newPrinter())
+		a.rawAsChild = true // or the gh takes the test binary's place
+		err = a.cmdPassthrough("gh", args)
 		if err == nil || err.Error() != silentExit(0).Error() {
 			t.Errorf("passing over: %v", err)
 		}
@@ -105,7 +107,9 @@ func TestRawRefusesInsideRaw(t *testing.T) { // [de89e]
 	}
 
 	t.Setenv("PATH", wrapDir)
-	err = newApp(newPrinter()).cmdPassthrough("gh", args)
+	a := newApp(newPrinter())
+	a.rawAsChild = true
+	err = a.cmdPassthrough("gh", args)
 	if err == nil || !strings.Contains(err.Error(), "Looping") || !strings.Contains(err.Error(), wrap) || strings.Contains(err.Error(), rawActiveVar) {
 		t.Errorf("got %v", err)
 	}
