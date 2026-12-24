@@ -1430,8 +1430,7 @@ func lockFixFor(goos, lock, who string) []string {
 	return []string{stale + ":", "  rm " + shellQuote(lock)}
 }
 
-// changedRefusal: the file no longer has what the plan read. Saving would put
-// back what it held then, and drop whatever went in since.
+// changedRefusal: the file no longer has what the plan read. Saving would put back what it held then, and drop whatever went in since.
 func changedRefusal(file string, cause error) error {
 	why := "Something wrote it after this command read it, and saving now would undo that."
 	if cause != nil {
@@ -1631,9 +1630,7 @@ func (a *app) loadForEdit(t *accountSetTarget) error {
 	return nil
 }
 
-// newerFormatRefusal: the file names a newer SHCL format than this build writes,
-// so a save would write its lines by older rules. The module refuses that save
-// too; this says so before the plan.
+// newerFormatRefusal: the file names a newer SHCL format than this build writes, so a save would write its lines by older rules. The module refuses that save too; this says so before the plan.
 func newerFormatRefusal(file string, format int) error {
 	why := fmt.Sprintf("This build writes format %d, which could change what the other lines mean.", shcl.FormatMajor)
 	if format > shcl.FormatMajor {
@@ -1751,20 +1748,20 @@ func settingsRead(text string, doc *shcl.Document) map[acctKey]string {
 		}
 		out[k] = value
 	}
+	written := map[acctKey][]string{}
 	for field, rules := range map[string][]acctRule{"path": c.paths, "pathcontains": c.segments} {
 		for _, r := range rules {
 			k := acctKey{r.acct, field}
-			if out[k] != "" {
-				out[k] += ", "
-			}
-			out[k] += r.written
+			written[k] = append(written[k], r.written)
 		}
+	}
+	for k, list := range written {
+		out[k] = strings.Join(list, ", ")
 	}
 	return out
 }
 
-// accountUnsetPlan resolves what 'account unset' would take out: every line of the key
-// in every block of that name, since the loader merges them.
+// accountUnsetPlan resolves what 'account unset' would take out: every line of the key in every block of that name, since the loader merges them.
 func (a *app) accountUnsetPlan() (t accountSetTarget, done bool, err error) {
 	name, err := a.accountNameArg()
 	if err != nil {
