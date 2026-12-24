@@ -278,19 +278,6 @@ func TestPlannedPushDisp(t *testing.T) { // [dfk0y]
 	}
 }
 
-// settleArgs reads a command line as main does, up to the command it runs, and stops at the first step that refuses it.
-func settleArgs(argv ...string) (command, options, error) {
-	opt, cmd, _, err := parseArgs(argv)
-	if err != nil {
-		return cmd, opt, err
-	}
-	if cmd, err = collapseCommand(cmd); err != nil {
-		return cmd, opt, err
-	}
-	cmd, err = sortCommand(cmd, &opt)
-	return cmd, opt, err
-}
-
 // settleUsage is the command a usages entry runs with the fewest words it takes, and whether any did. With a transport repo url mutates, so a list that mutates wins over a shorter one.
 func settleUsage(u cmdUsage) (cmd command, settled bool) {
 	for _, tail := range [][]string{nil, {"ssh"}, {"x", "y"}, {"x", "y", "z"}} {

@@ -39,11 +39,7 @@ func TestStagedRefusedElsewhere(t *testing.T) { // [ddht9]
 		}
 	}
 	for _, sub := range []string{"new", "Create"} {
-		cmd, opt, err := settleArgs("pr", sub, "--staged")
-		if err == nil {
-			err = checkOptionsUsed(typedName(cmd), opt)
-		}
-		if err != nil {
+		if err := settleChecked("pr", sub, "--staged"); err != nil {
 			t.Errorf("pr %s refused: %v", sub, err)
 		}
 	}
