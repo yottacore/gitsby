@@ -31,10 +31,12 @@ func (a *app) currentBranch() string {
 // upstreamRef is a branch's upstream two ways. The full ref says whose it is; the short one is git's own unambiguous name for it, which the plan prints and the pull step runs.
 type upstreamRef struct{ full, short string }
 
-// upstream is the current branch's upstream, empty when it has none. One call
-// for both forms, since rev-parse applies each option to the names after it.
+// upstream is the current branch's upstream, empty when it has none. One call for both forms, since rev-parse applies each option to the names after it.
 func (a *app) upstream() upstreamRef {
 	return a.git.upstream.get(func() upstreamRef {
+		if up, ok := a.listedUpstream(); ok {
+			return up
+		}
 		lines := runLines("git", "rev-parse", "--symbolic-full-name", "@{u}", "--abbrev-ref", "@{u}")
 		if len(lines) != 2 {
 			return upstreamRef{}
@@ -43,12 +45,19 @@ func (a *app) upstream() upstreamRef {
 	})
 }
 
+// listedUpstream is upstream from the branch list, where the run still has it. It never loads the list, which costs far more than one rev-parse with thousands of branches. ok is false when only git can say: a branch not listed, or an upstream whose ref isn't, gone or on another remote.
+func (a *app) listedUpstream() (up upstreamRef, ok bool) {
+	if !a.git.branches.known {
+		return upstreamRef{}, false
+	}
+	refs := a.git.branches.value
+	up, ok = refs.local[a.currentBranch()]
+	return up, ok && (up.full == "" || refs.tip[up.full] != "")
+}
+
 func (a *app) hasUpstream() bool { return a.upstream().full != "" }
 
-// goneUpstream is the current branch's upstream on a remote when it's still set
-// but its ref is gone, as once a fetch prunes a branch origin deleted. rev-parse
-// reads that as no upstream at all, so the next push is a first publish that puts
-// the branch back. for-each-ref still names it.
+// goneUpstream is the current branch's upstream on a remote when it's still set but its ref is gone, as once a fetch prunes a branch origin deleted. rev-parse reads that as no upstream at all, so the next push is a first publish that puts the branch back. for-each-ref still names it.
 func (a *app) goneUpstream() string {
 	if a.hasUpstream() {
 		return ""
@@ -101,6 +110,17 @@ func (a *app) branchRefs() branchRefs {
 func (a *app) branchExistsLocal(branch string) bool {
 	_, ok := a.branchRefs().local[branch]
 	return ok
+}
+
+// nameClash is a branch git can't keep beside one called name, as dev and dev/x, since one would be both a file and a folder under refs. The first by name, or empty.
+func nameClash[V any](name string, branches map[string]V) string {
+	clash := ""
+	for have := range branches {
+		if (strings.HasPrefix(have, name+"/") || strings.HasPrefix(name, have+"/")) && (clash == "" || have < clash) {
+			clash = have
+		}
+	}
+	return clash
 }
 
 // headHasCommit: a listed branch has one. Not listed proves nothing, since the listing can fail or have the name in another case, so ask git.
@@ -231,17 +251,20 @@ func (a *app) upstreamOf(branch string) upstreamRef {
 	return upstreamRef{}
 }
 
-// aheadBehind: both directions against the upstream, in the one call that answers
-// for both - the branch line and the incoming list were each asking git separately
-// for the same number.
+// aheadBehind: both directions against the upstream, in the one call that answers for both - the branch line and the incoming list were each asking git separately for the same number.
 func (a *app) aheadBehind() (ahead, behind int) {
 	counts := a.git.aheadBehind.get(func() [2]int {
+		// The same commit on both ends is level, and the branch list has both.
+		if up, ok := a.listedUpstream(); ok && up.full != "" {
+			if tips := a.git.branches.value.tip; tips[up.full] == tips["refs/heads/"+a.currentBranch()] {
+				return [2]int{}
+			}
+		}
 		fields := strings.Fields(runOut("git", "rev-list", "--left-right", "--count", "@{u}...HEAD"))
 		if len(fields) != 2 {
 			return [2]int{}
 		}
-		// rev-list's count format is fixed, so a non-number can only mean a git this
-		// code has never met; 0 keeps the status line a status line.
+		// rev-list's count format is fixed, so a non-number can only mean a git this code has never met; 0 keeps the status line a status line.
 		behind, _ := strconv.Atoi(fields[0])
 		ahead, _ := strconv.Atoi(fields[1])
 		return [2]int{ahead, behind}
@@ -252,14 +275,13 @@ func (a *app) aheadBehind() (ahead, behind int) {
 // isAhead: -n 1 stops at the first commit - the count doesn't matter here.
 func isAhead() bool { return runOut("git", "rev-list", "-n", "1", "@{u}..") != "" }
 
-// branchHasUnpushed asks about a NAMED branch, not HEAD: ahead-ness of a branch
-// you aren't standing on can't be asked with '@{u}'.
+// branchHasUnpushed asks about a NAMED branch, not HEAD: ahead-ness of a branch you aren't standing on can't be asked with '@{u}'. Yes when git can't tell, since the caller lets the branch be deleted on a no.
 func branchHasUnpushed(branch string) bool {
-	return runOut("git", "rev-list", "-n", "1", "refs/remotes/origin/"+branch+"..refs/heads/"+branch) != ""
+	out, ok := runOutOK("git", "rev-list", "-n", "1", "refs/remotes/origin/"+branch+"..refs/heads/"+branch)
+	return !ok || out != ""
 }
 
-// refuseOptionShapedRefs stops a branch named with a leading dash, which comes from a
-// clone or raw git, before git reads it as flags where there's no separator.
+// refuseOptionShapedRefs stops a branch named with a leading dash, which comes from a clone or raw git, before git reads it as flags where there's no separator.
 func refuseOptionShapedRefs(names ...string) error {
 	for _, name := range names {
 		if strings.HasPrefix(name, "-") {
@@ -269,8 +291,7 @@ func refuseOptionShapedRefs(names ...string) error {
 	return nil
 }
 
-// checkoutArgs names origin by full ref, since git's DWIM refuses with 2 remotes holding
-// the branch, and a tag named 'origin/<branch>' makes the short name ambiguous.
+// checkoutArgs names origin by full ref, since git's DWIM refuses with 2 remotes holding the branch, and a tag named 'origin/<branch>' makes the short name ambiguous.
 func (a *app) checkoutArgs(branch string) []string {
 	if branch != "" && !a.branchExistsLocal(branch) && a.branchExistsRemote(branch) {
 		return []string{"checkout", "-b", branch, "--track", "refs/remotes/origin/" + branch}

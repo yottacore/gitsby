@@ -380,15 +380,7 @@ func scanKey2x(s string) (names []string, value string, state int) {
 			if strings.HasPrefix(strings.TrimLeft(rest, " \t"), "[") {
 				return nil, "", int(keepBrackets)
 			}
-			// 2.x read each byte that isn't UTF-8 here as U+FFFD, one per byte.
-			if !utf8.ValidString(rest) {
-				var b strings.Builder
-				for _, r := range rest {
-					b.WriteRune(r)
-				}
-				rest = b.String()
-			}
-			return names, strings.TrimSpace(rest), keyOK
+			return names, strings.TrimSpace(fffd2x(rest)), keyOK
 		default:
 			return nil, "", keyMalformed
 		}

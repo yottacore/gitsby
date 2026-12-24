@@ -20,10 +20,7 @@ import (
 	"strings"
 )
 
-// checkNewBranchName vets the name given to br create/hotfix. Git owns the rules
-// for what a ref may be called, so ask git rather than keep a second copy of them.
-// It prints the name it vetted, which for @{-1} and the like is another branch's,
-// already taken. So a name that comes back changed is refused here, before the park.
+// checkNewBranchName vets the name given to br create/hotfix. Git owns the rules for what a ref may be called, so ask git rather than keep a second copy of them. It prints the name it vetted, which for @{-1} and the like is another branch's, already taken. So a name that comes back changed is refused here, before the park.
 func (a *app) checkNewBranchName(name string) error {
 	if runOut("git", "check-ref-format", "--branch", name) != name {
 		return usagef("'%s' is not a valid branch name.", name)
@@ -48,8 +45,14 @@ func (a *app) checkNewBranchName(name string) error {
 	if a.branchExistsRemote(name) {
 		return usagef("Branch '%s' already exists on origin; use: %s", name, pasteLine(runtime.GOOS, meName+" br switch", name))
 	}
-	// Origin may have it unfetched, and if not, its first push makes a branch the
-	// fetch never updates, which reads as gone from then on.
+	// git finds this only at the checkout -b or the push, after the park push.
+	if have := nameClash(name, a.branchRefs().local); have != "" {
+		return usagef("Can't make a branch '%s', since there is a branch '%s' here and git can't keep both names. Pick another name, or rename that one first.", name, have)
+	}
+	if have := nameClash(name, a.branchRefs().origin); have != "" {
+		return usagef("Can't make a branch '%s', since origin has a branch '%s' and git can't keep both names. Pick another name, or rename that one first.", name, have)
+	}
+	// Origin may have it unfetched, and if not, its first push makes a branch the fetch never updates, which reads as gone from then on.
 	if a.hasOrigin() && !a.fetchSees(name) {
 		return narrowFetchRefusal("whether origin has a '" + name + "'")
 	}
@@ -105,8 +108,7 @@ func (a *app) checkoutsAhead() []string {
 	return out
 }
 
-// refuseHeldBranch: git won't check out a branch another worktree has, or is
-// rebasing or bisecting, and finds that only at the checkout, after the park push.
+// refuseHeldBranch: git won't check out a branch another worktree has, or is rebasing or bisecting, and finds that only at the checkout, after the park push. The same goes for one of origin's whose name can't sit beside a branch here.
 func (a *app) refuseHeldBranch() error {
 	ahead := a.checkoutsAhead()
 	if len(ahead) == 0 {
@@ -114,6 +116,10 @@ func (a *app) refuseHeldBranch() error {
 	}
 	held := a.heldElsewhere(ahead)
 	for _, branch := range ahead {
+		// That checkout changes the files before it fails on the name, so the next commit would undo the park.
+		if have := nameClash(branch, a.branchRefs().local); have != "" && !a.branchExistsLocal(branch) {
+			return usagef("Can't check out '%s' from origin, since there is a branch '%s' here and git can't keep both names. Nothing was done. Rename that one first:\n  %s <new-name>", branch, have, pasteLine(runtime.GOOS, "git branch -m", have))
+		}
 		where, ok := held[branch]
 		what, fix := "checked out", "Switch that worktree to another branch, then run this again."
 		if !ok {
@@ -128,8 +134,7 @@ func (a *app) refuseHeldBranch() error {
 		}
 		fixes := []string{fix}
 		if !pathExists(where) {
-			// git keeps the branch for a worktree whose folder was deleted by hand,
-			// and prune passes over a locked one, such as one on a drive that's out.
+			// git keeps the branch for a worktree whose folder was deleted by hand, and prune passes over a locked one, such as one on a drive that's out.
 			fixes = []string{"That folder is gone, so 'git worktree prune' frees the branch. Then run this again."}
 			if a.worktreeLocked(where) {
 				fixes = lockedWorktreeFix(runtime.GOOS, nativePath(where))
@@ -143,14 +148,10 @@ func (a *app) refuseHeldBranch() error {
 	return nil
 }
 
-// heldElsewhere maps each of branches that another worktree has checked out to
-// that worktree's folder. %(worktreepath) makes for-each-ref read every worktree,
-// which at a few hundred costs more than the rest of the run's own query, so it's
-// asked only here, for these branches alone. With no linked worktree nothing else
-// can hold a branch, and that needs no spawn to tell.
+// heldElsewhere maps each of branches that another worktree has checked out to that worktree's folder. %(worktreepath) makes for-each-ref read every worktree, which at a few hundred costs more than the rest of the run's own query, so it's asked only here, for these branches alone. With no linked worktree nothing else can hold a branch, and that needs no spawn to tell.
 func (a *app) heldElsewhere(branches []string) map[string]string {
 	held := map[string]string{}
-	if a.worktreesDir != "" && !hasLinkedWorktree(a.worktreesDir) {
+	if a.worktreesDir != "" && len(a.linkedGitDirs()) == 0 {
 		return held
 	}
 	args := []string{"for-each-ref", "--format=%(refname)%00%(HEAD)%00%(worktreepath)"}
@@ -170,31 +171,29 @@ func (a *app) heldElsewhere(branches []string) map[string]string {
 	return held
 }
 
-// hasLinkedWorktree: whether git keeps a linked worktree's git dir in dir, as git
-// worktree add makes one.
-func hasLinkedWorktree(dir string) bool {
-	entries, _ := os.ReadDir(dir) // none until a worktree is added
-	return slices.ContainsFunc(entries, fs.DirEntry.IsDir)
+// linkedGitDirs is the git dir of each linked worktree, as git worktree add makes one. Empty too where worktreesDir isn't known.
+func (a *app) linkedGitDirs() []string {
+	if a.worktreesDir == "" {
+		return nil
+	}
+	entries, _ := os.ReadDir(a.worktreesDir) // none until a worktree is added
+	dirs := make([]string, 0, len(entries))
+	for _, e := range entries {
+		if e.IsDir() {
+			dirs = append(dirs, filepath.Join(a.worktreesDir, e.Name()))
+		}
+	}
+	return dirs
 }
 
-// busyElsewhere: the folder of another worktree that is rebasing or bisecting
-// branch, and which of the 2. HEAD is detached there, so %(worktreepath) doesn't
-// name it, but git still won't check the branch out anywhere else. Read from the
-// same files git reads, so it costs no spawn.
+// busyElsewhere: the folder of another worktree that is rebasing or bisecting branch, and which of the 2. HEAD is detached there, so %(worktreepath) doesn't name it, but git still won't check the branch out anywhere else. Read from the same files git reads, so it costs no spawn.
 func (a *app) busyElsewhere(branch string) (where, op string) {
 	if a.worktreesDir == "" || len(a.opPaths) == 0 {
 		return "", ""
 	}
 	here := filepath.Dir(a.opPaths[0]) // every opFiles entry sits in this worktree's own git dir
 	common := filepath.Dir(a.worktreesDir)
-	gitDirs := []string{common}
-	entries, _ := os.ReadDir(a.worktreesDir) // none until a worktree is added
-	for _, e := range entries {
-		if e.IsDir() {
-			gitDirs = append(gitDirs, filepath.Join(a.worktreesDir, e.Name()))
-		}
-	}
-	for _, dir := range gitDirs {
+	for _, dir := range append([]string{common}, a.linkedGitDirs()...) {
 		if filepath.Clean(dir) == filepath.Clean(here) {
 			continue
 		}
@@ -241,17 +240,11 @@ func lockedWorktreeFix(goos, folder string) []string {
 
 // worktreeLocked: whether the linked worktree at folder is locked, from the 'locked' file git keeps in its git dir. Only asked once its folder is gone, so the gitdir files are read only on the way to a refusal.
 func (a *app) worktreeLocked(folder string) bool {
-	if a.worktreesDir == "" {
-		return false
-	}
-	entries, _ := os.ReadDir(a.worktreesDir) // none until a worktree is added
-	for _, e := range entries {
-		gitDir := filepath.Join(a.worktreesDir, e.Name())
-		if !e.IsDir() || filepath.Clean(worktreeFolder(gitDir, false)) != filepath.Clean(folder) {
-			continue
+	for _, gitDir := range a.linkedGitDirs() {
+		if filepath.Clean(worktreeFolder(gitDir, false)) == filepath.Clean(folder) {
+			_, err := os.Lstat(filepath.Join(gitDir, "locked"))
+			return err == nil
 		}
-		_, err := os.Lstat(filepath.Join(gitDir, "locked"))
-		return err == nil
 	}
 	return false
 }
@@ -629,10 +622,7 @@ func (a *app) backMergeToDev() error {
 // backMergeDisp is the back-merge as the plan and the step both name it.
 func backMergeDisp(ref string) string { return "git merge --no-ff " + ref }
 
-// warnHotfixTouchedCode: a hotfix that changes more than documentation leaves the
-// default branch with something no tag contains, so the latest release may
-// stop matching it. Documentation is read from the branch and needs no release.
-// It used to watch this project's own source folder, which no other repo has.
+// warnHotfixTouchedCode: a hotfix that changes more than documentation leaves the default branch with something no tag contains, so the latest release may stop matching it. Documentation is read from the branch and needs no release. It used to watch this project's own source folder, which no other repo has.
 func (a *app) warnHotfixTouchedCode(workBranch, targetBranch string) {
 	// A repo that never tagged a release has none to fall out of step with.
 	if newestReleaseTag(releaseTags()) == "" {
@@ -644,14 +634,14 @@ func (a *app) warnHotfixTouchedCode(workBranch, targetBranch string) {
 		base = "refs/remotes/origin/" + targetBranch
 	}
 	// Paths come back from the top of the tree, wherever this runs from.
-	out, ok := runOutOK("git", diffArgs("--name-only", base+"...refs/heads/"+workBranch)...)
+	files, ok := changedPathsOK(base + "...refs/heads/" + workBranch)
 	switch {
 	case !ok:
 		a.out.clean("")
 		a.out.status("NOTE: Couldn't tell whether this hotfix changes more than documentation.")
 		a.out.clean("  If it does, '" + targetBranch + "' will have changes that no tag contains.")
 		a.out.clean("  Cut a patch release when you're ready: " + meName + " release")
-	case !docsOnly(splitLines(out)):
+	case !docsOnly(files):
 		a.out.clean("")
 		a.out.status("NOTE: This hotfix changes more than documentation.")
 		a.out.clean("  '" + targetBranch + "' will have changes that no tag contains, so the latest release's")
@@ -659,8 +649,7 @@ func (a *app) warnHotfixTouchedCode(workBranch, targetBranch string) {
 	}
 }
 
-// docsOnly guesses from the names alone whether every changed file is
-// documentation. A wrong guess costs one note too many or too few.
+// docsOnly guesses from the names alone whether every changed file is documentation. A wrong guess costs one note too many or too few.
 func docsOnly(files []string) bool {
 	for _, file := range files {
 		lower := strings.ToLower(file)
