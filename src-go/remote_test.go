@@ -206,7 +206,7 @@ func TestRemoteReachesEndWithWindowsOwnSSH(t *testing.T) { // [dfkxx]
 		t.Skip("Windows' own OpenSSH")
 	}
 	winSSH := filepath.ToSlash(filepath.Join(os.Getenv("SystemRoot"), "System32", "OpenSSH", "ssh.exe"))
-	if !isReadableFile(winSSH) || !inPath("ssh") {
+	if readsThrough(winSSH) != nil || !inPath("ssh") {
 		t.Skip("no Windows OpenSSH at " + winSSH)
 	}
 	unsetEnv(t, "GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT")
@@ -1142,4 +1142,13 @@ func givesUp(t *testing.T, name string, run, release func()) bool {
 		t.Fatalf("the %s was still waiting 10 s after the remote closed", name)
 	}
 	return false
+}
+
+// The home a leading '~' stands for goes to ssh as it is. A domain user's can have a backslash in its name.
+func TestShellTildeKeepsTheHome(t *testing.T) { // [dh1e6]
+	t.Setenv("HOME", `/home/DOM\user`)
+	want := []string{"ssh", "-F", `/home/DOM\user/.ssh/cfg`, `/home/DOM\user`, "~x/y"}
+	if got := shellTilde([]string{"ssh", "-F", "~/.ssh/cfg", "~", "~x/y"}); !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
 }

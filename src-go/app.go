@@ -234,14 +234,13 @@ type app struct {
 	// This worktree's git dir, asked for only when GIT_DIR is relative (envAtTop).
 	gitDirAbs string
 
-	// Whether GIT_SSH_COMMAND was already set when the run started. Ours goes into
-	// the same variable a moment later, and the probes have to be able to tell the
-	// two apart: a value the caller chose is left exactly as typed, where our own
-	// still wants the connect timeout that stops a dead remote hanging every command.
+	// Whether GIT_SSH_COMMAND was already set when the run started. Ours goes into the same variable a moment later, and the probes have to be able to tell the two apart: a value the caller chose is left exactly as typed, where our own still wants the connect timeout that stops a dead remote hanging every command.
 	userSSHCommand bool
 
 	// GITSBY_RAW_ACTIVE as the run found it, before 'raw' adds itself.
 	rawActive string
+	// 'raw' waits on the tool rather than becoming it, for a test in this process.
+	rawAsChild bool
 
 	// The stamp a quiet commit falls back to with no message and no editor.
 	stamp string

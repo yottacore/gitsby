@@ -61,6 +61,9 @@ func (a *app) cmdCommit() error {
 
 // commitStep runs git commit, shown as the plan shows it. With diff.ignoreSubmodules=all and only a submodule move staged, git 2.39's commit said there was nothing to commit and exited 1, though 2.51's takes it and the decision above reads the index with --ignore-submodules=none (2026120118561853).
 func (a *app) commitStep(args ...string) error {
+	if len(args) == 0 {
+		defer holdInterrupts()() // no message, so git opens the editor
+	}
 	disp := stepDisp("git", append([]string{"commit"}, args...)...)
 	return a.stepAs(disp, disp, "git", append([]string{"-c", "diff.ignoreSubmodules=none", "commit"}, args...)...)
 }

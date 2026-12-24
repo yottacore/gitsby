@@ -92,6 +92,11 @@ func loadConfigFile(t *testing.T, cfg *config, opt *options, body string) string
 	return file
 }
 
+func isRegularFile(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.Mode().IsRegular()
+}
+
 // ruleMatches is the canonical match of each rule one account has in a list.
 func ruleMatches(rules []acctRule, name string) []string {
 	var out []string
@@ -191,6 +196,48 @@ func TestConfigFileMustExistWhenNamed(t *testing.T) { // [dbfr2]
 	}
 }
 
+// A named file that can't be used is refused by what named it, in the same words each time.
+func TestNamedConfigFileRefusals(t *testing.T) { // [dh1e5]
+	dir := t.TempDir()
+	good := filepath.Join(dir, "good.shcl")
+	if err := os.WriteFile(good, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gone := filepath.Join(dir, "gone.shcl")
+	cases := []struct{ file, typed, env string }{
+		{gone, "No readable config file.", "GITSBY_CONFIG names a file that can't be read."},
+		{dir, "--config names something that isn't a file.", "GITSBY_CONFIG names something that isn't a file."},
+		{good, "", ""},
+	}
+	if link := filepath.Join(dir, "link.shcl"); madeSymlink(gone, link) == nil {
+		cases = append(cases, struct{ file, typed, env string }{link, cases[0].typed, cases[0].env})
+	}
+	if mem := "/proc/self/mem"; isRegularFile(mem) {
+		cases = append(cases, struct{ file, typed, env string }{mem, cases[0].typed, cases[0].env})
+	}
+	for _, tc := range cases {
+		for _, typed := range []bool{true, false} {
+			opt, head := defaultOptions(), tc.env
+			if typed {
+				opt.configFile, opt.configGiven, head = tc.file, true, tc.typed
+				t.Setenv("GITSBY_CONFIG", good) // --config wins over it
+			} else {
+				t.Setenv("GITSBY_CONFIG", tc.file)
+			}
+			got, err := opt.resolveConfigFile()
+			if head == "" {
+				if err != nil || got != tc.file {
+					t.Errorf("%s, typed %v: %q, %v", tc.file, typed, got, err)
+				}
+				continue
+			}
+			if want := configFileRefusal(head, tc.file).Error(); err == nil || err.Error() != want || got != "" {
+				t.Errorf("%s, typed %v: %q, %v, want %s", tc.file, typed, got, err, want)
+			}
+		}
+	}
+}
+
 func TestAccountForDir(t *testing.T) { // [dbfr3]
 	cfg := writeConfig(t, driveFixture(`
 account.outer.path = /srv/code
@@ -274,6 +321,9 @@ func TestCanonSegment(t *testing.T) { // [dbfr6]
 	for _, tc := range []struct{ in, want string }{
 		{"/a/b/", "a/b"},
 		{`a\b`, "a/b"},
+		{"a//b", "a/b"},
+		{`a\\b`, "a/b"},
+		{"//a///b//", "a/b"},
 		{"", ""},
 	} {
 		if got := canonSegment(tc.in); got != tc.want {
@@ -431,6 +481,25 @@ func TestAccountForDirThroughSymlink(t *testing.T) { // [dbfx2]
 	// And still by the spelling it was written with.
 	if got := cfg.accountForDir(filepath.ToSlash(filepath.Join(link, "proj"))); got != "work" {
 		t.Errorf("accountForDir(link path) = %q, want %q", got, "work")
+	}
+}
+
+// A rule through a link in a home with a backslash in its name, as a domain user's can have, still finds the real folder.
+func TestAccountForDirLinkInBackslashHome(t *testing.T) { // [dh1ez]
+	if isWindows() {
+		t.Skip("no backslash in a folder name")
+	}
+	home := filepath.Join(t.TempDir(), `DOM\user`)
+	if err := os.MkdirAll(filepath.Join(home, "real"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := madeSymlink("real", filepath.Join(home, "dev")); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	t.Setenv("HOME", home)
+	cfg := writeConfig(t, "account.work.path = ~/dev\n")
+	if got := cfg.accountForDir(filepath.Join(home, "real")); got != "work" {
+		t.Errorf("accountForDir(real path) = %q, want %q", got, "work")
 	}
 }
 
@@ -917,9 +986,7 @@ func TestConfigLoadBackslashes(t *testing.T) { // [dd2d9]
 	}
 }
 
-// A backslash value goes in as typed, since no quote kind reads a backslash as
-// an escape. The module quotes it only for its other characters. Every spelling
-// reads back as given.
+// A backslash value goes in as typed, since no quote kind reads a backslash as an escape. The module quotes it only for its other characters. Every spelling reads back as given.
 func TestBackslashValuesReadBack(t *testing.T) { // [ddcby]
 	cases := map[string]string{
 		`~\dev\tools`:     `~\dev\tools`,
@@ -943,13 +1010,7 @@ func TestBackslashValuesReadBack(t *testing.T) { // [ddcby]
 		if got := readBack(t, file); got != "account: work\n\temail: a@x\n\tname: "+want+"\n" {
 			t.Errorf("%q: file:\n%q", in, got)
 		}
-		cfg := &config{values: map[string]string{}}
-		opt := defaultOptions()
-		opt.configFile, opt.configGiven = file, true
-		if err := cfg.load(opt); err != nil {
-			t.Fatalf("%q: load: %v", in, err)
-		}
-		wantValue(t, cfg, "work", "name", in)
+		wantValue(t, loadedFrom(t, file), "work", "name", in)
 	}
 }
 

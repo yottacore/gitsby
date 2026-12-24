@@ -598,10 +598,7 @@ type sshConfig struct {
 	user, host, keyFile string
 }
 
-// readSSHConfig probes the connect target, not the bare host. Without a user,
-// 'ssh -G' answers with the local login name - neither who we connect as nor the
-// account we act as, and on a personal box it looks plausible enough to be
-// believed. '--': an option-shaped host must not parse as an option.
+// readSSHConfig probes the connect target, not the bare host. Without a user, 'ssh -G' answers with the local login name - neither who we connect as nor the account we act as, and on a personal box it looks plausible enough to be believed. '--': an option-shaped host must not parse as an option.
 func readSSHConfig(args []string) sshConfig {
 	var cfg sshConfig
 	for _, line := range splitLines(sshConfigText(args)) {
@@ -620,7 +617,7 @@ func readSSHConfig(args []string) sshConfig {
 			}
 		case "identityfile":
 			if cfg.keyFile == "" {
-				if isReadableFile(expandHome(value)) {
+				if readsThrough(expandHome(value)) == nil {
 					cfg.keyFile = value
 				}
 			}

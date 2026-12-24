@@ -12,6 +12,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -573,12 +574,66 @@ func conversionFix(err error, permFix string) string {
 	return ""
 }
 
-// replaceOldFormat keeps the file as read under its backup name, then writes the
-// converted text over it. Under the same lock 'account set' takes, and only while
-// the file still has what was read: another run may have converted it already.
+// convertFlat converts a v2.1.0 file the way a 2.x one is, and says whether it did. It's read as it is where that can't be done, or where a line is not one v2.1.0 could read.
+func (c *config) convertFlat(text string) bool {
+	if !wholeFlat(text) {
+		return false
+	}
+	converted := flatToSHCL(text)
+	c.migration = &formatMigration{kind: oldFlat}
+	// Kept flat where any setting would read differently converted, such as a byte that isn't UTF-8.
+	if bad := flatReadingDiffers(text, converted); bad > 0 {
+		c.migration.why = fmt.Sprintf("line %d reads one way in the old format and another in the new", bad)
+		c.migration.fix = fmt.Sprintf("Retype the value on line %d, then run this again.", bad)
+		return false
+	}
+	c.replaceWith(converted)
+	return c.migration.done
+}
+
+// convertOld converts a file in an older SHCL format where it can. It gives back the converted text either way, so the values are the ones the file meant.
+func (c *config) convertOld() string {
+	bare := strings.TrimPrefix(c.raw, utf8BOM)
+	if v, ok := shcl.FormatVersion(bare); ok && v > shcl.FormatMajor {
+		// Read by this build's rules, which is all it has, and never rewritten: the module refuses the save, and nothing here may write it some other way.
+		c.newer = v
+		return c.raw
+	}
+	if from := oldFormat(bare); from > 0 {
+		converted, m, kept := convert2x(c.raw)
+		c.migration = &formatMigration{kind: oldMajor, from: from, changed: changedLines(c.raw, m.Text), lost: m.Lost}
+		if kept.line > 0 {
+			c.migration.why, c.migration.fix = kept.notes()
+			c.migration.readNew = true
+		} else {
+			c.replaceWith(converted)
+		}
+		return converted
+	}
+	// A Format 3 file last written while the earlier module was in use is from it, and its double-quoted escapes v3 reads as text. The time is read before anything writes the file, since a write moves it.
+	fi, err := os.Stat(c.file)
+	if err != nil || !fromOldPin(fi.ModTime()) {
+		return c.raw
+	}
+	converted, n := oldPinRespelled(c.raw)
+	if n > 0 {
+		c.migration = &formatMigration{kind: oldPinned, changed: n}
+		c.replaceWith(converted)
+	}
+	return converted
+}
+
+// replaceWith puts converted in the file's place, and an edit then checks the file against it.
+func (c *config) replaceWith(converted string) {
+	replaceOldFormat(c.file, c.raw, converted, c.migration)
+	if c.migration.done {
+		c.raw = converted
+	}
+}
+
+// replaceOldFormat keeps the file as read under its backup name, then writes the converted text over it. Under the same lock 'account set' takes, and only while the file still has what was read: another run may have converted it already.
 func replaceOldFormat(file, read, converted string, mig *formatMigration) {
-	// Only a link as the file itself moves the work to its target. A folder reached
-	// through a link keeps the name it was given, which the notice shows.
+	// Only a link as the file itself moves the work to its target. A folder reached through a link keeps the name it was given, which the notice shows.
 	target := file
 	if fi, err := os.Lstat(file); err == nil && fi.Mode()&os.ModeSymlink != 0 {
 		if resolved, err := filepath.EvalSymlinks(file); err == nil {

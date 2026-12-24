@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -317,6 +318,14 @@ func TestPartlyFlatFileIsLeftAlone(t *testing.T) { // [df066]
 		if names := dirEntries(t, filepath.Dir(cfg.file)); len(names) != 1 || readBack(t, cfg.file) != body {
 			t.Errorf("%q: file touched: %v", body, names)
 		}
+	}
+}
+
+// Both lines the flat reader can't use are on the ignored list. The one with nothing ahead of its '=' was dropped without a word.
+func TestFlatLinesIgnoredAreListed(t *testing.T) { // [dh1e0]
+	cfg := writeConfig(t, "account.w.email = a@x\n= stray\njust-a-key\n")
+	if want := []string{"= stray", "just-a-key"}; !slices.Equal(cfg.unknown, want) {
+		t.Errorf("ignored %q, want %q", cfg.unknown, want)
 	}
 }
 
