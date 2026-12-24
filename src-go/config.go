@@ -291,38 +291,22 @@ func canonSegment(s string) string {
 	return s
 }
 
-// resolveConfigFile picks the first candidate that exists, or nothing. A typed --config
-// must exist, even empty; an empty GITSBY_CONFIG counts as unset.
+// resolveConfigFile picks the first candidate that exists, or nothing. A typed --config must exist, even empty; an empty GITSBY_CONFIG counts as unset.
 func (o options) resolveConfigFile() (string, error) {
-	if o.configGiven {
-		switch {
-		case o.configFile == "":
-			return "", usageSubf("--config was given an empty file name.")
-		case !pathExists(o.configFile):
-			return "", configFileRefusal("No readable config file.", o.configFile)
-		case !isRegularFile(o.configFile):
-			return "", configFileRefusal("--config names something that isn't a file.", o.configFile)
-		case readsThrough(o.configFile) != nil:
-			return "", configFileRefusal("No readable config file.", o.configFile)
-		}
-		return o.configFile, nil
+	if o.configGiven && o.configFile == "" {
+		return "", usageSubf("--config was given an empty file name.")
 	}
-	if env := os.Getenv("GITSBY_CONFIG"); env != "" {
-		switch {
-		case !pathExists(env):
-			return "", configFileRefusal("GITSBY_CONFIG names a file that can't be read.", env)
-		case !isRegularFile(env):
-			return "", configFileRefusal("GITSBY_CONFIG names something that isn't a file.", env)
-		case readsThrough(env) != nil:
-			return "", configFileRefusal("GITSBY_CONFIG names a file that can't be read.", env)
+	if file, by, unreadable := o.namedConfigFile(); file != "" {
+		switch state, _, _ := probeConfigCandidate(file); state {
+		case candidateUsable:
+			return file, nil
+		case candidateNotFile:
+			return "", configFileRefusal(by+" names something that isn't a file.", file)
 		}
-		return env, nil
+		return "", configFileRefusal(unreadable, file)
 	}
 	for _, c := range configCandidates() {
-		// A discovered candidate is skipped rather than refused - unlike one named
-		// explicitly, nobody asserted it was there. One that is there and can't be
-		// used is skipped for reads too; only 'account set' refuses on it, since its
-		// create would replace or hide it.
+		// A discovered candidate is skipped rather than refused - unlike one named explicitly, nobody asserted it was there. One that is there and can't be used is skipped for reads too; only 'account set' refuses on it, since its create would replace or hide it.
 		if state, _, _ := probeConfigCandidate(c); state == candidateUsable {
 			return c, nil
 		}
@@ -330,9 +314,15 @@ func (o options) resolveConfigFile() (string, error) {
 	return "", nil
 }
 
-// configCandidates lists where an accounts file can live, best first, for both reading
-// and creating. XDG_CONFIG_HOME isn't read on Windows. '~/.config' comes last, where
-// v2.1.0 kept it.
+// namedConfigFile is the accounts file this run was told to use, or "": what named it, and how to say it can't be read.
+func (o options) namedConfigFile() (file, by, unreadable string) {
+	if o.configGiven {
+		return o.configFile, "--config", "No readable config file."
+	}
+	return os.Getenv("GITSBY_CONFIG"), "GITSBY_CONFIG", "GITSBY_CONFIG names a file that can't be read."
+}
+
+// configCandidates lists where an accounts file can live, best first, for both reading and creating. XDG_CONFIG_HOME isn't read on Windows. '~/.config' comes last, where v2.1.0 kept it.
 func configCandidates() []string {
 	return configCandidatesFor(runtime.GOOS, os.Getenv("XDG_CONFIG_HOME"), os.Getenv("APPDATA"), homeDir())
 }
@@ -415,11 +405,6 @@ func isDir(p string) bool {
 func dirEmpty(p string) bool {
 	entries, err := os.ReadDir(p)
 	return err != nil || len(entries) == 0
-}
-
-func isRegularFile(p string) bool {
-	fi, err := os.Stat(p)
-	return err == nil && fi.Mode().IsRegular()
 }
 
 func isReadableFile(p string) bool {
@@ -522,11 +507,8 @@ func (c *config) load(o options) error {
 	}
 	data, err := os.ReadFile(file)
 	if err != nil {
-		switch {
-		case o.configGiven:
-			return configFileRefusal("No readable config file.", file)
-		case os.Getenv("GITSBY_CONFIG") != "":
-			return configFileRefusal("GITSBY_CONFIG names a file that can't be read.", file)
+		if named, _, unreadable := o.namedConfigFile(); named != "" {
+			return configFileRefusal(unreadable, named)
 		}
 		return nil
 	}

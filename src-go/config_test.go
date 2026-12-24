@@ -92,6 +92,11 @@ func loadConfigFile(t *testing.T, cfg *config, opt *options, body string) string
 	return file
 }
 
+func isRegularFile(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.Mode().IsRegular()
+}
+
 // ruleMatches is the canonical match of each rule one account has in a list.
 func ruleMatches(rules []acctRule, name string) []string {
 	var out []string
