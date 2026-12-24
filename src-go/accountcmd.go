@@ -668,8 +668,10 @@ func (a *app) cmdAccountApply() error {
 		keys[name] = a.fragmentKeys(name)
 	}
 	var noEmail []string
+	// Asked only once a nested account needs it. From the fragments' folder, since inside a repo an includeIf for that repo would give its value to the fragment.
+	outside := sync.OnceValue(func() []gitConfigEntry { return allConfigEntries(dir) })
 	for _, name := range names {
-		fragment := a.withOuterKeys(dir, name, names, keys)
+		fragment := a.withOuterKeys(dir, name, names, keys, outside)
 		if err := a.writeAccountFragment(dir, files[name], fragment); err != nil {
 			return err
 		}
@@ -768,12 +770,8 @@ func (a *app) fragmentKeys(name string) []fragmentKey {
 	}
 }
 
-// withOuterKeys is an account's keys, plus each one it leaves empty that an outer
-// account's fragment sets. git includes every fragment whose rule matches, so a key
-// only the outer one set was taken from it in the inner folder, the token file
-// included. git can't unset a key from a later include, so it gets the value your
-// git config gives it outside the fragments. Backlog 2026111016332429.
-func (a *app) withOuterKeys(dir, name string, names []string, all map[string][]fragmentKey) []fragmentKey {
+// withOuterKeys is an account's keys, plus each one it leaves empty that an outer account's fragment sets. git includes every fragment whose rule matches, so a key only the outer one set was taken from it in the inner folder, the token file included. git can't unset a key from a later include, so it gets the value your git config gives it outside the fragments. Backlog 2026111016332429.
+func (a *app) withOuterKeys(dir, name string, names []string, all map[string][]fragmentKey, outside func() []gitConfigEntry) []fragmentKey {
 	own := all[name]
 	set := make(map[string]bool, len(own))
 	for _, k := range own {
@@ -790,7 +788,7 @@ func (a *app) withOuterKeys(dir, name string, names []string, all map[string][]f
 				continue
 			}
 			set[k.key] = true
-			keys = append(keys, fragmentKey{k.key, valueOutsideFragments(dir, k.key), true})
+			keys = append(keys, fragmentKey{k.key, valueOutsideFragments(outside(), dir, k.key), true})
 		}
 	}
 	if keys == nil {
@@ -823,18 +821,9 @@ func (c *config) includedBefore(outer, inner string) bool {
 	return false
 }
 
-// valueOutsideFragments is what your git config gives a key with no account fragment in
-// play, read from the folder the fragments are in. Empty where it gives none, and
-// plain ssh for core.sshCommand, since git runs an empty one as a command.
-func valueOutsideFragments(dir, key string) string {
-	value := ""
-	fields := strings.Split(runOut("git", "-C", dir, "config", "--show-scope", "--show-origin", "--null", "--get-all", key), "\x00")
-	for i := 0; i+2 < len(fields); i += 3 {
-		scope, origin := fields[i], strings.TrimPrefix(fields[i+1], "file:")
-		if (scope == "global" || scope == "system") && !pathUnder(canonPath(origin), canonPath(dir)) {
-			value = fields[i+2] // last one wins, the same way git settles a scalar
-		}
-	}
+// valueOutsideFragments is what your git config gives a key with no account fragment in dir in play. Empty where it gives none, and plain ssh for core.sshCommand, since git runs an empty one as a command.
+func valueOutsideFragments(entries []gitConfigEntry, dir, key string) string {
+	_, value := entriesOutsideFragments(entries, dir, key, "global", "system")
 	if value == "" && key == "core.sshCommand" {
 		return "ssh"
 	}

@@ -987,9 +987,7 @@ func worldReadable(file string) string {
 	return file
 }
 
-// configOwnScope reads a git config key from your own config only, never the repo's. For
-// the token file: it names any file, whose contents go to every child, and a repo can
-// come from a stranger.
+// configOwnScope reads a git config key from your own config only, never the repo's. For the token file: it names any file, whose contents go to every child, and a repo can come from a stranger.
 func configOwnScope(fragments, key string) string {
 	_, value := gitConfigOutsideFragments(fragments, key, "global", "system")
 	return value
@@ -1012,19 +1010,31 @@ type gitConfigEntry struct{ scope, origin, key, value string }
 func gitConfigEntries(keys ...string) []gitConfigEntry {
 	args := []string{"config", "--show-scope", "--show-origin", "--null"}
 	if len(keys) == 1 {
-		args = append(args, "--get-all", keys[0])
-	} else {
-		names := make([]string, len(keys))
-		for i, key := range keys {
-			names[i] = strings.ReplaceAll(strings.ToLower(key), ".", `\.`)
-		}
-		args = append(args, "--get-regexp", "^("+strings.Join(names, "|")+")$")
+		return parseConfigEntries(runOut("git", append(args, "--get-all", keys[0])...), strings.ToLower(keys[0]))
 	}
-	fields := strings.Split(runOut("git", args...), "\x00")
+	names := make([]string, len(keys))
+	for i, key := range keys {
+		names[i] = strings.ReplaceAll(strings.ToLower(key), ".", `\.`)
+	}
+	return parseConfigEntries(runOut("git", append(args, "--get-regexp", "^("+strings.Join(names, "|")+")$")...), "")
+}
+
+// allConfigEntries is every value git config holds, read from dir. The keys are all lower case, a subsection's too, as entriesOutsideFragments compares them, so a host matches in any case, as it does in git.
+func allConfigEntries(dir string) []gitConfigEntry {
+	entries := parseConfigEntries(runOut("git", "-C", dir, "config", "--show-scope", "--show-origin", "--null", "--list"), "")
+	for i := range entries {
+		entries[i].key = strings.ToLower(entries[i].key)
+	}
+	return entries
+}
+
+// parseConfigEntries reads what 'git config --show-scope --show-origin --null' prints. only is the key, for output that has none, as with --get-all, or "".
+func parseConfigEntries(out, only string) []gitConfigEntry {
+	fields := strings.Split(out, "\x00")
 	entries := make([]gitConfigEntry, 0, len(fields)/3)
 	for i := 0; i+2 < len(fields); i += 3 {
-		key, value := strings.ToLower(keys[0]), fields[i+2]
-		if len(keys) > 1 {
+		key, value := only, fields[i+2]
+		if only == "" {
 			// A key set with no '=' has no newline and no value.
 			key, value, _ = strings.Cut(value, "\n")
 		}
