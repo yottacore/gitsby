@@ -967,9 +967,7 @@ func TestConfigLoadBackslashes(t *testing.T) { // [dd2d9]
 	}
 }
 
-// A backslash value goes in as typed, since no quote kind reads a backslash as
-// an escape. The module quotes it only for its other characters. Every spelling
-// reads back as given.
+// A backslash value goes in as typed, since no quote kind reads a backslash as an escape. The module quotes it only for its other characters. Every spelling reads back as given.
 func TestBackslashValuesReadBack(t *testing.T) { // [ddcby]
 	cases := map[string]string{
 		`~\dev\tools`:     `~\dev\tools`,
@@ -993,13 +991,7 @@ func TestBackslashValuesReadBack(t *testing.T) { // [ddcby]
 		if got := readBack(t, file); got != "account: work\n\temail: a@x\n\tname: "+want+"\n" {
 			t.Errorf("%q: file:\n%q", in, got)
 		}
-		cfg := &config{values: map[string]string{}}
-		opt := defaultOptions()
-		opt.configFile, opt.configGiven = file, true
-		if err := cfg.load(opt); err != nil {
-			t.Fatalf("%q: load: %v", in, err)
-		}
-		wantValue(t, cfg, "work", "name", in)
+		wantValue(t, loadedFrom(t, file), "work", "name", in)
 	}
 }
 
