@@ -764,8 +764,7 @@ func TestTeaVersionReadsEnv(t *testing.T) { // [ddk62]
 	}
 }
 
-// tea falls back to GH_TOKEN and glab sends its token to whatever host it is
-// told, so a GitHub token handed on would go to somebody else's server.
+// tea falls back to GH_TOKEN and glab sends its token to whatever host it is told, so a GitHub token handed on would go to somebody else's server.
 func TestHostTokenEnvKeepsGitHubTokens(t *testing.T) { // [ddk63]
 	testGrant(t, "github.com", "tok_gh")
 	if gave := hostTokenEnv("tea", "GITEA_TOKEN", "GITEA_INSTANCE_URL"); gave || grantVar("tea", "GITEA_TOKEN") != "" {
@@ -825,8 +824,35 @@ func ghDecided(t *testing.T, host string, args []string, aliases map[string]stri
 	return a
 }
 
-// 'glab auth status' with no host walks every host glab knows, and gitlab.com
-// would see a token that belongs to another server.
+// glabDecided is ghDecided for raw glab and a grant of tok_fake, from no GITLAB_API_HOST or API_PROTOCOL.
+func glabDecided(t *testing.T, host string, args []string, aliases map[string]string) (a *app, gave bool, elsewhere string) {
+	t.Helper()
+	t.Setenv("GITLAB_API_HOST", "")
+	t.Setenv("API_PROTOCOL", "")
+	testGrant(t, host, "tok_fake")
+	a = newApp(newPrinter())
+	a.acct.credHost, a.acct.glabAliases = host, aliases
+	gave, elsewhere = a.glabTokenEnv(args)
+	return a, gave, elsewhere
+}
+
+// wantGlabWhy settles raw glab's token for args, and wants a reason with why in it, or the token when why is "".
+func wantGlabWhy(t *testing.T, host, args string, aliases map[string]string, why string) {
+	t.Helper()
+	a, gave, elsewhere := glabDecided(t, host, strings.Fields(args), aliases)
+	switch {
+	case elsewhere != "":
+		t.Errorf("%q: elsewhere %q, which only the words given set", args, elsewhere)
+	case why == "" && (!gave || a.acct.glabWhy != ""):
+		t.Errorf("%q: gave=%v why=%q, want the token", args, gave, a.acct.glabWhy)
+	case why != "" && (gave || !strings.Contains(a.acct.glabWhy, why)):
+		t.Errorf("%q: gave=%v why=%q, want no token and %q", args, gave, a.acct.glabWhy, why)
+	case !gave && grantVar("glab", "GITLAB_TOKEN") != "":
+		t.Errorf("%q: GITLAB_TOKEN granted with no token given", args)
+	}
+}
+
+// 'glab auth status' with no host walks every host glab knows, and gitlab.com would see a token that belongs to another server.
 func TestGlabScopeAuth(t *testing.T) { // [de9ja]
 	h := "gitlab.example.test"
 	for _, c := range []struct{ in, want string }{
@@ -1205,8 +1231,7 @@ func TestGlabNamedHostsMissed(t *testing.T) { // [dh15b]
 	}
 }
 
-// glab sends GITLAB_TOKEN to whatever host it's pointed at, so the token goes only
-// with the API pinned to the account's host, and not at all when pointed elsewhere.
+// glab sends GITLAB_TOKEN to whatever host it's pointed at, so the token goes only with the API pinned to the account's host, and not at all when pointed elsewhere.
 func TestGlabTokenEnvStaysHome(t *testing.T) { // [df4w5]
 	host := "gitlab.example.test"
 	for _, c := range []struct {
@@ -1549,8 +1574,7 @@ func TestServiceHost(t *testing.T) { // [de9k6]
 	}
 }
 
-// glab finds the repo only through a remote on GITLAB_HOST, so a remote on the
-// account host's ssh name gets that name there, and the API keeps the account host.
+// glab finds the repo only through a remote on GITLAB_HOST, so a remote on the account host's ssh name gets that name there, and the API keeps the account host.
 func TestGlabRemoteHost(t *testing.T) { // [dea3n]
 	for _, c := range []struct{ remote, host, wantHost, wantAPI string }{
 		{"ssh.gitlab.example.test", "gitlab.example.test", "https://ssh.gitlab.example.test", "gitlab.example.test"},
@@ -1688,10 +1712,12 @@ func TestGrantGoesOnlyToItsTool(t *testing.T) { // [dfjxb]
 	}
 }
 
-// The spawn sites, run: git gets the helper's variable and none of gh's or glab's,
-// also under remoteEnv, and gh gets its own.
+// The spawn sites, run: git gets the helper's variable and none of gh's or glab's, also under remoteEnv, and gh gets its own.
 func TestGrantReachesChildren(t *testing.T) { // [dfjxc]
 	show := `echo "ghe=${GH_ENTERPRISE_TOKEN:-} gl=${GITLAB_TOKEN:-} host=${GITSBY_GRANT_TOKEN:-}"`
+	for _, v := range []string{"GH_ENTERPRISE_TOKEN", "GITLAB_TOKEN"} {
+		t.Setenv(v, "") // the caller's own would read as the grant's
+	}
 	fakeTool(t, "git", show)
 	fakeTool(t, "gh", show)
 	testGrant(t, "ghe.example.test", "tok_grant")
@@ -3872,20 +3898,7 @@ func TestGlabAliasGetsNoToken(t *testing.T) { // [dgpzf]
 		{"-R a/b mr list", ""},
 		{"--version", ""},
 	} {
-		testGrant(t, host, "tok_gl")
-		a := newApp(newPrinter())
-		a.acct.credHost, a.acct.glabAliases = host, aliases
-		gave, elsewhere := a.glabTokenEnv(strings.Fields(c.args))
-		switch {
-		case elsewhere != "":
-			t.Errorf("%q: elsewhere %q, which only the words given set", c.args, elsewhere)
-		case c.why == "" && (!gave || a.acct.glabWhy != ""):
-			t.Errorf("%q: gave=%v why=%q, want the token", c.args, gave, a.acct.glabWhy)
-		case c.why != "" && (gave || !strings.Contains(a.acct.glabWhy, c.why)):
-			t.Errorf("%q: gave=%v why=%q, want no token and %q", c.args, gave, a.acct.glabWhy, c.why)
-		case !gave && grantVar("glab", "GITLAB_TOKEN") != "":
-			t.Errorf("%q: GITLAB_TOKEN granted with no token given", c.args)
-		}
+		wantGlabWhy(t, host, c.args, aliases, c.why)
 	}
 }
 
@@ -3908,10 +3921,7 @@ func TestGlabAliasListRead(t *testing.T) { // [dgpzj]
 	} {
 		t.Setenv("GLAB_FAIL", c.fail)
 		_ = os.Remove(count) // not there yet on the first case
-		testGrant(t, host, "tok_gl")
-		a := newApp(newPrinter())
-		a.acct.credHost = host
-		gave, _ := a.glabTokenEnv(strings.Fields(c.args))
+		a, gave, _ := glabDecided(t, host, strings.Fields(c.args), nil)
 		b, _ := os.ReadFile(count)
 		if gave != c.gave || strings.Count(string(b), "x") != c.starts {
 			t.Errorf("%q fail=%q: gave=%v why=%q, glab started %d times, want %v and %d", c.args, c.fail, gave, a.acct.glabWhy, strings.Count(string(b), "x"), c.gave, c.starts)
@@ -4032,13 +4042,10 @@ func TestGlabShellAliasRealGlab(t *testing.T) { // [dgpzh]
 		t.Fatalf("alias set: %s", out)
 	}
 	list := glabRun(nil, "alias", "list")
+	aliases, _ := parseGlabAliases(list, true)
 	host := "gitlab.walk.test"
 	for _, control := range []bool{false, true} {
-		testGrant(t, host, "tok_fake")
-		a := newApp(newPrinter())
-		a.acct.credHost = host
-		a.acct.glabAliases, _ = parseGlabAliases(list, true)
-		gave, _ := a.glabTokenEnv([]string{"z"})
+		_, gave, _ := glabDecided(t, host, []string{"z"}, aliases)
 		if !control && gave {
 			t.Errorf("raw glab z gave glab the token (alias list %q)", list)
 		}
@@ -4095,13 +4102,9 @@ func TestGlabPinnedHTTPSRealGlab(t *testing.T) { // [dgq5h]
 	if out := glabRun(nil, "config", "set", "-h", host, "api_protocol", "http"); strings.Contains(out, "rror") {
 		t.Fatalf("config set: %s", out)
 	}
-	t.Setenv("API_PROTOCOL", "")
-	t.Setenv("GITLAB_API_HOST", "")
 	for _, control := range []bool{false, true} {
-		testGrant(t, host, "tok_fake")
-		a := newApp(newPrinter())
-		a.acct.credHost = host
-		if gave, elsewhere := a.glabTokenEnv([]string{"api", "user"}); !gave {
+		a, gave, elsewhere := glabDecided(t, host, []string{"api", "user"}, nil)
+		if !gave {
 			t.Fatalf("raw glab api user got no token, elsewhere=%q why=%q", elsewhere, a.acct.glabWhy)
 		}
 		extra := grantEnv("glab", "api", "user")
@@ -4205,16 +4208,7 @@ func TestGlabShellAliasReadsEveryPart(t *testing.T) { // [dgq06]
 		{"alist", ""},
 		{"cmt", ""},
 	} {
-		testGrant(t, host, "tok_gl")
-		a := newApp(newPrinter())
-		a.acct.credHost, a.acct.glabAliases = host, aliases
-		gave, _ := a.glabTokenEnv(strings.Fields(c.args))
-		switch {
-		case c.why == "" && (!gave || a.acct.glabWhy != ""):
-			t.Errorf("%q: gave=%v why=%q, want the token", c.args, gave, a.acct.glabWhy)
-		case c.why != "" && (gave || !strings.Contains(a.acct.glabWhy, c.why)):
-			t.Errorf("%q: gave=%v why=%q, want no token and %q", c.args, gave, a.acct.glabWhy, c.why)
-		}
+		wantGlabWhy(t, host, c.args, aliases, c.why)
 	}
 }
 
@@ -4288,19 +4282,14 @@ func TestGlabReleaseDownloadRealGlab(t *testing.T) { // [dgq94]
 	}
 	host := strings.TrimPrefix(home.URL, "https://")
 	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "GLAB_CONFIG_DIR=" + dir, "GLAB_CHECK_UPDATE=false", "SSL_CERT_FILE=" + cert, "NO_PROXY=127.0.0.1", "HTTPS_PROXY=http://127.0.0.1:1", "HTTP_PROXY=http://127.0.0.1:1", "DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent"}
-	t.Setenv("API_PROTOCOL", "")
-	t.Setenv("GITLAB_API_HOST", "")
 	args := []string{"release", "download", "v1", "-R", home.URL + "/g/p"}
 	// The control runs it in the environment raw glab gives any other command, which is what release download got before.
 	for _, control := range []bool{true, false} {
-		testGrant(t, host, "tok_fake")
-		a := newApp(newPrinter())
-		a.acct.credHost = host
 		asked := args
 		if control {
 			asked = []string{"release", "view", "v1", "-R", home.URL + "/g/p"}
 		}
-		gave, elsewhere := a.glabTokenEnv(asked)
+		a, gave, elsewhere := glabDecided(t, host, asked, nil)
 		if gave != control || elsewhere != "" {
 			t.Errorf("control=%v: gave=%v elsewhere=%q why=%q", control, gave, elsewhere, a.acct.glabWhy)
 		}
@@ -4406,20 +4395,7 @@ func TestGlabRedirectRoutes(t *testing.T) { // [dgqce]
 		{"repo archive g/p", ""},
 		{"release view v1", ""},
 	} {
-		testGrant(t, host, "tok_gl")
-		a := newApp(newPrinter())
-		a.acct.credHost, a.acct.glabAliases = host, aliases
-		gave, elsewhere := a.glabTokenEnv(strings.Fields(c.args))
-		switch {
-		case elsewhere != "":
-			t.Errorf("%q: elsewhere %q", c.args, elsewhere)
-		case c.why == "" && (!gave || a.acct.glabWhy != ""):
-			t.Errorf("%q: gave=%v why=%q, want the token", c.args, gave, a.acct.glabWhy)
-		case c.why != "" && (gave || !strings.Contains(a.acct.glabWhy, c.why)):
-			t.Errorf("%q: gave=%v why=%q, want no token and %q", c.args, gave, a.acct.glabWhy, c.why)
-		case !gave && grantVar("glab", "GITLAB_TOKEN") != "":
-			t.Errorf("%q: GITLAB_TOKEN granted with no token given", c.args)
-		}
+		wantGlabWhy(t, host, c.args, aliases, c.why)
 	}
 }
 
@@ -4454,22 +4430,17 @@ func TestGlabRedirectRealGlab(t *testing.T) { // [dgqcf]
 	}
 	host := strings.TrimPrefix(home.URL, "https://")
 	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "GLAB_CONFIG_DIR=" + dir, "GLAB_CHECK_UPDATE=false", "SSL_CERT_FILE=" + cert, "NO_PROXY=127.0.0.1", "HTTPS_PROXY=http://127.0.0.1:1", "HTTP_PROXY=http://127.0.0.1:1", "DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent"}
-	t.Setenv("API_PROTOCOL", "")
-	t.Setenv("GITLAB_API_HOST", "")
 	for _, args := range [][]string{
 		{"api", "projects/1/releases/v1/downloads/a.bin"},
 		{"job", "artifact", "main", "build", "-R", home.URL + "/g/p"},
 	} {
 		// The control runs it in the environment raw glab gives a command that keeps the token, which is what these got before.
 		for _, control := range []bool{true, false} {
-			testGrant(t, host, "tok_fake")
-			a := newApp(newPrinter())
-			a.acct.credHost = host
 			asked := args
 			if control {
 				asked = []string{"api", "user"}
 			}
-			gave, elsewhere := a.glabTokenEnv(asked)
+			a, gave, elsewhere := glabDecided(t, host, asked, nil)
 			if gave != control || elsewhere != "" {
 				t.Errorf("%q control=%v: gave=%v elsewhere=%q why=%q", args, control, gave, elsewhere, a.acct.glabWhy)
 			}
