@@ -394,16 +394,6 @@ func dirEmpty(p string) bool {
 	return err != nil || len(entries) == 0
 }
 
-func isReadableFile(p string) bool {
-	f, err := os.Open(p)
-	if err != nil {
-		return false
-	}
-	// Opened only to probe readability; nothing was written, so Close has nothing to say.
-	_ = f.Close()
-	return true
-}
-
 // candidateState is what is at one place an accounts file can live. Kept apart
 // because "nothing there" and "something there that can't be read" call for
 // opposite answers from a command that would create the file.
@@ -443,14 +433,12 @@ func probeConfigCandidate(p string) (candidateState, os.FileInfo, error) {
 	return candidateUsable, fi, nil
 }
 
-// nothingThere is a lookup failure that proves the absence. Anything else, a folder
-// that can't be searched most often, leaves a file there as likely as not.
+// nothingThere is a lookup failure that proves the absence. Anything else, a folder that can't be searched most often, leaves a file there as likely as not.
 func nothingThere(err error) bool {
 	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 }
 
-// readsThrough reads a file to the end and drops the bytes. An open proves less than
-// it looks: some files open and then fail on the first read.
+// readsThrough reads a file to the end and drops the bytes. An open proves less than it looks: some files open and then fail on the first read, and a folder opens too.
 func readsThrough(p string) error {
 	f, err := os.Open(p)
 	if err != nil {

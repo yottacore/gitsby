@@ -206,7 +206,7 @@ func TestRemoteReachesEndWithWindowsOwnSSH(t *testing.T) { // [dfkxx]
 		t.Skip("Windows' own OpenSSH")
 	}
 	winSSH := filepath.ToSlash(filepath.Join(os.Getenv("SystemRoot"), "System32", "OpenSSH", "ssh.exe"))
-	if !isReadableFile(winSSH) || !inPath("ssh") {
+	if readsThrough(winSSH) != nil || !inPath("ssh") {
 		t.Skip("no Windows OpenSSH at " + winSSH)
 	}
 	unsetEnv(t, "GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT")
