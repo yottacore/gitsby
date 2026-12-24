@@ -167,15 +167,8 @@ func helpFor(argv []string) []string {
 		return nil
 	}
 	if len(words) == 1 {
-		switch strings.ToLower(words[0]) {
-		case "repo", "repository":
-			return nounHelp("repo")
-		case "br", "branch":
-			return nounHelp("br")
-		case "account", "acct":
-			return nounHelp("account")
-		case "pr":
-			return nounHelp("pr")
+		if noun := nounOf(words[0]); noun != "" {
+			return nounHelp(noun)
 		}
 	}
 	cmd := command{name: words[0]}

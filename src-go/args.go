@@ -208,26 +208,38 @@ func twoMessages(what, typed, flag string) error {
 	return usagef("Two %ss given: '%s', and -m '%s'. Give one.", what, typed, flag)
 }
 
+// nounOf is the noun a word names, by its own name or its other spelling, or "" for any other word.
+func nounOf(word string) string {
+	switch word = strings.ToLower(word); word {
+	case "repository":
+		return "repo"
+	case "branch":
+		return "br"
+	case "acct":
+		return "account"
+	case "repo", "br", "account", "pr":
+		return word
+	}
+	return ""
+}
+
 // collapseCommand folds '<noun> <verb>' to one internal token and shifts the positionals down, so everything downstream deals with a single flat name. No real command has a hyphen, so rejecting one keeps the tokens untypeable.
 func collapseCommand(cmd command) (command, error) {
 	cmd.name = strings.ToLower(cmd.name)
 	if strings.Contains(cmd.name, "-") {
 		return cmd, usagef("Unknown command '%s'. Run '%s' with no arguments for a list.", cmd.name, meName)
 	}
-	// The one prefix ladder in the tool, since this is the command typed all day. Don't
-	// spread it. 'update' is the 2.1.0 name; 'pull' is safe, since the bare pull is
-	// gone.
+	// The one prefix ladder in the tool, since this is the command typed all day. Don't spread it. 'update' is the 2.1.0 name; 'pull' is safe, since the bare pull is gone.
 	switch cmd.name {
 	case "update", "pull", "pullc", "pullco", "pullcom", "pullcomm", "pullcommi", "pullcommit":
 		cmd.name = "pullcom"
-	// 'identity' is the name this command was born with, and 'who' is the question
-	// shortened. Both permanent: a spelling that ever worked has to keep working.
+	// 'identity' is the name this command was born with, and 'who' is the question shortened. Both permanent: a spelling that ever worked has to keep working.
 	case "who", "identity":
 		cmd.name = "whoami"
 	}
 	shift := true
-	switch cmd.name {
-	case "repo", "repository":
+	switch nounOf(cmd.name) {
+	case "repo":
 		switch strings.ToLower(cmd.arg) {
 		case "clone":
 			cmd.name = "repo-clone"
@@ -256,7 +268,7 @@ func collapseCommand(cmd command) (command, error) {
 		default:
 			return cmd, usagef("Unknown 'pr' subcommand '%s'. One of: list, create, ok, or a pull request number.", cmd.arg)
 		}
-	case "account", "acct":
+	case "account":
 		switch strings.ToLower(cmd.arg) {
 		case "", "list", "show":
 			cmd.name = "account-list"
@@ -269,7 +281,7 @@ func collapseCommand(cmd command) (command, error) {
 		default:
 			return cmd, usagef("Unknown 'account' subcommand '%s'. One of: list, set, unset, apply.", cmd.arg)
 		}
-	case "br", "branch":
+	case "br":
 		switch strings.ToLower(cmd.arg) {
 		case "", "list":
 			cmd.name = "br-list"
