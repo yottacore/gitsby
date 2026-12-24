@@ -97,49 +97,10 @@ func (a *app) preview(what string) {
 	case "repo-url":
 		a.out.clean(planPad + "git remote set-url origin " + a.respelledURL(a.cmd.arg))
 	case "account-set", "account-unset":
-		// Names the file and both versions of the line, because this is the one
-		// command that edits the accounts file for you - and a config file you did
-		// not type yourself is only trustworthy if it showed you the edit first.
-		// Settled before the plan, so a refusal never prints as one.
-		t := a.set
-		if t.unset {
+		if a.set.unset {
 			a.previewUnset()
-			return
-		}
-		switch {
-		case t.creates:
-			a.out.clean(planPad + "create " + nativePath(t.file))
-		case t.converts:
-			// The whole file changes shape, so no line number: the one it has now
-			// is not the one the key ends up on.
-			a.out.clean(planPad + "rewrite " + nativePath(t.file) + " in the current layout - it is in the old flat one")
-		case t.lineNum > 0:
-			a.out.clean(planPad + "edit " + nativePath(t.file) + ", line " + strconv.Itoa(t.lineNum))
-		default:
-			a.out.clean(planPad + "edit " + nativePath(t.file))
-		}
-		if t.exists {
-			was, becomes := t.oldLine, t.newLine
-			if was == "" {
-				was = t.field + ": " + t.old
-			}
-			if becomes == "" {
-				becomes = t.field + ": " + shclValue(t.value)
-			}
-			a.out.clean(planPad + "  was:     " + was)
-			a.out.clean(planPad + "  becomes: " + becomes)
 		} else {
-			a.out.clean(planPad + "  add:     " + t.disp + "." + t.field + ": " + shclValue(t.value))
-		}
-		for _, g := range t.folded {
-			if t.converts {
-				a.out.clean(planPad + "  remove:  " + g.text)
-			} else {
-				a.out.clean(planPad + "  remove:  line " + strconv.Itoa(g.num) + ", " + g.text)
-			}
-		}
-		if t.reshapes {
-			a.out.clean(planPad + "  also:    the rest of the file comes out in the layout every save writes (tabs, lower-case keys)")
+			a.previewSet()
 		}
 	case "account-apply":
 		// Names every file and every condition, because this is the one command
@@ -188,37 +149,77 @@ func (a *app) preview(what string) {
 	}
 }
 
-// previewUnset lists every line 'account unset' takes out, its comments and the
-// lines under it included. One line puts its number in the header, the way a set
-// does; several number each their own. A rewrite has no numbers to give. Lines
-// the save puts in come last, unnumbered, since their numbers are the new file's.
+// previewSet names the file and both versions of the line, because this is the one command that edits the accounts file for you - and a config file you did not type yourself is only trustworthy if it showed you the edit first. Settled before the plan, so a refusal never prints as one.
+func (a *app) previewSet() {
+	t := a.set
+	if t.creates {
+		a.out.clean(planPad + "create " + nativePath(t.file))
+	} else {
+		a.previewEdit(t.lineNum)
+	}
+	if t.exists {
+		was, becomes := t.oldLine, t.newLine
+		if was == "" {
+			was = t.field + ": " + t.old
+		}
+		if becomes == "" {
+			becomes = t.field + ": " + shclValue(t.value)
+		}
+		a.out.clean(planPad + "  was:     " + was)
+		a.out.clean(planPad + "  becomes: " + becomes)
+	} else {
+		a.out.clean(planPad + "  add:     " + t.disp + "." + t.field + ": " + shclValue(t.value))
+	}
+	a.previewGone(t.folded, !t.converts)
+	a.previewReshape()
+}
+
+// previewEdit is the plan's line for the accounts file being changed. A rewrite moves every line, so it gives no line number, and num is 0 where the lines below give their own.
+func (a *app) previewEdit(num int) {
+	line := "edit " + nativePath(a.set.file)
+	switch {
+	case a.set.converts:
+		line = "rewrite " + nativePath(a.set.file) + " in the current layout - it is in the old flat one"
+	case num > 0:
+		line += ", line " + strconv.Itoa(num)
+	}
+	a.out.clean(planPad + line)
+}
+
+func (a *app) previewGone(gone []goneLine, numbered bool) {
+	for _, g := range gone {
+		at := ""
+		if numbered {
+			at = "line " + strconv.Itoa(g.num) + ", "
+		}
+		a.out.clean(planPad + "  remove:  " + at + g.text)
+	}
+}
+
+func (a *app) previewReshape() {
+	if a.set.reshapes {
+		a.out.clean(planPad + "  also:    the rest of the file comes out in the layout every save writes (tabs, lower-case keys)")
+	}
+}
+
+// previewUnset lists every line 'account unset' takes out, its comments and the lines under it included. One line puts its number in the header, the way a set does; several number each their own. A rewrite has no numbers to give. Lines the save puts in come last, unnumbered, since their numbers are the new file's.
 func (a *app) previewUnset() {
 	t := a.set
-	numbered := !t.converts && len(t.gone) > 0 && t.gone[0].num > 0 && (len(t.gone) > 1 || len(t.added) > 0)
-	switch {
-	case t.converts:
-		a.out.clean(planPad + "rewrite " + nativePath(t.file) + " in the current layout - it is in the old flat one")
-	case len(t.gone) == 1 && len(t.added) == 0 && t.gone[0].num > 0:
-		a.out.clean(planPad + "edit " + nativePath(t.file) + ", line " + strconv.Itoa(t.gone[0].num))
-	default:
-		a.out.clean(planPad + "edit " + nativePath(t.file))
+	numbered := !t.converts && len(t.gone) > 0 && t.gone[0].num > 0
+	only := numbered && len(t.gone) == 1 && len(t.added) == 0
+	num := 0
+	if only {
+		num = t.gone[0].num
 	}
-	for _, g := range t.gone {
-		if numbered {
-			a.out.clean(planPad + "  remove:  line " + strconv.Itoa(g.num) + ", " + g.text)
-		} else {
-			a.out.clean(planPad + "  remove:  " + g.text)
-		}
-	}
+	a.previewEdit(num)
+	a.previewGone(t.gone, numbered && !only)
 	for _, g := range t.added {
 		a.out.clean(planPad + "  add:     " + g.text)
 	}
 	if t.unlisted {
 		a.out.clean(planPad + "  also:    the save may change other lines too; too much differs to list them")
 	}
-	if t.reshapes {
-		a.out.clean(planPad + "  also:    the rest of the file comes out in the layout every save writes (tabs, lower-case keys)")
-	}
+	a.previewReshape()
 }
 
 // previewNewBranch is br create and br hotfix - the same recipe off a different
