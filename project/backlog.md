@@ -33,6 +33,19 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- A `pathContains` rule that can never match isn't pointed out
+	- ID: 2026122320082504
+	- Type: Enhancement
+	- Status: Queued
+	- Target version: Post-v3.0.0
+	- Priority|Severity: Low
+	- Opened: 20261223-200825
+	- Opened by:
+	- Progress log:
+		- `pathContains: ~/dev` and `./dev` are listed by `account list` like any other rule and match nothing, since neither a `~` nor a `.` is expanded there.
+		- A `path` rule for a missing folder already gets a note, so this one could get the same kind.
+	- Origin: Style and performance pass 20261223, area 9.
+
 - `git remote get-url origin` runs again after every step
 	- ID: 2026122318105627
 	- Type: Enhancement
