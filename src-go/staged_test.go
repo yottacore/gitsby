@@ -237,3 +237,25 @@ func TestStagedRefusesWhenGitCannotSay(t *testing.T) { // [dh1kn]
 	}
 	try("Couldn't tell whether 'git checkout dev' would overwrite edits here")
 }
+
+// On a branch with no commit yet there's no HEAD to compare, but git still checks dev out and brings the staged file along.
+func TestStagedCreateFromUnbornBranch(t *testing.T) { // [dh1m3]
+	clone := stagedRepo(t, func(clone string) {
+		putFile(t, clone, "b.txt", "theirs\n")
+		gittest.Git(t, clone, "add", "b.txt")
+	})
+	gittest.Git(t, clone, "branch", "-q", "-D", "main")
+	gittest.Git(t, clone, "switch", "-q", "--orphan", "main")
+	putFile(t, clone, "n.txt", "ours\n")
+	gittest.Git(t, clone, "add", "n.txt")
+	p, _, _ := testPrinter()
+	if err := run(p, []string{"br", "create", "zed", "--staged", "-q"}); err != nil {
+		t.Fatalf("br create --staged: %v", err)
+	}
+	if got := strings.TrimSpace(gittest.Git(t, clone, "status", "--porcelain")); got != "A  n.txt" {
+		t.Errorf("status = %q, want n.txt still staged", got)
+	}
+	if got := strings.TrimSpace(gittest.Git(t, clone, "branch", "--show-current")); got != "zed" {
+		t.Errorf("on %q, want zed", got)
+	}
+}
