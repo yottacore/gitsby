@@ -12,7 +12,6 @@ package main
 
 import (
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -533,75 +532,27 @@ func (c *config) load(o options) error {
 	}
 	// Only once read: a file recorded with no document behind it crashed the edit.
 	c.file, c.raw = file, string(data)
-	// A Windows editor's byte-order mark, or the first key reads as unknown under a name
-	// that looks valid.
-	text := strings.TrimPrefix(string(data), utf8BOM)
-	if isFlatConfig(text) {
-		// A v2.1.0 file is converted the way a 2.x one is. Read as it is where
-		// that can't be done, or where a line is not one v2.1.0 could read.
-		if wholeFlat(text) {
-			converted := flatToSHCL(text)
-			c.migration = &formatMigration{kind: oldFlat}
-			// Kept flat where any setting would read differently converted, such as a byte that isn't UTF-8.
-			if bad := flatReadingDiffers(text, converted); bad > 0 {
-				c.migration.why = fmt.Sprintf("line %d reads one way in the old format and another in the new", bad)
-				c.migration.fix = fmt.Sprintf("Retype the value on line %d, then run this again.", bad)
-			} else {
-				replaceOldFormat(file, string(data), converted, c.migration)
-			}
-			if c.migration.done {
-				c.raw = converted
-				// Only Strict can fail: Standard skips and diagnoses a bad line, keeping the rest.
-				doc, _ := shcl.ParseKeepLines(converted, shcl.Standard)
-				c.loadDoc(converted, doc)
-				return nil
-			}
+	// A Windows editor's byte-order mark, or the first key reads as unknown under a name that looks valid.
+	bare := strings.TrimPrefix(c.raw, utf8BOM)
+	var text string
+	if isFlatConfig(bare) {
+		if !c.convertFlat(bare) {
+			c.flat = true
+			c.loadFlat(bare)
+			return nil
 		}
-		c.flat = true
-		c.loadFlat(text)
-		return nil
+		text = c.raw
+	} else {
+		text = c.convertOld()
 	}
-	if v, ok := shcl.FormatVersion(text); ok && v > shcl.FormatMajor {
-		// Read by this build's rules, which is all it has, and never rewritten: the
-		// module refuses the save, and nothing here may write it some other way.
-		c.newer = v
-	} else if from := oldFormat(text); from > 0 {
-		converted, m, kept := convert2x(string(data))
-		c.migration = &formatMigration{kind: oldMajor, from: from, changed: changedLines(string(data), m.Text), lost: m.Lost}
-		if kept.line > 0 {
-			c.migration.why, c.migration.fix = kept.notes()
-			c.migration.readNew = true
-		} else {
-			replaceOldFormat(file, string(data), converted, c.migration)
-		}
-		if c.migration.done {
-			c.raw = converted
-		}
-		// Read as converted either way, so the values are the ones the file meant.
-		data = []byte(converted)
-	} else if fi, err := os.Stat(file); err == nil && fromOldPin(fi.ModTime()) {
-		// A Format 3 file last written while the earlier module was in use is
-		// from it, and its double-quoted escapes v3 reads as text. The time is
-		// read before anything writes the file, since a write moves it.
-		if converted, n := oldPinRespelled(string(data)); n > 0 {
-			c.migration = &formatMigration{kind: oldPinned, changed: n}
-			replaceOldFormat(file, string(data), converted, c.migration)
-			if c.migration.done {
-				c.raw = converted
-			}
-			data = []byte(converted)
-		}
-	}
-	// The whole file, mark and all: the module takes the mark off for the read and
-	// keeps the text, so 'account set' writes back every line it didn't edit.
+	// The whole file, mark and all: the module takes the mark off for the read and keeps the text, so 'account set' writes back every line it didn't edit.
 	// Only Strict can fail: Standard skips and diagnoses a bad line, keeping the rest.
-	doc, _ := shcl.ParseKeepLines(string(data), shcl.Standard)
-	c.loadDoc(string(data), doc)
+	doc, _ := shcl.ParseKeepLines(text, shcl.Standard)
+	c.loadDoc(text, doc)
 	return nil
 }
 
-// flatLine is one line of the old layout, read the one way all three of its
-// readers need: the load, the conversion, and the conversion's look ahead.
+// flatLine is one line of the old layout, read the one way every reader of it needs.
 type flatLine struct {
 	text    string // the line without its indent
 	note    bool   // blank, or a comment
