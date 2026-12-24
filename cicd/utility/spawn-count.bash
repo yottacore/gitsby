@@ -315,8 +315,8 @@ fMeasure "[dbftm] br switch"                           24 pipe repo        -q --
 fMeasure "[df37t] br merge"                             38 pipe feature     -q --no-fetch br merge
 fMeasure "[df37v] br merge with a fetch"                48 pipe feature     -q br merge
 fMeasure "[df37w] br switch of a staged change"         33 pipe staged      -q --no-fetch --staged br switch dev
-fMeasure "[dbftn] br prune"                            25 pipe repo        -q --no-fetch br prune
-fMeasure "[deytk] br prune of five branches"           25 pipe prune5      -q --no-fetch br prune
+fMeasure "[dbftn] br prune"                            23 pipe repo        -q --no-fetch br prune
+fMeasure "[deytk] br prune of five branches"           23 pipe prune5      -q --no-fetch br prune
 fMeasure "[ddf4z] status with a fetch"                 14 tty  repo        status
 fMeasure "[ddf50] status in an account folder"         15 tty  acct-ssh    --no-fetch status
 fMeasure "[ddf51] whoami in an account folder"         13 tty  acct-ssh    --no-fetch whoami
@@ -452,3 +452,4 @@ TZ=UTC0 gfs_rotate "${countDir}" spawn tsv >/dev/null 2>&1 || true
 ##		- 20261223 JC: Whether HEAD has a commit comes from the refs already read. 1 off each of pullcom, br switch, br merge, br prune and pr create.
 ##		- 20261223 JC: The repo's own name and email come on the account read. 1 off each run in an account's folder.
 ##		- 20261223 JC: The upstream, and the counts of a level branch, come from the branch list where the run has it. 1 to 4 off each of status, pullcom, br switch, br merge, br prune and pr create.
+##		- 20261223 JC: One read of the target where both copies of it are level, and one for the branches here and on origin. br prune 25 -> 23, both rows.

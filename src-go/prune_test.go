@@ -14,9 +14,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/yottacore/gitsby/internal/kit/gittest"
 )
 
 func TestParseOriginHeads(t *testing.T) { // [dcmhn]
@@ -125,10 +128,10 @@ func checkBatches(t *testing.T, name string, got []leaseBatch, tested map[string
 }
 
 func TestOriginTips(t *testing.T) { // [dcmhr]
-	got := originTips([]string{"a1 refs/remotes/origin/foo", "b2 refs/remotes/origin/feature/x", "c3 refs/heads/foo", "nospace", ""})
+	got := tipsUnder("refs/remotes/origin/", []string{"a1 refs/remotes/origin/foo", "b2 refs/remotes/origin/feature/x", "c3 refs/heads/foo", "nospace", ""})
 	want := map[string]string{"foo": "a1", "feature/x": "b2"}
 	if !reflect.DeepEqual(got, want) {
-		t.Errorf("originTips = %q, want %q", got, want)
+		t.Errorf("tipsUnder = %q, want %q", got, want)
 	}
 }
 
@@ -363,4 +366,42 @@ func TestLeaseDeleteLine(t *testing.T) { // [dcnmp]
 	if got, want := leaseDeleteLine("a$b", "0f", "linux"), "git push '--force-with-lease=refs/heads/a$b:0f' origin --delete 'refs/heads/a$b'"; got != want {
 		t.Errorf("leaseDeleteLine = %s, want %s", got, want)
 	}
+}
+
+// The survey asks origin's target alone when both copies are at one commit, and both when they aren't, since a branch can be merged into only one of them.
+func TestPruneSurveyTargets(t *testing.T) { // [dh1gf]
+	_, clone := gittest.Repo(t)
+	merged := func(branch, into string) {
+		gittest.Git(t, clone, "checkout", "-q", "-b", branch, into)
+		gittest.Git(t, clone, "commit", "-q", "--allow-empty", "-m", branch)
+		gittest.Git(t, clone, "push", "-q", "origin", branch)
+		gittest.Git(t, clone, "checkout", "-q", into)
+		gittest.Git(t, clone, "merge", "-q", "--no-ff", "-m", "merge "+branch, branch)
+	}
+	merged("both", "main")
+	gittest.Git(t, clone, "push", "-q", "origin", "main")
+	gittest.Git(t, clone, "checkout", "-q", "-b", "open")
+	gittest.Git(t, clone, "commit", "-q", "--allow-empty", "-m", "open")
+	gittest.Git(t, clone, "checkout", "-q", "main")
+	t.Chdir(clone)
+	const here, onOrigin = "refs/heads/main", "refs/remotes/origin/main"
+	check := func(name string, asked, local, remote []string) {
+		t.Helper()
+		a := newApp(newPrinter())
+		if err := a.resolvePrune(); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(a.prune.targetRefs, asked) || !slices.Equal(a.prune.local, local) || !slices.Equal(a.prune.remote, remote) || !slices.Equal(a.prune.keep, []string{"open"}) {
+			t.Errorf("%s: asked %q, local %q, remote %q, keep %q; want %q, %q, %q, [open]", name, a.prune.targetRefs, a.prune.local, a.prune.remote, a.prune.keep, asked, local, remote)
+		}
+	}
+	check("level", []string{onOrigin}, []string{"both"}, []string{"both"})
+	merged("here", "main")
+	check("local ahead", []string{here, onOrigin}, []string{"both", "here"}, []string{"both"})
+	gittest.Git(t, clone, "push", "-q", "origin", "main")
+	gittest.Git(t, clone, "reset", "-q", "--hard", "main~1")
+	check("origin ahead", []string{here, onOrigin}, []string{"both", "here"}, []string{"both", "here"})
+	gittest.Git(t, clone, "reset", "-q", "--hard", onOrigin)
+	gittest.Git(t, clone, "update-ref", "-d", onOrigin)
+	check("none on origin", []string{here}, []string{"both", "here"}, nil)
 }
