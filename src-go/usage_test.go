@@ -95,6 +95,8 @@ func TestHelpForEveryCommand(t *testing.T) { // [df4f1]
 		"-q update -h":         "Syntax: " + meName + " pullcom [message]",
 		"repo --help":          "Syntax: " + meName + " repo <clone",
 		"branch -h":            "Syntax: " + meName + " br [",
+		"repository -h":        "Syntax: " + meName + " repo <clone",
+		"acct --help":          "Syntax: " + meName + " account",
 		"sync --direct --help": "--direct",
 		"br switch --help":     "--config, --direct, --staged, -m.",
 	} {
