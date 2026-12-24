@@ -8,7 +8,9 @@
 package main
 
 import (
+	"bytes"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -118,5 +120,66 @@ func TestProbeRemoteDashLedURL(t *testing.T) { // [dfg17]
 	}
 	if pathExists(filepath.Join(clone, "PWNED")) {
 		t.Error("ls-remote ran the upload-pack the url named")
+	}
+}
+
+// git translates the lines that say a repo is missing, and lsRemoteFailure knows only the English ones, so under another locale a missing repo read as no answer.
+func TestProbeRemoteReadsGitInEnglish(t *testing.T) { // [dh1bt]
+	log := filepath.Join(t.TempDir(), "locale")
+	fakeTool(t, "git", `[ "$1" != ls-remote ] || echo "$LC_ALL" > '`+log+`'
+[ "$LC_ALL" = C ] && echo "fatal: repository '$3' not found" >&2 || echo "fatal: Repository '$3' nicht gefunden" >&2
+exit 128`)
+	t.Setenv("LC_ALL", "de_DE.UTF-8")
+	state, reason := newApp(newPrinter()).probeRemote("https://git.example.test/o/r.git")
+	if state != repoMissing {
+		t.Errorf("got %v, %q, want it read as missing", state, reason)
+	}
+	if data, err := os.ReadFile(log); err != nil || strings.TrimSpace(string(data)) != "C" {
+		t.Errorf("ls-remote ran under LC_ALL=%q (%v), want C", data, err)
+	}
+}
+
+// The plan for a first publish left the list out, or called the folder empty, when git couldn't make it.
+func TestPublishListSaysWhenGitCannotList(t *testing.T) { // [dh1by]
+	gittest.Isolate(t)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	shown := func(show func(a *app)) string {
+		var out bytes.Buffer
+		show(newApp(&printer{out: &out, err: &out}))
+		return out.String()
+	}
+	if got := shown((*app).showFilesToPublish); !strings.Contains(got, "(nothing - the directory is empty") {
+		t.Errorf("empty folder: got %q, want it called empty", got)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := shown((*app).showFilesToPublish); !strings.Contains(got, "\n    a.txt\n") {
+		t.Errorf("one file: got %q, want it listed", got)
+	}
+	t.Run("no temp folder", func(t *testing.T) {
+		for _, name := range []string{"TMPDIR", "TMP", "TEMP"} {
+			t.Setenv(name, filepath.Join(dir, "gone"))
+		}
+		if got := shown((*app).showFilesToPublish); !strings.Contains(got, "Files to publish:\n    (unknown - couldn't list them: ") {
+			t.Errorf("got %q, want the unknown line", got)
+		}
+	})
+	// One git that fails every list, and one that fails only the second of the 2 a repo's tree takes.
+	for _, only := range []string{"", "--cached"} {
+		t.Run("ls-files "+only+" fails", func(t *testing.T) {
+			fakeTool(t, "git", `case "$*" in "ls-files"*"`+only+`"*) echo "fatal: no list today" >&2; exit 128 ;; esac`)
+			const want = "    (unknown - couldn't list them: fatal: no list today)\n"
+			if got := shown((*app).showTreeToPublish); !strings.Contains(got, want) {
+				t.Errorf("a repo's tree: got %q, want %q", got, want)
+			}
+			if only != "" {
+				return
+			}
+			if got := shown((*app).showFilesToPublish); !strings.Contains(got, want) {
+				t.Errorf("a plain folder: got %q, want %q", got, want)
+			}
+		})
 	}
 }

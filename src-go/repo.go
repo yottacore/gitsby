@@ -12,6 +12,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -50,22 +51,12 @@ var ownerNameRE = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 // for no repo.
 var lsRemoteAbsentRE = regexp.MustCompile(`does not appear to be a git repository|Repository not found\.|(?m:^fatal: repository '.*' not found$)|could not read (?:Username|Password) for '|Authentication failed for '`)
 
-// isLocalPath: a remote that is a directory on this machine, rather than
-// something to connect to.
+// isLocalPath: a remote that is a directory on this machine, rather than something to connect to.
 func isLocalPath(url string) bool {
 	if url == "" {
 		return false
 	}
-	if isDrivePath(url) { // a Windows drive path is not 'host:path'
-		return true
-	}
-	if strings.Contains(url, "://") {
-		return false
-	}
-	if strings.Index(url, ":") >= 1 { // scp-like host:path, with or without a user
-		return false
-	}
-	return true
+	return isDrivePath(url) || (!strings.Contains(url, "://") && scpHostEnd(url) < 0)
 }
 
 // sameRemote: whether 2 remote URLs name the same place. git stores a local path in the
@@ -83,14 +74,12 @@ func sameRemote(a, b string) bool {
 	return canonPath(a) == canonPath(b)
 }
 
-// probeRemote is one round trip: does the remote exist, and does it have history? Under
-// remoteEnv. Missing only when git's words say the host said no; else unknown, with
-// git's reason.
+// probeRemote is one round trip: does the remote exist, and does it have history? Under remoteEnv. Missing only when git's words say the host said no; else unknown, with git's reason.
 func (a *app) probeRemote(url string) (repoExistence, string) {
-	// '--': a dash-led url is an option to git. The parser refuses one too, which
-	// stopped being enough once '--' ended gitsby's own options.
+	// '--': a dash-led url is an option to git. The parser refuses one too, which stopped being enough once '--' ended gitsby's own options.
 	probe := toolCmd("git", "ls-remote", "--", url)
-	probe.Env = a.remoteEnv()
+	// LC_ALL=C so lsRemoteFailure can read what it said.
+	probe.Env = append(slices.Clip(a.remoteEnv()), "LC_ALL=C")
 	said := newErrSink()
 	defer said.close()
 	probe.Stderr = said.writer()
@@ -104,10 +93,7 @@ func (a *app) probeRemote(url string) (repoExistence, string) {
 	return repoEmpty, ""
 }
 
-// lsRemoteFailure reads why ls-remote failed. Only git's wording for a host that
-// answered no counts as missing: a network that is down, a host key ssh refused
-// and a git that never started are all "couldn't tell", and the reason goes back
-// to the reader.
+// lsRemoteFailure reads why ls-remote failed. Only git's wording for a host that answered no counts as missing: a network that is down, a host key ssh refused and a git that never started are all "couldn't tell", and the reason goes back to the reader.
 func lsRemoteFailure(said string, err error) (repoExistence, string) {
 	// Joined after splitLines, so a CRLF answer still meets the '$' anchor.
 	lines := splitLines(said)
@@ -165,12 +151,7 @@ func ghRepoState(target string) (repoExistence, string) {
 	if strings.Contains(said, "Could not resolve to a Repository") || strings.Contains(said, "404") {
 		return repoMissing, ""
 	}
-	for _, line := range splitLines(said) {
-		if line != "" {
-			return repoUnknown, line
-		}
-	}
-	return repoUnknown, "gh gave no reason"
+	return repoUnknown, cmp.Or(firstLine(said), "gh gave no reason")
 }
 
 // settleRepoURL refuses a bad argument or an unconvertible remote before a plan
@@ -447,8 +428,7 @@ func (a *app) cmdClone() error {
 // named dev over origin's branch and leaves HEAD detached.
 var cloneDevArgs = []string{"checkout", "-b", "dev", "--track", "refs/remotes/origin/dev"}
 
-// cmdConnect serves both 'repo create' and 'repo connect'; connectMode is what
-// they disagree about.
+// cmdConnect serves both 'repo create' and 'repo connect'; connectMode is what they disagree about.
 func (a *app) cmdConnect() error {
 	if !a.inRepo {
 		if err := a.step("git", "init", "-b", "main"); err != nil {
@@ -468,12 +448,10 @@ func (a *app) cmdConnect() error {
 		return a.step("git", "push", "-u", "origin", "HEAD")
 	case "push":
 		// origin already set - make sure everything is published
-		switch {
-		case !a.hasUpstream() || isAhead():
+		if !a.hasUpstream() || isAhead() {
 			return a.pushCurrent()
-		default:
-			a.out.status("Nothing to push; already connected and current.")
 		}
+		a.out.status("Nothing to push; already connected and current.")
 	}
 	return nil
 }
@@ -526,30 +504,24 @@ func (a *app) cmdRepoURLShow() {
 	a.out.clean("Switch with '" + meName + " repo url <https|ssh>'.")
 }
 
-// showFilesToPublish lists what a first publish would add, through a throwaway git dir
-// outside the tree, so the excludes apply as 'git add --all' will and 'n' changes
-// nothing.
+// showFilesToPublish lists what a first publish would add, through a throwaway git dir outside the tree, so the excludes apply as 'git add --all' will and 'n' changes nothing.
 func (a *app) showFilesToPublish() {
 	probeDir, err := os.MkdirTemp("", "")
 	if err != nil {
+		a.listFilesToPublish(nil, err.Error())
 		return
 	}
 	// Ours, made two lines up, and nothing outside this function ever names it.
 	defer func() { _ = os.RemoveAll(probeDir) }()
-	// A cwd nothing can name makes the probe list nothing; the confirm then shows an
-	// empty list instead of dying, on a machine already in deeper trouble.
-	wd, _ := os.Getwd()
+	wd, _ := os.Getwd() // a cwd nothing can name fails the list below, which says so
 	env := append(withoutRepoEnv(toolEnv("git")), "GIT_DIR="+probeDir, "GIT_WORK_TREE="+wd)
 	initCmd := toolCmd("git", "init", "--quiet")
 	initCmd.Env = env
-	_ = initCmd.Run()
+	_ = initCmd.Run() // the list below fails without it
 	ls := toolCmd("git", "ls-files", "--others", "--exclude-standard")
 	ls.Env = env
-	var outLines []string
-	if out, _ := ls.Output(); len(out) > 0 {
-		outLines = strings.Split(strings.TrimRight(string(out), "\n"), "\n")
-	}
-	a.listFilesToPublish(outLines)
+	files, failure := listed(ls)
+	a.listFilesToPublish(files, failure)
 }
 
 // showTreeToPublish is the same list for a repo that has no origin yet. Its first
@@ -559,26 +531,37 @@ func (a *app) showFilesToPublish() {
 // add. Read only, so 'n' still changes nothing.
 func (a *app) showTreeToPublish() {
 	// ':/' is the whole tree, from a subfolder too, the way 'git add --all' takes it.
-	gone := map[string]bool{}
-	for _, f := range runLines("git", "ls-files", "--deleted", "--", ":/") {
+	deleted, failure := listed(toolCmd("git", "ls-files", "--deleted", "--", ":/"))
+	if failure != "" {
+		a.listFilesToPublish(nil, failure)
+		return
+	}
+	gone := make(map[string]bool, len(deleted))
+	for _, f := range deleted {
 		gone[f] = true
 	}
-	var files []string
-	for _, f := range runLines("git", "ls-files", "--cached", "--others", "--exclude-standard", "--", ":/") {
+	all, failure := listed(toolCmd("git", "ls-files", "--cached", "--others", "--exclude-standard", "--", ":/"))
+	files := make([]string, 0, len(all))
+	for _, f := range all {
 		if !gone[f] {
 			gone[f] = true // an unmerged path is listed once per stage
 			files = append(files, f)
 		}
 	}
 	slices.Sort(files)
-	a.listFilesToPublish(files)
+	a.listFilesToPublish(files, failure)
 }
 
-func (a *app) listFilesToPublish(files []string) {
+// listFilesToPublish prints the files, or why git couldn't list them.
+func (a *app) listFilesToPublish(files []string, failure string) {
 	a.out.clean("")
 	a.out.clean("Files to publish:")
-	a.showLines(files)
-	if a.lastListCount == 0 {
+	switch {
+	case failure != "":
+		a.out.clean("    (unknown - couldn't list them: " + failure + ")")
+	case len(files) == 0:
 		a.out.clean("    (nothing - the directory is empty, or everything in it is ignored)")
+	default:
+		a.showLines(files)
 	}
 }

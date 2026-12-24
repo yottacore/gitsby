@@ -12,6 +12,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"net"
 	neturl "net/url"
 	"os"
@@ -82,10 +83,7 @@ func parseRemoteText(url string) (ref remoteRef, viaSSH bool) {
 	return ref, viaSSH
 }
 
-// splitRemoteURL is the pure text half: the host as written, the path after it,
-// and whether the spelling was one ssh would resolve an alias for. Kept apart from
-// parseRemote so the alias lookup - the only part that costs a process - has one
-// place it can be skipped.
+// splitRemoteURL is the pure text half: the host as written, the path after it, and whether the spelling was one ssh would resolve an alias for. Kept apart from parseRemote so the alias lookup - the only part that costs a process - has one place it can be skipped.
 func splitRemoteURL(url string) (host, path string, viaSSH bool) {
 	switch {
 	case isSSHURL(url):
@@ -93,14 +91,14 @@ func splitRemoteURL(url string) (host, path string, viaSSH bool) {
 		_, host, _ = splitSSHHostPort(hostPort)
 		return hostOrNothing(host, strings.TrimPrefix(rest, "/"), true)
 	case isDrivePath(url):
-		return "", "", false // a Windows drive path, not 'host:path'
+		return "", "", false // ahead of the '://' test, since 'C://srv/repo' is a drive path too
 	case len(url) > 0 && isLetter(url[0]) && strings.Contains(url, "://"):
 		host, path = splitURLForm(url)
 		return hostOrNothing(host, path, false)
 	default:
-		// scp-like '[user@]host:path', where the path starts after a bracketed host's ']', as git reads it. A colon at position zero is not a host.
-		colon := sshHostEnd(url, ':')
-		if colon < 1 {
+		// scp-like '[user@]host:path', where the path starts after a bracketed host's ']', as git reads it.
+		colon := scpHostEnd(url)
+		if colon < 0 {
 			return "", "", false
 		}
 		_, host, _ = splitSSHHostPort(url[:colon])
@@ -1551,9 +1549,7 @@ type hostAnswer struct {
 	failure string
 }
 
-// hostLogin names the account tea has for a host, or nothing, plus tea's reason when it
-// failed. From the login list, since 'tea whoami' gives the default login and exits 0
-// with none.
+// hostLogin names the account tea has for a host, or nothing, plus tea's reason when it failed. From the login list, since 'tea whoami' gives the default login and exits 0 with none.
 func (a *app) hostLogin(cli, host string) (user, failure string) {
 	answer := a.host.login.get(func() hostAnswer {
 		if cli == "" || host == "" {
@@ -1564,12 +1560,7 @@ func (a *app) hostLogin(cli, host string) (user, failure string) {
 		list.Stderr = &errText
 		out, err := list.Output()
 		if err != nil {
-			for _, line := range splitLines(errText.String()) {
-				if line = strings.TrimSpace(line); line != "" {
-					return hostAnswer{failure: line}
-				}
-			}
-			return hostAnswer{failure: err.Error()}
+			return hostAnswer{failure: cmp.Or(firstLine(errText.String()), err.Error())}
 		}
 		for _, record := range parseTeaTable(strings.TrimRight(string(out), "\r\n")) {
 			if strings.EqualFold(parseRemote(record["url"], a.sshArgv).host, host) {

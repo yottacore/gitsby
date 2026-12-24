@@ -10,7 +10,7 @@
 package main
 
 import (
-	"bytes"
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -21,33 +21,6 @@ import (
 
 	"github.com/yottacore/gitsby/internal/kit/tty"
 )
-
-// showList indents and prints a command's output, truncated to the terminal so
-// nothing wraps and capped so a huge working tree can't scroll the prompt
-// off-screen - the 'less -FX' idea without a pager.
-// A tool that fails or is missing lists nothing and gives back why, its first line
-// on stderr, so the caller doesn't read an empty list as "none".
-func (a *app) showList(name string, args ...string) (failure string) {
-	cmd := toolCmd(name, args...)
-	var errText bytes.Buffer
-	cmd.Stderr = &errText
-	out, err := cmd.Output()
-	if err != nil {
-		a.lastListCount = 0
-		for _, line := range splitLines(errText.String()) {
-			if line = strings.TrimSpace(line); line != "" {
-				return line
-			}
-		}
-		return err.Error()
-	}
-	var outLines []string
-	if len(out) > 0 {
-		outLines = strings.Split(strings.TrimRight(string(out), "\n"), "\n")
-	}
-	a.showLines(outLines)
-	return ""
-}
 
 // terminalWidth: asked once. Every capped list was spawning its own tput, and
 // measuring twice in one run would only let the plan and the after-shot wrap
@@ -71,7 +44,7 @@ func (a *app) terminalWidth() int {
 	})
 }
 
-// showLines is the same treatment for lines we already hold.
+// showLines indents and prints a list, truncated to the terminal so nothing wraps and capped so a huge working tree can't scroll the prompt off-screen - the 'less -FX' idea without a pager.
 func (a *app) showLines(outLines []string) { a.showLinesAt("    ", outLines) }
 
 // showLinesAt is showLines under a deeper indent, for a list inside the plan.
@@ -92,27 +65,27 @@ func (a *app) showLinesAt(indent string, outLines []string) {
 	if len(outLines) > shown {
 		a.out.cleanf("%s... and %d more", indent, len(outLines)-shown)
 	}
-	a.lastListCount = len(outLines)
 }
 
-// showChanges: short form on purpose - git status's long form buries the file
-// list under paragraphs of hints.
+// showChanges: short form on purpose - git status's long form buries the file list under paragraphs of hints.
 func (a *app) showChanges() {
 	a.out.clean("Local changes:")
-	// connect with origin set commits everything and pushes it, so each file a
-	// folder holds gets its own line. With no origin the plan lists them after.
-	// Otherwise named too, or status.showUntrackedFiles=no leaves out what add takes.
+	// connect with origin set commits everything and pushes it, so each file a folder holds gets its own line. With no origin the plan lists them after. Otherwise named too, or status.showUntrackedFiles=no leaves out what add takes.
+	var changes []string
 	var failure string
 	if a.tgt.connectMode == "push" {
-		failure = a.showList("git", "status", "--short", "--untracked-files=all")
+		changes, failure = listed(toolCmd("git", "status", "--short", "--untracked-files=all"))
 	} else {
-		failure = a.showList("git", "status", "--short", "--untracked-files=normal")
+		changes, failure = listed(toolCmd("git", "status", "--short", "--untracked-files=normal"))
 	}
-	// A status git refused, such as git 2.39's over status.showUntrackedFiles=false, isn't a clean tree (2026120215101442).
-	if failure != "" {
+	switch {
+	case failure != "":
+		// A status git refused, such as git 2.39's over status.showUntrackedFiles=false, isn't a clean tree (2026120215101442).
 		a.out.clean("    (unknown - git status failed: " + failure + ")")
-	} else if a.lastListCount == 0 {
+	case len(changes) == 0:
 		a.out.clean("    (working tree clean)")
+	default:
+		a.showLines(changes)
 	}
 }
 
@@ -208,13 +181,11 @@ func (a *app) showIdentity(remoteURL string) {
 	a.showHostLine()
 }
 
-// showHostLine is the gh line's counterpart for every host gh does not serve.
-// Without it a Gitea repo had no answer at all to the question this whole block
-// exists for - the identity display quietly stopped covering the case rather than
-// saying it couldn't, which is the one thing it is not allowed to do.
+// showHostLine is the gh line's counterpart for every host gh does not serve. Without it a Gitea repo had no answer at all to the question this whole block exists for - the identity display quietly stopped covering the case rather than saying it couldn't, which is the one thing it is not allowed to do.
 func (a *app) showHostLine() {
 	host := a.originHost()
-	if host == "" || isGitHubHost(host) {
+	// A clone goes through no host's CLI, and origin is the repo it's run from, not the one it clones.
+	if host == "" || isGitHubHost(host) || a.cmd.name == "repo-clone" {
 		return
 	}
 	tool, cli := a.originTool()
@@ -237,17 +208,7 @@ func (a *app) showHostLine() {
 		default:
 			line += " (" + cli + "): " + who
 		}
-		// Only a write can act as the wrong account, so only a write gets the
-		// comparison - the same rule the gh line above follows, and the reason this
-		// block exists at all rather than only naming the host.
-		if a.remote.isWrite {
-			keyWho := a.sshLogin(a.remote.probeURL)
-			if identityMismatchText(cli, who, keyWho) != "" {
-				line += "  <-- NOT the ssh key's account ('" + keyWho + "')"
-			} else if keyWho == "?" {
-				line += " (no ssh identity to compare)"
-			}
-		}
+		line += a.keyNote(cli, who)
 	}
 	a.out.clean("Git host .....: " + line)
 }
@@ -449,12 +410,17 @@ func (a *app) showAccountUnapplied() bool {
 	return true
 }
 
-// noTokenText says what did not happen, in terms that answer WHICH token and
-// applied to WHAT. Naming the host is most of that answer - but a remote whose host
-// cannot be named still reaches here, and hostName() stands in "origin" for it,
-// which reads as a host called origin. Say less rather than something untrue.
+// blockHost is the host the identity block is about: the one a clone's URL names, or origin's. Nothing where neither names one.
+func (a *app) blockHost() string {
+	if a.cmd.name == "repo-clone" {
+		return parseRemote(a.authURL(), a.sshArgv).host
+	}
+	return a.originHost()
+}
+
+// noTokenText says what did not happen, in terms that answer WHICH token and applied to WHAT. Naming the host is most of that answer - but a remote whose host cannot be named still reaches here, and hostName() stands in "origin" for it, which reads as a host called origin. Say less rather than something untrue.
 func (a *app) noTokenText() string {
-	if host := a.originHost(); host != "" {
+	if host := a.blockHost(); host != "" {
 		return " - no access token used for " + host
 	}
 	return " - no access token used"
@@ -476,16 +442,17 @@ func (a *app) rawUnappliedText() string {
 	return text
 }
 
-// showAccountOtherHost explains an account whose credentials bank somewhere other
-// than where this remote lives. Three different mistakes end up here and they have
-// three different fixes, so they get three different notes - said in one wording,
-// they sent people hunting through the config for a line that was never there.
+// showAccountOtherHost explains an account whose credentials bank somewhere other than where this remote lives. Three different mistakes end up here and they have three different fixes, so they get three different notes - said in one wording, they sent people hunting through the config for a line that was never there.
 func (a *app) showAccountOtherHost() {
-	host := a.hostName()
+	host := a.blockHost()
+	this, isAt, whose := "This", " repo's origin is at ", "this repo's"
+	if a.cmd.name == "repo-clone" {
+		this, isAt, whose = "The", " repo to clone is at ", "the clone's"
+	}
 	switch {
 	case a.acct.name == "":
 		a.showAccountNote("Why", "Nothing says which git host the login '"+a.acct.ghWho+
-			"' belongs to, and a login with no host named is taken to be a github.com one. This repo's origin is at "+
+			"' belongs to, and a login with no host named is taken to be a github.com one. "+this+isAt+
 			host+", and a token issued by one host is no use at another.")
 		a.showAccountKept()
 		a.showAccountFix("Declare an account for "+host+" in "+a.accountFileRef()+
@@ -494,20 +461,18 @@ func (a *app) showAccountOtherHost() {
 	case a.cfg.hostIgnored(a.acct.name):
 		a.showAccountNote("Why", "That block's host isn't a plain host name, so it was ignored. A block with no host gets no token anywhere.")
 		a.showAccountKept()
-		a.showAccountFix("Set its host to a plain host name, such as this repo's:",
-			"  "+pasteLine(runtime.GOOS, meName+" account set", a.acct.name, "host", host))
+		if host == "" {
+			a.showAccountFix("Set its host to a plain host name:", "  "+pasteLine(runtime.GOOS, meName+" account set", a.acct.name, "host")+" <host>")
+			return
+		}
+		a.showAccountFix("Set its host to a plain host name, such as "+whose+":", "  "+pasteLine(runtime.GOOS, meName+" account set", a.acct.name, "host", host))
 	case a.cfg.value(a.acct.name, "host") == "":
-		// An account that never named a host is TAKEN to be a github.com one, for the
-		// configs written before the key existed. Said in the same words as a host
-		// somebody actually typed, it sends them looking for a line that isn't there.
-		a.showAccountNote("Why", "That block doesn't say which git host it is for, and a block that doesn't say is taken to be a github.com one. This repo's origin is at "+
-			host+", and a token issued by one host is no use at another.")
+		// An account that never named a host is TAKEN to be a github.com one, for the configs written before the key existed. Said in the same words as a host somebody actually typed, it sends them looking for a line that isn't there.
+		a.showAccountNote("Why", "That block doesn't say which git host it is for, and a block that doesn't say is taken to be a github.com one. "+this+isAt+host+", and a token issued by one host is no use at another.")
 		a.showAccountKept()
-		a.showAccountFix("Run this:",
-			"  "+pasteLine(runtime.GOOS, meName+" account set", a.acct.name, "host", host))
+		a.showAccountFix("Run this:", "  "+pasteLine(runtime.GOOS, meName+" account set", a.acct.name, "host", host))
 	default:
-		a.showAccountNote("Why", "That block is declared for "+a.accountHost()+
-			", and this repo's origin is at "+host+". A token issued by one host is no use at another.")
+		a.showAccountNote("Why", "That block is declared for "+a.accountHost()+", and "+strings.ToLower(this)+isAt+host+". A token issued by one host is no use at another.")
 		a.showAccountKept()
 		a.showAccountFix("Name an account declared for "+host+" here, or move this one to that host:",
 			"  "+pasteLine(runtime.GOOS, meName+" account set", a.acct.name, "host", host))
@@ -760,50 +725,40 @@ func (a *app) showGhLine() {
 	if ghWho == "?" {
 		line = "(unknown - gh not logged in, or offline)"
 	}
-	// An account we picked for this remote is still a change of who you act as.
-	// Say it here, in the block you read before confirming, rather than let it look
-	// like it was already active.
+	// An account we picked for this remote is still a change of who you act as. Say it here, in the block you read before confirming, rather than let it look like it was already active.
 	if a.acct.switchedFrom != "" {
 		line += " (selected here; gh's active account is '" + a.acct.switchedFrom + "')"
 	}
-	// Only a write can act as the wrong account, so only a write gets the
-	// comparison. The round trip behind it is the one the SSH line above already
-	// made.
-	if a.remote.isWrite {
-		keyWho := a.sshLogin(a.remote.probeURL)
-		if identityMismatchText("gh", ghWho, keyWho) != "" {
-			line += "  <-- NOT the ssh key's account ('" + keyWho + "')"
-		} else if keyWho == "?" {
-			line += " (no ssh identity to compare)"
-		}
-	}
-	a.out.clean("GitHub (gh) ..: " + line)
+	a.out.clean("GitHub (gh) ..: " + line + a.keyNote("gh", ghWho))
 }
 
-// cmdWhoami is the identity block on its own - the same lines 'status' prints,
-// without the branch and working-tree state, for when the only question is who
-// the next command acts as. Directory and remote lead it because they are what
-// decides the answer.
+// keyNote compares the login a host's CLI acts as with the one the ssh key gives, for the end of its line. Only a write can act as the wrong account, so only a write gets it. The round trip is the one the SSH line already made.
+func (a *app) keyNote(cli, who string) string {
+	if !a.remote.isWrite {
+		return ""
+	}
+	keyWho := a.sshLogin(a.remote.probeURL)
+	switch {
+	case identityMismatchText(cli, who, keyWho) != "":
+		return "  <-- NOT the ssh key's account ('" + keyWho + "')"
+	case keyWho == "?":
+		return " (no ssh identity to compare)"
+	}
+	return ""
+}
+
+// cmdWhoami is the identity block on its own - the same lines 'status' prints, without the branch and working-tree state, for when the only question is who the next command acts as. Directory and remote lead it because they are what decides the answer.
 func (a *app) cmdWhoami() {
 	remoteURL := a.originURL()
-	remoteDisp := maskURL(remoteURL)
-	if remoteDisp == "" {
-		remoteDisp = "(none)"
-	}
-	a.showDirRemote(remoteDisp)
+	a.showDirRemote(cmp.Or(maskURL(remoteURL), "(none)"))
 	a.showIdentity(remoteURL)
 	a.out.resetBlank()
 }
 
-// showStatus prints the state block. withIdentity: also show who we'll be on the
-// remote - pre-flight and 'status', but not the after-shot.
+// showStatus prints the state block. withIdentity: also show who we'll be on the remote - pre-flight and 'status', but not the after-shot.
 func (a *app) showStatus(withIdentity bool) {
 	remoteURL := a.originURL()
-	remoteDisp := maskURL(remoteURL)
-	if remoteDisp == "" {
-		remoteDisp = "(none)"
-	}
-	a.showDirRemote(remoteDisp)
+	a.showDirRemote(cmp.Or(maskURL(remoteURL), "(none)"))
 	if withIdentity {
 		a.showIdentity(remoteURL)
 	}
