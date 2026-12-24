@@ -585,3 +585,22 @@ func TestConnectWithHeadInAnotherCase(t *testing.T) { // [dh168]
 		t.Errorf("a repo with a commit reads as empty: %v", err)
 	}
 }
+
+// What the branch listing can't answer goes to git: a detached HEAD, a branch with no commits, and a HEAD outside refs/heads that points at nothing.
+func TestHeadHasCommit(t *testing.T) { // [dh16g]
+	_, clone := gittest.Repo(t)
+	t.Chdir(clone)
+	want := func(when string, has bool) {
+		t.Helper()
+		if got := newApp(newPrinter()).headHasCommit(); got != has {
+			t.Errorf("%s: headHasCommit = %v, want %v", when, got, has)
+		}
+	}
+	want("on a branch", true)
+	gittest.Git(t, clone, "checkout", "-q", "--detach")
+	want("detached", true)
+	gittest.Git(t, clone, "symbolic-ref", "HEAD", "refs/heads/unborn")
+	want("on a branch with no commits", false)
+	gittest.Git(t, clone, "symbolic-ref", "HEAD", "refs/odd/none")
+	want("outside refs/heads, at nothing", false)
+}
