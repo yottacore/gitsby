@@ -668,8 +668,10 @@ func (a *app) cmdAccountApply() error {
 		keys[name] = a.fragmentKeys(name)
 	}
 	var noEmail []string
+	// Asked only once a nested account needs it. From the fragments' folder, since inside a repo an includeIf for that repo would give its value to the fragment.
+	outside := sync.OnceValue(func() []gitConfigEntry { return allConfigEntries(dir) })
 	for _, name := range names {
-		fragment := a.withOuterKeys(dir, name, names, keys)
+		fragment := a.withOuterKeys(dir, name, names, keys, outside)
 		if err := a.writeAccountFragment(dir, files[name], fragment); err != nil {
 			return err
 		}
@@ -768,12 +770,8 @@ func (a *app) fragmentKeys(name string) []fragmentKey {
 	}
 }
 
-// withOuterKeys is an account's keys, plus each one it leaves empty that an outer
-// account's fragment sets. git includes every fragment whose rule matches, so a key
-// only the outer one set was taken from it in the inner folder, the token file
-// included. git can't unset a key from a later include, so it gets the value your
-// git config gives it outside the fragments. Backlog 2026111016332429.
-func (a *app) withOuterKeys(dir, name string, names []string, all map[string][]fragmentKey) []fragmentKey {
+// withOuterKeys is an account's keys, plus each one it leaves empty that an outer account's fragment sets. git includes every fragment whose rule matches, so a key only the outer one set was taken from it in the inner folder, the token file included. git can't unset a key from a later include, so it gets the value your git config gives it outside the fragments. Backlog 2026111016332429.
+func (a *app) withOuterKeys(dir, name string, names []string, all map[string][]fragmentKey, outside func() []gitConfigEntry) []fragmentKey {
 	own := all[name]
 	set := make(map[string]bool, len(own))
 	for _, k := range own {
@@ -790,7 +788,7 @@ func (a *app) withOuterKeys(dir, name string, names []string, all map[string][]f
 				continue
 			}
 			set[k.key] = true
-			keys = append(keys, fragmentKey{k.key, valueOutsideFragments(dir, k.key), true})
+			keys = append(keys, fragmentKey{k.key, valueOutsideFragments(outside(), dir, k.key), true})
 		}
 	}
 	if keys == nil {
@@ -823,18 +821,9 @@ func (c *config) includedBefore(outer, inner string) bool {
 	return false
 }
 
-// valueOutsideFragments is what your git config gives a key with no account fragment in
-// play, read from the folder the fragments are in. Empty where it gives none, and
-// plain ssh for core.sshCommand, since git runs an empty one as a command.
-func valueOutsideFragments(dir, key string) string {
-	value := ""
-	fields := strings.Split(runOut("git", "-C", dir, "config", "--show-scope", "--show-origin", "--null", "--get-all", key), "\x00")
-	for i := 0; i+2 < len(fields); i += 3 {
-		scope, origin := fields[i], strings.TrimPrefix(fields[i+1], "file:")
-		if (scope == "global" || scope == "system") && !pathUnder(canonPath(origin), canonPath(dir)) {
-			value = fields[i+2] // last one wins, the same way git settles a scalar
-		}
-	}
+// valueOutsideFragments is what your git config gives a key with no account fragment in dir in play. Empty where it gives none, and plain ssh for core.sshCommand, since git runs an empty one as a command.
+func valueOutsideFragments(entries []gitConfigEntry, dir, key string) string {
+	_, value := entriesOutsideFragments(entries, dir, key, "global", "system")
 	if value == "" && key == "core.sshCommand" {
 		return "ssh"
 	}
@@ -1102,6 +1091,7 @@ type accountSetTarget struct {
 	newLine  string // its line once saved, read off the text the save writes
 	creates  bool   // the file itself does not exist yet
 	converts bool   // the file is in the old flat layout, and comes out in the current one
+	tidy     bool   // the file was in the module's own layout before the edit, folded lines aside
 	reshapes bool   // the save changes more of the file than the key: spacing, key case, line ends
 	read     string // the file as the plan read it; the save refuses once it has anything else
 	src      string // the text doc was parsed from, which for a flat file is the converted one
@@ -1440,8 +1430,7 @@ func lockFixFor(goos, lock, who string) []string {
 	return []string{stale + ":", "  rm " + shellQuote(lock)}
 }
 
-// changedRefusal: the file no longer has what the plan read. Saving would put
-// back what it held then, and drop whatever went in since.
+// changedRefusal: the file no longer has what the plan read. Saving would put back what it held then, and drop whatever went in since.
 func changedRefusal(file string, cause error) error {
 	why := "Something wrote it after this command read it, and saving now would undo that."
 	if cause != nil {
@@ -1517,13 +1506,8 @@ func (a *app) accountSetPlan() (accountSetTarget, error) {
 	} else if err := a.loadForEdit(&t); err != nil {
 		return t, err
 	}
-	t.folded = foldedLines(t.src, t.doc)
-	// Taken before the edit, so only what the save changes besides the key counts. A folded line isn't layout: the plan names it.
-	tidy := t.doc.ToCanonical() == withoutLines(t.read, t.folded)
-	// One account can be in pieces: blocks whose names differ only in case, or
-	// dotted lines beside a block. The key is edited in whichever piece has it,
-	// and added to the first when none does. Editing the first regardless left a
-	// later piece's value as the one read.
+	t.readLayout()
+	// One account can be in pieces: blocks whose names differ only in case, or dotted lines beside a block. The key is edited in whichever piece has it, and added to the first when none does. Editing the first regardless left a later piece's value as the one read.
 	blocks, _ := acctBlocks(t.doc)
 	n := 0
 	for _, b := range blocks {
@@ -1564,22 +1548,13 @@ func (a *app) accountSetPlan() (accountSetTarget, error) {
 			t.oldLine = line
 		}
 	}
-	// Made here rather than at the save, so a key the file can't hold is refused
-	// before the plan, and the plan knows whether the rest of the file comes back
-	// as written. A few edits can't keep it, such as a key added under a dotted
-	// line; those save the whole file in the module's own layout.
+	// Made here rather than at the save, so a key the file can't hold is refused before the plan, and the plan knows whether the rest of the file comes back as written. A few edits can't keep it, such as a key added under a dotted line; those save the whole file in the module's own layout.
 	if status := t.doc.SetString(t.path(), t.value); status != shcl.SetOk {
 		return t, usagef("'%s' isn't a setting the file can hold (%s).", t.disp+"."+t.field, status)
 	}
-	after, kept := t.doc.ToTextKeepLines()
-	if err := lostRefusal(t, kept); err != nil {
+	after, kept, err := t.settleSave(name)
+	if err != nil {
 		return t, err
-	}
-	if err := movedRefusal(t, name, after); err != nil {
-		return t, err
-	}
-	if !kept && !tidy && !t.creates && !t.converts {
-		t.reshapes = true
 	}
 	// A rewrite drops every folded line, any key's, since its text has none. A save that keeps lines is asked which it lost, the key's own line known to change.
 	if kept && len(t.folded) > 0 {
@@ -1655,9 +1630,7 @@ func (a *app) loadForEdit(t *accountSetTarget) error {
 	return nil
 }
 
-// newerFormatRefusal: the file names a newer SHCL format than this build writes,
-// so a save would write its lines by older rules. The module refuses that save
-// too; this says so before the plan.
+// newerFormatRefusal: the file names a newer SHCL format than this build writes, so a save would write its lines by older rules. The module refuses that save too; this says so before the plan.
 func newerFormatRefusal(file string, format int) error {
 	why := fmt.Sprintf("This build writes format %d, which could change what the other lines mean.", shcl.FormatMajor)
 	if format > shcl.FormatMajor {
@@ -1680,15 +1653,23 @@ func lostLinesRefusal(file string, lost int) error {
 	}, nil)
 }
 
-// lostRefusal: a line the read dropped comes back where it was when the rest of
-// the file does. Only an edit that rewrites the whole file would lose it, and the
-// module refuses that save. Said before the plan rather than after the
-// confirmation.
-func lostRefusal(t accountSetTarget, kept bool) error {
+// readLayout sets folded and tidy. Called before the edit, so only what the save changes besides the key counts. A folded line isn't layout: the plan names it.
+func (t *accountSetTarget) readLayout() {
+	t.folded = foldedLines(t.src, t.doc)
+	t.tidy = t.doc.ToCanonical() == withoutLines(t.read, t.folded)
+}
+
+// settleSave is the text the save writes and whether it keeps the file's lines, once the edit is in. It refuses a save that would lose a line or change another setting, before the plan rather than after the confirmation. A line the read dropped comes back where it was when the rest of the file does, so only a rewrite of the whole file would lose it.
+func (t *accountSetTarget) settleSave(name string) (after string, kept bool, err error) {
+	after, kept = t.doc.ToTextKeepLines()
 	if lost := t.doc.LostCount(); lost > 0 && !kept {
-		return lostLinesRefusal(t.file, lost)
+		return "", false, lostLinesRefusal(t.file, lost)
 	}
-	return nil
+	if err := movedRefusal(*t, name, after); err != nil {
+		return "", false, err
+	}
+	t.reshapes = !kept && !t.tidy && !t.creates && !t.converts
+	return after, kept, nil
 }
 
 // movedRefusal refuses a save whose text reads any setting differently from the file, the edited key aside, as a conversion is held to the whole reading. A key given on more than one line was read from another one once a rewrite dropped a folded line, or put dotted lines and a block of one account in another order (2026120718074326).
@@ -1767,20 +1748,20 @@ func settingsRead(text string, doc *shcl.Document) map[acctKey]string {
 		}
 		out[k] = value
 	}
+	written := map[acctKey][]string{}
 	for field, rules := range map[string][]acctRule{"path": c.paths, "pathcontains": c.segments} {
 		for _, r := range rules {
 			k := acctKey{r.acct, field}
-			if out[k] != "" {
-				out[k] += ", "
-			}
-			out[k] += r.written
+			written[k] = append(written[k], r.written)
 		}
+	}
+	for k, list := range written {
+		out[k] = strings.Join(list, ", ")
 	}
 	return out
 }
 
-// accountUnsetPlan resolves what 'account unset' would take out: every line of the key
-// in every block of that name, since the loader merges them.
+// accountUnsetPlan resolves what 'account unset' would take out: every line of the key in every block of that name, since the loader merges them.
 func (a *app) accountUnsetPlan() (t accountSetTarget, done bool, err error) {
 	name, err := a.accountNameArg()
 	if err != nil {
@@ -1856,16 +1837,12 @@ func (a *app) accountUnsetPlan() (t accountSetTarget, done bool, err error) {
 	for _, k := range keys {
 		sure = append(sure, k.num)
 	}
-	t.folded = foldedLines(t.src, t.doc)
-	tidy := before == withoutLines(t.read, t.folded)
+	t.readLayout()
 	for _, p := range paths {
 		t.doc.Remove(p)
 	}
-	after, kept := t.doc.ToTextKeepLines()
-	if err := lostRefusal(t, kept); err != nil {
-		return t, false, err
-	}
-	if err := movedRefusal(t, name, after); err != nil {
+	after, kept, err := t.settleSave(name)
+	if err != nil {
 		return t, false, err
 	}
 	// The module takes a key's comments and the lines under it along with it, and a key on a dotted line leaves its blocks behind as lines of their own, so the plan is read off the text the save writes rather than the key lines. A rewrite has no file line numbers to give, so it compares layouts. The module's layout has no folded line, so a file in it but for those is compared as it is, and one that isn't gets them named after the rest.
@@ -1873,7 +1850,7 @@ func (a *app) accountUnsetPlan() (t accountSetTarget, done bool, err error) {
 	switch {
 	case kept:
 		t.gone, t.added, ok = lineChanges(t.read, after, sure)
-	case len(t.folded) > 0 && tidy && !t.converts:
+	case len(t.folded) > 0 && t.tidy && !t.converts:
 		for _, f := range t.folded {
 			sure = append(sure, f.num)
 		}
@@ -1894,9 +1871,6 @@ func (a *app) accountUnsetPlan() (t accountSetTarget, done bool, err error) {
 	}
 	if !ok || len(t.gone) == 0 {
 		t.gone, t.added, t.unlisted = keys, nil, true
-	}
-	if !kept && !tidy && !t.converts {
-		t.reshapes = true
 	}
 	return t, false, nil
 }

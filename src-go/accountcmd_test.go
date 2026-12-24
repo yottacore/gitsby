@@ -2369,6 +2369,64 @@ func TestResolveAccountReadsCoreSSHCommand(t *testing.T) { // [dgc0w]
 	}
 }
 
+// A name or email the repo sets for itself wins over the account's, a file .git/config includes and the worktree's own config counted. One from the global config doesn't, an includeIf for this folder there included.
+func TestAccountKeepsTheReposIdentity(t *testing.T) { // [dh17h]
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	for _, c := range []struct{ what, global, local, worktree, want string }{
+		{what: "nothing set", want: "acct@x.test"},
+		{what: "the repo's own", local: "[user]\n\temail = local@x.test\n", want: "local@x.test"},
+		{what: "a file the repo's config includes", local: "[include]\n\tpath = ROOT/inc\n", want: "inc@x.test"},
+		{what: "the worktree's own", local: "[extensions]\n\tworktreeConfig = true\n", worktree: "[user]\n\temail = tree@x.test\n", want: "tree@x.test"},
+		{what: "a global one", global: "[user]\n\temail = global@x.test\n", want: "acct@x.test"},
+		{what: "a global includeIf", global: "[includeIf \"gitdir/i:ROOT/repo/\"]\n\tpath = ROOT/inc\n", want: "acct@x.test"},
+	} {
+		for _, named := range []string{"", "work"} {
+			t.Run(c.what+"/GITSBY_ACCOUNT="+named, func(t *testing.T) {
+				root := filepath.ToSlash(t.TempDir())
+				repo, global := root+"/repo", root+"/.gitconfig"
+				t.Setenv("GIT_CONFIG_GLOBAL", global)
+				t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+				t.Setenv("GIT_CONFIG_COUNT", "0")
+				// selectAccount sets these for the process, so t.Setenv is here to put them back.
+				for _, n := range []string{"0", "1"} {
+					t.Setenv("GIT_CONFIG_KEY_"+n, "")
+					t.Setenv("GIT_CONFIG_VALUE_"+n, "")
+				}
+				t.Setenv("GITSBY_ACCOUNT", named)
+				if out, err := exec.Command("git", "init", "--quiet", repo).CombinedOutput(); err != nil {
+					t.Fatalf("git init: %v %s", err, out)
+				}
+				base, err := os.ReadFile(repo + "/.git/config")
+				if err != nil {
+					t.Fatal(err)
+				}
+				for file, text := range map[string]string{root + "/inc": "[user]\n\temail = inc@x.test\n", global: c.global, repo + "/.git/config": string(base) + c.local, repo + "/.git/config.worktree": c.worktree} {
+					if err := os.WriteFile(file, []byte(strings.ReplaceAll(text, "ROOT", root)), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				t.Chdir(repo)
+				a := newApp(newPrinter())
+				loadConfigFile(t, a.cfg, &a.opt, "account: work\n\tpath: "+repo+"\n\tname: Acct Name\n\temail: acct@x.test\n")
+				if err := a.resolveAccount(a.contextDir(), ""); err != nil {
+					t.Fatal(err)
+				}
+				if err := a.selectAccount(true); err != nil {
+					t.Fatal(err)
+				}
+				if got := runOut("git", "config", "user.email"); got != c.want {
+					t.Errorf("user.email = %q, want %q", got, c.want)
+				}
+				if got := runOut("git", "config", "user.name"); got != "Acct Name" {
+					t.Errorf("user.name = %q, want the account's, which nothing else sets", got)
+				}
+			})
+		}
+	}
+}
+
 // A link left after following every link is refused, by why: a rename over it replaces the link (2026120718074346).
 func TestUnfollowedLink(t *testing.T) { // [dgazd]
 	dir := t.TempDir()
@@ -2564,6 +2622,36 @@ func TestSaveRefusesToMoveAnotherKeysReading(t *testing.T) { // [dgb00]
 	}
 	if cfg := writeConfig(t, readBack(t, file)); cfg.value("v", "user") != "old" || cfg.value("v", "name") != "V" || cfg.value("w", "email") != "w@x" || cfg.value("x", "name") != "N" {
 		t.Errorf("no key given twice: saved\n%s", readBack(t, file))
+	}
+}
+
+// A save that rewrites the whole file is refused when the read dropped a line, before the plan, and ahead of the refusal for a moved setting. One that keeps the file's lines goes ahead.
+func TestSaveRefusesToLoseALine(t *testing.T) { // [dh18k]
+	const dropped = "odd:\n\t\tb: 1\n\tc: 2\n"
+	for _, c := range []struct {
+		body, key string
+		unset     bool
+		want      string // empty when the save goes ahead
+	}{
+		{"account.w.email: a@x\n" + dropped, "user", false, "1 line(s) of the accounts file couldn't be read"},
+		{"account: w\n\t\temail: a@x\n\tname: Bob\n", "email", true, "1 line(s) of the accounts file couldn't be read"},
+		{"account.w.email: a@x\naccount.w.email: b@x\naccount.w.email: a@x\n" + dropped, "user", false, "1 line(s) of the accounts file couldn't be read"},
+		{"account.w.email: a@x\n" + dropped, "email", false, ""},
+	} {
+		a, file := setApp(t, c.body, "w", c.key, "zz")
+		var err error
+		if c.unset {
+			a, file = unsetApp(t, c.body, "w", c.key)
+			_, _, err = a.accountUnsetPlan()
+		} else {
+			_, err = a.accountSetPlan()
+		}
+		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("%q, %s: err = %v, want %q", c.body, c.key, err, c.want)
+		}
+		if got := readBack(t, file); got != c.body {
+			t.Errorf("%q: file changed:\n%s", c.body, got)
+		}
 	}
 }
 

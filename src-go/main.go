@@ -1024,9 +1024,6 @@ func (a *app) actForTool(tool, name, path string, args []string) ([]string, erro
 			}
 		}
 	}
-	if name == "gh" {
-		readGhAliases(args)
-	}
 	// One line on stderr, so stdout holds only the tool. Not for a name taken from the remote's owner, the same test the identity block uses.
 	who := a.acct.ghWho
 	if who == "" {

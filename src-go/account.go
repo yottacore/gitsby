@@ -50,12 +50,12 @@ func (a *app) resolveAccount(dir, url string) error {
 		a.acct.source, a.acct.explicit = "the GITSBY_ACCOUNT environment variable", true
 		return nil
 	}
-	// git config answers for the repo we stand in, so not for a clone's destination,
-	// which has no config yet. The folder rules below are matched against any path.
+	// git config answers for the repo we stand in, so not for a clone's destination, which has no config yet. The folder rules below are matched against any path.
 	if dir == a.contextDir() {
-		// core.sshCommand comes on the same read, since the ssh -G read of an ssh remote's host needs it next, and a call of its own cost every such run a spawn (2026120718074598).
-		entries := gitConfigEntries("gitsby.ghAccount", "core.sshCommand")
+		// core.sshCommand comes on the same read, since the ssh -G read of an ssh remote's host needs it next, and a call of its own cost every such run a spawn (2026120718074598). The identity keys too, for selectAccount.
+		entries := gitConfigEntries("gitsby.ghAccount", "core.sshCommand", "user.name", "user.email")
 		a.git.coreSSHCommand.set(lastConfigValue(entries, "core.sshCommand"))
+		a.git.ownIdentity.set(repoIdentityKeys(entries))
 		scope, fromGit := entriesOutsideFragments(entries, a.cfg.includeDir(), "gitsby.ghAccount")
 		if fromGit != "" {
 			// Led by "the" so the sentence form doesn't capitalize the key.
@@ -603,19 +603,6 @@ func grantGhAliases(aliases map[string]string) {
 	runGrant.g.ghAliases = aliases
 }
 
-// readGhAliases reads gh's aliases for raw gh args that may start with one, while gh holds the run's grant, so an alias such as gh's default 'co' gets GH_PATH as the command it stands for does (2026120419332699). Not otherwise, since it costs a start of gh, nor again when ghArgHosts read them for the grant.
-func readGhAliases(args []string) {
-	runGrant.Lock()
-	holds, read := runGrant.g.ghHolds(), runGrant.g.ghAliases != nil
-	runGrant.Unlock()
-	if !holds || read || ghStartsGit(args) || !ghMayBeAlias(args) {
-		return
-	}
-	if out, ok := runOutOK("gh", "alias", "list"); ok {
-		grantGhAliases(parseGhAliases(out))
-	}
-}
-
 // ghAliasUnread is what parseGhAliases keeps for an alias whose value it can't read, such as a YAML block, and for 2 names of one alias that differ. It reads as a shell alias, so it gets no GH_PATH, and ghShellStateHost gives it no token (2026120915392201).
 const ghAliasUnread = "!"
 
@@ -1000,9 +987,7 @@ func worldReadable(file string) string {
 	return file
 }
 
-// configOwnScope reads a git config key from your own config only, never the repo's. For
-// the token file: it names any file, whose contents go to every child, and a repo can
-// come from a stranger.
+// configOwnScope reads a git config key from your own config only, never the repo's. For the token file: it names any file, whose contents go to every child, and a repo can come from a stranger.
 func configOwnScope(fragments, key string) string {
 	_, value := gitConfigOutsideFragments(fragments, key, "global", "system")
 	return value
@@ -1025,19 +1010,31 @@ type gitConfigEntry struct{ scope, origin, key, value string }
 func gitConfigEntries(keys ...string) []gitConfigEntry {
 	args := []string{"config", "--show-scope", "--show-origin", "--null"}
 	if len(keys) == 1 {
-		args = append(args, "--get-all", keys[0])
-	} else {
-		names := make([]string, len(keys))
-		for i, key := range keys {
-			names[i] = strings.ReplaceAll(strings.ToLower(key), ".", `\.`)
-		}
-		args = append(args, "--get-regexp", "^("+strings.Join(names, "|")+")$")
+		return parseConfigEntries(runOut("git", append(args, "--get-all", keys[0])...), strings.ToLower(keys[0]))
 	}
-	fields := strings.Split(runOut("git", args...), "\x00")
+	names := make([]string, len(keys))
+	for i, key := range keys {
+		names[i] = strings.ReplaceAll(strings.ToLower(key), ".", `\.`)
+	}
+	return parseConfigEntries(runOut("git", append(args, "--get-regexp", "^("+strings.Join(names, "|")+")$")...), "")
+}
+
+// allConfigEntries is every value git config holds, read from dir. The keys are all lower case, a subsection's too, as entriesOutsideFragments compares them, so a host matches in any case, as it does in git.
+func allConfigEntries(dir string) []gitConfigEntry {
+	entries := parseConfigEntries(runOut("git", "-C", dir, "config", "--show-scope", "--show-origin", "--null", "--list"), "")
+	for i := range entries {
+		entries[i].key = strings.ToLower(entries[i].key)
+	}
+	return entries
+}
+
+// parseConfigEntries reads what 'git config --show-scope --show-origin --null' prints. only is the key, for output that has none, as with --get-all, or "".
+func parseConfigEntries(out, only string) []gitConfigEntry {
+	fields := strings.Split(out, "\x00")
 	entries := make([]gitConfigEntry, 0, len(fields)/3)
 	for i := 0; i+2 < len(fields); i += 3 {
-		key, value := strings.ToLower(keys[0]), fields[i+2]
-		if len(keys) > 1 {
+		key, value := only, fields[i+2]
+		if only == "" {
 			// A key set with no '=' has no newline and no value.
 			key, value, _ = strings.Cut(value, "\n")
 		}
@@ -1135,23 +1132,17 @@ func (a *app) selectAccount(skipGhProbe bool) error {
 	onGitHubHost := isGitHubHost(credHost)
 	switch {
 	case token != "":
-		// gh gets the token in its own variable only while it's pointed nowhere else,
-		// since gh hands that to every host its rule covers, whatever host the token
-		// came from. Backlog 2026111910223233. grantGh pins gh to the host with it.
+		// gh gets the token in its own variable only while it's pointed nowhere else, since gh hands that to every host its rule covers, whatever host the token came from. Backlog 2026111910223233. grantGh pins gh to the host with it.
 		if onGitHubHost {
 			a.ghMayHold(credHost)
 		}
-		// Asked before the token is exported, or the API answers with that token's
-		// login. Display only, so skipped when no block prints. '?' means gh held no
-		// account.
+		// Asked before the token is exported, or the API answers with that token's login. Display only, so skipped when no block prints. '?' means gh held no account.
 		if a.acct.ghToken && !skipGhProbe {
 			if active := a.ghActiveLogin(credHost); !sameLogin(active, a.acct.ghWho) && active != "?" {
 				a.acct.switchedFrom = active
 			}
 		}
-		// Granted whenever a token was found, not only when it replaces a different
-		// active account: the helper below reads it when git runs it, and the
-		// reset that precedes it has already evicted any credential manager.
+		// Granted whenever a token was found, not only when it replaces a different active account: the helper below reads it when git runs it, and the reset that precedes it has already evicted any credential manager.
 		setGrant(credHost, token)
 		if a.acct.ghToken {
 			grantGh(credHost, token)
@@ -1208,24 +1199,18 @@ func (a *app) selectAccount(skipGhProbe bool) error {
 		}
 		a.acct.usedSSHKey = sshKey
 	}
-	// Commit identity, unless the repo sets its own. Asked per key, since these reach
-	// git as '-c' does, which outranks the repo's own.
-	acctEmail := a.cfg.value(a.acct.name, "email")
-	acctUser := a.cfg.value(a.acct.name, "name")
-	if acctEmail != "" || acctUser != "" {
-		pinned := localIdentityKeys()
-		if acctUser != "" && !pinned["user.name"] {
-			if err := gitConfigEnv("user.name", acctUser); err != nil {
-				return err
-			}
-			a.acct.usedIdentity = true
+	// Commit identity, unless the repo sets its own. Asked per key, since these reach git as '-c' does, which outranks the repo's own.
+	for _, id := range []struct{ key, value string }{
+		{"user.name", a.cfg.value(a.acct.name, "name")},
+		{"user.email", a.cfg.value(a.acct.name, "email")},
+	} {
+		if id.value == "" || a.ownIdentity()[id.key] {
+			continue
 		}
-		if acctEmail != "" && !pinned["user.email"] {
-			if err := gitConfigEnv("user.email", acctEmail); err != nil {
-				return err
-			}
-			a.acct.usedIdentity = true
+		if err := gitConfigEnv(id.key, id.value); err != nil {
+			return err
 		}
+		a.acct.usedIdentity = true
 	}
 	return nil
 }
@@ -1283,21 +1268,23 @@ func (a *app) ghRunArgs() ([]string, bool) {
 	return run, run != nil
 }
 
-// localIdentityKeys names which of the two identity keys THIS repo sets for
-// itself, ignoring the global and system files an account rule is entitled to
-// fill in. Both in one call: asking twice would cost a second git for an answer
-// that arrives in the same listing.
-func localIdentityKeys() map[string]bool {
-	pinned := map[string]bool{}
-	for _, line := range runLines("git", "config", "--local", "--name-only", "--get-regexp", `^user\.(name|email)$`) {
-		pinned[strings.ToLower(strings.TrimSpace(line))] = true
-	}
-	return pinned
+// ownIdentity is repoIdentityKeys for this repo. resolveAccount has it already, unless GITSBY_ACCOUNT or a clone kept it from reading git config.
+func (a *app) ownIdentity() map[string]bool {
+	return a.git.ownIdentity.get(func() map[string]bool { return repoIdentityKeys(gitConfigEntries("user.name", "user.email")) })
 }
 
-// ghLogin names the account gh's token belongs to. gh talks to the API over https
-// and never consults ssh config, so this is who every gh-backed command acts as -
-// regardless of which key git pushes with. '?' when gh can't say.
+// repoIdentityKeys is which of user.name and user.email the repo or its worktree sets, whose value an account mustn't replace. By scope, since git gives a file .git/config includes the scope 'local', and 'git config --local' reads neither that file nor config.worktree.
+func repoIdentityKeys(entries []gitConfigEntry) map[string]bool {
+	own := map[string]bool{}
+	for _, e := range entries {
+		if (e.key == "user.name" || e.key == "user.email") && (e.scope == "local" || e.scope == "worktree") {
+			own[e.key] = true
+		}
+	}
+	return own
+}
+
+// ghLogin names the account gh's token belongs to. gh talks to the API over https and never consults ssh config, so this is who every gh-backed command acts as - regardless of which key git pushes with. '?' when gh can't say.
 func (a *app) ghLogin() string {
 	return a.remote.login.get(func() string {
 		if pending := a.remote.loginAhead; pending != nil {
@@ -1308,9 +1295,7 @@ func (a *app) ghLogin() string {
 	})
 }
 
-// askGhLoginAhead starts the ghLogin probe without waiting for it. The
-// environment is taken now, on this goroutine: the token just granted is the one
-// being asked about.
+// askGhLoginAhead starts the ghLogin probe without waiting for it. The environment is taken now, on this goroutine: the token just granted is the one being asked about.
 func (a *app) askGhLoginAhead() {
 	if a.remote.login.known || a.remote.loginAhead != nil {
 		return
@@ -1335,11 +1320,13 @@ func probeGhLogin(ctx context.Context, env []string) string {
 	return "?"
 }
 
-// ghActiveLogin names the account gh is logged in to a host as, from gh's own
-// config: no network. A token in the environment outranks that login, and only
-// the API can say whose it is.
+// ghActiveLogin names the account gh is logged in to a host as, from gh's own config: no network. A token in a variable gh reads for that host outranks that login, and only the API can say whose it is.
 func (a *app) ghActiveLogin(host string) string {
-	for _, name := range []string{"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"} {
+	names := []string{"GH_TOKEN", "GITHUB_TOKEN"}
+	if ghEnterpriseHost(host) {
+		names = []string{"GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"}
+	}
+	for _, name := range names {
 		if os.Getenv(name) != "" {
 			return a.ghLogin()
 		}
@@ -1353,8 +1340,7 @@ func (a *app) ghActiveLogin(host string) string {
 	return "?"
 }
 
-// tokenFileWho is who a file-sourced token authenticates as, or nothing when this
-// run did not ask.
+// tokenFileWho is who a file-sourced token authenticates as, or nothing when this run did not ask.
 func (a *app) tokenFileWho() string {
 	if !a.acct.checkTokenWho {
 		return ""
