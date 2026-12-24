@@ -968,24 +968,12 @@ func (a *app) pushCurrentRef() (string, error) {
 	return p.ref, a.step("git", p.args()...)
 }
 
-// pushDest is where a bare push would send the current branch: the push remote,
-// which pushRemote or remote.pushDefault can set apart from the upstream's, and the
-// ref that remote's push refspecs map it to. Past those, push.default decides only
-// when the upstream on that same remote has another name, as for a branch made from
-// origin/main. There simple, git's default, refuses rather than pick one, and
-// refused says so. Where git has no one answer, as under push.default=nothing, it's
-// the upstream, as for the pull.
+// pushDest is where a bare push would send the current branch: the push remote, which pushRemote or remote.pushDefault can set apart from the upstream's, and the ref that remote's push refspecs map it to. Past those, push.default decides only when the upstream on that same remote has another name, as for a branch made from origin/main. There simple, git's default, refuses rather than pick one, and refused says so. Where git has no one answer, as under push.default=nothing, it's the upstream, as for the pull.
 type pushDest struct{ branch, remote, ref, refused string }
 
-func (a *app) pushDest() pushDest { return a.pushDestOf("") }
+func (a *app) pushDest() pushDest { return a.pushDestIn(a.branchRefs(), "") }
 
-// pushDestOf is pushDest for any branch, empty meaning the current one.
-func (a *app) pushDestOf(branch string) pushDest {
-	return a.pushDestIn(a.branchRefs(), branch)
-}
-
-// pushDestIn is pushDestOf read from refs, of which it needs push and head, and
-// origin for a branch that isn't here.
+// pushDestIn is pushDest for any branch, empty meaning the current one, read from refs, of which it needs push and head, and origin for a branch that isn't here.
 func (a *app) pushDestIn(refs branchRefs, branch string) pushDest {
 	if branch == "" {
 		branch = refs.head
@@ -1019,11 +1007,7 @@ func (a *app) pushDestIn(refs branchRefs, branch string) pushDest {
 	return d
 }
 
-// newBranchPush is pushRefs for a branch the run's checkout makes, tracking origin's
-// copy, which has no push fields to read until then. So git's rule: the push remote
-// is the branch's own setting, then remote.pushDefault, then origin, and that
-// remote's push refspecs map the name, as for-each-ref does for a branch that's
-// here. One that maps nothing goes under its own name.
+// newBranchPush is pushRefs for a branch the run's checkout makes, tracking origin's copy, which has no push fields to read until then. So git's rule: the push remote is the branch's own setting, then remote.pushDefault, then origin, and that remote's push refspecs map the name, as for-each-ref does for a branch that's here. One that maps nothing goes under its own name.
 func (a *app) newBranchPush(branch string) pushRefs {
 	p := pushRefs{upRemote: "origin", upRef: "refs/heads/" + branch}
 	var pushDefault string

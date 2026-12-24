@@ -75,11 +75,11 @@ func readingsDiffer(was, now []heldValue) int {
 			first = line
 		}
 	}
-	byPath := map[string]heldValue{}
+	byPath := make(map[string]heldValue, len(now))
 	for _, h := range now {
 		byPath[h.path] = h
 	}
-	seen := map[string]bool{}
+	seen := make(map[string]bool, len(was))
 	for _, h := range was {
 		seen[h.path] = true
 		if got, ok := byPath[h.path]; !ok || got.value != h.value {
