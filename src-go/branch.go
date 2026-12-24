@@ -123,6 +123,16 @@ func nameClash[V any](name string, branches map[string]V) string {
 	return clash
 }
 
+// isAncestor: whether the full ref in has all of ref's commits. No git for 2 refs the run's branch list has at one commit. No when git can't tell.
+func (a *app) isAncestor(ref, in string) bool {
+	if a.git.branches.known {
+		if tip := a.git.branches.value.tip; tip[ref] != "" && tip[ref] == tip[in] {
+			return true
+		}
+	}
+	return runOK("git", "merge-base", "--is-ancestor", ref, in)
+}
+
 // headHasCommit: a listed branch has one. Not listed proves nothing, since the listing can fail or have the name in another case, so ask git.
 func (a *app) headHasCommit() bool {
 	return a.branchExistsLocal(a.currentBranch()) || runOK("git", "rev-parse", "-q", "--verify", "HEAD")

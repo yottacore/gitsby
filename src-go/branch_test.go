@@ -693,3 +693,33 @@ func TestHeadHasCommit(t *testing.T) { // [dh16g]
 	gittest.Git(t, clone, "symbolic-ref", "HEAD", "refs/odd/none")
 	want("outside refs/heads, at nothing", false)
 }
+
+// The branch list answers for 2 refs at one commit, with no git to ask. Anything else is git's to say, and no list is loaded for it.
+func TestIsAncestor(t *testing.T) { // [dh1gg]
+	_, clone := gittest.Repo(t)
+	gittest.Git(t, clone, "branch", "-q", "behind")
+	gittest.Git(t, clone, "commit", "-q", "--allow-empty", "-m", "second")
+	const main, behind, onOrigin = "refs/heads/main", "refs/heads/behind", "refs/remotes/origin/main"
+	t.Chdir(clone)
+	a := newApp(newPrinter())
+	for _, listed := range []bool{false, true} {
+		if listed {
+			a.branchRefs()
+		}
+		for _, tc := range []struct {
+			ref, in string
+			want    bool
+		}{{behind, onOrigin, true}, {behind, main, true}, {main, behind, false}, {"HEAD", main, true}, {main, "refs/heads/none", false}, {"refs/heads/none", "refs/heads/none", false}} {
+			if got := a.isAncestor(tc.ref, tc.in); got != tc.want {
+				t.Errorf("listed %v: isAncestor(%s, %s) = %v, want %v", listed, tc.ref, tc.in, got, tc.want)
+			}
+		}
+		if a.git.branches.known != listed {
+			t.Errorf("listed %v: the branch list is loaded: %v", listed, a.git.branches.known)
+		}
+	}
+	t.Chdir(t.TempDir())
+	if !a.isAncestor(behind, onOrigin) || a.isAncestor(behind, main) {
+		t.Error("outside the repo, want yes off the list for one commit, and no for the 2 git has to compare")
+	}
+}

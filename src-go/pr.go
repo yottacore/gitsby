@@ -630,7 +630,7 @@ func (a *app) prBackMergeLeft() bool {
 	if !a.prOkBackMerges() || !a.branchExistsRemote(a.pr.baseBranch) || !a.branchExistsRemote(dev) {
 		return false
 	}
-	return !runOK("git", "merge-base", "--is-ancestor", "refs/remotes/origin/"+a.pr.baseBranch, "refs/remotes/origin/"+dev)
+	return !a.isAncestor("refs/remotes/origin/"+a.pr.baseBranch, "refs/remotes/origin/"+dev)
 }
 
 // prCreateHead is the branch on origin the park push sends the work to, which the
@@ -990,7 +990,7 @@ func (a *app) cmdPrAccept() error {
 		a.out.clean("")
 		// Asked again here, since the prompt can sit: a commit made on the branch
 		// since then isn't in the PR.
-		if headTip == "" || !runOK("git", "merge-base", "--is-ancestor", "refs/heads/"+a.pr.headBranch, headTip) {
+		if headTip == "" || !a.isAncestor("refs/heads/"+a.pr.headBranch, headTip) {
 			a.out.status("WARNING: '" + a.pr.headBranch + "' has commits PR #" + a.pr.num + " doesn't; left it alone.")
 		} else {
 			a.out.status(gitDisp(localClean) + " ...")
