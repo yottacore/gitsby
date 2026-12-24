@@ -73,14 +73,12 @@ func sameRemote(a, b string) bool {
 	return canonPath(a) == canonPath(b)
 }
 
-// probeRemote is one round trip: does the remote exist, and does it have history? Under
-// remoteEnv. Missing only when git's words say the host said no; else unknown, with
-// git's reason.
+// probeRemote is one round trip: does the remote exist, and does it have history? Under remoteEnv. Missing only when git's words say the host said no; else unknown, with git's reason.
 func (a *app) probeRemote(url string) (repoExistence, string) {
-	// '--': a dash-led url is an option to git. The parser refuses one too, which
-	// stopped being enough once '--' ended gitsby's own options.
+	// '--': a dash-led url is an option to git. The parser refuses one too, which stopped being enough once '--' ended gitsby's own options.
 	probe := toolCmd("git", "ls-remote", "--", url)
-	probe.Env = a.remoteEnv()
+	// LC_ALL=C so lsRemoteFailure can read what it said.
+	probe.Env = append(slices.Clip(a.remoteEnv()), "LC_ALL=C")
 	said := newErrSink()
 	defer said.close()
 	probe.Stderr = said.writer()
@@ -94,10 +92,7 @@ func (a *app) probeRemote(url string) (repoExistence, string) {
 	return repoEmpty, ""
 }
 
-// lsRemoteFailure reads why ls-remote failed. Only git's wording for a host that
-// answered no counts as missing: a network that is down, a host key ssh refused
-// and a git that never started are all "couldn't tell", and the reason goes back
-// to the reader.
+// lsRemoteFailure reads why ls-remote failed. Only git's wording for a host that answered no counts as missing: a network that is down, a host key ssh refused and a git that never started are all "couldn't tell", and the reason goes back to the reader.
 func lsRemoteFailure(said string, err error) (repoExistence, string) {
 	// Joined after splitLines, so a CRLF answer still meets the '$' anchor.
 	lines := splitLines(said)

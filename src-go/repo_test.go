@@ -9,6 +9,7 @@ package main
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -118,5 +119,21 @@ func TestProbeRemoteDashLedURL(t *testing.T) { // [dfg17]
 	}
 	if pathExists(filepath.Join(clone, "PWNED")) {
 		t.Error("ls-remote ran the upload-pack the url named")
+	}
+}
+
+// git translates the lines that say a repo is missing, and lsRemoteFailure knows only the English ones, so under another locale a missing repo read as no answer.
+func TestProbeRemoteReadsGitInEnglish(t *testing.T) { // [dh1bt]
+	log := filepath.Join(t.TempDir(), "locale")
+	fakeTool(t, "git", `[ "$1" != ls-remote ] || echo "$LC_ALL" > '`+log+`'
+[ "$LC_ALL" = C ] && echo "fatal: repository '$3' not found" >&2 || echo "fatal: Repository '$3' nicht gefunden" >&2
+exit 128`)
+	t.Setenv("LC_ALL", "de_DE.UTF-8")
+	state, reason := newApp(newPrinter()).probeRemote("https://git.example.test/o/r.git")
+	if state != repoMissing {
+		t.Errorf("got %v, %q, want it read as missing", state, reason)
+	}
+	if data, err := os.ReadFile(log); err != nil || strings.TrimSpace(string(data)) != "C" {
+		t.Errorf("ls-remote ran under LC_ALL=%q (%v), want C", data, err)
 	}
 }
