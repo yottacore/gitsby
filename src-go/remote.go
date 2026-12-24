@@ -309,7 +309,7 @@ func shellTilde(words []string) []string {
 	out := slices.Clone(words)
 	for i, word := range out {
 		if word == "~" || strings.HasPrefix(word, "~/") {
-			out[i] = msysDrive(expandHome(word)) // not pathSpelling, since a home off Windows can have a backslash in its name
+			out[i] = pathSpelling(word)
 		}
 	}
 	return out

@@ -137,26 +137,20 @@ var (
 	winAbsFolderRE = regexp.MustCompile(`^(?:[A-Za-z]:/|//[^/]+/[^/]+)`)
 )
 
-// pathSpelling is the part of canonPath that touches no disk: '~' expanded, forward slashes, and the MSYS drive folded. The absolute test reads this form too, so the test and the matcher cannot disagree about how a path is spelled.
+// pathSpelling is the part of canonPath that touches no disk: forward slashes, '~' expanded, and the MSYS drive folded. The absolute test reads this form too, so the test and the matcher cannot disagree about how a path is spelled.
 func pathSpelling(p string) string {
-	// After the '~', since a native Windows home comes back as 'C:\Users\x'.
-	return msysDrive(strings.ReplaceAll(expandHome(p), "\\", "/"))
-}
-
-// msysDrive folds an MSYS drive on Windows, BEFORE anything asks the filesystem: '/c/x' means nothing to a native build, and asking first is the bug the PowerShell port had.
-func msysDrive(p string) string {
-	if !isWindows() {
-		return p
-	}
-	if m := msysDriveRE.FindStringSubmatch(p); m != nil {
-		return m[1] + ":" + cmp.Or(m[2], "/")
+	// Slashes before the '~'. Off Windows a home can have a backslash in its name, and resolveLinks has to find it on disk.
+	p = expandHome(strings.ReplaceAll(p, "\\", "/"))
+	if isWindows() {
+		// Fold the drive letter BEFORE asking the filesystem: '/c/x' means nothing to a native build, and asking first is the bug the PowerShell port had.
+		if m := msysDriveRE.FindStringSubmatch(p); m != nil {
+			p = m[1] + ":" + cmp.Or(m[2], "/")
+		}
 	}
 	return p
 }
 
-// isAbsFolderFor says whether p, already in pathSpelling form, names one folder
-// wherever a command runs. Takes the platform, so both answers are testable
-// from either.
+// isAbsFolderFor says whether p, already in pathSpelling form, names one folder wherever a command runs. Takes the platform, so both answers are testable from either.
 func isAbsFolderFor(goos, p string) bool {
 	if goos == "windows" {
 		return winAbsFolderRE.MatchString(p)
@@ -164,11 +158,10 @@ func isAbsFolderFor(goos, p string) bool {
 	return strings.HasPrefix(p, "/")
 }
 
-// folderRuleProblem says why a 'path' value can't be a folder rule, or "". A relative
-// one has nothing to be relative to in a file. String work only, since resolveLinks
-// reads the disk.
+// folderRuleProblem says why a 'path' value can't be a folder rule, or "". A relative one has nothing to be relative to in a file. String work only, since resolveLinks reads the disk.
 func folderRuleProblem(value string) string {
-	if value == "" || isAbsFolderFor(runtime.GOOS, pathSpelling(value)) {
+	// Slashes folded again after the '~': a native Windows home comes back as 'C:\Users\x', which the drive test would otherwise read as no drive at all.
+	if value == "" || isAbsFolderFor(runtime.GOOS, strings.ReplaceAll(pathSpelling(value), `\`, "/")) {
 		return ""
 	}
 	if _, ok := homeRest(value); ok {
@@ -176,8 +169,7 @@ func folderRuleProblem(value string) string {
 	}
 	switch {
 	case strings.HasPrefix(value, "~"):
-		// git expands '~name' to that user's home, and gitsby does not, so the two
-		// would read the rule differently.
+		// git expands '~name' to that user's home, and gitsby does not, so the two would read the rule differently.
 		return ruleOtherHome
 	case strings.HasPrefix(value, "$") || strings.HasPrefix(value, "%"):
 		// Said by name: "not an absolute folder" about '$HOME/dev' reads as a bug.
@@ -218,10 +210,7 @@ func canonPath(p string) string {
 	return p
 }
 
-// resolveLinks settles symlink and junction spellings through the nearest ancestor that
-// exists, since a clone target need not exist. Every platform, since rev-parse answers
-// with the real path and a rule typed through a link never matched. Junctions only
-// resolve because of the godebug pair in go.mod.
+// resolveLinks settles symlink and junction spellings through the nearest ancestor that exists, since a clone target need not exist. Every platform, since rev-parse answers with the real path and a rule typed through a link never matched. Junctions only resolve because of the godebug pair in go.mod.
 func resolveLinks(p string) string {
 	head := p
 	for strings.Contains(head, "/") && !isDir(head) {
