@@ -33,6 +33,19 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- `-m ""` is dropped without a word
+	- ID: 2026122322181176
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0
+	- Priority|Severity: Low
+	- Opened: 20261223-221811
+	- Opened by:
+	- Steps to reproduce: Run `gitsby -q pullcom -m ""`, or `gitsby pullcom typed -m ""`. An unset variable in a script does the same.
+	- Incorrect behavior: The first commits with the time stamp message, and the second uses the typed one. Neither says anything.
+	- Expected behavior: It's refused as a mistake, as `--config ""` is. That would stop a script that works today, so it needs a call first.
+	- Origin: Style and performance pass 20261223, area 7.
+
 - A `pathContains` rule that can never match isn't pointed out
 	- ID: 2026122320082504
 	- Type: Enhancement
