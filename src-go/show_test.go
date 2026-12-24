@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -177,6 +178,23 @@ func TestNoRemoteSaysNone(t *testing.T) { // [dh1c0]
 		show(newApp(&printer{out: &out, err: &out}))
 		if !strings.Contains(out.String(), "\n"+remoteLabel+"(none)\n") {
 			t.Errorf("%s: got %q, want the remote as (none)", name, out.String())
+		}
+	}
+}
+
+// A block whose host was ignored gets a Fix to paste. With no host to name, as with no origin or a local one, it still has to be a command gitsby takes.
+func TestIgnoredHostFixHasAValue(t *testing.T) { // [dh1cg]
+	t.Chdir(t.TempDir())
+	for _, c := range [][3]string{{"whoami", "", ""}, {"whoami", "", "/srv/proj.git"}, {"repo-clone", "/srv/proj.git", ""}} {
+		var out bytes.Buffer
+		a := newApp(&printer{out: &out, err: &out})
+		a.cmd.name, a.cmd.arg = c[0], c[1]
+		a.git.originURL.set(c[2])
+		a.acct.name, a.acct.source, a.acct.otherHost = "work", "an account block named 'work'", true
+		a.cfg.badHost = map[string]bool{"work": true}
+		a.showAccountUnapplied()
+		if got := out.String(); strings.Contains(got, pasteLine(runtime.GOOS, meName+" account set work host", "")) {
+			t.Errorf("%q: got %q, want no command with an empty value", c, got)
 		}
 	}
 }
