@@ -210,6 +210,15 @@ func (a *app) step(name string, args ...string) error {
 	return a.stepCmd(disp, disp, toolCmd(name, args...))
 }
 
+// tryStep is step for one the run can go on without: a failure prints failed, and nothing stops.
+func (a *app) tryStep(failed, name string, args ...string) {
+	a.out.status(stepDisp(name, args...) + " ...")
+	if !a.inheritOK(name, args...) {
+		a.out.status(failed)
+	}
+	a.out.resetBlank()
+}
+
 // stepDisp is how step shows a command: masked and quoted per argument, as the plan shows it.
 func stepDisp(name string, args ...string) string {
 	var disp strings.Builder

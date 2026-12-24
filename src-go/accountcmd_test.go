@@ -2696,3 +2696,44 @@ func TestFenceBodyIsNotAKey(t *testing.T) { // [dgb02]
 		}
 	}
 }
+
+// The whole plan of a set and an unset, for each way the first line and the lines that go are worded.
+func TestAccountPlanLines(t *testing.T) { // [dh1h5]
+	const file = "/srv/config.shcl"
+	set := accountSetTarget{file: file, disp: "account[w]", field: "email", value: "b@x"}
+	one, two := []goneLine{{3, "email: a@x"}}, []goneLine{{3, "# mine"}, {4, "email: a@x"}}
+	with := func(t accountSetTarget, change func(*accountSetTarget)) accountSetTarget {
+		change(&t)
+		return t
+	}
+	unset := with(set, func(s *accountSetTarget) { s.unset = true })
+	path := nativePath(file)
+	rewrite, also := "rewrite "+path+" in the current layout - it is in the old flat one", "  also:    the rest of the file comes out in the layout every save writes (tabs, lower-case keys)"
+	for _, tc := range []struct {
+		name string
+		plan accountSetTarget
+		want []string
+	}{
+		{"set, new file", with(set, func(s *accountSetTarget) { s.creates = true }), []string{"create " + path, "  add:     account[w].email: b@x"}},
+		{"set, no line known", set, []string{"edit " + path, "  add:     account[w].email: b@x"}},
+		{"set, over a line", with(set, func(s *accountSetTarget) {
+			s.exists, s.lineNum, s.old, s.folded, s.reshapes = true, 2, "a@x", two, true
+		}), []string{"edit " + path + ", line 2", "  was:     email: a@x", "  becomes: email: b@x", "  remove:  line 3, # mine", "  remove:  line 4, email: a@x", also}},
+		{"set, flat file", with(set, func(s *accountSetTarget) {
+			s.exists, s.converts, s.lineNum, s.oldLine, s.newLine, s.folded = true, true, 2, "Email: a@x", "email: b@x", one
+		}), []string{rewrite, "  was:     Email: a@x", "  becomes: email: b@x", "  remove:  email: a@x"}},
+		{"unset, one line", with(unset, func(s *accountSetTarget) { s.gone = one }), []string{"edit " + path + ", line 3", "  remove:  email: a@x"}},
+		{"unset, one line and one put in", with(unset, func(s *accountSetTarget) { s.gone, s.added = one, []goneLine{{1, "account:"}} }), []string{"edit " + path, "  remove:  line 3, email: a@x", "  add:     account:"}},
+		{"unset, two lines", with(unset, func(s *accountSetTarget) { s.gone, s.unlisted, s.reshapes = two, true, true }), []string{"edit " + path, "  remove:  line 3, # mine", "  remove:  line 4, email: a@x", "  also:    the save may change other lines too; too much differs to list them", also}},
+		{"unset, no number", with(unset, func(s *accountSetTarget) { s.gone = []goneLine{{0, "email: a@x"}} }), []string{"edit " + path, "  remove:  email: a@x"}},
+		{"unset, flat file", with(unset, func(s *accountSetTarget) { s.converts, s.gone = true, two }), []string{rewrite, "  remove:  # mine", "  remove:  email: a@x"}},
+	} {
+		p, out, _ := testPrinter()
+		a := newApp(p)
+		a.set = &tc.plan
+		a.preview("account-set")
+		if want := planPad + strings.Join(tc.want, "\n"+planPad) + "\n"; out.String() != want {
+			t.Errorf("%s:\n%swant:\n%s", tc.name, out, want)
+		}
+	}
+}

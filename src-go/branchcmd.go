@@ -440,7 +440,7 @@ func (a *app) cmdMerge() error {
 
 // deleteMergedHere deletes the merged branch here. 'git branch -d' asks the branch's upstream, and once origin's copy is gone, HEAD. A hotfix whose back-merge conflicted ends on dev, which lacks it, so there the merge into the target is what says it's safe, and -D deletes it. Only while the branch still points where it was merged. Only a hotfix can end off the target, so any other merge asks git nothing more (2026120718074598).
 func (a *app) deleteMergedHere(branch, target, mergedTip string, wasHotfix bool) error {
-	if wasHotfix && mergedTip != "" && !runOK("git", "merge-base", "--is-ancestor", mergedTip, "HEAD") && runOK("git", "merge-base", "--is-ancestor", mergedTip, "refs/heads/"+target) && runOut("git", "rev-parse", "-q", "--verify", "refs/heads/"+branch) == mergedTip {
+	if wasHotfix && mergedTip != "" && !a.isAncestor(mergedTip, "HEAD") && a.isAncestor(mergedTip, "refs/heads/"+target) && runOut("git", "rev-parse", "-q", "--verify", "refs/heads/"+branch) == mergedTip {
 		return a.step("git", "branch", "-D", branch)
 	}
 	return a.step("git", "branch", "-d", branch)
@@ -478,7 +478,7 @@ func (a *app) mergeDeleteRemote(branch, mergedTip, landed, merge string) {
 		return
 	}
 	// The push can go somewhere other than origin's fetch URL, as a pushurl or pushInsteadOf sends it, or be undone before the ask. Then origin's copy of the branch may be its only ref to the work.
-	if now := onOrigin[landed]; now == "" || (now != merge && !runOK("git", "merge-base", "--is-ancestor", merge, now)) {
+	if now := onOrigin[landed]; now == "" || (now != merge && !a.isAncestor(merge, now)) {
 		a.out.status("WARNING: origin's '" + strings.TrimPrefix(landed, "refs/heads/") + "' doesn't have the merge; left origin's '" + branch + "' alone.")
 		a.out.clean("  Once it has, this deletes it. It stops if that branch has moved:")
 		a.out.clean(planPad + leaseDeleteLine(branch, mergedTip, runtime.GOOS))

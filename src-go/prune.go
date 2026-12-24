@@ -23,35 +23,32 @@ type prunePlan struct {
 
 func (p prunePlan) empty() bool { return len(p.local) == 0 && len(p.remote) == 0 }
 
-// resolvePrune sorts local branches into what's already merged and what isn't.
-// Ancestry is an exact test here only because gitsby always merges with a real
-// merge commit - a squash- or rebase-merged branch never looks contained, and is
-// kept rather than guessed at.
+// resolvePrune sorts local branches into what's already merged and what isn't. Ancestry is an exact test here only because gitsby always merges with a real merge commit - a squash- or rebase-merged branch never looks contained, and is kept rather than guessed at.
 func (a *app) resolvePrune() error {
 	target := a.mergeTarget()
 	targetRemoteRef := "refs/remotes/origin/" + target
-	if a.branchExistsLocal(target) {
-		a.prune.targetRefs = append(a.prune.targetRefs, "refs/heads/"+target)
-	}
-	haveTargetRemote := a.branchExistsRemote(target)
-	if haveTargetRemote {
-		a.prune.targetRefs = append(a.prune.targetRefs, targetRemoteRef)
-	}
-	current := a.currentBranch()
-	// Ask once per target ref, not once per branch: 'for-each-ref --merged' answers
-	// "which branches are contained in this ref" for all of them in a single call.
-	// cmdPrune surveys again the same way at delete time, since the confirmation
-	// prompt can sit a while; that one is the safety net, this one the plan.
-	mergedLocal := map[string]bool{}
-	for _, ref := range a.prune.targetRefs {
-		for _, branch := range runLines("git", "for-each-ref", "--format=%(refname:lstrip=2)", "--merged", ref, "refs/heads/") {
-			mergedLocal[branch] = true
+	mergedLocal, mergedRemote := map[string]bool{}, map[string]string{}
+	// Ask once per target ref, not once per branch: 'for-each-ref --merged' answers "which branches are contained in this ref" for all of them in a single call. cmdPrune surveys again the same way at delete time, since the confirmation prompt can sit a while; that one is the safety net, this one the plan.
+	survey := func(ref string, under ...string) {
+		a.prune.targetRefs = append(a.prune.targetRefs, ref)
+		lines := runLines("git", append([]string{"for-each-ref", "--format=%(objectname) %(refname)", "--merged", ref}, under...)...)
+		for name := range tipsUnder("refs/heads/", lines) {
+			mergedLocal[name] = true
+		}
+		if ref == targetRemoteRef {
+			mergedRemote = tipsUnder("refs/remotes/origin/", lines)
 		}
 	}
-	mergedRemote := map[string]string{}
-	if haveTargetRemote {
-		mergedRemote = originTips(runLines("git", "for-each-ref", "--format=%(objectname) %(refname)", "--merged", targetRemoteRef, "refs/remotes/origin/"))
+	tip := a.branchRefs().tip
+	haveTargetRemote := a.branchExistsRemote(target)
+	// With both copies at one commit, origin's answers for the two.
+	if localRef := "refs/heads/" + target; a.branchExistsLocal(target) && (!haveTargetRemote || tip[localRef] != tip[targetRemoteRef]) {
+		survey(localRef, "refs/heads/")
 	}
+	if haveTargetRemote {
+		survey(targetRemoteRef, "refs/heads/", "refs/remotes/origin/")
+	}
+	current := a.currentBranch()
 	// Names cut from the full ref, never :short, which prints 'heads/<name>' for a
 	// branch that shares its name with a tag.
 	for _, branch := range a.localBranchNames() {
@@ -90,18 +87,16 @@ func (a *app) resolvePrune() error {
 	return nil
 }
 
-// originTips reads the remote survey's '<object> <ref>' lines into branch name ->
-// the object that was tested. Full ref names rather than :short, which git
-// qualifies differently when a name is ambiguous. A ref name cannot hold a space.
-func originTips(lines []string) map[string]string {
+// tipsUnder reads the survey's '<object> <ref>' lines into the name under prefix -> the object that was tested. Full ref names rather than :short, which git qualifies differently when a name is ambiguous. A ref name cannot hold a space.
+func tipsUnder(prefix string, lines []string) map[string]string {
 	tips := make(map[string]string, len(lines))
 	for _, line := range lines {
 		object, ref, ok := strings.Cut(line, " ")
 		if !ok || object == "" {
 			continue
 		}
-		if branch, found := strings.CutPrefix(ref, "refs/remotes/origin/"); found && branch != "" {
-			tips[branch] = object
+		if name, found := strings.CutPrefix(ref, prefix); found && name != "" {
+			tips[name] = object
 		}
 	}
 	return tips

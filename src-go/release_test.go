@@ -10,7 +10,9 @@
 package main
 
 import (
+	"errors"
 	"os/exec"
+	"strings"
 	"testing"
 
 	"github.com/yottacore/gitsby/internal/kit/gittest"
@@ -197,5 +199,94 @@ func TestReleaseGuardBesideSameNamedTags(t *testing.T) { // [ddgc1]
 				t.Errorf("releasePreflight() with unreleased work = %v, want nil", err)
 			}
 		})
+	}
+}
+
+// Only a tag the numbering counts says the tip is out. Any other tag there, such as one for a demo, is no reason to refuse the work since the last release.
+func TestReleaseGuardCountsReleaseTags(t *testing.T) { // [dh1gc]
+	_, clone := gittest.Repo(t)
+	gittest.Git(t, clone, "tag", "-a", "v1.0.0", "-m", "v1.0.0")
+	gittest.Git(t, clone, "commit", "-q", "--allow-empty", "-m", "unreleased")
+	gittest.Git(t, clone, "tag", "demo")
+	gittest.Git(t, clone, "push", "-q", "--tags", "origin", "refs/heads/main")
+	gittest.Git(t, clone, "remote", "set-head", "origin", "main")
+	t.Chdir(clone)
+	preflight := func() (string, error) {
+		p, out, _ := testPrinter()
+		a := newApp(p)
+		if err := a.resolveRelease(); err != nil {
+			t.Fatal(err)
+		}
+		err := a.releasePreflight()
+		return out.String(), err
+	}
+	if out, err := preflight(); err != nil {
+		t.Errorf("with only 'demo' on the tip, releasePreflight() = %v, want nil: %s", err, out)
+	}
+	gittest.Git(t, clone, "tag", "-a", "v1.0.1", "-m", "v1.0.1")
+	if _, err := preflight(); !errors.Is(err, errDone) {
+		t.Errorf("with v1.0.1 on the tip too, releasePreflight() = %v, want errDone", err)
+	}
+}
+
+// A bare 'v' is a version typed wrong, not one left out, which cuts the next release.
+func TestReleaseBareV(t *testing.T) { // [dh1gd]
+	gittest.Isolate(t)
+	t.Chdir(t.TempDir())
+	a := &app{cmd: command{arg: "v"}}
+	if err := a.resolveRelease(); err == nil || !strings.Contains(err.Error(), "'v' is not a version.") {
+		t.Errorf("resolveRelease() with 'v' = %v, tag %q, want a refusal naming it", err, a.rel.tag)
+	}
+}
+
+// What a release that stopped part way has left, by where the 4 branches sit. A branch that went its own way, or on past the release, is no part of one.
+func TestUnpushedRelease(t *testing.T) { // [dh1h6]
+	_, clone := gittest.Repo(t)
+	gittest.Git(t, clone, "remote", "set-head", "origin", "main")
+	gittest.Git(t, clone, "checkout", "-q", "--detach")
+	for _, at := range []string{"first", "aside"} {
+		gittest.Git(t, clone, "commit", "-q", "--allow-empty", "-m", at)
+		gittest.Git(t, clone, "branch", at)
+	}
+	gittest.Git(t, clone, "checkout", "-q", "--detach", "first")
+	for _, at := range []string{"release", "past"} {
+		gittest.Git(t, clone, "commit", "-q", "--allow-empty", "-m", at)
+		gittest.Git(t, clone, "branch", at)
+	}
+	gittest.Git(t, clone, "tag", "v1.0.0", "release")
+	t.Chdir(clone)
+	for _, tc := range []struct {
+		mainAt, dev, onOrigin string // onOrigin is origin's dev
+		left                  int
+	}{
+		{"first", "release", "first", leftMain},
+		{"", "", "", leftMain},
+		{"past", "release", "first", leftNone},
+		{"aside", "release", "first", leftNone},
+		{"release", "release", "release", leftNone},
+		{"release", "release", "first", leftDevPush},
+		{"release", "release", "aside", leftNone},
+		{"release", "first", "first", leftDev},
+		{"release", "first", "aside", leftNone},
+		{"release", "first", "release", leftNone},
+		{"release", "past", "first", leftNone},
+		{"release", "aside", "first", leftNone},
+		{"release", "", "first", leftNone},
+		{"release", "first", "", leftNone},
+	} {
+		for ref, at := range map[string]string{"refs/heads/main": "release", "refs/remotes/origin/main": tc.mainAt, "refs/heads/dev": tc.dev, "refs/remotes/origin/dev": tc.onOrigin} {
+			if at == "" {
+				gittest.Git(t, clone, "update-ref", "-d", ref)
+			} else {
+				gittest.Git(t, clone, "update-ref", ref, "refs/heads/"+at)
+			}
+		}
+		want := ""
+		if tc.left != leftNone {
+			want = "v1.0.0"
+		}
+		if tag, left := newApp(newPrinter()).unpushedRelease(); tag != want || left != tc.left {
+			t.Errorf("origin's main at %q, dev at %q, origin's dev at %q: unpushedRelease() = %q, %d, want %q, %d", tc.mainAt, tc.dev, tc.onOrigin, tag, left, want, tc.left)
+		}
 	}
 }
