@@ -278,7 +278,7 @@ func TestUpgradeKeepsTheOldOne(t *testing.T) { // [dh28n]
 		"changed after the sums":  {says, "doesn't match", func(h *relHost, body []byte) { h.put(bin, append(slices.Clone(body), 'x')) }},
 		"cut short":               {says, "doesn't match", func(h *relHost, body []byte) { h.put(bin, body[:1000]) }},
 		"no sums file":            {says, "Couldn't get v3.0.1's SHA256SUMS", func(h *relHost, _ []byte) { h.put(sums, nil) }},
-		"no line for it":          {says, "has no line for", func(h *relHost, _ []byte) { h.put(sums, []byte(strings.Repeat("a", 64)+"  gitsby-plan9-amd64\n")) }},
+		"no line for it":          {says, "doesn't list", func(h *relHost, _ []byte) { h.put(sums, []byte(strings.Repeat("a", 64)+"  gitsby-plan9-amd64\n")) }},
 		"no program":              {says, "error: 404", func(h *relHost, _ []byte) { h.put(bin, nil) }},
 		"names another version":   {"gitsby v2.9.0", "says it's 'gitsby v2.9.0'", func(*relHost, []byte) {}},
 		"names another program":   {"other v3.0.1", "says it's 'other v3.0.1'", func(*relHost, []byte) {}},
@@ -306,7 +306,7 @@ func TestUpgradeKeepsTheOldOne(t *testing.T) { // [dh28n]
 	}
 }
 
-// Only a plain version tag, on a published release with this platform's program and its sums, is worth offering.
+// Only a plain version tag, on a published release with this platform's program and its sums, is offered.
 func TestReleasesDropsTheUnusable(t *testing.T) { // [dh28p]
 	list := []string{
 		relJSON("v3.0.1", false),
@@ -372,10 +372,10 @@ func TestUpgradeTarget(t *testing.T) { // [dh28r]
 		{"4.0.0", "v4.0.0", ""},
 		{"v3.0.1-rc.1", "v3.0.1-rc.1", ""},
 		{"3.0.0", "", "This is v3.0.0 already"},
-		{"v2.1.0", "", "older than this one"},
-		{"v3.5.0", "", "No release v3.5.0"},
+		{"v2.1.0", "", "older than v3.0.0"},
+		{"v3.5.0", "", "no release v3.5.0"},
 		{"../../evil", "", "is not a version"},
-		{"", "", "asked for: gitsby upgrade v4.0.0"},
+		{"", "", "To install it: gitsby upgrade v4.0.0"},
 	} {
 		a, out := upgradeApp("", true, c.typed)
 		got, err := a.upgradeTarget(list, "v3.0.0")
@@ -484,10 +484,10 @@ func TestReleaseSourceLimits(t *testing.T) { // [dh28w]
 	h.src.extra = trustServer(t, stuck)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	if err := h.src.copyTo(ctx, &b, stuck.URL, 10); err == nil || !strings.Contains(err.Error(), "no answer in time") {
+	if err := h.src.copyTo(ctx, &b, stuck.URL, 10); err == nil || !strings.Contains(err.Error(), "timed out") {
 		t.Errorf("a server that never answers: %v", err)
 	}
-	// Someone's own curl settings have no say.
+	// Someone's own curl settings aren't read.
 	home := t.TempDir()
 	for _, name := range []string{".curlrc", "_curlrc"} {
 		if err := os.WriteFile(filepath.Join(home, name), []byte("include\nuser-agent = mine\n"), 0o600); err != nil {
@@ -513,7 +513,7 @@ func TestReleaseSourceLimits(t *testing.T) { // [dh28w]
 	}
 }
 
-// Our SHA-256 against Go's, over every length round a block's edge, written in pieces of any size.
+// Our SHA-256 against Go's, over every length around a block boundary, written in pieces of any size.
 func TestFileSumMatchesGo(t *testing.T) { // [dh29a]
 	rng := rand.New(rand.NewPCG(1, 2))
 	for n := range 400 {

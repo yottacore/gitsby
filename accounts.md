@@ -177,7 +177,7 @@ A git that `gh`, `glab` or `tea` starts, such as the one cloning a submodule, ke
 
 ## The updates block
 
-The same file can hold one block that has nothing to do with accounts. `updates` turns on a check for new releases, and its settings are in the README, under [Upgrading](README.md#upgrading).
+The same file can have one block that isn't about accounts. `updates` turns on a check for new releases, and its settings are in the README, under [Upgrading](README.md#upgrading).
 
 ## Which account are you acting as?
 

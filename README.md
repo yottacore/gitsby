@@ -274,9 +274,9 @@ Either installer takes the newest full release that has a binary in it. Until th
 gitsby upgrade
 ~~~
 
-It finds the newest release, shows what it would replace and with what, and asks. The download has to match the release's `SHA256SUMS` and run on your machine before it takes the old one's place, so a failed upgrade leaves you with what you had. For a copy installed for everyone, run `sudo gitsby upgrade`, or on Windows run it from a terminal opened as administrator.
+It finds the newest release, shows the installed program and the version that would replace it, and asks first. The download has to match the release's `SHA256SUMS` and run on your machine before it takes the old one's place, so a failed upgrade leaves you with what you had. For a copy installed for everyone, run `sudo gitsby upgrade`, or on Windows run it from a terminal opened as administrator.
 
-On its own it stays on your major version and skips pre-releases. When one of those is out it says so, and `gitsby upgrade 4.0.0` takes it. It never goes back to an older release. The installers do that, with `--tag`. It downloads with `curl`, which Windows and macOS come with.
+Without a version, it stays on your major version and skips pre-releases. When a newer major version or a pre-release is out, the output names it and the command that installs it, such as `gitsby upgrade 4.0.0`. It never goes back to an older release, but the installers can, with `--tag`. It downloads with `curl`, which Windows and macOS come with.
 
 Gitsby can also tell you when a release is out. That's off until you turn it on, in the same file your [accounts](accounts.md) go in, at the top level:
 
@@ -292,15 +292,15 @@ updates:
 
 Only `check: on` is needed. The rest are the defaults.
 
-- `frequency` takes `hourly`, `daily`, `weekly`, `monthly`, `quarterly`, or `yearly`. Hourly is for people running a pre-release. On a full release it means daily.
+- `frequency` takes `hourly`, `daily`, `weekly`, `monthly`, `quarterly`, or `yearly`. Hourly is for people running a pre-release, and on a full release it means daily.
 
-- `major`, `minor`, `patch`, and `prerelease` say which releases you hear about, and which ones a bare `gitsby upgrade` takes.
+- `major`, `minor`, `patch`, and `prerelease` set which releases you hear about, and which ones `gitsby upgrade` installs when you don't type a version.
 
-- When a check is due, the next command you run at a terminal asks GitHub for the release list while it does its work. If there's a newer one, a line at the end names it and the command that installs it. It never installs anything itself, and a check that fails says nothing.
+- When a check is due, the next command you run at a terminal also asks GitHub for the release list. If a newer release is out, the last lines name it and the command that installs it. The check never installs anything, and you don't see a message when it fails.
 
-- Scripts, `-q`, `--no-fetch`, `raw`, and output sent to a pipe or a file never check. Neither does a build from between releases.
+- There's no check with `-q`, `--no-fetch`, or `raw`, or when the output goes to a pipe or a file. A build from between releases doesn't check either.
 
-The time of the last check is kept in `gitsby/update-check` in your cache folder. Delete it whenever you like.
+The time of the last check is saved in `gitsby/update-check` in your cache folder. You can delete that file whenever you like.
 
 ### Without the installer
 

@@ -33,7 +33,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
-- The `git merge --abort` line a failed back-out prints drops submodule edits with `submodule.recurse` on
+- With `submodule.recurse` on, the `git merge --abort` command printed after a failed back-out drops submodule edits
 	- ID: 2026122410210632
 	- Type: Bug
 	- Status: Queued
@@ -88,7 +88,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 		- With the setting on, git's checkout resets each submodule it moves. Nothing asked about edits inside one, except in a `--staged` run. `git merge --abort` resets every submodule the same way, even one no branch moved.
 	- Actual fix: refuseSubmoduleReset in recurse.go follows the command's checkouts, with the pulls between them, and refuses at the first that moves a submodule with edits to tracked files. Each checkout asks again right before it runs, for a merge that conflicts or one made on the git host. Backing out of a merge runs the abort with the setting off. design.md and the changelog say so.
 	- Test case: Go [dh27k] TestSubmoduleEditsStopCheckout, [dh27m] TestSubmoduleEditsRideAlong, [dh27n] TestSubmoduleEditsKeptWhenMergeBacksOut, [dh27p] TestSubmoduleEditsStopPrOk.
-	- Verified: [dh27k] and [dh27n] fail on the build before the fix and pass with it. [dh27m] is a guard, and fails with the `--staged`, left-behind or `br create` case dropped from the check. [dh27p] calls the new check, so it has no run before the fix. It covers the plan's side of `pr ok` only, with no git host. The quick gate with every area passed: test.bash 2717/0, fuzz 310/0, parity 32/0. gosec 26, as before.
+	- Verified: [dh27k] and [dh27n] fail on the build before the fix and pass with it. [dh27m] is a guard, and fails with the `--staged`, left-behind or `br create` case dropped from the check. [dh27p] calls the new check, so it has no run before the fix. It only tests the plan for `pr ok`, without a git host. The quick gate with every area passed: test.bash 2717/0, fuzz 310/0, parity 32/0. gosec 26, as before.
 	- Swept: every checkout goes through `checkout` in branch.go, less `checkout -b` for a new branch, which moves nothing, and the one after a clone. checkoutsAhead lists them for `br create`, `br hotfix`, `br switch`, `br merge`, `release` and `pr ok`, and the walk adds the end of a release. Both `git merge --abort` calls, in backOutMerge and backMergeToDev.
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
 	- Branch: dec24-2026122323144953
@@ -414,7 +414,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Decisions:
 		- The transport is `curl`, as in the installers. Go's HTTP client brought in the crypto module and encoding/json, which [df024], [df025] and [df04r] keep out per 2026110708000101. It would have taken the binary from 4.8 to 8.9 MB. With curl it is 4.9 MB. If that is wrong, one function changes.
 		- With no version it takes minor and patch releases, and names a newer major version or pre-release with the command that takes it. A typed version has to be newer, since the installers already take any tag. A build from between releases refuses.
-		- The checksum is worked out in our own code, since the tool for it differs on every OS and a crypto import is what [df025] keeps out. The tests hold it to crypto/sha256.
+		- The checksum is worked out in our own code, since the tool for it differs on every OS and a crypto import is what [df025] keeps out. The tests compare it with crypto/sha256.
 		- No code was borrowed. The sister project with a Go updater is GPL, and this is MIT. Its order of steps was followed, with the new program naming its own version before the swap.
 		- 20261224: [ddj3j] wants 11 commands in the help and the README, where it wanted 10.
 	- Test case: Go [dh28k] to [dh28w], [dh298] and [dh29a]. test.bash [dh28x] and [dh28y], and [ddj3j] for the command count.
@@ -441,8 +441,8 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Requirements [Feature]:
 		- With `check: on` under `updates:` in the accounts file, a run at a terminal asks for the release list when a check is due, and ends with a line naming the newer release and the command that installs it.
 	- Decisions:
-		- The settings are a block in the accounts file, since that is the one config file there is. A 2.x flat file can't hold them.
-		- The check gets 3 seconds from the start of the command, beside it. A failed one says nothing and waits an hour. gh does much the same: once a day, a state file, and nothing said on a failure.
+		- The settings are a block in the accounts file, since that is the one config file there is. A 2.x flat file can't have them.
+		- The check runs beside the command and gets 3 seconds from its start. A failed check doesn't print anything, and the next try is an hour later. gh does much the same: once a day, a state file, and nothing said on a failure.
 		- The line shows once per check rather than on every run until the upgrade, so at the default that's once a month. If that's too easy to miss, the release found would have to be stored too.
 		- A dev build is told by its version. A build made on a release's own tag, dogfood included, has that release's version and counts as it.
 		- It stays quiet under sudo, since where sudo keeps HOME it would leave root's file in the user's cache folder, and no later check could write it.

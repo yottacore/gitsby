@@ -146,7 +146,7 @@ func (a *app) refuseSubmoduleReset() error {
 	return nil
 }
 
-// pullSubmodules moves at on to what a pull of the branch brings. One from another remote can't be read ahead, and guardSubmodules is left to catch what follows it.
+// pullSubmodules updates at with what a pull of the branch brings in. A pull from another remote can't be read ahead, so guardSubmodules has to catch what follows it.
 func (a *app) pullSubmodules(at map[string]string, branch string, edited []subEdit) {
 	up := a.upstreamOf(branch).full
 	if !a.opt.fetch || a.isOffline() || !a.branchExistsLocal(branch) || (!strings.HasPrefix(up, "refs/remotes/origin/") && !strings.HasPrefix(up, "refs/heads/")) || !a.isAncestor("refs/heads/"+branch, up) {
@@ -170,7 +170,7 @@ func (a *app) guardSubmodules(branch string) error {
 	if ref == "" || !a.submoduleRecurse() {
 		return nil
 	}
-	const kept = "The run stopped before that checkout, and the edits are as they were."
+	const kept = "The run stopped before that checkout, and the edits weren't touched."
 	edited, ok := editedSubmodules()
 	if !ok {
 		return a.submodulesUnread(branch, kept)
@@ -195,7 +195,7 @@ func (a *app) guardSubmodules(branch string) error {
 }
 
 func (a *app) submoduleRefusal(branch string, paths []string, kept string) error {
-	return editsRefusal(a.checkoutDisp(branch), "submodule.recurse is on, so git also checks out the commit '"+branch+"' has for each submodule, and drops the edits there. These have edits, and are at another commit on '"+branch+"', or not in it:", paths, kept, "Commit or stash the edits inside each submodule, then run this again.")
+	return editsRefusal(a.checkoutDisp(branch), "submodule.recurse is on, so git also checks out the commit '"+branch+"' has for each submodule, and drops the edits there. These submodules have edits, and '"+branch+"' has another commit for them, or doesn't have them:", paths, kept, "Commit or stash the edits inside each submodule, then run this again.")
 }
 
 func (a *app) submodulesUnread(branch, kept string) error {

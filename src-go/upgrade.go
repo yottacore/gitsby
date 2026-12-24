@@ -1,4 +1,4 @@
-// 'gitsby upgrade': swaps the installed program for a newer release. It takes the same files as the installers and holds them to the same SHA256SUMS. Nothing here runs unasked, and none of it goes near an account's token.
+// 'gitsby upgrade': swaps the installed program for a newer release. It takes the same files as the installers and checks them against the same SHA256SUMS. Nothing here runs unasked, and none of it goes near an account's token.
 
 // Copyright © 2026 Jim Collier [ID: 2უNაɘ«҂թȹɤξπ๙¿ձϖ]
 // Licensed under The MIT License (MIT). Full text at:
@@ -30,7 +30,7 @@ import (
 
 const (
 	sumsName = "SHA256SUMS"
-	// Far past anything a real reply runs to, so a bad one can't fill memory or the disk.
+	// Far bigger than any real reply, so a bad one can't fill memory or the disk.
 	maxListBytes   = 16 << 20
 	maxSumsBytes   = 1 << 20
 	maxBinaryBytes = 200 << 20
@@ -56,7 +56,7 @@ func newReleaseSource() releaseSource {
 // curlArgs: -q goes first, or curl reads ~/.curlrc, where 'insecure' or 'output' would apply here too. Both proto options, so neither a link nor a redirect can drop to http.
 var curlArgs = []string{"-q", "--fail", "--silent", "--show-error", "--location", "--proto", "=https", "--proto-redir", "=https", "--max-redirs", "5", "--connect-timeout", "10", "--globoff", "--user-agent", meName}
 
-// copyTo writes what's at url to w, and refuses anything over limit bytes. Through curl, as the installers do it. Go's own client would add 4 MB to the program and 33 MB to what every run holds (2026110708000101).
+// copyTo writes what's at url to w, and refuses anything over limit bytes. Through curl, as the installers do it. Go's own client would add 4 MB to the program and 33 MB to the memory of every run (2026110708000101).
 func (s releaseSource) copyTo(ctx context.Context, w io.Writer, url string, limit int64) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -81,10 +81,10 @@ func (s releaseSource) copyTo(ctx context.Context, w io.Writer, url string, limi
 	case n > limit:
 		return fmt.Errorf("%s sent more than %d bytes", url, limit)
 	case ctx.Err() != nil:
-		return fmt.Errorf("no answer in time from %s", url)
+		return fmt.Errorf("timed out waiting for %s", url)
 	case err != nil:
 		why := cmp.Or(firstLine(said.String()), err.Error())
-		// GitHub's own words for it are in a body --fail drops.
+		// GitHub's own message is in the body, which --fail drops.
 		if strings.HasSuffix(why, " 403") || strings.HasSuffix(why, " 429") {
 			why += ". GitHub may be rate-limiting this address (60 requests an hour, unauthenticated)"
 		}
@@ -103,7 +103,7 @@ func (s releaseSource) read(ctx context.Context, url string, limit int64) (strin
 
 func (s releaseSource) fileURL(tag, name string) string { return s.files + "/" + tag + "/" + name }
 
-// ghRelease is the part of GitHub's release list this reads. The download links in it aren't, since a link is built from the tag instead.
+// ghRelease is the part of GitHub's release list this reads. The download links in it aren't read, since links are built from the tag.
 type ghRelease struct {
 	Tag        string
 	Draft      bool
@@ -169,7 +169,7 @@ func (s releaseSource) releases(ctx context.Context, asset string) ([]ghRelease,
 	}
 	all, ok := readReleases(text)
 	if !ok {
-		return nil, errors.New("what came back isn't a list of releases")
+		return nil, errors.New("the reply isn't a list of releases")
 	}
 	var usable []ghRelease
 	for _, r := range all {
@@ -263,7 +263,7 @@ func compareReleases(a, b string) int {
 	return cmp.Compare(len(pa), len(pb))
 }
 
-// pickRelease is the newest release past 'from' that the rules take. held is a newer one still that they don't, so a run can say it's there.
+// pickRelease is the newest release past 'from' that the rules take. held is an even newer one that they don't take, so a run can name it.
 func pickRelease(list []ghRelease, from string, rules releaseRules) (pick, held string) {
 	for _, r := range list {
 		if compareReleases(r.Tag, from) <= 0 {
@@ -369,11 +369,11 @@ func (a *app) upgradeProgram(src releaseSource, exe, goos, goarch string) error 
 	}
 	sums, err := src.read(ctx, src.fileURL(tag, sumsName), maxSumsBytes)
 	if err != nil {
-		return usageWrapf(err, "Couldn't get %s's %s, so nothing can be checked against it", tag, sumsName)
+		return usageWrapf(err, "Couldn't get %s's %s, so the download can't be checked", tag, sumsName)
 	}
 	want := sumFor(sums, asset)
 	if want == "" {
-		return usagef("%s's %s has no line for %s, so it can't be checked. Nothing was done.", tag, sumsName, asset)
+		return usagef("%s's %s doesn't list %s, so the download can't be checked. Nothing was done.", tag, sumsName, asset)
 	}
 
 	a.out.clean("Program ......: " + exe)
@@ -383,7 +383,7 @@ func (a *app) upgradeProgram(src releaseSource, exe, goos, goarch string) error 
 	a.out.clean("")
 	a.out.clean("Going to do:")
 	a.out.clean(planPad + "Download " + asset + " from " + strings.TrimPrefix(homeURL, "https://"))
-	a.out.clean(planPad + "Check it against the release's " + sumsName + ", and that it runs")
+	a.out.clean(planPad + "Check it against the release's " + sumsName + ", and make sure it runs")
 	a.out.clean(planPad + "Replace the program with it")
 	if !a.opt.quiet {
 		a.out.clean("")
@@ -420,7 +420,7 @@ func upgradeFailed(ctx context.Context, err error, tag, exe string) error {
 	if ctx.Err() != nil {
 		why = "It was interrupted."
 	}
-	notes := [][]string{noteLines("File", exe), noteLines("Why", why), noteLines("Kept", "The installed program is as it was.")}
+	notes := [][]string{noteLines("File", exe), noteLines("Why", why), noteLines("Kept", "The installed program wasn't changed.")}
 	var stranded *strandedError
 	if errors.As(err, &stranded) {
 		notes[2] = noteLines("Fix", "The old program is still here. Rename it to "+filepath.Base(exe)+":", "  "+stranded.aside)
@@ -440,18 +440,18 @@ func (a *app) upgradeTarget(list []ghRelease, from string) (string, error) {
 			a.nothingToUpgrade("This is " + from + " already; nothing to do.")
 			return "", nil
 		case c < 0:
-			return "", usagef("%s is older than this one, %s, and 'upgrade' only goes forward. The installer takes any release by its tag: %s#install", typed, from, homeURL)
+			return "", usagef("%s is older than %s, which is installed, and 'upgrade' never goes back. To install an older release, give its tag to the installer: %s#install", typed, from, homeURL)
 		}
 		for _, r := range list {
 			if strings.TrimPrefix(r.Tag, "v") == ver {
 				return r.Tag, nil
 			}
 		}
-		return "", usagef("No release %s with a program for this platform.", typed)
+		return "", usagef("There's no release %s with a program for this platform.", typed)
 	}
 	pick, held := pickRelease(list, from, a.cfg.releaseRules())
 	if held != "" {
-		a.out.clean("Also out .....: " + held + ", which has to be asked for: " + pasteLine(runtime.GOOS, meName+" upgrade", held))
+		a.out.clean("Also out .....: " + held + ". To install it: " + pasteLine(runtime.GOOS, meName+" upgrade", held))
 	}
 	if pick == "" {
 		said := from + " is the newest release; nothing to do."
@@ -468,7 +468,7 @@ func (a *app) nothingToUpgrade(said string) {
 	a.out.clean("")
 }
 
-// install downloads the release's file beside exe, and swaps it in only once its hash matches and it runs. Beside it, since a rename is atomic only on one filesystem.
+// install downloads the release's file beside exe, and swaps it in only once its hash matches and it runs. It's put there because a rename is atomic only on one filesystem.
 func (s releaseSource) install(ctx context.Context, tag, asset, want, exe string) error {
 	ctx, cancel := context.WithTimeout(ctx, downloadTimeout)
 	defer cancel()
@@ -494,7 +494,7 @@ func (s releaseSource) install(ctx context.Context, tag, asset, want, exe string
 		return err
 	}
 	if got := hash.hex(); got != want {
-		return fmt.Errorf("%s doesn't match the release's %s, from a bad download or tampering", asset, sumsName)
+		return fmt.Errorf("%s doesn't match the release's %s, so the download is corrupted or was tampered with", asset, sumsName)
 	}
 	if err := likeOld(staged, old); err != nil {
 		return err
@@ -522,7 +522,7 @@ func runsAs(ctx context.Context, file, tag string) error {
 	return nil
 }
 
-// swapAside is the rename for Windows, which won't replace a running program but will rename one. The old one keeps install.ps1's name for it, since it can't be deleted while it runs, and the next upgrade or install clears it out.
+// swapAside is the rename for Windows, which won't replace a running program but will rename one. The old one can't be deleted while it runs, so it gets the name install.ps1 uses, and the next upgrade or install deletes it.
 func swapAside(staged, exe string) error {
 	const mark = ".replaced-"
 	dir, base := filepath.Split(exe)

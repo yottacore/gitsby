@@ -138,7 +138,7 @@ func TestOneRunChecks(t *testing.T) { // [dh292]
 	if got := claims(40, now.Add(2*time.Hour)); got != 1 {
 		t.Errorf("%d of 40 took it once the wait was over", got)
 	}
-	// A lock left by a killed run holds things up once at most, and a live one is left alone.
+	// A lock left by a killed run delays the check once at most, and a live one is left alone.
 	lock := file + ".lock"
 	if err := os.WriteFile(lock, nil, 0o600); err != nil {
 		t.Fatal(err)

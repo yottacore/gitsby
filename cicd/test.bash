@@ -2198,7 +2198,7 @@ fBuildSitesCapped(){ local sites=""; sites="$(fBuildSites)" || return 1
 fSparseRefused(){ [[ "${1}" == 1 && "${2}" == *"File: out/o.txt"* && "${2}" != *"Going to do"* ]] && grep -qF -- "add --all --dry-run" "${3}/trace" && git -C "${3}/w" diff --cached --quiet; }
 fNoSparseReads(){ [[ -s "${1}" ]] && ! grep -qE -- "add --all --dry-run|core\.sparseCheckout" "${1}"; }
 
-## The startup check, through the real binary on a terminal. Every try meets the dead proxy, so what it leaves is a note of the try and no check that worked. A release version is stamped on, since a dev build never checks, and the control is the same run on one.
+## The startup check, through the real binary on a terminal. Every try goes to a dead proxy, so it only leaves a note of the try. The binary gets a release version, since a dev build never checks, and the control is the same run on a dev build.
 fUpdateCheckChecks(){
 	local dir="${work}/$1-upd" name=""
 	if ((hasPty)) && command -v go >/dev/null 2>&1; then
@@ -2237,7 +2237,7 @@ fRunSuite(){
 	fAssertOut  "[ddk4g] help gives account set its args"       '^  account set \.*: <account> <key> <value>\. ' "${gitsby}" --help
 	fAssertOut  "[ddk4h] help gives account unset its args"     '^  account unset \.*: <account> <key>\. ' "${gitsby}" --help
 	fAssert     "[ddj3j] README's command count matches the help" fHelpCountsEleven
-	## A dev build refuses it, and a release one, as when a release is cut, gets no further than the dead proxy.
+	## A dev build refuses it. A release build, as when a release is cut, gets as far as the dead proxy.
 	fAssertOut  "[dh28x] upgrade needs no repo, and says why it can't" 'development build|Couldn.t get the list of releases' bash -c "cd / && '${gitsby}' -q upgrade"
 	fUpdateCheckChecks "${1}"
 	fAssertFail "[dh28y] upgrade asks, so it refuses with no terminal" bash -c "cd / && '${gitsby}' upgrade < /dev/null"

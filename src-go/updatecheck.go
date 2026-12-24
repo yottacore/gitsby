@@ -1,4 +1,4 @@
-// Saying a newer release is out. Off unless the accounts file turns it on. A run now and then asks GitHub while the command works, and names the command that upgrades. It never upgrades anything.
+// The startup check for a newer release. Off unless the accounts file turns it on. When one is due, it asks GitHub while the command works, then names the command that upgrades. It never upgrades anything.
 
 // Copyright © 2026 Jim Collier [ID: 2უNაɘ«҂թȹɤξπ๙¿ձϖ]
 // Licensed under The MIT License (MIT). Full text at:
@@ -172,7 +172,7 @@ func (t checkTimes) due(now time.Time, gap time.Duration) bool {
 	return passed(t.checked, gap) && passed(t.tried, min(gap, checkRetry))
 }
 
-// claimCheck says whether this run is the one to ask. Runs starting together take turns on a lock, and the first writes down that it's trying, which the rest then read. When nothing can be written down there's no check, or every run would make one.
+// claimCheck says whether this run is the one to ask. When several start together, one gets the lock and writes down the try, and the rest skip the check. When nothing can be written down there's no check, or every run would make one.
 func claimCheck(file string, now time.Time, gap time.Duration) bool {
 	if !readCheckTimes(file).due(now, gap) {
 		return false

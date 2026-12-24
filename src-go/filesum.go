@@ -1,4 +1,4 @@
-// SHA-256, for checking an upgrade. Any crypto import pulls in the whole FIPS module, 33 MB of memory for every run, and what hashes a file differs on every OS. The tests hold this to crypto/sha256.
+// SHA-256, for checking an upgrade. Any crypto import pulls in the whole FIPS module, 33 MB of memory for every run, and what hashes a file differs on every OS. The tests compare this with crypto/sha256.
 
 // Copyright © 2026 Jim Collier [ID: 2უNაɘ«҂թȹɤξπ๙¿ձϖ]
 // Licensed under The MIT License (MIT). Full text at:

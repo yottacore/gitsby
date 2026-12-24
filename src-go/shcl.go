@@ -37,7 +37,7 @@ const configHeader = "# " + meName + ` accounts: which login, key and author to 
 #
 # protocol: https   # for every account that doesn't say
 #
-# To be told when a new release is out, which is off unless you say so:
+# To be told when a new release is out, which is off by default:
 # updates:
 #   check: on
 `

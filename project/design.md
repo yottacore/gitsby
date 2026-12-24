@@ -61,7 +61,7 @@ Non-goals, each one deliberate:
 - **Being a git replacement.** Gitsby, `git`, `gh`, Lazygit and Tig are meant to be intermixed on the same repo, in any order. Anything that would make gitsby the only safe tool for a repo is off the table.
 
 - **Keeping state.** No database, no metadata, no dotfile in the repo. Everything is asked of git and `gh` at the moment it is needed, so stopping mid-project leaves nothing to undo, and no state of ours can disagree with the repo.
-	- One small file sits outside this, and only with the update check turned on: when the last check was, in the user's cache folder. It says nothing about any repo, and deleting it only brings the next check forward.
+	- There's one small exception, and only with the update check turned on. The time of the last check is written to a file in the user's cache folder. That file doesn't say anything about any repo, and deleting it only means that the next check comes sooner.
 
 - **Policing another tool's configuration.** Gitsby names who you are about to act as; it does not validate `gh`'s setup, rewrite your `~/.ssh/config`, or refuse a command because another tool is configured unusually.
 
@@ -318,13 +318,13 @@ The rule for where each push may go. A remote other than origin is one that `bra
 - A name git can't keep beside a branch that exists, such as `dev/x` beside `dev`, is refused before the plan too (2026-12-23). git finds it only at the checkout or the push, after the park push. A switch that stopped there left the older files staged, and the next `sync` committed them over the parked work.
 	- `br create` and `br hotfix` check the new name against the branches here and on origin. Every command that checks a branch out checks one it will make here from origin's.
 
-- `br create` and `br hotfix` from `main` or `dev` take the edits along to the new branch, so without `--staged` they are read ahead too (2026-12-24). git's checkout drops a staged file where the other branch has a file named like its folder, and exits 0. A file staged the same as the other branch has it isn't in the way. The pull after the checkout stashes around the edits, so nothing is refused for that.
+- `br create` and `br hotfix` from `main` or `dev` take the edits along to the new branch, so those edits are checked against the other branch before the plan, even without `--staged` (2026-12-24). git's checkout drops a staged file where the other branch has a file named like its folder, and exits 0. A file staged the same as the other branch has it isn't in the way. The pull after the checkout stashes around the edits, so nothing is refused for that.
 
 - With `submodule.recurse` on, a checkout that moves a submodule drops the edits to tracked files in it, and exits 0. So it's refused before the plan, and the refusal names the submodule (2026-12-24).
-	- It covers every command that checks a branch out, and every checkout it makes: the back-merge, the end of a release, and a branch the pull is about to move.
+	- Every command that checks a branch out does this for every checkout it makes, including the back-merge, the end of a release, and a branch that the pull is about to move.
 	- It's refused only for a submodule with such edits that is at another commit on the other branch, or isn't on it. An untracked file is no reason to refuse, though git writes over one the other commit also has (2026122410033643). Neither is a pull, since `git submodule update` keeps the edits.
-	- Not `--no-recurse-submodules`. The setting asks for submodules to follow the branch, and that would leave them behind.
-	- Each checkout asks again right before it runs, and stops the run there. A merge that conflicts sends the run back to where it started, and a merge on the git host can bring in a commit the plan couldn't read.
+	- The checkout doesn't use `--no-recurse-submodules` instead, because the setting asks for submodules to follow the branch, and that option would leave them behind.
+	- The same check is made again right before each checkout, and it stops the run there. A merge that conflicts sends the run back to where it started, and a merge on the git host can bring in a commit the plan couldn't read.
 	- Backing a merge out runs `git merge --abort` with the setting off. Its reset drops the edits in every submodule, even one no branch moved, and the merge itself never touches a submodule's checkout.
 
 - `--staged` commits the index only, and its pulls go without `--autostash` (2026-10-05).
@@ -654,24 +654,24 @@ The rule for where each push may go. A remote other than origin is one that `bra
 
 - `gitsby upgrade` replaces the installed program with a release, and only when asked (2026-12-24).
 	- It downloads with `curl`, as the installers do. Go's own HTTP client was tried first, so that one program wiht nothing beside it would stay just that. But it brings in Go's crypto module, which was taken out in November for what it adds to every run, and it nearly doubled the binary. Windows and macOS come with `curl`, and it's rarely missing where git is. Where it is, the command says so.
-	- `~/.curlrc` isn't read, since a setting such as `insecure` there would apply here too.
-	- The checksum is worked out in gitsby's own code, for the same reason. The tool that does it goes by another name on each platform. The tests compare it with Go's, and a mistake in it could only turn a good file away.
-	- No account is looked up, so no token can go along. The request names gitsby and nothing else, not even the version.
+	- `~/.curlrc` isn't read, since a setting in it such as `insecure` would apply to the download too.
+	- The checksum is worked out in gitsby's own code, for the same reason. The tool that does it goes by another name on each platform. The tests compare it with Go's, and a mistake in it could only mean that a good file is refused.
+	- No account is looked up, so a token can't be sent. The request names gitsby, but not its version.
 	- Links are built from the release's tag, never taken from GitHub's reply, and a tag that isn't a plain version is dropped. A redirect that leaves https is refused.
-	- The new file has to match the release's `SHA256SUMS` and then answer `--version` with the right version, from its place beside the old one. Only then is it renamed over it. That is the same proof the installers ask for, plus one for a build that can't run here.
-	- Windows won't replace a running program, so the old one is renamed aside, under the name `install.ps1` uses. Either one clears it out the next time.
-	- With no version typed it takes minor and patch releases. A new major version, or a pre-release, is named in the output with the command that takes it. A candidate goes on to its own full release, which counts as a patch.
-	- Going back to an older release is refused, since `upgrade` says otherwise. The installers take any release by its tag.
-	- A build from between releases refuses. Its version can't be weighed against a release, and it's usually newer than all of them.
+	- The new file has to match the release's `SHA256SUMS` and then answer `--version` with the right version, from its place beside the old one. Only then does it replace the old one, by a rename. The installers check the hash too, and the version check is there for a build that can't run on this machine.
+	- Windows won't replace a running program, so the old one is renamed aside, under the name `install.ps1` uses. The next upgrade or install deletes it.
+	- With no version typed it takes minor and patch releases. A new major version, or a pre-release, is named in the output with the command that takes it. A candidate is upgraded to its own full release, which counts as a patch.
+	- Going back to an older release is refused, since that isn't an upgrade. The installers take any release by its tag.
+	- In a build from between releases, `upgrade` is refused. Its version can't be compared with a release, and it's usually newer than all of them.
 
-- The check for a new release only tells, and is off until the accounts file turns it on (2026-12-24).
-	- Among the options were installing at startup, asking at startup, and naming the command to run. The last one was chosen. A program that replaces itself while it's doing something else is a surprise, and so is a question in the middle of a commit.
+- The check for a new release never installs anything, and it's off until it's turned on in the accounts file (2026-12-24).
+	- Installing at startup and asking at startup were both considered, but naming the command to run was chosen. A program that replaces itself while it's doing something else is a surprise, and so is a question in the middle of a commit.
 	- The settings go in the accounts file rather than a file of their own. It's the one file gitsby has, and an older build lists the block as ignored and carries on.
-	- It runs beside the command and is given 3 seconds from the start. A command that takes longer than the check waits for nothing. Offline, the end of one command can wait out the 3 seconds, then none for an hour.
-	- One run makes the check. Runs that start together take turns on a lock beside the note of the last check, and the first writes down that it's trying before it asks. Where that can't be written, nothing is checked, or every run would ask.
-	- It stays quiet with no terminal or with output piped, under `-q` and `--no-fetch`, and on `raw`. It stays quiet under sudo too, since on macOS that would leave a file of root's in the user's cache folder, and no later check could write it.
-	- A build from between releases never checks, whatever the file says. That's told by the version alone, so a build made on a release's own tag counts as that release.
-	- `gitsby upgrade` reads the same settings, so it goes to the release the line named. Under sudo it reads root's file. So the line adds the version whenever the defaults would pick another.
+	- It runs beside the command and is given 3 seconds from the start. A command that takes longer than the check doesn't wait for it. Offline, one command can wait up to 3 seconds at its end, and then there isn't another try for an hour.
+	- When several runs start together, only one makes the check. It takes a lock file beside the note of the last check, and writes down the try before it asks, so the others skip it. If the try can't be written down, there's no check, because otherwise every run would ask.
+	- There's no check without a terminal, with the output piped, with `-q` or `--no-fetch`, or on `raw`. There's none under sudo either, since on macOS that would leave a file of root's in the user's cache folder, and no later check could write it.
+	- A build from between releases never checks, whatever the file says. Only the version is used to tell, so a build made on a release's own tag counts as that release.
+	- `gitsby upgrade` reads the same settings, so it installs the release that the line named. Under sudo it reads root's file, so the line includes the version whenever the defaults would pick another release.
 
 ### Old accounts file lines
 

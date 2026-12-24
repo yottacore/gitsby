@@ -95,7 +95,7 @@ func pathsInTheWay(changed, edited []string) []string {
 	return hit
 }
 
-// editsInTheWay are the edits git would write over to make the changes 'git diff' has for args, and whether git could say. git leaves a submodule's own files alone, so one with edits inside isn't counted, and refuseSubmoduleReset has the case where it doesn't. It does stop on one whose move is staged, and on a plain file where a submodule goes.
+// editsInTheWay are the edits git would write over to make the changes 'git diff' has for args, and whether git could say. git leaves a submodule's own files alone, so one with edits inside isn't counted, and refuseSubmoduleReset handles the case where it doesn't. It does stop on one whose move is staged, and on a plain file where a submodule goes.
 func (a *app) editsInTheWay(edited []string, args ...string) ([]string, bool) {
 	changed, ok := changedPathsOK(args...)
 	hit := pathsInTheWay(changed, edited)

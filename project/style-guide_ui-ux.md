@@ -30,7 +30,7 @@ New output follows this guide. Where the program and the guide disagree, one of 
 
 - Least surprise. A command does what its name says, in the order its plan shows, and nothing more.
 
-- Every command that changes anything shows the repo state, then the exact git it will run, then asks. `upgrade` has to do with no repo and runs no git, so it shows the installed program and the steps instead.
+- Every command that changes anything shows the repo state, then the exact git it will run, then asks. `upgrade` isn't about a repo and doesn't run git, so it shows the installed program and the steps instead.
 
 - Unknown beats a guess. Where an answer can't be found out, the output says so and says why. A name that is only likely gets believed.
 
@@ -117,7 +117,7 @@ Continue? (y|n):
 
 - A warning starts with `WARNING:`. It says what was skipped or kept, and what to run later if anything. A warning a step prints as it runs is a status line, so it is bracketed. One inside a plan or a listing sits in that block unbracketed, like the lines around it.
 
-- News that has nothing to do with the command, such as a new release being out, goes last and on stderr. Only a person at a terminal who turned it on gets it.
+- News that has nothing to do with the command, such as a new release, goes last and on stderr. It's shown only at a terminal, and only once it's been turned on.
 
 ## Errors
 
