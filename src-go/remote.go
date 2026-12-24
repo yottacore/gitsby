@@ -40,8 +40,10 @@ func (a *app) coreSSHCommand() string {
 	return a.git.coreSSHCommand.get(func() string { return runOut("git", "config", "--get", "core.sshCommand") })
 }
 
-// identityMismatchText says why the 2 identities disagree, or nothing. '?' on either
-// side is unknown, not wrong. The tool is named, since it may be tea.
+// sameLogin is whether 2 logins are one account. GitHub, Gitea and GitLab don't mind the case, and answer with their own.
+func sameLogin(a, b string) bool { return strings.EqualFold(a, b) }
+
+// identityMismatchText says why the 2 identities disagree, or nothing. '?' on either side is unknown, not wrong. The tool is named, since it may be tea.
 func identityMismatchText(cli, cliWho, sshWho string) string {
 	if cli == "" {
 		cli = "the host's CLI"
@@ -52,7 +54,7 @@ func identityMismatchText(cli, cliWho, sshWho string) string {
 	if sshWho == "" {
 		sshWho = "?"
 	}
-	if cliWho == "?" || sshWho == "?" || cliWho == sshWho {
+	if cliWho == "?" || sshWho == "?" || sameLogin(cliWho, sshWho) {
 		return ""
 	}
 	return cli + " acts as '" + cliWho + "', but this remote's key authenticates as '" + sshWho + "'."

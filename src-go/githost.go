@@ -257,6 +257,17 @@ func (a *app) glabTokenEnv(args []string) (gave bool, elsewhere string) {
 // glabBuiltins are glab 1.53's top-level commands and their other names, cobra's hidden completion ones included. glab looks up an alias only for a first word it doesn't find here, and [dgpzg] checks the list against real glab.
 var glabBuiltins = []string{"alias", "api", "auth", "changelog", "check-update", "update", "ci", "pipe", "pipeline", "cluster", "completion", "config", "conf", "duo", "help", "incident", "issue", "job", "label", "mr", "release", "repo", "project", "schedule", "sched", "skd", "snippet", "ssh-key", "stack", "stacks", "token", "user", "variable", "var", "version", "v", "__complete", "__completeNoDesc"}
 
+// glabGroupNames are cobra's other names for the glabBuiltins groups whose own name is looked up here.
+var glabGroupNames = map[string]string{"project": "repo", "pipe": "ci", "pipeline": "ci"}
+
+// glabGroup is the name glab 1.53 gives the group a command word names, or the word itself.
+func glabGroup(word string) string {
+	if group, ok := glabGroupNames[word]; ok {
+		return group
+	}
+	return word
+}
+
 // glabAliasUnread is the value parseGlabAliases stores for an alias whose value spreads over more than one line, or for a name listed twice with 2 values. glabRunWhy refuses the token for it.
 const glabAliasUnread = "!"
 
@@ -343,7 +354,7 @@ func glabLineWhy(args []string, host string, depth int) string {
 	}
 	at := glabCommandWords(args)
 	if len(at) == 2 {
-		if why := glabReplyHosts[args[at[0]]+" "+args[at[1]]]; why != "" {
+		if why := glabReplyHosts[glabGroup(args[at[0]])+" "+args[at[1]]]; why != "" {
 			return why
 		}
 	}
@@ -353,17 +364,13 @@ func glabLineWhy(args []string, host string, depth int) string {
 	return ""
 }
 
-// glabReplyHosts lists glab 1.53's commands that fetch a URL named in the host's reply, or follow the host's redirect to another host, with the token set whatever host that is. Go keeps glab's Private-Token header on a redirect, so a link on the account's own host can still pass the token on to another host, and checking the links first doesn't help. glab gets no token for these, as gh doesn't for ghStateHosts (2026121613311401). GitLab redirects an artifact download to object storage when it keeps artifacts there. 'push' is artifact's other name, and 'pipe' and 'pipeline' are ci's (2026121615153544).
+// glabReplyHosts lists glab 1.53's commands that fetch a URL named in the host's reply, or follow the host's redirect to another host, with the token set whatever host that is. Go keeps glab's Private-Token header on a redirect, so a link on the account's own host can still pass the token on to another host, and checking the links first doesn't help. glab gets no token for these, as gh doesn't for ghStateHosts (2026121613311401). GitLab redirects an artifact download to object storage when it keeps artifacts there. Keyed by the group's own name. 'push' is artifact's other name (2026121615153544).
 var glabReplyHosts = map[string]string{
-	"release download":  "glab release download fetches each asset from the host its link names",
-	"ci artifact":       glabArtifactWhy,
-	"ci push":           glabArtifactWhy,
-	"pipe artifact":     glabArtifactWhy,
-	"pipe push":         glabArtifactWhy,
-	"pipeline artifact": glabArtifactWhy,
-	"pipeline push":     glabArtifactWhy,
-	"job artifact":      glabArtifactWhy,
-	"job push":          glabArtifactWhy,
+	"release download": "glab release download fetches each asset from the host its link names",
+	"ci artifact":      glabArtifactWhy,
+	"ci push":          glabArtifactWhy,
+	"job artifact":     glabArtifactWhy,
+	"job push":         glabArtifactWhy,
 }
 
 const glabArtifactWhy = "glab's artifact download keeps the token through GitLab's redirect to where it stores artifacts"
@@ -430,17 +437,56 @@ func sameService(host, tokenHost string) bool {
 	return host != "" && glabHostName(host) == glabHostName(tokenHost)
 }
 
-// glabNamedHosts is every host a glab command line names: --hostname, a -R that
-// starts with a host, a URL anywhere (api takes one as the endpoint, issue view
-// takes one as the issue), and a repo command's 'host/group/name'. glab reads a
-// dotted first part as a host only when it knows that host, which we can't see, so
-// it always counts here. Too many means no token, never a token sent astray.
+// glabNamedHosts is every host a glab command line names: --hostname, a -R that starts with a host, a URL anywhere (api takes one as the endpoint, issue view takes one as the issue), and a repo command's 'host/group/name'. glab reads a dotted first part as a host only when it knows that host, which we can't see, so it always counts here. Too many means no token, never a token sent astray.
 func glabNamedHosts(args []string) []string {
-	var cmd []string
+	group := ""
 	if at := glabCommandWords(args); len(at) > 0 {
-		cmd = []string{args[at[0]]}
+		group = glabGroup(args[at[0]])
 	}
-	return cliNamedHosts(args, cmd)
+	var hosts []string
+	for i := 0; i < len(args); i++ {
+		x := args[i]
+		name, val, hasVal := x, x, false
+		if strings.HasPrefix(x, "--") {
+			if n, v, ok := strings.Cut(x, "="); ok {
+				name, val, hasVal = n, v, true
+			}
+		} else if len(x) > 2 && (strings.HasPrefix(x, "-R") || strings.HasPrefix(x, "-h")) {
+			name, val, hasVal = x[:2], strings.TrimPrefix(x[2:], "="), true
+		} else if len(x) > 2 && x[0] == '-' {
+			// glab's pflag reads '-dR x' as -d and '-R x' too, and '-sh x' as -s and '-h x' in the auth commands, where -h isn't --help (2026120915392201).
+			for _, f := range shortFlags(x, func(n string) bool { return n == "-R" || n == "-h" && group == "auth" }) {
+				if f.name == "-R" || f.name == "-h" {
+					name, val, hasVal = f.name, f.val, f.hasVal
+				}
+			}
+		}
+		hostFlag := name == "--hostname" || name == "-h"
+		repoFlag := name == "--repo" || name == "-R"
+		if (hostFlag || repoFlag) && !hasVal {
+			if i+1 == len(args) {
+				break
+			}
+			i++
+			val = args[i]
+		}
+		h := ""
+		switch {
+		case hostFlag:
+			h = val
+		case repoFlag:
+			h = glabRepoHost(val)
+		case group == "repo" && !strings.HasPrefix(x, "-"):
+			h = glabRepoHost(val)
+		default:
+			h = glabURLHost(val)
+		}
+		// An empty one would read as no other host, and hide the ones after it.
+		if h != "" {
+			hosts = append(hosts, h)
+		}
+	}
+	return hosts
 }
 
 // glabCommandWords is where the first 2 command words sit in glab args, past any flag before them, as glab 1.53's cobra finds them: its top level's bools are --help, --version and -v (2026120720544548).
@@ -455,7 +501,7 @@ func ghNamedHosts(args []string) []string {
 	for _, i := range at {
 		words = append(words, args[i])
 	}
-	place, hasRow := ghRepoPlaces[strings.Join(append([]string{ghGroup(firstOr(words))}, words[min(1, len(words)):]...), " ")]
+	place, hasRow := ghRepoPlaces[ghCommandKey(words)]
 	bare := ghRepoHost
 	switch {
 	case hasRow && place.colon:
@@ -491,7 +537,7 @@ func ghNamedHosts(args []string) []string {
 	}
 	// Past a group's first letter, a letter takes a value as the command's ghShortValues row says, so '-tRevert docs/a/b' is a title. An h is --hostname only in the auth commands. Elsewhere it's --help, or repo create's --homepage, so a word such as '-lpriority:high' doesn't name host 'igh'.
 	auth := ghGroup(firstOr(words)) == "auth"
-	shorts, known := ghShortValues[strings.Join(append([]string{ghGroup(firstOr(words))}, words[min(1, len(words)):len(at)]...), " ")]
+	shorts, known := ghShortValues[ghCommandKey(words[:len(at)])]
 	groupTakes := func(name string) bool {
 		if known {
 			return name == "-R" || strings.Contains(shorts, name[1:])
@@ -665,6 +711,14 @@ func firstOr(words []string) string {
 		return ""
 	}
 	return words[0]
+}
+
+// ghCommandKey is command words as the gh tables key them: the group under its own name, then the subcommand.
+func ghCommandKey(words []string) string {
+	if len(words) == 0 {
+		return ""
+	}
+	return strings.Join(append([]string{ghGroup(words[0])}, words[1:]...), " ")
 }
 
 // ghBuiltin is whether gh 2.96 has the command words name, as ghBuiltins lists them. A group ghBuiltins gives no subcommands for counts whatever follows it.
@@ -860,7 +914,7 @@ func ghShellStateHostAt(args []string, aliases map[string]string, host string, g
 	return "a gh alias runs too many others to read"
 }
 
-// ghShellCommands are the commands other than gh that a gh shell alias's text may run and keep the token: each takes no host, starts no gh, and leaves nothing a later line reads. Kept small on purpose, since anything else gets no token (2026120915392201).
+// ghShellCommands are the commands other than the tool itself that a gh or glab shell alias's text may run and keep the token: each takes no host, starts no gh or glab, and leaves nothing a later line reads. Kept small on purpose, since anything else gets no token (2026120915392201).
 var ghShellCommands = []string{"cat", "cut", "echo", "grep", "head", "jq", "printf", "tail", "tr", "wc"}
 
 // shellAssignRE is a NAME= that sh reads as an assignment ahead of a command.
@@ -957,7 +1011,7 @@ func shellLines(text string, args []string, tool shellTool) (lines [][]string, e
 	return lines, envHosts, ""
 }
 
-// shellRead reads a gh shell alias's text for ghShellLines, a word at a time.
+// shellRead reads a gh or glab shell alias's text for shellLines, a word at a time.
 type shellRead struct {
 	s      string
 	i      int
@@ -1197,56 +1251,6 @@ func ghCloneHost(repo string) string {
 	return u.Hostname()
 }
 
-// cliNamedHosts reads glab's spellings. cmd is the command word,
-// "repo" for one whose bare arguments are repos.
-func cliNamedHosts(args, cmd []string) []string {
-	var hosts []string
-	repoCmd := len(cmd) > 0 && cmd[0] == "repo"
-	for i := 0; i < len(args); i++ {
-		x := args[i]
-		name, val, hasVal := x, x, false
-		if strings.HasPrefix(x, "--") {
-			if n, v, ok := strings.Cut(x, "="); ok {
-				name, val, hasVal = n, v, true
-			}
-		} else if len(x) > 2 && (strings.HasPrefix(x, "-R") || strings.HasPrefix(x, "-h")) {
-			name, val, hasVal = x[:2], strings.TrimPrefix(x[2:], "="), true
-		} else if len(x) > 2 && x[0] == '-' {
-			// glab's pflag reads '-dR x' as -d and '-R x' too, and '-sh x' as -s and '-h x' in the auth commands, where -h isn't --help (2026120915392201).
-			auth := len(cmd) > 0 && cmd[0] == "auth"
-			for _, f := range shortFlags(x, func(n string) bool { return n == "-R" || n == "-h" && auth }) {
-				if f.name == "-R" || f.name == "-h" {
-					name, val, hasVal = f.name, f.val, f.hasVal
-				}
-			}
-		}
-		hostFlag := name == "--hostname" || name == "-h"
-		repoFlag := name == "--repo" || name == "-R"
-		if (hostFlag || repoFlag) && !hasVal {
-			if i+1 == len(args) {
-				break
-			}
-			i++
-			val = args[i]
-		}
-		h := ""
-		switch {
-		case hostFlag:
-			hosts = append(hosts, val)
-		case repoFlag:
-			h = glabRepoHost(val)
-		case repoCmd && !strings.HasPrefix(x, "-"):
-			h = glabRepoHost(val)
-		default:
-			h = glabURLHost(val)
-		}
-		if h != "" {
-			hosts = append(hosts, h)
-		}
-	}
-	return hosts
-}
-
 // glabRepoHost is the host in a repo as glab takes it: a URL, or 'host/group/name'.
 func glabRepoHost(repo string) string {
 	if h := glabURLHost(repo); h != "" {
@@ -1430,7 +1434,7 @@ func (a *app) teaAsAccount(cli string) (bool, error) {
 		return false, nil
 	}
 	got, failure := a.hostLogin(cli, a.acct.credHost)
-	if failure != "" || got == "" || strings.EqualFold(got, want) {
+	if failure != "" || got == "" || sameLogin(got, want) {
 		return false, nil
 	}
 	why := "This tea is older than 0.11 and ignores the account's token."

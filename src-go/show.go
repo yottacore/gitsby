@@ -599,9 +599,8 @@ func (a *app) showAccountApplied() {
 	switch tokenWho := a.tokenFileWho(); {
 	case tokenWho == "?":
 		a.showAccountNote("Note", "gh is unreachable or not installed here, so the token could not be checked against the account it claims.")
-	case tokenWho != "" && tokenWho != a.acct.ghWho:
-		a.showAccountNote("Warn", "its token file authenticates as '"+tokenWho+
-			"', so that is who anything pushed from here goes out as.")
+	case tokenWho != "" && !sameLogin(tokenWho, a.acct.ghWho):
+		a.showAccountNote("Warn", "its token file authenticates as '"+tokenWho+"', so that is who anything pushed from here goes out as.")
 	}
 }
 

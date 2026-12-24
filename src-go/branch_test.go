@@ -1,5 +1,4 @@
-// The branch list is read once per run, so what moves a ref has to drop it: a
-// step through the runners, and the fetch, which is not a step.
+// The branch list is read once per run, so what moves a ref has to drop it: a step through the runners, and the fetch, which is not a step.
 
 // Copyright © 2026 Jim Collier [ID: 2უNაɘ«҂թȹɤξπ๙¿ձϖ]
 // Licensed under The MIT License (MIT). Full text at:
@@ -46,8 +45,7 @@ func TestBranchReadsFollowWrites(t *testing.T) { // [ddgbd]
 	}
 }
 
-// The pull step names the upstream as git shortens it, and the plan reads the same
-// name for a branch it checks out later, from origin's copy when there is no local one.
+// The pull step names the upstream as git shortens it, and the plan reads the same name for a branch it checks out later, from origin's copy when there is no local one.
 func TestUpstreamNames(t *testing.T) { // [ddgbe]
 	_, clone := gittest.Repo(t)
 	gittest.Git(t, clone, "push", "-q", "origin", "HEAD:refs/heads/far")
@@ -73,9 +71,7 @@ func TestUpstreamNames(t *testing.T) { // [ddgbe]
 	}
 }
 
-// git shortens a ref as far as it stays unambiguous, so a tag sharing the short
-// name made origin's default read as "remotes/origin/main", and an unborn one as
-// "heads/main". The name comes from the full ref, whatever tags exist.
+// git shortens a ref as far as it stays unambiguous, so a tag sharing the short name made origin's default read as "remotes/origin/main", and an unborn one as "heads/main". The name comes from the full ref, whatever tags exist.
 func TestDefaultBranchBesideSameNamedTag(t *testing.T) { // [ddgbx]
 	_, clone := gittest.Repo(t)
 	gittest.Git(t, clone, "remote", "set-head", "origin", "main")
@@ -100,9 +96,7 @@ func TestDefaultBranchBesideSameNamedTag(t *testing.T) { // [ddgbx]
 	}
 }
 
-// After '--' a br switch target can start with a dash, and 'git checkout -f' would
-// run as the option. One that exists is refused like any other dash-led branch, and
-// one that doesn't isn't offered as a br create line.
+// After '--' a br switch target can start with a dash, and 'git checkout -f' would run as the option. One that exists is refused like any other dash-led branch, and one that doesn't isn't offered as a br create line.
 func TestSwitchTargetWithLeadingDash(t *testing.T) { // [df520]
 	_, clone := gittest.Repo(t)
 	gittest.Git(t, clone, "update-ref", "refs/heads/-f", "HEAD")
@@ -565,4 +559,48 @@ func TestRefuseBusyBranch(t *testing.T) { // [dfjzf]
 	}
 	gittest.Git(t, clone, "worktree", "prune")
 	want("after the prune", ask(clone, "dev"), "", "")
+}
+
+// A fetch refspec git can't parse fails the branch listing, so the current branch isn't in it. That isn't a branch with no commits: sync went on and committed, where it used to refuse.
+func TestUnreadBranchesRefuse(t *testing.T) { // [dh167]
+	_, clone := gittest.Repo(t)
+	gittest.Git(t, clone, "config", "remote.origin.fetch", "a:b:c")
+	t.Chdir(clone)
+	a := newApp(newPrinter())
+	a.inRepo, a.cmd.name, a.cmd.mutating = true, "sync", true
+	if err := a.settleBranchNames(); err == nil {
+		t.Error("a sync that can't read the branches wasn't refused")
+	}
+}
+
+// Where file names have no case, 'git checkout Main' leaves HEAD at Main with the branch still listed as main. HEAD has a commit all the same.
+func TestConnectWithHeadInAnotherCase(t *testing.T) { // [dh168]
+	_, clone := gittest.Repo(t)
+	gittest.Git(t, clone, "remote", "remove", "origin")
+	t.Chdir(clone)
+	a := newApp(newPrinter())
+	a.inRepo, a.cmd.name = true, "repo-connect"
+	a.git.currentBranch.set("Main")
+	if err := a.settleRepoConnect(); err != nil && strings.Contains(err.Error(), "no commits") {
+		t.Errorf("a repo with a commit reads as empty: %v", err)
+	}
+}
+
+// What the branch listing can't answer goes to git: a detached HEAD, a branch with no commits, and a HEAD outside refs/heads that points at nothing.
+func TestHeadHasCommit(t *testing.T) { // [dh16g]
+	_, clone := gittest.Repo(t)
+	t.Chdir(clone)
+	want := func(when string, has bool) {
+		t.Helper()
+		if got := newApp(newPrinter()).headHasCommit(); got != has {
+			t.Errorf("%s: headHasCommit = %v, want %v", when, got, has)
+		}
+	}
+	want("on a branch", true)
+	gittest.Git(t, clone, "checkout", "-q", "--detach")
+	want("detached", true)
+	gittest.Git(t, clone, "symbolic-ref", "HEAD", "refs/heads/unborn")
+	want("on a branch with no commits", false)
+	gittest.Git(t, clone, "symbolic-ref", "HEAD", "refs/odd/none")
+	want("outside refs/heads, at nothing", false)
 }

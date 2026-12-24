@@ -269,15 +269,13 @@ func (a *app) settleRepoClone() (bool, error) {
 	return false, nil
 }
 
-// settleRepoConnect resolves what create/connect are publishing to before the
-// preview, so the plan is real. Same machinery, one difference - only 'create'
-// will bring a remote into existence.
+// settleRepoConnect resolves what create/connect are publishing to before the preview, so the plan is real. Same machinery, one difference - only 'create' will bring a remote into existence.
 func (a *app) settleRepoConnect() error {
 	wantCreate := a.cmd.name == "repo-create"
 	var hasWork bool
 	if a.inRepo {
 		// A status that fails counts as work, as in treeDirty, so the commit after says what git refused.
-		if runOK("git", "rev-parse", "-q", "--verify", "HEAD") {
+		if a.headHasCommit() {
 			hasWork = true
 		} else {
 			out, ok := runOutOK("git", "status", "--porcelain", "--untracked-files=normal")

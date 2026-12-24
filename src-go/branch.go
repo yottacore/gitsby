@@ -28,9 +28,7 @@ func (a *app) currentBranch() string {
 	})
 }
 
-// upstreamRef is a branch's upstream two ways. The full ref says whose it is; the
-// short one is git's own unambiguous name for it, which the plan prints and the
-// pull step runs.
+// upstreamRef is a branch's upstream two ways. The full ref says whose it is; the short one is git's own unambiguous name for it, which the plan prints and the pull step runs.
 type upstreamRef struct{ full, short string }
 
 // upstream is the current branch's upstream, empty when it has none. One call
@@ -61,9 +59,7 @@ func (a *app) goneUpstream() string {
 	return ""
 }
 
-// branchRefs is every local branch with its upstream, and every branch origin
-// has with git's short name for it. One for-each-ref answers all of the run's
-// existence checks, and where each local branch's push and upstream go.
+// branchRefs is every local branch with its upstream, and every branch origin has with git's short name for it. One for-each-ref answers all of the run's existence checks, and where each local branch's push and upstream go.
 type branchRefs struct {
 	local  map[string]upstreamRef
 	origin map[string]string
@@ -72,15 +68,13 @@ type branchRefs struct {
 	tip    map[string]string // each ref, by its full name, to its commit
 }
 
-// pushRefs is what git reads to place a branch's push: the push remote and the
-// ref its push refspecs map the branch to, and the upstream's remote and ref.
+// pushRefs is what git reads to place a branch's push: the push remote and the ref its push refspecs map the branch to, and the upstream's remote and ref.
 type pushRefs struct{ pushRemote, pushRef, upRemote, upRef string }
 
 func (a *app) branchRefs() branchRefs {
 	return a.git.branches.get(func() branchRefs {
 		refs := branchRefs{local: map[string]upstreamRef{}, origin: map[string]string{}, push: map[string]pushRefs{}, tip: map[string]string{}}
-		// NUL apart, since a remote can be a URL, which may hold a space. An empty
-		// field still has its place.
+		// NUL apart, since a remote can be a URL, which may hold a space. An empty field still has its place.
 		lines := runLines("git", "for-each-ref", "--format=%(refname)%00%(refname:short)%00%(upstream)%00%(upstream:short)%00%(push:remotename)%00%(push:remoteref)%00%(upstream:remotename)%00%(upstream:remoteref)%00%(HEAD)%00%(objectname)", "refs/heads/", "refs/remotes/origin/")
 		for _, line := range lines {
 			fields := strings.Split(line, "\x00")
@@ -107,6 +101,11 @@ func (a *app) branchRefs() branchRefs {
 func (a *app) branchExistsLocal(branch string) bool {
 	_, ok := a.branchRefs().local[branch]
 	return ok
+}
+
+// headHasCommit: a listed branch has one. Not listed proves nothing, since the listing can fail or have the name in another case, so ask git.
+func (a *app) headHasCommit() bool {
+	return a.branchExistsLocal(a.currentBranch()) || runOK("git", "rev-parse", "-q", "--verify", "HEAD")
 }
 
 func (a *app) branchExistsRemote(branch string) bool {

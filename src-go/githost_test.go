@@ -1166,6 +1166,27 @@ func TestGlabCommandPastFlagValues(t *testing.T) { // [dgb0x]
 	}
 }
 
+// 'glab project' is 'glab repo' by another name, checked against glab 1.53. An empty --hostname names nothing, and hid any host after it.
+func TestGlabNamedHostsMissed(t *testing.T) { // [dh15b]
+	own := "gitlab.example.test"
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"project", "view", "other.test/g/p"}, "other.test"},
+		{[]string{"project", "clone", "other.test/g/p"}, "other.test"},
+		{[]string{"--page", "2", "project", "clone", "other.test/g/p"}, "other.test"},
+		{[]string{"project", "view", own + "/g/p"}, ""},
+		{[]string{"api", "user", "--hostname", "", "-R", "other.test/g/p"}, "other.test"},
+		{[]string{"api", "user", "--hostname=", "-R", "other.test/g/p"}, "other.test"},
+		{[]string{"api", "user", "--hostname", ""}, ""},
+	} {
+		if got := hostElsewhere(glabNamedHosts(c.args), own); got != c.want {
+			t.Errorf("%q is pointed at %q, want %q", c.args, got, c.want)
+		}
+	}
+}
+
 // glab sends GITLAB_TOKEN to whatever host it's pointed at, so the token goes only
 // with the API pinned to the account's host, and not at all when pointed elsewhere.
 func TestGlabTokenEnvStaysHome(t *testing.T) { // [df4w5]
@@ -3499,13 +3520,13 @@ func TestGhShortValuesMatchRealGh(t *testing.T) { // [dgek7]
 		if m := headRE.FindStringSubmatch(line); m != nil {
 			cmd, inAliases = nil, false
 			words := strings.Fields(m[1])
-			n := slices.IndexFunc(words, func(w string) bool { return strings.ContainsAny(w[:1], "<[{") })
+			n := slices.IndexFunc(words, func(w string) bool { return strings.ContainsAny(w[:1], "<[{-") })
 			if n < 0 {
 				n = len(words)
 			}
 			if n <= 2 && (n == len(words) || words[n] != "<command>") {
 				cmd = words[:n]
-				want[strings.Join(cmd, " ")] += ""
+				want[ghCommandKey(cmd)] += ""
 			}
 			continue
 		}
@@ -3516,15 +3537,15 @@ func TestGhShortValuesMatchRealGh(t *testing.T) { // [dgek7]
 		case inAliases && strings.HasPrefix(line, "gh "):
 			for _, other := range strings.Split(line, ", ") {
 				if words := strings.Fields(other)[1:]; len(words) == len(cmd) {
-					want[strings.Join(words, " ")] = want[strings.Join(cmd, " ")]
+					want[ghCommandKey(words)] = want[ghCommandKey(cmd)]
 				}
 			}
 		case m == nil || m[2] == "" || strings.Contains(m[2], "[="):
 		case slices.Contains(types, strings.TrimSpace(m[2])):
-			want[strings.Join(cmd, " ")] += m[1]
+			want[ghCommandKey(cmd)] += m[1]
 		default:
 			if _, ran := run(append(slices.Clone(cmd), "--help", "-"+m[1])...); !ran {
-				want[strings.Join(cmd, " ")] += m[1]
+				want[ghCommandKey(cmd)] += m[1]
 			}
 		}
 	}
