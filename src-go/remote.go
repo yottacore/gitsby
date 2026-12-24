@@ -103,9 +103,9 @@ func gitURLDecode(s string) string {
 	}
 	var b strings.Builder
 	for i := 0; i < len(s); i++ {
-		if s[i] == '%' && i+2 < len(s) && isHexDigit(s[i+1]) && isHexDigit(s[i+2]) {
-			if v := hexValue(s[i+1])<<4 | hexValue(s[i+2]); v != 0 {
-				b.WriteByte(v)
+		if s[i] == '%' && i+2 < len(s) {
+			if v, err := strconv.ParseUint(s[i+1:i+3], 16, 8); err == nil && v != 0 {
+				b.WriteByte(byte(v))
 				i += 2
 				continue
 			}
@@ -113,20 +113,6 @@ func gitURLDecode(s string) string {
 		b.WriteByte(s[i])
 	}
 	return b.String()
-}
-
-func isHexDigit(c byte) bool {
-	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
-}
-
-func hexValue(c byte) byte {
-	switch {
-	case c >= 'a':
-		return c - 'a' + 10
-	case c >= 'A':
-		return c - 'A' + 10
-	}
-	return c - '0'
 }
 
 // scpHostEnd is where the host of an scp-like '[user@]host:path' ends, or -1 for a path on this machine. As in git's url_is_local_not_ssh, a '/' ahead of the first ':' makes it a path, and so does a Windows drive. A colon at position zero is no host.
@@ -519,17 +505,13 @@ type errSink struct {
 
 // newErrSink makes the temp file under errToFile. Without one it falls back to the pipe.
 func newErrSink() *errSink {
-	sink := &errSink{}
 	if errToFile {
-		sink.file, _ = os.CreateTemp("", "gitsby-said-*.txt")
+		return newErrFile()
 	}
-	return sink
+	return &errSink{}
 }
 
-// newErrFile is an errSink that is a temp file on every system, for the
-// pre-command fetch, whose stderr was NUL before it was read. A pipe would make
-// the run wait on anything the fetch left running that holds it open, such as a
-// ProxyCommand, and NUL never did.
+// newErrFile is an errSink that is a temp file on every system, for the pre-command fetch, whose stderr was NUL before it was read. A pipe would make the run wait on anything the fetch left running that holds it open, such as a ProxyCommand, and NUL never did.
 func newErrFile() *errSink {
 	sink := &errSink{}
 	sink.file, _ = os.CreateTemp("", "gitsby-said-*.txt") // without one it falls back to the pipe

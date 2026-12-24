@@ -428,8 +428,7 @@ func (a *app) cmdClone() error {
 // named dev over origin's branch and leaves HEAD detached.
 var cloneDevArgs = []string{"checkout", "-b", "dev", "--track", "refs/remotes/origin/dev"}
 
-// cmdConnect serves both 'repo create' and 'repo connect'; connectMode is what
-// they disagree about.
+// cmdConnect serves both 'repo create' and 'repo connect'; connectMode is what they disagree about.
 func (a *app) cmdConnect() error {
 	if !a.inRepo {
 		if err := a.step("git", "init", "-b", "main"); err != nil {
@@ -449,12 +448,10 @@ func (a *app) cmdConnect() error {
 		return a.step("git", "push", "-u", "origin", "HEAD")
 	case "push":
 		// origin already set - make sure everything is published
-		switch {
-		case !a.hasUpstream() || isAhead():
+		if !a.hasUpstream() || isAhead() {
 			return a.pushCurrent()
-		default:
-			a.out.status("Nothing to push; already connected and current.")
 		}
+		a.out.status("Nothing to push; already connected and current.")
 	}
 	return nil
 }
