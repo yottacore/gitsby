@@ -12,6 +12,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -208,90 +209,80 @@ func key2x(body string, tok *shcl.Tokens) string {
 	return asciiLower(body[name.Start:name.End])
 }
 
-// broken2xBytes spells each byte of a value that isn't UTF-8 as U+FFFD. 2.x did that
-// to the rest of a line when it read it, one U+FFFD per byte (strings.ToValidUTF8
-// makes one per run), and v3 keeps the byte. A comment keeps its bytes, since
-// nothing reads it and readings2xDiffer compares it with the file as it was.
+// broken2xBytes spells each byte of a value that isn't UTF-8 as U+FFFD. 2.x did that to the rest of a line when it read it, and v3 keeps the byte. A comment keeps its bytes, since nothing reads it and readings2xDiffer compares it with the file as it was.
 func broken2xBytes(text string) string {
 	if utf8.ValidString(text) {
 		return text
 	}
-	lines := strings.Split(text, "\n")
 	var tok shcl.Tokens
-	for i, line := range lines {
-		body := strings.TrimLeft(line, " \t")
+	return respell2x(text, func(_ int, body string) string {
 		_, region, _, ok := line2x(body, &tok)
-		at := len(line) - len(body)
 		// 2.x kept an item's bytes as they were.
-		if !ok || star2x(body) || utf8.ValidString(body[region[0]:region[1]]) {
+		if !ok || star2x(body) {
+			return body
+		}
+		return body[:region[0]] + fffd2x(body[region[0]:region[1]]) + body[region[1]:]
+	})
+}
+
+// respell2x is text with the body of each line, less its indent and any '\r' at the end, put through spell. A body spelled as nothing takes its indent along.
+func respell2x(text string, spell func(n int, body string) string) string {
+	lines := strings.Split(text, "\n")
+	for i, raw := range lines {
+		line := strings.TrimSuffix(raw, "\r")
+		body := strings.TrimLeft(line, " \t")
+		spelled := spell(i+1, body)
+		if spelled == body {
 			continue
 		}
-		var b strings.Builder
-		for _, r := range body[region[0]:region[1]] {
-			b.WriteRune(r)
+		if spelled != "" {
+			spelled = line[:len(line)-len(body)] + spelled
 		}
-		lines[i] = line[:at+region[0]] + b.String() + line[at+region[1]:]
+		lines[i] = spelled + raw[len(line):]
 	}
 	return strings.Join(lines, "\n")
+}
+
+// fffd2x is s with each byte that isn't UTF-8 as U+FFFD, one per byte, as 2.x read them. strings.ToValidUTF8 makes one per run.
+func fffd2x(s string) string {
+	if utf8.ValidString(s) {
+		return s
+	}
+	var b strings.Builder
+	for _, r := range s {
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // trim2xEdges spells each Unicode space at the edges of a value piece as a plain space, since 2.x trimmed them all and the module trims only space and tab once a backslash takes the byte after it, so `\` and a form feed read as both. bad is the first line with a list piece ending in a lone backslash before a gap, which the module reads with the gap and no spelling keeps apart from the comma; 0 when none does.
 func trim2xEdges(text string) (string, int) {
 	bad := 0
-	lines := strings.Split(text, "\n")
 	var tok shcl.Tokens
-	for i, line := range lines {
-		cr := strings.HasSuffix(line, "\r")
-		line = strings.TrimSuffix(line, "\r")
-		body := strings.TrimLeft(line, " \t")
+	trimmed := respell2x(text, func(n int, body string) string {
 		// 2.x read a line of only spaces, a no-break one or a form feed too, as blank, where the new format reads text and ends the block.
-		if body != "" && strings.TrimSpace(body) == "" {
-			lines[i] = ""
-			if cr {
-				lines[i] = "\r"
-			}
-			continue
+		if strings.TrimSpace(body) == "" {
+			return ""
 		}
 		value, region, _, ok := line2x(body, &tok)
 		if !ok {
-			if bare := bareTail2x(body); bare != body {
-				lines[i] = line[:len(line)-len(body)] + bare
-				if cr {
-					lines[i] += "\r"
-				}
-			}
-			continue
+			return bareTail2x(body)
 		}
 		// An item with a bare comma read as nothing in 2.x.
 		if star2x(body) && scan2x(value, ',') >= 0 {
-			continue
+			return body
 		}
-		was := body[region[0]:region[1]]
-		var b strings.Builder
-		// 2.x trimmed each piece of a list on its own, split where scan2x splits.
-		for rest := was; ; {
-			end := scan2x(rest, ',')
-			if end < 0 {
-				b.WriteString(edges2x(rest))
-				break
+		// 2.x trimmed each piece of a list on its own.
+		pieces := splitCommas2x(body[region[0]:region[1]])
+		for i, piece := range pieces {
+			if core := strings.TrimRightFunc(piece, unicode.IsSpace); bad == 0 && i < len(pieces)-1 && len(core) < len(piece) && (len(core)-len(strings.TrimRight(core, "\\")))%2 == 1 {
+				bad = n
 			}
-			piece := strings.TrimRightFunc(rest[:end], unicode.IsSpace)
-			if bad == 0 && len(piece) < end && (len(piece)-len(strings.TrimRight(piece, "\\")))%2 == 1 {
-				bad = i + 1
-			}
-			b.WriteString(edges2x(rest[:end]) + ",")
-			rest = rest[end+1:]
+			pieces[i] = edges2x(piece)
 		}
-		if b.String() == was {
-			continue
-		}
-		line = line[:len(line)-len(body)] + body[:region[0]] + b.String() + body[region[1]:]
-		if cr {
-			line += "\r"
-		}
-		lines[i] = line
-	}
-	return strings.Join(lines, "\n"), bad
+		return body[:region[0]] + strings.Join(pieces, ",") + body[region[1]:]
+	})
+	return trimmed, bad
 }
 
 // bareTail2x is a line with no value, such as a name with no colon, less the Unicode spaces after it, which 2.x trimmed and the new format keeps in the name. Before a '#' they become plain ones, so the gap stays; space and tab alone are left as they were.
@@ -330,39 +321,31 @@ func edges2x(piece string) string {
 	return plain(lead) + trimmed + plain(core[len(trimmed):])
 }
 
-// quote2xRuns puts in quotes each value the module would end at a '#', or split at
-// a ',', that 2.x read as text, since a quote before it opened a run. Upstream,
-// shcl's 2.x reading doesn't run a quote mid-value to its end. Quotes holding no
-// backslash read the same in 2.x, and the module carries them over. A '* item' is
-// held to the same, and so is a list under a key gitsby reads as one value, which
-// goes in quotes as the one string 2.x read. bad is the first such line no quote
-// fits: a list, or text holding a backslash or both quotes.
+// quote2xRuns puts in quotes each value the module would end at a '#', or split at a ',', that 2.x read as text, since a quote before it opened a run. Upstream, shcl's 2.x reading doesn't run a quote mid-value to its end. Quotes holding no backslash read the same in 2.x, and the module carries them over. A '* item' is held to the same, and so is a list under a key gitsby reads as one value, which goes in quotes as the one string 2.x read. bad is the first such line no quote fits: a list, or text holding a backslash or both quotes.
 func quote2xRuns(text string) (string, int) {
-	lines := strings.Split(text, "\n")
 	bad := 0
 	var tok shcl.Tokens
-	for i, line := range lines {
-		cr := strings.HasSuffix(line, "\r")
-		line = strings.TrimSuffix(line, "\r")
-		body := strings.TrimLeft(line, " \t")
+	quoted := respell2x(text, func(n int, body string) string {
 		value, region, hash, ok := line2x(body, &tok)
-		single := scan2x(value, ',') < 0
+		pieces := len(splitCommas2x(value))
+		// An empty item, or one with a bare comma, read as nothing in 2.x.
+		if !ok || (star2x(body) && (value == "" || pieces > 1)) {
+			return body
+		}
 		// 2.x read a list under a key gitsby takes as one value as one string, in the list's own spelling, so that string goes in quotes whole.
 		whole := false
-		if ok && !single {
-			if name := key2x(body, &tok); name != "" && oneValued(name) {
-				if s, fine := string2x(cell2x(value)); fine {
-					value, single, whole = s, true, true
-				}
+		if name := key2x(body, &tok); pieces > 1 && name != "" && oneValued(name) {
+			if s, fine := string2x(cell2x(value)); fine {
+				value, whole = s, true
 			}
 		}
-		// A list the module splits at a comma 2.x read inside a quoted run, as in x, O"Brien, c, falls through to be refused. An empty item, or one with a bare comma, read as nothing in 2.x.
-		if !ok || (star2x(body) && (value == "" || !single)) || (!whole && hash == tok.Comment && ((!single && pieces2x(value) == len(tok.Elements)) || len(tok.Elements) <= 1)) {
-			continue
+		// The module reads it as 2.x did. A list it splits at a comma 2.x read inside a quoted run, as in x, O"Brien, c, falls through to be refused.
+		if !whole && hash == tok.Comment && (len(tok.Elements) <= 1 || pieces == len(tok.Elements)) {
+			return body
 		}
-		var q string
+		q := ""
 		switch {
-		case (value == "" && !whole) || !single || strings.Contains(value, "\\"):
+		case !whole && (value == "" || pieces > 1), strings.Contains(value, "\\"):
 		case !strings.Contains(value, "'"):
 			q = "'"
 		case !strings.Contains(value, `"`):
@@ -370,30 +353,16 @@ func quote2xRuns(text string) (string, int) {
 		}
 		if q == "" {
 			if bad == 0 {
-				bad = i + 1
+				bad = n
 			}
-			continue
+			return body
 		}
 		was := body[region[0]:region[1]]
 		lead := was[:len(was)-len(strings.TrimLeft(was, " \t"))]
 		gap := was[len(strings.TrimRight(was, " \t")):]
-		line = line[:len(line)-len(body)] + body[:region[0]] + lead + q + value + q + gap + body[region[1]:]
-		if cr {
-			line += "\r"
-		}
-		lines[i] = line
-	}
-	return strings.Join(lines, "\n"), bad
-}
-
-// pieces2x is how many pieces 2.x split value into, empty ones included. The module splits wherever 2.x did and sometimes more, so a count that differs is a list it reads apart.
-func pieces2x(value string) int {
-	n := 1
-	for at := scan2x(value, ','); at >= 0; at = scan2x(value, ',') {
-		value = value[at+1:]
-		n++
-	}
-	return n
+		return body[:region[0]] + lead + q + value + q + gap + body[region[1]:]
+	})
+	return quoted, bad
 }
 
 // readings2xDiffer is the first line v3 reads apart from how 2.x read the line
@@ -605,12 +574,66 @@ func conversionFix(err error, permFix string) string {
 	return ""
 }
 
-// replaceOldFormat keeps the file as read under its backup name, then writes the
-// converted text over it. Under the same lock 'account set' takes, and only while
-// the file still has what was read: another run may have converted it already.
+// convertFlat converts a v2.1.0 file the way a 2.x one is, and says whether it did. It's read as it is where that can't be done, or where a line is not one v2.1.0 could read.
+func (c *config) convertFlat(text string) bool {
+	if !wholeFlat(text) {
+		return false
+	}
+	converted := flatToSHCL(text)
+	c.migration = &formatMigration{kind: oldFlat}
+	// Kept flat where any setting would read differently converted, such as a byte that isn't UTF-8.
+	if bad := flatReadingDiffers(text, converted); bad > 0 {
+		c.migration.why = fmt.Sprintf("line %d reads one way in the old format and another in the new", bad)
+		c.migration.fix = fmt.Sprintf("Retype the value on line %d, then run this again.", bad)
+		return false
+	}
+	c.replaceWith(converted)
+	return c.migration.done
+}
+
+// convertOld converts a file in an older SHCL format where it can. It gives back the converted text either way, so the values are the ones the file meant.
+func (c *config) convertOld() string {
+	bare := strings.TrimPrefix(c.raw, utf8BOM)
+	if v, ok := shcl.FormatVersion(bare); ok && v > shcl.FormatMajor {
+		// Read by this build's rules, which is all it has, and never rewritten: the module refuses the save, and nothing here may write it some other way.
+		c.newer = v
+		return c.raw
+	}
+	if from := oldFormat(bare); from > 0 {
+		converted, m, kept := convert2x(c.raw)
+		c.migration = &formatMigration{kind: oldMajor, from: from, changed: changedLines(c.raw, m.Text), lost: m.Lost}
+		if kept.line > 0 {
+			c.migration.why, c.migration.fix = kept.notes()
+			c.migration.readNew = true
+		} else {
+			c.replaceWith(converted)
+		}
+		return converted
+	}
+	// A Format 3 file last written while the earlier module was in use is from it, and its double-quoted escapes v3 reads as text. The time is read before anything writes the file, since a write moves it.
+	fi, err := os.Stat(c.file)
+	if err != nil || !fromOldPin(fi.ModTime()) {
+		return c.raw
+	}
+	converted, n := oldPinRespelled(c.raw)
+	if n > 0 {
+		c.migration = &formatMigration{kind: oldPinned, changed: n}
+		c.replaceWith(converted)
+	}
+	return converted
+}
+
+// replaceWith puts converted in the file's place, and an edit then checks the file against it.
+func (c *config) replaceWith(converted string) {
+	replaceOldFormat(c.file, c.raw, converted, c.migration)
+	if c.migration.done {
+		c.raw = converted
+	}
+}
+
+// replaceOldFormat keeps the file as read under its backup name, then writes the converted text over it. Under the same lock 'account set' takes, and only while the file still has what was read: another run may have converted it already.
 func replaceOldFormat(file, read, converted string, mig *formatMigration) {
-	// Only a link as the file itself moves the work to its target. A folder reached
-	// through a link keeps the name it was given, which the notice shows.
+	// Only a link as the file itself moves the work to its target. A folder reached through a link keeps the name it was given, which the notice shows.
 	target := file
 	if fi, err := os.Lstat(file); err == nil && fi.Mode()&os.ModeSymlink != 0 {
 		if resolved, err := filepath.EvalSymlinks(file); err == nil {

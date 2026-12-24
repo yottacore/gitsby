@@ -60,17 +60,11 @@ func TestSoak(t *testing.T) { // [de546]
 	t.Chdir(clone)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	for _, name := range []string{"GITSBY_CONFIG", "XDG_CONFIG_HOME", "APPDATA", "GH_TOKEN", "GITEA_TOKEN"} {
-		t.Setenv(name, "")
-		if err := os.Unsetenv(name); err != nil {
-			t.Fatal(err)
-		}
-	}
+	unsetEnv(t, "GITSBY_CONFIG", "XDG_CONFIG_HOME", "APPDATA", "GH_TOKEN", "GITEA_TOKEN")
 	// Nothing leaves the box. Origin is a folder, and gh or ssh asked anyway says no.
 	fakeTool(t, "gh", "exit 1")
 	fakeTool(t, "ssh", "exit 255")
-	// Steps hand git the real stdio. Nobody is reading it, and no tty means the
-	// mutating commands need -q, as in a script.
+	// Steps hand git the real stdio. Nobody is reading it, and no tty means the mutating commands need -q, as in a script.
 	devNull, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
 	if err != nil {
 		t.Fatal(err)

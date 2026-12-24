@@ -31,14 +31,21 @@ import (
 	shcl "github.com/yottacore/shcl/source/go/v3"
 )
 
-func planFor(t *testing.T, body string) *config {
+// wantRefusal stops on no error, and reports each text the refusal lacks.
+func wantRefusal(t *testing.T, err error, wants ...string) {
 	t.Helper()
-	cfg := writeConfig(t, body)
-	return cfg
+	if err == nil {
+		t.Fatal("no refusal")
+	}
+	for _, want := range wants {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("refusal is missing %q:\n%s", want, err)
+		}
+	}
 }
 
 func TestAccountApplyPlanOrder(t *testing.T) { // [dbfqf]
-	cfg := planFor(t, driveFixture(`
+	cfg := writeConfig(t, driveFixture(`
 account.inner.path = /srv/code/client
 account.outer.path = /srv/code
 account.anywhere.pathContains = a/b
@@ -63,7 +70,7 @@ account.broad.pathContains = b
 // An inner account's fragment has to put back each key an account whose fragment git
 // can include ahead of it sets, and only those. Backlog 2026111016332429.
 func TestAccountIncludedBefore(t *testing.T) { // [df4x3]
-	cfg := planFor(t, driveFixture(`
+	cfg := writeConfig(t, driveFixture(`
 account.inner.path = /srv/code/client
 account.outer.path = /srv/CODE
 account.side.path = /srv/other
@@ -92,7 +99,7 @@ account.loose.name = No rule
 // gitsby reads a rule as plain text and git reads an includeIf as a pattern, so
 // 'lit[x]' bound 'litx' in plain git and 'acme-*' bound 'acme-x'.
 func TestAccountApplyPlanEscapesGlobs(t *testing.T) { // [dcnp0]
-	cfg := planFor(t, driveFixture("account.a.path = /srv/lit[x]\naccount.b.pathContains = acme-*/q?\n"))
+	cfg := writeConfig(t, driveFixture("account.a.path = /srv/lit[x]\naccount.b.pathContains = acme-*/q?\n"))
 	var conds []string
 	for _, r := range cfg.accountApplyPlan() {
 		conds = append(conds, strings.TrimSuffix(strings.TrimPrefix(r.cond, "includeIf.gitdir/i:"), ".path"))
@@ -109,7 +116,7 @@ func TestAccountApplyPlanEscapesGlobs(t *testing.T) { // [dcnp0]
 // Every rule points at the fragment for its own account, beside the config file
 // that declared it.
 func TestAccountApplyPlanTargets(t *testing.T) { // [dbfqg]
-	cfg := planFor(t, driveFixture("account.work.path = /srv/work\n"))
+	cfg := writeConfig(t, driveFixture("account.work.path = /srv/work\n"))
 	plan := cfg.accountApplyPlan()
 	if len(plan) != 1 {
 		t.Fatalf("plan = %v", plan)
@@ -122,10 +129,9 @@ func TestAccountApplyPlanTargets(t *testing.T) { // [dbfqg]
 	}
 }
 
-// A fragment is named for the host and the login, so the same login on two hosts
-// gets two files. Sharing both falls back to the account name as well.
+// A fragment is named for the host and the login, so the same login on two hosts gets two files. Sharing both falls back to the account name as well.
 func TestFragmentNames(t *testing.T) { // [ddatd]
-	cfg := planFor(t, `
+	cfg := writeConfig(t, `
 account.a.host = gitea.com
 account.a.user = t00mietum
 account.b.ghAccount = t00mietum
@@ -153,11 +159,9 @@ account.f.ghAccount = shared
 	}
 }
 
-// A name with the account added can be another account's own: work and personal
-// both log in as jim, and jim_work has no login. Both wrote github.com_jim_work,
-// and the later one won. The plain name stays put, and the added one takes a number.
+// A name with the account added can be another account's own: work and personal both log in as jim, and jim_work has no login. Both wrote github.com_jim_work, and the later one won. The plain name stays put, and the added one takes a number.
 func TestFragmentNamesNeverShare(t *testing.T) { // [dfgwd]
-	cfg := planFor(t, `
+	cfg := writeConfig(t, `
 account.personal.ghAccount = jim
 account.work.ghAccount = jim
 account.jim_work.email = jw@example.com
@@ -173,7 +177,7 @@ account.jim_work.email = jw@example.com
 			t.Errorf("fragment for %s = %q, want %q", name, got[name], file)
 		}
 	}
-	// Every mix of a few names and logins that run into each other.
+	// Every mix of a few names and logins that run into each other. In the current layout, since the flat one is converted and saved on each load.
 	names := []string{"jim", "work", "jim_work", "work_2", "jim_work_2"}
 	logins := []string{"", "jim", "Jim", "jim_work"}
 	tried := 0
@@ -196,9 +200,9 @@ account.jim_work.email = jw@example.com
 			for i, n := range picked {
 				login := logins[c/pow(len(logins), i)%len(logins)]
 				if login == "" {
-					body.WriteString("account." + n + ".email = " + n + "@example.com\n")
+					body.WriteString("account: " + n + "\n\temail: " + n + "@example.com\n")
 				} else {
-					body.WriteString("account." + n + ".ghAccount = " + login + "\n")
+					body.WriteString("account: " + n + "\n\tghaccount: " + login + "\n")
 				}
 			}
 			files := writeConfig(t, body.String()).fragmentNames()
@@ -228,9 +232,7 @@ func pow(b, e int) int {
 	return n
 }
 
-// However the accounts file is named, the fragments go in the folder holding it.
-// Joined with backslashes on Windows, or named with no folder, they went under
-// the file itself and apply refused.
+// However the accounts file is named, the fragments go in the folder holding it. Joined with backslashes on Windows, or named with no folder, they went under the file itself and apply refused.
 func TestIncludeDir(t *testing.T) { // [dcnmw]
 	dir := t.TempDir()
 	t.Chdir(dir)
@@ -252,7 +254,7 @@ func TestIncludeDir(t *testing.T) { // [dcnmw]
 // An account declared by its keys alone has no folder rule, so there is nothing
 // to teach plain git.
 func TestAccountApplyPlanEmptyWithoutFolderRules(t *testing.T) { // [dbfqh]
-	cfg := planFor(t, "account.work.ghAccount = octocat\n")
+	cfg := writeConfig(t, "account.work.ghAccount = octocat\n")
 	if plan := cfg.accountApplyPlan(); plan != nil {
 		t.Errorf("plan = %v, want none", plan)
 	}
@@ -278,7 +280,7 @@ func TestSortIncludesTieBreaks(t *testing.T) { // [dbfqj]
 // The tie-break that matters: whichever account gitsby resolves a folder to has to
 // be the one git resolves it to, and git takes the last rule written.
 func TestAccountApplyPlanAgreesWithAccountForDir(t *testing.T) { // [dbfsh]
-	cfg := planFor(t, driveFixture(`
+	cfg := writeConfig(t, driveFixture(`
 account.abe.path = /srv/shared
 account.zed.path = /srv/shared
 `))
@@ -297,7 +299,7 @@ account.zed.path = /srv/shared
 // root itself. Given one more slash, '//' matched no repo while gitsby's own
 // matcher covered them all.
 func TestAccountApplyPlanRootRule(t *testing.T) { // [dd80h]
-	cfg := planFor(t, "account.all.path = "+driveFolder("/")+"\n")
+	cfg := writeConfig(t, "account.all.path = "+driveFolder("/")+"\n")
 	plan := cfg.accountApplyPlan()
 	want := "includeIf.gitdir/i:" + driveRule("/") + ".path"
 	if len(plan) != 1 || plan[0].cond != want {
@@ -308,7 +310,7 @@ func TestAccountApplyPlanRootRule(t *testing.T) { // [dd80h]
 // Two accounts on one folder is a mistake with no right answer, so it gets said
 // out loud rather than settled silently.
 func TestContestedRules(t *testing.T) { // [dbfsj]
-	cfg := planFor(t, driveFixture(`
+	cfg := writeConfig(t, driveFixture(`
 account.abe.path = /srv/shared
 account.zed.path = /srv/shared
 account.abe.pathContains = w/x
@@ -852,8 +854,19 @@ func putDefaultConfig(t *testing.T, body string) string {
 	return file
 }
 
-// The create opens so it cannot replace anything: a file already there keeps every
-// byte, and a missing one is made 0600 with the text in it.
+// unreadableConfig is putDefaultConfig with a file this user can write and can't read. The caller skips where there's no such thing.
+func unreadableConfig(t *testing.T) string {
+	t.Helper()
+	file := putDefaultConfig(t, keptBody)
+	if err := os.Chmod(file, 0o200); err != nil {
+		t.Fatal(err)
+	}
+	// Put back so nothing left over is unreadable; a failed restore changes no result.
+	t.Cleanup(func() { _ = os.Chmod(file, 0o600) })
+	return file
+}
+
+// The create opens so it cannot replace anything: a file already there keeps every byte, and a missing one is made 0600 with the text in it.
 func TestCreateAccountsFileNeverReplaces(t *testing.T) { // [dcmjt]
 	file := filepath.Join(t.TempDir(), "config.shcl")
 	if err := os.WriteFile(file, []byte(keptBody), 0o600); err != nil {
@@ -878,19 +891,13 @@ func TestCreateAccountsFileNeverReplaces(t *testing.T) { // [dcmjt]
 	}
 }
 
-// The item's case: a discovered file this user can write and can't read. Reads
-// pass over it, and the create refuses by name instead of truncating it.
+// The item's case: a discovered file this user can write and can't read. Reads pass over it, and the create refuses by name instead of truncating it.
 func TestAccountSetRefusesAnUnreadableFile(t *testing.T) { // [dcmjv]
 	if isWindows() || os.Geteuid() == 0 {
 		t.Skip("needs a file this user can't read: Windows has no 0200, and root reads through one")
 	}
 	a := createApp(t, newPrinter())
-	file := putDefaultConfig(t, keptBody)
-	if err := os.Chmod(file, 0o200); err != nil {
-		t.Fatal(err)
-	}
-	// Put back so nothing left over is unreadable; a failed restore changes no result.
-	t.Cleanup(func() { _ = os.Chmod(file, 0o600) })
+	file := unreadableConfig(t)
 	if err := a.cfg.load(a.opt); err != nil {
 		t.Fatalf("load: %v", err)
 	}
@@ -901,14 +908,7 @@ func TestAccountSetRefusesAnUnreadableFile(t *testing.T) { // [dcmjv]
 		t.Errorf("plan: err = %v, want the unreadable refusal", err)
 	}
 	err := a.cmdAccountSet()
-	if err == nil {
-		t.Fatal("set: no refusal")
-	}
-	for _, want := range []string{"File: " + nativePath(file), "permission denied", "Kept: Nothing was written.", "chmod u+r '" + file + "'"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("refusal is missing %q:\n%s", want, err)
-		}
-	}
+	wantRefusal(t, err, "File: "+nativePath(file), "permission denied", "Kept: Nothing was written.", "chmod u+r '"+file+"'")
 	if err := os.Chmod(file, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -946,14 +946,7 @@ func TestAccountSetRefusesAPlaceItCantLookIn(t *testing.T) { // [dcmpn]
 		t.Fatalf("load: %v", err)
 	}
 	err := a.cmdAccountSet()
-	if err == nil {
-		t.Fatal("set: no refusal")
-	}
-	for _, want := range []string{"File: " + nativePath(hidden), "permission denied", "Kept: Nothing was written.", "chmod u+x '" + dir + "'"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("refusal is missing %q:\n%s", want, err)
-		}
-	}
+	wantRefusal(t, err, "File: "+nativePath(hidden), "permission denied", "Kept: Nothing was written.", "chmod u+x '"+dir+"'")
 	if _, err := os.Lstat(c[0]); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("a file was made ahead of it: %v", err)
 	}
@@ -1025,14 +1018,7 @@ func TestAccountSetRefusesALinkToNothing(t *testing.T) { // [dcmjx]
 		t.Fatalf("load: %v", err)
 	}
 	err := a.cmdAccountSet()
-	if err == nil {
-		t.Fatal("set: no refusal")
-	}
-	for _, want := range []string{"is a link to something that isn't there", "Link: "} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("refusal is missing %q:\n%s", want, err)
-		}
-	}
+	wantRefusal(t, err, "is a link to something that isn't there", "Link: ")
 	if _, err := os.Lstat(target); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("something was made where the link points: %v", err)
 	}
@@ -1048,14 +1034,7 @@ func TestAccountSetRefusesSomethingElseInTheWay(t *testing.T) { // [dcmjy]
 		t.Fatalf("load: %v", err)
 	}
 	_, err := a.accountSetPlan()
-	if err == nil {
-		t.Fatal("plan: no refusal")
-	}
-	for _, want := range []string{"isn't a file", "It is a folder"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("refusal is missing %q:\n%s", want, err)
-		}
-	}
+	wantRefusal(t, err, "isn't a file", "It is a folder")
 }
 
 func TestUnreadableFix(t *testing.T) { // [dcmjz]
@@ -1217,11 +1196,7 @@ func TestAccountSetKeepsALineItCouldntRead(t *testing.T) { // [ddcbm]
 	}
 
 	a, file = unsetApp(t, body, "home", "name")
-	plan, done, err := a.accountUnsetPlan()
-	if err != nil || done {
-		t.Fatalf("unset plan: done = %v, err = %v", done, err)
-	}
-	a.set = &plan
+	plannedUnset(t, a)
 	if err := a.cmdAccountSet(); err != nil {
 		t.Fatalf("unset: %v", err)
 	}
@@ -1328,14 +1303,7 @@ func TestAccountSetRefusesAFileThatChanged(t *testing.T) { // [dcnka]
 		t.Fatal(err)
 	}
 	err := a.cmdAccountSet()
-	if err == nil {
-		t.Fatal("set: no refusal")
-	}
-	for _, want := range []string{"The accounts file changed while this ran.", "File: " + nativePath(file), "Kept: Nothing was written."} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("refusal is missing %q:\n%s", want, err)
-		}
-	}
+	wantRefusal(t, err, "The accounts file changed while this ran.", "File: "+nativePath(file), "Kept: Nothing was written.")
 	if got := readBack(t, file); got != since {
 		t.Errorf("the changed file was saved over:\n%q", got)
 	}
@@ -1508,16 +1476,9 @@ func TestLockFix(t *testing.T) { // [dcnkc]
 	}
 }
 
-// Every variable set here decides which account the rest of the run acts as, so
-// one that can't be set stops the run rather than leaving half an account applied.
-// A NUL byte is a value no process environment can hold.
+// Every variable set here decides which account the rest of the run acts as, so one that can't be set stops the run rather than leaving half an account applied. A NUL byte is a value no process environment can hold.
 func TestSettingTheAccountEnvStopsOnFailure(t *testing.T) { // [dd5g7]
-	for _, name := range []string{"GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "GITSBY_TEST_ENV"} {
-		t.Setenv(name, "")
-		if err := os.Unsetenv(name); err != nil {
-			t.Fatal(err)
-		}
-	}
+	unsetEnv(t, "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "GITSBY_TEST_ENV")
 	var ue *usageError
 	if err := setEnv("GITSBY_TEST_ENV", "a\x00b"); !errors.As(err, &ue) || !strings.Contains(err.Error(), "Couldn't set GITSBY_TEST_ENV") {
 		t.Errorf("setEnv with a NUL = %v, want a usage error naming it", err)
@@ -1538,21 +1499,36 @@ func unsetApp(t *testing.T, body, name, key string) (*app, string) {
 	return a, file
 }
 
-// Every line of the key goes, a repeated one included, and every other line of the
-// file stays as typed: its spacing, its comments, the other block's key of the same
-// name. A blank line above a removed one goes with it.
+// plannedUnset plans the unset and hands it to the run, as preflight does.
+func plannedUnset(t *testing.T, a *app) accountSetTarget {
+	t.Helper()
+	plan, done, err := a.accountUnsetPlan()
+	if err != nil || done {
+		t.Fatalf("unset plan: done = %v, err = %v, for:\n%s", done, err, readBack(t, a.cfg.file))
+	}
+	a.set = &plan
+	return plan
+}
+
+// planEdit plans the account set of a setApp run, or the unset of the same key.
+func planEdit(a *app, unset bool) (plan accountSetTarget, done bool, err error) {
+	if unset {
+		a.cmd.name, a.cmd.arg3 = "account-unset", ""
+		return a.accountUnsetPlan()
+	}
+	plan, err = a.accountSetPlan()
+	return plan, false, err
+}
+
+// Every line of the key goes, a repeated one included, and every other line of the file stays as typed: its spacing, its comments, the other block's key of the same name. A blank line above a removed one goes with it.
 func TestAccountUnsetRemovesEveryLine(t *testing.T) { // [dd83g]
 	body := "# mine\naccount: work\n    email: a@x   # trailing\n    path: /srv/w\n\n    path: /srv/w2\naccount: home\n    path: /srv/h\n"
 	a, file := unsetApp(t, body, "Work", "PATH")
-	plan, done, err := a.accountUnsetPlan()
-	if err != nil || done {
-		t.Fatalf("plan: done = %v, err = %v", done, err)
-	}
+	plan := plannedUnset(t, a)
 	want := []goneLine{{4, "path: /srv/w"}, {6, "path: /srv/w2"}}
 	if !slices.Equal(plan.gone, want) || plan.reshapes {
 		t.Errorf("plan: gone = %v, reshapes = %v; want %v and no reshape", plan.gone, plan.reshapes, want)
 	}
-	a.set = &plan
 	if err := a.cmdAccountSet(); err != nil {
 		t.Fatalf("unset: %v", err)
 	}
@@ -1583,14 +1559,13 @@ func TestAccountUnsetPlanNamesEveryLineThatGoes(t *testing.T) { // [dfg0h]
 	}
 	for _, c := range cases {
 		a, file := unsetApp(t, c.body, "work", c.key)
-		plan, done, err := a.accountUnsetPlan()
-		if err != nil || done || plan.reshapes {
-			t.Fatalf("%q: done = %v, reshapes = %v, err = %v", c.body, done, plan.reshapes, err)
+		plan := plannedUnset(t, a)
+		if plan.reshapes {
+			t.Fatalf("%q: the unset reshapes the file", c.body)
 		}
 		if !slices.Equal(plan.gone, c.want) || len(plan.added) > 0 {
 			t.Errorf("%q unset %s: plan names\n%v\nwant\n%v\nand adds %v", c.body, c.key, plan.gone, c.want, plan.added)
 		}
-		a.set = &plan
 		if err := a.cmdAccountSet(); err != nil {
 			t.Fatalf("unset: %v", err)
 		}
@@ -1625,14 +1600,13 @@ func TestUnsetPlanNamesAFoldedRepeat(t *testing.T) { // [dg839]
 	}
 	for _, c := range cases {
 		a, file := unsetApp(t, c.body, "work", "email")
-		plan, done, err := a.accountUnsetPlan()
-		if err != nil || done || plan.unlisted || plan.reshapes != c.reshape {
-			t.Fatalf("%q: done = %v, unlisted = %v, reshapes = %v, err = %v", c.body, done, plan.unlisted, plan.reshapes, err)
+		plan := plannedUnset(t, a)
+		if plan.unlisted || plan.reshapes != c.reshape {
+			t.Fatalf("%q: unlisted = %v, reshapes = %v", c.body, plan.unlisted, plan.reshapes)
 		}
 		if !slices.Equal(texts(plan.gone), c.gone) || len(plan.added) > 0 {
 			t.Errorf("%q: plan removes %v and adds %v; want %v", c.body, plan.gone, plan.added, c.gone)
 		}
-		a.set = &plan
 		if err := a.cmdAccountSet(); err != nil {
 			t.Fatalf("unset: %v", err)
 		}
@@ -1642,12 +1616,9 @@ func TestUnsetPlanNamesAFoldedRepeat(t *testing.T) { // [dg839]
 	}
 	// Printed, one remove: line each.
 	a, _ := unsetApp(t, cases[0].body, "work", "email")
-	plan, _, err := a.accountUnsetPlan()
-	if err != nil {
-		t.Fatal(err)
-	}
+	plannedUnset(t, a)
 	p, buf, _ := testPrinter()
-	a.out, a.set = p, &plan
+	a.out = p
 	a.preview("account-set")
 	out := buf.String()
 	if n := strings.Count(out, "remove:  email: a@x"); n != 2 || strings.Contains(out, "also:") {
@@ -1715,14 +1686,13 @@ func TestAccountUnsetPlanNamesLinesTheSaveAdds(t *testing.T) { // [dfh9q]
 	}
 	for _, c := range cases {
 		a, file := unsetApp(t, c.body, "work", c.key)
-		plan, done, err := a.accountUnsetPlan()
-		if err != nil || done || plan.unlisted {
-			t.Fatalf("%q: done = %v, unlisted = %v, err = %v", c.body, done, plan.unlisted, err)
+		plan := plannedUnset(t, a)
+		if plan.unlisted {
+			t.Fatalf("%q: the plan lists no lines", c.body)
 		}
 		if c.gone != nil && (!slices.Equal(texts(plan.gone), c.gone) || !slices.Equal(texts(plan.added), c.added)) {
 			t.Errorf("%q unset %s: plan removes %v and adds %v; want %v and %v", c.body, c.key, plan.gone, plan.added, c.gone, c.added)
 		}
-		a.set = &plan
 		if err := a.cmdAccountSet(); err != nil {
 			t.Fatalf("unset: %v", err)
 		}
@@ -1737,12 +1707,9 @@ func TestAccountUnsetPlanNamesLinesTheSaveAdds(t *testing.T) { // [dfh9q]
 	// The plan prints them, and with more than the key line in it, the header names
 	// no single line.
 	a, _ := unsetApp(t, cases[0].body, "work", "email")
-	plan, _, err := a.accountUnsetPlan()
-	if err != nil {
-		t.Fatal(err)
-	}
+	plannedUnset(t, a)
 	p, buf, _ := testPrinter()
-	a.out, a.set = p, &plan
+	a.out = p
 	a.preview("account-unset")
 	out := buf.String()
 	for _, want := range []string{"remove:  line 1, account.work.email: a@x", "add:     account:", "add:     work:"} {
@@ -1781,8 +1748,7 @@ func texts(lines []goneLine) []string {
 	return out
 }
 
-// linesLeft is the non-blank lines of before that after lacks, by a longest
-// common subsequence, so it shares nothing with removedLines.
+// linesLeft is the non-blank lines of before that after lacks, by a longest common subsequence, so it shares nothing with lineChanges.
 func linesLeft(before, after string) []goneLine {
 	b, f := strings.Split(before, "\n"), strings.Split(after, "\n")
 	lcs := make([][]int, len(b)+1)
@@ -1821,11 +1787,9 @@ func linesLeft(before, after string) []goneLine {
 func TestAccountUnsetTakesAKeyNothingReads(t *testing.T) { // [dd83h]
 	body := "account: work\n\temial: a@x\n\temail: b@x\n"
 	a, file := unsetApp(t, body, "work", "emial")
-	plan, done, err := a.accountUnsetPlan()
-	if err != nil || done || len(plan.gone) != 1 {
-		t.Fatalf("plan: gone = %v, done = %v, err = %v", plan.gone, done, err)
+	if plan := plannedUnset(t, a); len(plan.gone) != 1 {
+		t.Fatalf("plan: gone = %v, want one line", plan.gone)
 	}
-	a.set = &plan
 	if err := a.cmdAccountSet(); err != nil {
 		t.Fatalf("unset: %v", err)
 	}
@@ -1859,20 +1823,14 @@ func TestAccountUnsetNothingToDo(t *testing.T) { // [dd83j]
 	}
 }
 
-// Unreadable is not absent: with a discovered file that can't be read, nothing
-// loaded, and the key may be in it.
+// Unreadable is not absent: with a discovered file that can't be read, nothing loaded, and the key may be in it.
 func TestAccountUnsetRefusesAnUnreadableFile(t *testing.T) { // [dd83k]
 	if isWindows() || os.Geteuid() == 0 {
 		t.Skip("needs a file this user can't read: Windows has no 0200, and root reads through one")
 	}
 	a := createApp(t, newPrinter())
 	a.cmd = command{name: "account-unset", arg: "work", arg2: "ghaccount", mutating: true}
-	file := putDefaultConfig(t, keptBody)
-	if err := os.Chmod(file, 0o200); err != nil {
-		t.Fatal(err)
-	}
-	// Put back so nothing left over is unreadable; a failed restore changes no result.
-	t.Cleanup(func() { _ = os.Chmod(file, 0o600) })
+	file := unreadableConfig(t)
 	if err := a.cfg.load(a.opt); err != nil {
 		t.Fatalf("load: %v", err)
 	}
@@ -1880,22 +1838,16 @@ func TestAccountUnsetRefusesAnUnreadableFile(t *testing.T) { // [dd83k]
 	if done || err == nil {
 		t.Fatalf("plan: done = %v, err = %v; want a refusal", done, err)
 	}
-	for _, want := range []string{"can't be read", "File: " + nativePath(file), "permission denied", "chmod u+r '" + file + "'"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("refusal is missing %q:\n%s", want, err)
-		}
-	}
+	wantRefusal(t, err, "can't be read", "File: "+nativePath(file), "permission denied", "chmod u+r '"+file+"'")
 }
 
 // A flat file converted on read comes out without the key, as a set would leave
 // it.
 func TestAccountUnsetOnAConvertedFlatFile(t *testing.T) { // [dd83m]
 	a, file := unsetApp(t, "# old\naccount.work.email = a@x\naccount.work.name = Al\n", "work", "name")
-	plan, done, err := a.accountUnsetPlan()
-	if err != nil || done || plan.converts {
-		t.Fatalf("plan: converts = %v, done = %v, err = %v; want nothing left to convert", plan.converts, done, err)
+	if plan := plannedUnset(t, a); plan.converts {
+		t.Fatal("plan: converts is set, want nothing left to convert")
 	}
-	a.set = &plan
 	if err := a.cmdAccountSet(); err != nil {
 		t.Fatalf("unset: %v", err)
 	}
@@ -1954,14 +1906,7 @@ func TestAccountApplyKeepsTheReasonAFragmentFailed(t *testing.T) { // [ddf46]
 		t.Fatal(err)
 	}
 	err := a.cmdAccountApply()
-	if err == nil {
-		t.Fatal("apply: no refusal")
-	}
-	for _, want := range []string{"File: " + nativePath(fragment), "Why:  Writing it failed with: is a directory.", "Your global git config"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("refusal is missing %q:\n%s", want, err)
-		}
-	}
+	wantRefusal(t, err, "File: "+nativePath(fragment), "Why:  Writing it failed with: is a directory.", "Your global git config")
 	if strings.Contains(err.Error(), "ermission") {
 		t.Errorf("refusal blames permissions:\n%s", err)
 	}
@@ -2098,14 +2043,7 @@ func TestLockKeepsTheReasonItFailed(t *testing.T) { // [ddf47]
 	// 251 bytes is a name the folder takes, and its lock name at 256 is not.
 	file := filepath.Join(t.TempDir(), strings.Repeat("z", 246)+".shcl")
 	_, err := lockAccountsFile(file, 0)
-	if err == nil {
-		t.Fatal("lock: no refusal")
-	}
-	for _, want := range []string{"Lock: " + nativePath(file+".lock"), "Why:  Creating it failed with: file name too long.", "Kept: Nothing was written."} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("refusal is missing %q:\n%s", want, err)
-		}
-	}
+	wantRefusal(t, err, "Lock: "+nativePath(file+".lock"), "Why:  Creating it failed with: file name too long.", "Kept: Nothing was written.")
 	if strings.Contains(err.Error(), "writable") || strings.Contains(err.Error(), "ermission") {
 		t.Errorf("refusal blames permissions:\n%s", err)
 	}
@@ -2126,14 +2064,7 @@ func TestAccountSetKeepsTheReasonItsFolderFailed(t *testing.T) { // [ddf48]
 		t.Fatalf("load: %v", err)
 	}
 	err := a.cmdAccountSet()
-	if err == nil {
-		t.Fatal("set: no refusal")
-	}
-	for _, want := range []string{"Couldn't create the folder the accounts file goes in.", "Why:  Creating it failed with: ", "Kept: Nothing was written."} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("refusal is missing %q:\n%s", want, err)
-		}
-	}
+	wantRefusal(t, err, "Couldn't create the folder the accounts file goes in.", "Why:  Creating it failed with: ", "Kept: Nothing was written.")
 	if strings.Contains(err.Error(), "writable") {
 		t.Errorf("refusal blames permissions:\n%s", err)
 	}
@@ -2147,14 +2078,7 @@ func TestLoadForEditKeepsTheReasonTheReadFailed(t *testing.T) { // [ddf49]
 	a := newApp(newPrinter())
 	a.cfg.flat, a.cfg.file = true, t.TempDir()
 	err := a.loadForEdit(&accountSetTarget{})
-	if err == nil {
-		t.Fatal("no refusal")
-	}
-	for _, want := range []string{"File: " + nativePath(a.cfg.file), "Why:  Reading it failed with: ", "Fix:  Run this again once it can be read."} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("refusal is missing %q:\n%s", want, err)
-		}
-	}
+	wantRefusal(t, err, "File: "+nativePath(a.cfg.file), "Why:  Reading it failed with: ", "Fix:  Run this again once it can be read.")
 }
 
 // A relative path with no current folder to be relative to. It said only that it
@@ -2369,6 +2293,64 @@ func TestResolveAccountReadsCoreSSHCommand(t *testing.T) { // [dgc0w]
 	}
 }
 
+// A name or email the repo sets for itself wins over the account's, a file .git/config includes and the worktree's own config counted. One from the global config doesn't, an includeIf for this folder there included.
+func TestAccountKeepsTheReposIdentity(t *testing.T) { // [dh17h]
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	for _, c := range []struct{ what, global, local, worktree, want string }{
+		{what: "nothing set", want: "acct@x.test"},
+		{what: "the repo's own", local: "[user]\n\temail = local@x.test\n", want: "local@x.test"},
+		{what: "a file the repo's config includes", local: "[include]\n\tpath = ROOT/inc\n", want: "inc@x.test"},
+		{what: "the worktree's own", local: "[extensions]\n\tworktreeConfig = true\n", worktree: "[user]\n\temail = tree@x.test\n", want: "tree@x.test"},
+		{what: "a global one", global: "[user]\n\temail = global@x.test\n", want: "acct@x.test"},
+		{what: "a global includeIf", global: "[includeIf \"gitdir/i:ROOT/repo/\"]\n\tpath = ROOT/inc\n", want: "acct@x.test"},
+	} {
+		for _, named := range []string{"", "work"} {
+			t.Run(c.what+"/GITSBY_ACCOUNT="+named, func(t *testing.T) {
+				root := filepath.ToSlash(t.TempDir())
+				repo, global := root+"/repo", root+"/.gitconfig"
+				t.Setenv("GIT_CONFIG_GLOBAL", global)
+				t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+				t.Setenv("GIT_CONFIG_COUNT", "0")
+				// selectAccount sets these for the process, so t.Setenv is here to put them back.
+				for _, n := range []string{"0", "1"} {
+					t.Setenv("GIT_CONFIG_KEY_"+n, "")
+					t.Setenv("GIT_CONFIG_VALUE_"+n, "")
+				}
+				t.Setenv("GITSBY_ACCOUNT", named)
+				if out, err := exec.Command("git", "init", "--quiet", repo).CombinedOutput(); err != nil {
+					t.Fatalf("git init: %v %s", err, out)
+				}
+				base, err := os.ReadFile(repo + "/.git/config")
+				if err != nil {
+					t.Fatal(err)
+				}
+				for file, text := range map[string]string{root + "/inc": "[user]\n\temail = inc@x.test\n", global: c.global, repo + "/.git/config": string(base) + c.local, repo + "/.git/config.worktree": c.worktree} {
+					if err := os.WriteFile(file, []byte(strings.ReplaceAll(text, "ROOT", root)), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				t.Chdir(repo)
+				a := newApp(newPrinter())
+				loadConfigFile(t, a.cfg, &a.opt, "account: work\n\tpath: "+repo+"\n\tname: Acct Name\n\temail: acct@x.test\n")
+				if err := a.resolveAccount(a.contextDir(), ""); err != nil {
+					t.Fatal(err)
+				}
+				if err := a.selectAccount(true); err != nil {
+					t.Fatal(err)
+				}
+				if got := runOut("git", "config", "user.email"); got != c.want {
+					t.Errorf("user.email = %q, want %q", got, c.want)
+				}
+				if got := runOut("git", "config", "user.name"); got != "Acct Name" {
+					t.Errorf("user.name = %q, want the account's, which nothing else sets", got)
+				}
+			})
+		}
+	}
+}
+
 // A link left after following every link is refused, by why: a rename over it replaces the link (2026120718074346).
 func TestUnfollowedLink(t *testing.T) { // [dgazd]
 	dir := t.TempDir()
@@ -2464,16 +2446,9 @@ func TestAccountEditKeepsTheReading(t *testing.T) { // [dgb01]
 		was, cfg := readingOf(t, body)
 		a, file := setApp(t, body, acct, key, value)
 		a.out, _, _ = testPrinter()
-		var plan accountSetTarget
-		var err error
-		if unset {
-			a.cmd = command{name: "account-unset", arg: acct, arg2: key, mutating: true}
-			var done bool
-			if plan, done, err = a.accountUnsetPlan(); done {
-				continue
-			}
-		} else {
-			plan, err = a.accountSetPlan()
+		plan, done, err := planEdit(a, unset)
+		if done {
+			continue
 		}
 		if err != nil {
 			if !strings.Contains(err.Error(), "The save would change what") {
@@ -2532,13 +2507,7 @@ func TestSaveRefusesToMoveAnotherKeysReading(t *testing.T) { // [dgb00]
 			[]string{"The save would change what 'account.w.user' reads, from u2 to u1.", "Line 4 is read now"}},
 	} {
 		a, file := setApp(t, c.body, c.acct, c.key, "zz")
-		var err error
-		if c.unset {
-			a.cmd = command{name: "account-unset", arg: c.acct, arg2: c.key, mutating: true}
-			_, _, err = a.accountUnsetPlan()
-		} else {
-			_, err = a.accountSetPlan()
-		}
+		_, _, err := planEdit(a, c.unset)
 		if err == nil {
 			t.Errorf("%q: not refused", c.body)
 			continue
@@ -2567,6 +2536,30 @@ func TestSaveRefusesToMoveAnotherKeysReading(t *testing.T) { // [dgb00]
 	}
 }
 
+// A save that rewrites the whole file is refused when the read dropped a line, before the plan, and ahead of the refusal for a moved setting. One that keeps the file's lines goes ahead.
+func TestSaveRefusesToLoseALine(t *testing.T) { // [dh18k]
+	const dropped = "odd:\n\t\tb: 1\n\tc: 2\n"
+	for _, c := range []struct {
+		body, key string
+		unset     bool
+		want      string // empty when the save goes ahead
+	}{
+		{"account.w.email: a@x\n" + dropped, "user", false, "1 line(s) of the accounts file couldn't be read"},
+		{"account: w\n\t\temail: a@x\n\tname: Bob\n", "email", true, "1 line(s) of the accounts file couldn't be read"},
+		{"account.w.email: a@x\naccount.w.email: b@x\naccount.w.email: a@x\n" + dropped, "user", false, "1 line(s) of the accounts file couldn't be read"},
+		{"account.w.email: a@x\n" + dropped, "email", false, ""},
+	} {
+		a, file := setApp(t, c.body, "w", c.key, "zz")
+		_, _, err := planEdit(a, c.unset)
+		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("%q, %s: err = %v, want %q", c.body, c.key, err, c.want)
+		}
+		if got := readBack(t, file); got != c.body {
+			t.Errorf("%q: file changed:\n%s", c.body, got)
+		}
+	}
+}
+
 // A fenced value whose body sits at its key's indent: with the key line swapped out, the body read as keys, so A, a fence holding 'name: B', A read B from inside the fence, and a plan named a fenced line as one the save drops. The body goes with its key line now.
 func TestFenceBodyIsNotAKey(t *testing.T) { // [dgb02]
 	cfg := writeConfig(t, "account: w\n\tname: A\n\tname: ```\n\tname: B\n\t```\n\tname: A\n")
@@ -2580,16 +2573,10 @@ func TestFenceBodyIsNotAKey(t *testing.T) { // [dgb02]
 	}
 	body := "account.w.name: ```\naccount.w.email: x@y\n```\naccount.w.host: h\n"
 	for _, unset := range []bool{false, true} {
-		a, file := setApp(t, body, "w", "user", "u")
+		key := map[bool]string{false: "user", true: "host"}[unset]
+		a, file := setApp(t, body, "w", key, "u")
 		a.out, _, _ = testPrinter()
-		var plan accountSetTarget
-		var err error
-		if unset {
-			a.cmd = command{name: "account-unset", arg: "w", arg2: "host", mutating: true}
-			plan, _, err = a.accountUnsetPlan()
-		} else {
-			plan, err = a.accountSetPlan()
-		}
+		plan, _, err := planEdit(a, unset)
 		if err != nil {
 			t.Fatalf("unset = %v: %v", unset, err)
 		}
@@ -2605,6 +2592,47 @@ func TestFenceBodyIsNotAKey(t *testing.T) { // [dgb02]
 		saved := readBack(t, file)
 		if cfg := writeConfig(t, saved); cfg.value("w", "name") != "account.w.email: x@y" || cfg.value("w", "email") != "" {
 			t.Errorf("unset = %v: saved\n%s", unset, saved)
+		}
+	}
+}
+
+// The whole plan of a set and an unset, for each way the first line and the lines that go are worded.
+func TestAccountPlanLines(t *testing.T) { // [dh1h5]
+	const file = "/srv/config.shcl"
+	set := accountSetTarget{file: file, disp: "account[w]", field: "email", value: "b@x"}
+	one, two := []goneLine{{3, "email: a@x"}}, []goneLine{{3, "# mine"}, {4, "email: a@x"}}
+	with := func(t accountSetTarget, change func(*accountSetTarget)) accountSetTarget {
+		change(&t)
+		return t
+	}
+	unset := with(set, func(s *accountSetTarget) { s.unset = true })
+	path := nativePath(file)
+	rewrite, also := "rewrite "+path+" in the current layout - it is in the old flat one", "  also:    the rest of the file comes out in the layout every save writes (tabs, lower-case keys)"
+	for _, tc := range []struct {
+		name string
+		plan accountSetTarget
+		want []string
+	}{
+		{"set, new file", with(set, func(s *accountSetTarget) { s.creates = true }), []string{"create " + path, "  add:     account[w].email: b@x"}},
+		{"set, no line known", set, []string{"edit " + path, "  add:     account[w].email: b@x"}},
+		{"set, over a line", with(set, func(s *accountSetTarget) {
+			s.exists, s.lineNum, s.old, s.folded, s.reshapes = true, 2, "a@x", two, true
+		}), []string{"edit " + path + ", line 2", "  was:     email: a@x", "  becomes: email: b@x", "  remove:  line 3, # mine", "  remove:  line 4, email: a@x", also}},
+		{"set, flat file", with(set, func(s *accountSetTarget) {
+			s.exists, s.converts, s.lineNum, s.oldLine, s.newLine, s.folded = true, true, 2, "Email: a@x", "email: b@x", one
+		}), []string{rewrite, "  was:     Email: a@x", "  becomes: email: b@x", "  remove:  email: a@x"}},
+		{"unset, one line", with(unset, func(s *accountSetTarget) { s.gone = one }), []string{"edit " + path + ", line 3", "  remove:  email: a@x"}},
+		{"unset, one line and one put in", with(unset, func(s *accountSetTarget) { s.gone, s.added = one, []goneLine{{1, "account:"}} }), []string{"edit " + path, "  remove:  line 3, email: a@x", "  add:     account:"}},
+		{"unset, two lines", with(unset, func(s *accountSetTarget) { s.gone, s.unlisted, s.reshapes = two, true, true }), []string{"edit " + path, "  remove:  line 3, # mine", "  remove:  line 4, email: a@x", "  also:    the save may change other lines too; too much differs to list them", also}},
+		{"unset, no number", with(unset, func(s *accountSetTarget) { s.gone = []goneLine{{0, "email: a@x"}} }), []string{"edit " + path, "  remove:  email: a@x"}},
+		{"unset, flat file", with(unset, func(s *accountSetTarget) { s.converts, s.gone = true, two }), []string{rewrite, "  remove:  # mine", "  remove:  email: a@x"}},
+	} {
+		p, out, _ := testPrinter()
+		a := newApp(p)
+		a.set = &tc.plan
+		a.preview("account-set")
+		if want := planPad + strings.Join(tc.want, "\n"+planPad) + "\n"; out.String() != want {
+			t.Errorf("%s:\n%swant:\n%s", tc.name, out, want)
 		}
 	}
 }

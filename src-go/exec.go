@@ -9,6 +9,8 @@
 package main
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -16,24 +18,28 @@ import (
 	"hash/fnv"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 )
 
-// runOut captures a command's stdout, trimmed. Any failure is simply no output -
-// most callers treat empty as "no answer", never as an error to report.
+// runOut captures a command's stdout, trimmed. Any failure is simply no output - most callers treat empty as "no answer", never as an error to report.
 func runOut(name string, args ...string) string {
 	out, _ := runOutOK(name, args...)
 	return out
 }
 
-// runOutOK is runOut that also says whether the command worked, for callers that must
-// tell a failed tool from an empty answer.
+// runOutOK is runOut that also says whether the command worked, for callers that must tell a failed tool from an empty answer.
 func runOutOK(name string, args ...string) (string, bool) {
-	out, err := toolCmd(name, args...).Output()
+	return outOK(toolCmd(name, args...))
+}
+
+func outOK(cmd *exec.Cmd) (string, bool) {
+	out, err := cmd.Output()
 	if err != nil {
 		return "", false
 	}
@@ -69,11 +75,7 @@ func otherOut(dir string, args ...string) string {
 }
 
 func otherOutOK(dir string, args ...string) (string, bool) {
-	out, err := otherGit(dir, args...).Output()
-	if err != nil {
-		return "", false
-	}
-	return strings.TrimRight(string(out), "\r\n"), true
+	return outOK(otherGit(dir, args...))
 }
 
 // topGit is git run with -C on this repo's top, for paths git gave from the top. git reads a relative GIT_DIR or GIT_WORK_TREE from the folder -C takes it to, so from a subfolder they named no repo, and those go in as git found them from here (2026120718074483).
@@ -84,11 +86,7 @@ func (a *app) topGit(args ...string) *exec.Cmd {
 }
 
 func (a *app) topOutOK(args ...string) (string, bool) {
-	out, err := a.topGit(args...).Output()
-	if err != nil {
-		return "", false
-	}
-	return strings.TrimRight(string(out), "\r\n"), true
+	return outOK(a.topGit(args...))
 }
 
 // envAtTop is env with a relative GIT_DIR or GIT_WORK_TREE made absolute. git reads the other repo variables, such as GIT_INDEX_FILE, from the top with or without -C.
@@ -131,6 +129,36 @@ func splitLines(out string) []string {
 	return lines
 }
 
+// firstLine is the first line of said with anything on it, trimmed, for the reason a tool gave.
+func firstLine(said string) string {
+	for _, line := range splitLines(said) {
+		if line = strings.TrimSpace(line); line != "" {
+			return line
+		}
+	}
+	return ""
+}
+
+// listed runs a command for its lines, or gives back why it failed, so an empty list isn't read as "none" when the tool couldn't say.
+func listed(cmd *exec.Cmd) (lines []string, failure string) {
+	out, failure := outputOf(cmd)
+	if out == "" {
+		return nil, failure
+	}
+	return splitLines(strings.TrimRight(out, "\r\n")), ""
+}
+
+// outputOf is a command's output as it came, or why it failed.
+func outputOf(cmd *exec.Cmd) (out, failure string) {
+	var errText bytes.Buffer
+	cmd.Stderr = &errText
+	got, err := cmd.Output()
+	if err != nil {
+		return "", cmp.Or(firstLine(errText.String()), err.Error())
+	}
+	return string(got), ""
+}
+
 // runLines is runOut split into lines, empties dropped.
 func runLines(name string, args ...string) []string {
 	all := splitLines(runOut(name, args...))
@@ -143,30 +171,31 @@ func runLines(name string, args ...string) []string {
 	return lines
 }
 
-// exitCode reads a failed command's status. A tool that never started counts as
-// a plain failure - the PATH check upstream is what catches a missing one.
+// exitCode reads a failed command's status, 128 and the signal's number for one a signal ended, as a shell gives it. A tool that never started counts as a plain failure - the PATH check upstream is what catches a missing one.
 func exitCode(err error) int {
 	if err == nil {
 		return 0
 	}
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
+		if ws, ok := exitErr.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+			return 128 + int(ws.Signal())
+		}
 		return exitErr.ExitCode()
 	}
 	return 1
 }
 
-// stdio wires a command to our own streams, for the ones whose output IS the
-// point.
+// stdio wires a command to our own streams, for the ones whose output IS the point.
 func stdio(cmd *exec.Cmd) *exec.Cmd {
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	return cmd
 }
 
-// inherit streams a command straight to our stdio and carries on regardless -
-// for listings whose output IS the point and whose failure has nothing to add.
+// inherit streams a command straight to our stdio and carries on regardless - for listings whose output IS the point and whose failure has nothing to add.
 func (a *app) inherit(name string, args ...string) {
 	a.git.forget()
+	defer holdInterrupts()() // git branch goes through the pager
 	_ = stdio(toolCmd(name, args...)).Run()
 }
 
@@ -176,19 +205,24 @@ func (a *app) inheritRC(name string, args ...string) int {
 	return exitCode(stdio(toolCmd(name, args...)).Run())
 }
 
-// inheritOK is inherit that still answers whether it worked - for the steps whose
-// failure is survivable but worth a word (a remote branch somebody else already
-// deleted).
+// inheritOK is inherit that still answers whether it worked - for the steps whose failure is survivable but worth a word (a remote branch somebody else already deleted).
 func (a *app) inheritOK(name string, args ...string) bool {
 	return a.inheritRC(name, args...) == 0
 }
 
-// step announces and runs a command verbatim, with our stdio - the scripts' fRun.
-// Display copy is masked per argument, so a credentialed URL never prints its
-// token in the announcement or the failure.
+// step announces and runs a command verbatim, with our stdio - the scripts' fRun. Display copy is masked per argument, so a credentialed URL never prints its token in the announcement or the failure.
 func (a *app) step(name string, args ...string) error {
 	disp := stepDisp(name, args...)
-	return a.stepAs(disp, disp, name, args...)
+	return a.stepCmd(disp, disp, toolCmd(name, args...))
+}
+
+// tryStep is step for one the run can go on without: a failure prints failed, and nothing stops.
+func (a *app) tryStep(failed, name string, args ...string) {
+	a.out.status(stepDisp(name, args...) + " ...")
+	if !a.inheritOK(name, args...) {
+		a.out.status(failed)
+	}
+	a.out.resetBlank()
 }
 
 // stepDisp is how step shows a command: masked and quoted per argument, as the plan shows it.
@@ -221,35 +255,30 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// stepAs announces one thing and runs another, for the gh calls whose real
-// argument list has flags the plan never showed - echoing it verbatim would
-// contradict the preview. The failure names the command, not the arguments.
+// stepAs announces one thing and runs another, for the gh calls whose real argument list has flags the plan never showed - echoing it verbatim would contradict the preview. The failure names the command, not the arguments.
 func (a *app) stepAs(announce, label, name string, args ...string) error {
-	a.out.clean("")
-	a.out.status(announce + " ...")
-	if rc := a.inheritRC(name, args...); rc != 0 {
-		return &stepError{disp: label, code: rc}
-	}
-	a.out.resetBlank()
-	return nil
+	return a.stepCmd(announce, label, toolCmd(name, args...))
 }
 
 // stepOther is step for git in another repo, through otherGit.
 func (a *app) stepOther(dir string, args ...string) error {
-	return a.stepCmd(stepDisp("git", append([]string{"-C", dir}, args...)...), otherGit(dir, args...))
+	disp := stepDisp("git", append([]string{"-C", dir}, args...)...)
+	return a.stepCmd(disp, disp, otherGit(dir, args...))
 }
 
 // stepTop is step for git on this repo's top, through topGit.
 func (a *app) stepTop(args ...string) error {
-	return a.stepCmd(stepDisp("git", append([]string{"-C", a.workTop}, args...)...), a.topGit(args...))
+	disp := stepDisp("git", append([]string{"-C", a.workTop}, args...)...)
+	return a.stepCmd(disp, disp, a.topGit(args...))
 }
 
-func (a *app) stepCmd(disp string, cmd *exec.Cmd) error {
+// stepCmd is the one runner under every step.
+func (a *app) stepCmd(announce, label string, cmd *exec.Cmd) error {
 	a.out.clean("")
-	a.out.status(disp + " ...")
+	a.out.status(announce + " ...")
 	a.git.forget()
 	if rc := exitCode(stdio(cmd).Run()); rc != 0 {
-		return &stepError{disp: disp, code: rc}
+		return &stepError{disp: label, code: rc}
 	}
 	a.out.resetBlank()
 	return nil
@@ -492,11 +521,7 @@ func walkTool(name string, take func(string) bool) (hit toolFound) {
 	return hit
 }
 
-// batchFile says whether Windows would run path through cmd, which reads the
-// command line again by its own rules: an argument holding & runs what follows,
-// and %NAME% expands. Go quotes only for the program's own parser, and cmd has no
-// quoting that is safe for every argument, so a batch file is passed over like
-// gitsby itself (2026111910222873).
+// batchFile says whether Windows would run path through cmd, which reads the command line again by its own rules: an argument holding & runs what follows, and %NAME% expands. Go quotes only for the program's own parser, and cmd has no quoting that is safe for every argument, so a batch file is passed over like gitsby itself (2026111910222873).
 func batchFile(path string) bool {
 	return runtime.GOOS == "windows" && batchName(path)
 }
@@ -506,20 +531,29 @@ func batchName(path string) bool {
 	return strings.EqualFold(ext, ".bat") || strings.EqualFold(ext, ".cmd")
 }
 
-// handover runs the tool with our stdio and leaves with its exit code - the
-// portable stand-in for the scripts' exec, which cannot exist on Windows. path is
-// what runs; the tool still sees name as its argv[0].
+// holdInterrupts leaves Ctrl+C to a program that has the terminal to itself, such as git's editor or pager, until release. It reaches every program in the foreground, and gitsby ending on it left that one running on the terminal. Notify, not Ignore, which the program would inherit, and not where Ctrl+C was already off.
+func holdInterrupts() (release func()) {
+	if signal.Ignored(os.Interrupt) {
+		return func() {}
+	}
+	held := make(chan os.Signal, 1)
+	signal.Notify(held, os.Interrupt)
+	return func() { signal.Stop(held) }
+}
+
+// handover turns this process into the tool, so a signal, Ctrl+C included, and the exit status are between it and whoever started us. Waiting on a child instead, Ctrl+C ended gitsby first and left git's pager on the terminal, and a tool a signal killed came back as 255. path is what runs; the tool still sees name as its argv[0]. Windows has no exec, and a test can't be replaced, so those wait on a child.
 func (a *app) handover(name, path string, args []string) error {
-	cmd := exec.Command(path, args...)
-	cmd.Args[0] = name
-	cmd.Env = toolEnv(name, args...)
+	cmd := named(exec.Command(path, args...), name, nil)
+	if !isWindows() && !a.rawAsChild {
+		// Whether it exists was settled before the handover, so whatever this is, it isn't that.
+		return usageWrapf(syscall.Exec(path, cmd.Args, cmd.Environ()), "Couldn't run '%s'", name) // #nosec G204 G702 -- running the tool named is what raw is for
+	}
+	defer holdInterrupts()()
 	if err := stdio(cmd).Run(); err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
 			return silentExit(exitErr.ExitCode())
 		}
-		// Whether it exists was settled before the handover, so whatever this is,
-		// it isn't that.
 		return usageWrapf(err, "Couldn't run '%s'", name)
 	}
 	return silentExit(0)

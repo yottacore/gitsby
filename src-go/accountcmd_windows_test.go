@@ -13,59 +13,48 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 )
 
-// Reads pass over a file held open without read sharing, and the create refuses
-// by name instead of blaming permissions. The OS sentence is localized, so only
-// the fixed text is matched.
-func TestAccountSetRefusesAFileHeldOpen(t *testing.T) { // [dcmk0]
-	a := createApp(t, newPrinter())
-	file := putDefaultConfig(t, keptBody)
+// holdOpen opens file as another program would, sharing only what share says, until release or the end of the test.
+func holdOpen(t *testing.T, file string, access, share uint32) (release func()) {
+	t.Helper()
 	name, err := syscall.UTF16PtrFromString(file)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Read and write, as an editor holds a file. A handle opened for reading alone
-	// with no sharing still let this same process open the file to read.
-	h, err := syscall.CreateFile(name, syscall.GENERIC_READ|syscall.GENERIC_WRITE, 0, nil, syscall.OPEN_EXISTING, syscall.FILE_ATTRIBUTE_NORMAL, 0)
+	h, err := syscall.CreateFile(name, access, share, nil, syscall.OPEN_EXISTING, syscall.FILE_ATTRIBUTE_NORMAL, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	held := true
-	release := func() {
-		if held {
-			held = false
-			// Opened only to hold the file; nothing went through it, so Close has nothing to say.
-			_ = syscall.CloseHandle(h)
-		}
-	}
+	// Opened only to hold the file; nothing went through it, so Close has nothing to say.
+	release = sync.OnceFunc(func() { _ = syscall.CloseHandle(h) })
 	t.Cleanup(release)
+	return release
+}
+
+// Reads pass over a file held open without read sharing, and the create refuses by name instead of blaming permissions. The OS sentence is localized, so only the fixed text is matched.
+func TestAccountSetRefusesAFileHeldOpen(t *testing.T) { // [dcmk0]
+	a := createApp(t, newPrinter())
+	file := putDefaultConfig(t, keptBody)
+	// Read and write, as an editor holds a file. A handle opened for reading alone with no sharing still let this same process open the file to read.
+	release := holdOpen(t, file, syscall.GENERIC_READ|syscall.GENERIC_WRITE, 0)
 	if err := a.cfg.load(a.opt); err != nil {
 		t.Fatalf("load: %v", err)
 	}
 	if a.cfg.file != "" {
 		t.Errorf("reads took up the held file: %q", a.cfg.file)
 	}
-	err = a.cmdAccountSet()
-	if err == nil {
-		t.Fatal("set: no refusal")
-	}
-	for _, want := range []string{"can't be read", "Run this again once it can be read."} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("refusal is missing %q:\n%s", want, err)
-		}
-	}
+	wantRefusal(t, a.cmdAccountSet(), "can't be read", "Run this again once it can be read.")
 	release()
 	if got := readBack(t, file); got != keptBody {
 		t.Errorf("the held file changed:\n%q", got)
 	}
 }
 
-// A save over a file another program holds without delete sharing, in the
-// APPDATA folder a new file goes in. The Why line spelled the path with both
-// slashes, and the Fix named only the folder's permissions.
+// A save over a file another program holds without delete sharing, in the APPDATA folder a new file goes in. The Why line spelled the path with both slashes, and the Fix named only the folder's permissions.
 func TestAccountSetSaveOverAHeldFile(t *testing.T) { // [dfhmz]
 	a := createApp(t, newPrinter())
 	t.Setenv("APPDATA", t.TempDir())
@@ -76,32 +65,15 @@ func TestAccountSetSaveOverAHeldFile(t *testing.T) { // [dfhmz]
 	if strings.Contains(file, "/") {
 		t.Errorf("the accounts file is spelled with a slash: %q", file)
 	}
-	name, err := syscall.UTF16PtrFromString(file)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Reads and writes shared, delete not: the way an editor or a sync tool can
-	// hold a file, which lets the plan read it and refuses the rename over it.
-	h, err := syscall.CreateFile(name, syscall.GENERIC_READ, syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE, nil, syscall.OPEN_EXISTING, syscall.FILE_ATTRIBUTE_NORMAL, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	held := true
-	release := func() {
-		if held {
-			held = false
-			// Opened only to hold the file; nothing went through it, so Close has nothing to say.
-			_ = syscall.CloseHandle(h)
-		}
-	}
-	t.Cleanup(release)
+	// Reads and writes shared, delete not: the way an editor or a sync tool can hold a file, which lets the plan read it and refuses the rename over it.
+	release := holdOpen(t, file, syscall.GENERIC_READ, syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE)
 	if err := a.cfg.load(a.opt); err != nil {
 		t.Fatalf("load: %v", err)
 	}
 	if a.cfg.file != file {
 		t.Fatalf("reads found %q, want %q", a.cfg.file, file)
 	}
-	err = a.cmdAccountSet()
+	err := a.cmdAccountSet()
 	if err == nil {
 		t.Fatal("set: no refusal")
 	}
@@ -127,32 +99,14 @@ func TestAccountSetSaveOverAHeldFile(t *testing.T) { // [dfhmz]
 	}
 }
 
-// A v2.1.0 file another program holds with read sharing only: the conversion's
-// rename over it is refused, and the notice and the refusal in 'account set' gave
-// no Fix, or said to run it again, which fails the same way while it's held.
+// A v2.1.0 file another program holds with read sharing only: the conversion's rename over it is refused, and the notice and the refusal in 'account set' gave no Fix, or said to run it again, which fails the same way while it's held.
 func TestOldFormatConvertOverAHeldFile(t *testing.T) { // [dfnft]
 	dir := t.TempDir()
 	file := filepath.Join(dir, "config.shcl")
 	if err := os.WriteFile(file, []byte(flatBody), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	name, err := syscall.UTF16PtrFromString(file)
-	if err != nil {
-		t.Fatal(err)
-	}
-	h, err := syscall.CreateFile(name, syscall.GENERIC_READ, syscall.FILE_SHARE_READ, nil, syscall.OPEN_EXISTING, syscall.FILE_ATTRIBUTE_NORMAL, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	held := true
-	release := func() {
-		if held {
-			held = false
-			// Opened only to hold the file; nothing went through it, so Close has nothing to say.
-			_ = syscall.CloseHandle(h)
-		}
-	}
-	t.Cleanup(release)
+	release := holdOpen(t, file, syscall.GENERIC_READ, syscall.FILE_SHARE_READ)
 	var stderr bytes.Buffer
 	p := newPrinter()
 	p.out, p.err = &bytes.Buffer{}, &stderr
@@ -167,7 +121,7 @@ func TestOldFormatConvertOverAHeldFile(t *testing.T) { // [dfnft]
 		t.Errorf("the notice doesn't name a program holding it:\n%s", notice)
 	}
 	a.cmd = command{name: "account-set", arg: "w", arg2: "name", arg3: "Bob", mutating: true}
-	err = a.cmdAccountSet()
+	err := a.cmdAccountSet()
 	if err == nil || !strings.Contains(err.Error(), "still in the flat") || !strings.Contains(err.Error(), fix) {
 		t.Errorf("set: %v", err)
 	}

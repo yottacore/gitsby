@@ -80,8 +80,7 @@ type options struct {
 	typed       map[string]bool // each option given, by optSpec.shown
 }
 
-// command is the resolved command and its positional arguments, after the
-// grouped-noun collapse has folded '<noun> <verb>' into one flat name.
+// command is the resolved command and its positional arguments, after the grouped-noun collapse has folded '<noun> <verb>' into one flat name.
 type command struct {
 	name     string
 	arg      string // subcommand for a grouped noun, else message/branch/version/PR number
@@ -91,11 +90,18 @@ type command struct {
 	mutating bool
 }
 
-// repoState keeps the answers a run asks git for more than once. Each is asked
-// once and remembered; a step that could move any of them forgets them on its
-// way out, so the after-shot reads what the step left behind rather than what
-// preceded it.
+// repoState keeps the answers a run asks git for more than once. Each is asked once and remembered; a step that could move any of them forgets them on its way out, so the after-shot reads what the step left behind rather than what preceded it.
 type repoState struct {
+	stepAnswers
+	// main settles both branch names once, post-fetch, and no step of ours renames a default branch or invents a dev.
+	defaultBranch cached[string]
+	mergeTarget   cached[string]
+	// submodule.recurse, which no step of ours sets.
+	submoduleRecurse cached[bool]
+}
+
+// stepAnswers are the ones a step can change. forget drops them all, so one added here can't be missed.
+type stepAnswers struct {
 	originURL      cached[string]
 	originRef      cached[remoteRef]
 	coreSSHCommand cached[string]
@@ -104,47 +110,22 @@ type repoState struct {
 	branches       cached[branchRefs]
 	originHead     cached[string]
 	ownTokenFile   cached[string]
+	ownIdentity    cached[map[string]bool]
 	aheadBehind    cached[[2]int]
 	contextDir     cached[string]
-	defaultBranch  cached[string]
-	mergeTarget    cached[string]
 	originFetch    cached[[]string]
 	pushConfig     cached[[]string]
-	// submodule.recurse, which no step of ours sets.
-	submoduleRecurse cached[bool]
 }
 
-// forget drops every answer a step could have invalidated. The two branch names
-// are deliberately not among them: main settles both once, post-fetch, and no
-// step of ours renames a default branch or invents a dev. Nor is
-// submodule.recurse, which no step changes.
-func (r *repoState) forget() {
-	r.originURL.forget()
-	r.originRef.forget()
-	r.coreSSHCommand.forget()
-	r.currentBranch.forget()
-	r.upstream.forget()
-	r.branches.forget()
-	r.originHead.forget()
-	r.ownTokenFile.forget()
-	r.aheadBehind.forget()
-	r.contextDir.forget()
-	r.originFetch.forget()
-	r.pushConfig.forget()
-}
+func (r *repoState) forget() { r.stepAnswers = stepAnswers{} }
 
-// hostState is what this run knows about the host side of things, as opposed to
-// the account side: which CLI is installed for the git host origin lives on. Looking
-// it up is two LookPath calls for a name that cannot change mid-run.
+// hostState is what this run knows about the host side of things, as opposed to the account side: which CLI is installed for the git host origin lives on. Looking it up is two LookPath calls for a name that cannot change mid-run.
 type hostState struct {
 	tea   cached[string]     // Gitea's CLI as this machine spells it, "" when absent
 	login cached[hostAnswer] // who that CLI has a login for on origin's host
 }
 
-// remoteState is what this run knows about origin and who it talks to origin as:
-// whether the pre-command fetch reached it, which git host CLI the command goes
-// through, that CLI's own account, and whoever a remote's ssh key authenticates
-// as. The accounts cost a live round trip, so each is asked at most once.
+// remoteState is what this run knows about origin and who it talks to origin as: whether the pre-command fetch reached it, which git host CLI the command goes through, that CLI's own account, and whoever a remote's ssh key authenticates as. The accounts cost a live round trip, so each is asked at most once.
 type remoteState struct {
 	isCommand bool     // goes through a git host CLI at all -> show whose account that is
 	isWrite   bool     // WRITES through one -> also compare against the ssh key
@@ -238,14 +219,13 @@ type app struct {
 	// This worktree's git dir, asked for only when GIT_DIR is relative (envAtTop).
 	gitDirAbs string
 
-	// Whether GIT_SSH_COMMAND was already set when the run started. Ours goes into
-	// the same variable a moment later, and the probes have to be able to tell the
-	// two apart: a value the caller chose is left exactly as typed, where our own
-	// still wants the connect timeout that stops a dead remote hanging every command.
+	// Whether GIT_SSH_COMMAND was already set when the run started. Ours goes into the same variable a moment later, and the probes have to be able to tell the two apart: a value the caller chose is left exactly as typed, where our own still wants the connect timeout that stops a dead remote hanging every command.
 	userSSHCommand bool
 
 	// GITSBY_RAW_ACTIVE as the run found it, before 'raw' adds itself.
 	rawActive string
+	// 'raw' waits on the tool rather than becoming it, for a test in this process.
+	rawAsChild bool
 
 	// The stamp a quiet commit falls back to with no message and no editor.
 	stamp string
@@ -258,10 +238,7 @@ type app struct {
 	set   *accountSetTarget
 	split *treeSplit // --staged only
 
-	// Set by showList; callers that need "was it empty?" read it back.
-	lastListCount int
-	// Measured once: measuring twice in one run would only let the plan and the
-	// after-shot wrap differently.
+	// Measured once: measuring twice in one run would only let the plan and the after-shot wrap differently.
 	termWidth cached[int]
 
 	// Ends with the run, and takes any probe still going with it.

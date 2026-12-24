@@ -11,8 +11,8 @@
 package main
 
 import (
+	"cmp"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -137,29 +137,20 @@ var (
 	winAbsFolderRE = regexp.MustCompile(`^(?:[A-Za-z]:/|//[^/]+/[^/]+)`)
 )
 
-// pathSpelling is the part of canonPath that touches no disk: forward slashes, '~'
-// expanded, and the MSYS drive folded. The absolute test reads this form too, so
-// the test and the matcher cannot disagree about how a path is spelled.
+// pathSpelling is the part of canonPath that touches no disk: forward slashes, '~' expanded, and the MSYS drive folded. The absolute test reads this form too, so the test and the matcher cannot disagree about how a path is spelled.
 func pathSpelling(p string) string {
-	p = strings.ReplaceAll(p, "\\", "/")
-	p = expandHome(p)
+	// Slashes before the '~'. Off Windows a home can have a backslash in its name, and resolveLinks has to find it on disk.
+	p = expandHome(strings.ReplaceAll(p, "\\", "/"))
 	if isWindows() {
-		// Fold the drive letter BEFORE asking the filesystem: '/c/x' means nothing
-		// to a native build, and asking first is the bug the PowerShell port had.
+		// Fold the drive letter BEFORE asking the filesystem: '/c/x' means nothing to a native build, and asking first is the bug the PowerShell port had.
 		if m := msysDriveRE.FindStringSubmatch(p); m != nil {
-			tail := m[2]
-			if tail == "" {
-				tail = "/"
-			}
-			p = m[1] + ":" + tail
+			p = m[1] + ":" + cmp.Or(m[2], "/")
 		}
 	}
 	return p
 }
 
-// isAbsFolderFor says whether p, already in pathSpelling form, names one folder
-// wherever a command runs. Takes the platform, so both answers are testable
-// from either.
+// isAbsFolderFor says whether p, already in pathSpelling form, names one folder wherever a command runs. Takes the platform, so both answers are testable from either.
 func isAbsFolderFor(goos, p string) bool {
 	if goos == "windows" {
 		return winAbsFolderRE.MatchString(p)
@@ -167,12 +158,9 @@ func isAbsFolderFor(goos, p string) bool {
 	return strings.HasPrefix(p, "/")
 }
 
-// folderRuleProblem says why a 'path' value can't be a folder rule, or "". A relative
-// one has nothing to be relative to in a file. String work only, since resolveLinks
-// reads the disk.
+// folderRuleProblem says why a 'path' value can't be a folder rule, or "". A relative one has nothing to be relative to in a file. String work only, since resolveLinks reads the disk.
 func folderRuleProblem(value string) string {
-	// Slashes folded again after the '~': a native Windows home comes back as
-	// 'C:\Users\x', which the drive test would otherwise read as no drive at all.
+	// Slashes folded again after the '~': a native Windows home comes back as 'C:\Users\x', which the drive test would otherwise read as no drive at all.
 	if value == "" || isAbsFolderFor(runtime.GOOS, strings.ReplaceAll(pathSpelling(value), `\`, "/")) {
 		return ""
 	}
@@ -181,8 +169,7 @@ func folderRuleProblem(value string) string {
 	}
 	switch {
 	case strings.HasPrefix(value, "~"):
-		// git expands '~name' to that user's home, and gitsby does not, so the two
-		// would read the rule differently.
+		// git expands '~name' to that user's home, and gitsby does not, so the two would read the rule differently.
 		return ruleOtherHome
 	case strings.HasPrefix(value, "$") || strings.HasPrefix(value, "%"):
 		// Said by name: "not an absolute folder" about '$HOME/dev' reads as a bug.
@@ -201,16 +188,13 @@ const (
 	ruleOtherVar    = "only '~', '${HOME}' and '%USERPROFILE%' are expanded"
 )
 
-// canonPath gives a directory one spelling, so a config written on one machine
-// matches the same tree on another, and so a rule and the folder it claims are
-// compared on the same terms.
+// canonPath gives a directory one spelling, so a config written on one machine matches the same tree on another, and so a rule and the folder it claims are compared on the same terms.
 func canonPath(p string) string {
 	if p == "" {
 		return ""
 	}
 	p = pathSpelling(p)
-	// resolveLinks folds a doubled slash only when part of the path exists. A
-	// leading pair stays, since it names a UNC share.
+	// resolveLinks folds a doubled slash only when part of the path exists. A leading pair stays, since it names a UNC share.
 	lead := ""
 	if strings.HasPrefix(p, "//") {
 		lead = "/"
@@ -226,30 +210,18 @@ func canonPath(p string) string {
 	return p
 }
 
-// resolveLinks settles symlink and junction spellings through the nearest ancestor that
-// exists, since a clone target need not exist. Every platform, since rev-parse answers
-// with the real path and a rule typed through a link never matched. Junctions only
-// resolve because of the godebug pair in go.mod.
+// resolveLinks settles symlink and junction spellings through the nearest ancestor that exists, since a clone target need not exist. Every platform, since rev-parse answers with the real path and a rule typed through a link never matched. Junctions only resolve because of the godebug pair in go.mod.
 func resolveLinks(p string) string {
-	head, tail := p, ""
-	for head != "" && strings.Contains(head, "/") {
-		if fi, err := os.Stat(head); err == nil && fi.IsDir() {
-			break
-		}
-		if tail == "" {
-			tail = head[strings.LastIndex(head, "/")+1:]
-		} else {
-			tail = head[strings.LastIndex(head, "/")+1:] + "/" + tail
-		}
+	head := p
+	for strings.Contains(head, "/") && !isDir(head) {
 		head = head[:strings.LastIndex(head, "/")]
 	}
-	// A walk that climbs to the drive stops at its root. A bare 'C:' is the current
-	// directory on that drive, which EvalSymlinks answers as 'C:.', so a rule for a
-	// folder not made yet came out as 'c:./work' - and git reads that as relative.
+	tail := strings.Trim(p[len(head):], "/")
+	// A walk that climbs to the drive stops at its root. A bare 'C:' is the current directory on that drive, which EvalSymlinks answers as 'C:.', so a rule for a folder not made yet came out as 'c:./work' - and git reads that as relative.
 	if isWindows() && tail != "" && len(head) == 2 && head[1] == ':' {
 		head += "/"
 	}
-	if fi, err := os.Stat(head); err != nil || !fi.IsDir() {
+	if !isDir(head) {
 		return p
 	}
 	resolved, err := filepath.EvalSymlinks(head)
@@ -282,53 +254,35 @@ func typedAbs(p string) (string, error) {
 	return filepath.Abs(filepath.FromSlash(p))
 }
 
-// canonSegment folds a 'pathContains' run of folder names the same way canonPath
-// folds a path, so the two are compared on the same terms. No filesystem involved:
-// the whole point is that this rule names no machine.
+// canonSegment folds a 'pathContains' run of folder names the same way canonPath folds a path, so the two are compared on the same terms. No filesystem involved: the whole point is that this rule names no machine.
 func canonSegment(s string) string {
 	if s == "" {
 		return ""
 	}
 	s = strings.ReplaceAll(s, "\\", "/")
-	s = strings.Trim(s, "/")
+	s = strings.Trim(slashRunRE.ReplaceAllString(s, "/"), "/") // a doubled slash matched nothing
 	if isWindows() {
 		s = strings.ToLower(s)
 	}
 	return s
 }
 
-// resolveConfigFile picks the first candidate that exists, or nothing. A typed --config
-// must exist, even empty; an empty GITSBY_CONFIG counts as unset.
+// resolveConfigFile picks the first candidate that exists, or nothing. A typed --config must exist, even empty; an empty GITSBY_CONFIG counts as unset.
 func (o options) resolveConfigFile() (string, error) {
-	if o.configGiven {
-		switch {
-		case o.configFile == "":
-			return "", usageSubf("--config was given an empty file name.")
-		case !pathExists(o.configFile):
-			return "", configFileRefusal("No readable config file.", o.configFile)
-		case !isRegularFile(o.configFile):
-			return "", configFileRefusal("--config names something that isn't a file.", o.configFile)
-		case readsThrough(o.configFile) != nil:
-			return "", configFileRefusal("No readable config file.", o.configFile)
-		}
-		return o.configFile, nil
+	if o.configGiven && o.configFile == "" {
+		return "", usageSubf("--config was given an empty file name.")
 	}
-	if env := os.Getenv("GITSBY_CONFIG"); env != "" {
-		switch {
-		case !pathExists(env):
-			return "", configFileRefusal("GITSBY_CONFIG names a file that can't be read.", env)
-		case !isRegularFile(env):
-			return "", configFileRefusal("GITSBY_CONFIG names something that isn't a file.", env)
-		case readsThrough(env) != nil:
-			return "", configFileRefusal("GITSBY_CONFIG names a file that can't be read.", env)
+	if file, by, unreadable := o.namedConfigFile(); file != "" {
+		switch state, _, _ := probeConfigCandidate(file); state {
+		case candidateUsable:
+			return file, nil
+		case candidateNotFile:
+			return "", configFileRefusal(by+" names something that isn't a file.", file)
 		}
-		return env, nil
+		return "", configFileRefusal(unreadable, file)
 	}
 	for _, c := range configCandidates() {
-		// A discovered candidate is skipped rather than refused - unlike one named
-		// explicitly, nobody asserted it was there. One that is there and can't be
-		// used is skipped for reads too; only 'account set' refuses on it, since its
-		// create would replace or hide it.
+		// A discovered candidate is skipped rather than refused - unlike one named explicitly, nobody asserted it was there. One that is there and can't be used is skipped for reads too; only 'account set' refuses on it, since its create would replace or hide it.
 		if state, _, _ := probeConfigCandidate(c); state == candidateUsable {
 			return c, nil
 		}
@@ -336,9 +290,15 @@ func (o options) resolveConfigFile() (string, error) {
 	return "", nil
 }
 
-// configCandidates lists where an accounts file can live, best first, for both reading
-// and creating. XDG_CONFIG_HOME isn't read on Windows. '~/.config' comes last, where
-// v2.1.0 kept it.
+// namedConfigFile is the accounts file this run was told to use, or "": what named it, and how to say it can't be read.
+func (o options) namedConfigFile() (file, by, unreadable string) {
+	if o.configGiven {
+		return o.configFile, "--config", "No readable config file."
+	}
+	return os.Getenv("GITSBY_CONFIG"), "GITSBY_CONFIG", "GITSBY_CONFIG names a file that can't be read."
+}
+
+// configCandidates lists where an accounts file can live, best first, for both reading and creating. XDG_CONFIG_HOME isn't read on Windows. '~/.config' comes last, where v2.1.0 kept it.
 func configCandidates() []string {
 	return configCandidatesFor(runtime.GOOS, os.Getenv("XDG_CONFIG_HOME"), os.Getenv("APPDATA"), homeDir())
 }
@@ -423,21 +383,6 @@ func dirEmpty(p string) bool {
 	return err != nil || len(entries) == 0
 }
 
-func isRegularFile(p string) bool {
-	fi, err := os.Stat(p)
-	return err == nil && fi.Mode().IsRegular()
-}
-
-func isReadableFile(p string) bool {
-	f, err := os.Open(p)
-	if err != nil {
-		return false
-	}
-	// Opened only to probe readability; nothing was written, so Close has nothing to say.
-	_ = f.Close()
-	return true
-}
-
 // candidateState is what is at one place an accounts file can live. Kept apart
 // because "nothing there" and "something there that can't be read" call for
 // opposite answers from a command that would create the file.
@@ -477,14 +422,12 @@ func probeConfigCandidate(p string) (candidateState, os.FileInfo, error) {
 	return candidateUsable, fi, nil
 }
 
-// nothingThere is a lookup failure that proves the absence. Anything else, a folder
-// that can't be searched most often, leaves a file there as likely as not.
+// nothingThere is a lookup failure that proves the absence. Anything else, a folder that can't be searched most often, leaves a file there as likely as not.
 func nothingThere(err error) bool {
 	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 }
 
-// readsThrough reads a file to the end and drops the bytes. An open proves less than
-// it looks: some files open and then fail on the first read.
+// readsThrough reads a file to the end and drops the bytes. An open proves less than it looks: some files open and then fail on the first read, and a folder opens too.
 func readsThrough(p string) error {
 	f, err := os.Open(p)
 	if err != nil {
@@ -528,85 +471,34 @@ func (c *config) load(o options) error {
 	}
 	data, err := os.ReadFile(file)
 	if err != nil {
-		switch {
-		case o.configGiven:
-			return configFileRefusal("No readable config file.", file)
-		case os.Getenv("GITSBY_CONFIG") != "":
-			return configFileRefusal("GITSBY_CONFIG names a file that can't be read.", file)
+		if named, _, unreadable := o.namedConfigFile(); named != "" {
+			return configFileRefusal(unreadable, named)
 		}
 		return nil
 	}
 	// Only once read: a file recorded with no document behind it crashed the edit.
 	c.file, c.raw = file, string(data)
-	// A Windows editor's byte-order mark, or the first key reads as unknown under a name
-	// that looks valid.
-	text := strings.TrimPrefix(string(data), utf8BOM)
-	if isFlatConfig(text) {
-		// A v2.1.0 file is converted the way a 2.x one is. Read as it is where
-		// that can't be done, or where a line is not one v2.1.0 could read.
-		if wholeFlat(text) {
-			converted := flatToSHCL(text)
-			c.migration = &formatMigration{kind: oldFlat}
-			// Kept flat where any setting would read differently converted, such as a byte that isn't UTF-8.
-			if bad := flatReadingDiffers(text, converted); bad > 0 {
-				c.migration.why = fmt.Sprintf("line %d reads one way in the old format and another in the new", bad)
-				c.migration.fix = fmt.Sprintf("Retype the value on line %d, then run this again.", bad)
-			} else {
-				replaceOldFormat(file, string(data), converted, c.migration)
-			}
-			if c.migration.done {
-				c.raw = converted
-				// Only Strict can fail: Standard skips and diagnoses a bad line, keeping the rest.
-				doc, _ := shcl.ParseKeepLines(converted, shcl.Standard)
-				c.loadDoc(converted, doc)
-				return nil
-			}
+	// A Windows editor's byte-order mark, or the first key reads as unknown under a name that looks valid.
+	bare := strings.TrimPrefix(c.raw, utf8BOM)
+	var text string
+	if isFlatConfig(bare) {
+		if !c.convertFlat(bare) {
+			c.flat = true
+			c.loadFlat(bare)
+			return nil
 		}
-		c.flat = true
-		c.loadFlat(text)
-		return nil
+		text = c.raw
+	} else {
+		text = c.convertOld()
 	}
-	if v, ok := shcl.FormatVersion(text); ok && v > shcl.FormatMajor {
-		// Read by this build's rules, which is all it has, and never rewritten: the
-		// module refuses the save, and nothing here may write it some other way.
-		c.newer = v
-	} else if from := oldFormat(text); from > 0 {
-		converted, m, kept := convert2x(string(data))
-		c.migration = &formatMigration{kind: oldMajor, from: from, changed: changedLines(string(data), m.Text), lost: m.Lost}
-		if kept.line > 0 {
-			c.migration.why, c.migration.fix = kept.notes()
-			c.migration.readNew = true
-		} else {
-			replaceOldFormat(file, string(data), converted, c.migration)
-		}
-		if c.migration.done {
-			c.raw = converted
-		}
-		// Read as converted either way, so the values are the ones the file meant.
-		data = []byte(converted)
-	} else if fi, err := os.Stat(file); err == nil && fromOldPin(fi.ModTime()) {
-		// A Format 3 file last written while the earlier module was in use is
-		// from it, and its double-quoted escapes v3 reads as text. The time is
-		// read before anything writes the file, since a write moves it.
-		if converted, n := oldPinRespelled(string(data)); n > 0 {
-			c.migration = &formatMigration{kind: oldPinned, changed: n}
-			replaceOldFormat(file, string(data), converted, c.migration)
-			if c.migration.done {
-				c.raw = converted
-			}
-			data = []byte(converted)
-		}
-	}
-	// The whole file, mark and all: the module takes the mark off for the read and
-	// keeps the text, so 'account set' writes back every line it didn't edit.
+	// The whole file, mark and all: the module takes the mark off for the read and keeps the text, so 'account set' writes back every line it didn't edit.
 	// Only Strict can fail: Standard skips and diagnoses a bad line, keeping the rest.
-	doc, _ := shcl.ParseKeepLines(string(data), shcl.Standard)
-	c.loadDoc(string(data), doc)
+	doc, _ := shcl.ParseKeepLines(text, shcl.Standard)
+	c.loadDoc(text, doc)
 	return nil
 }
 
-// flatLine is one line of the old layout, read the one way all three of its
-// readers need: the load, the conversion, and the conversion's look ahead.
+// flatLine is one line of the old layout, read the one way every reader of it needs.
 type flatLine struct {
 	text    string // the line without its indent
 	note    bool   // blank, or a comment
@@ -644,9 +536,7 @@ func flatLines(text string) []flatLine {
 	return out
 }
 
-// wholeFlat is true for a file v2.1.0 could read whole: every line blank, a
-// comment, or 'key = value' with a key it took, and no Format line or 2.x footer.
-// Any other line keeps the file as it is, where the ignored list names that line.
+// wholeFlat is true for a file v2.1.0 could read whole: every line blank, a comment, or 'key = value' with a key it took, and no Format line or 2.x footer. Any other line keeps the file as it is, where the ignored list names that line.
 func wholeFlat(text string) bool {
 	if _, ok := shcl.FormatVersion(text); ok || oldFormat(text) > 0 {
 		return false
@@ -666,11 +556,9 @@ func wholeFlat(text string) bool {
 // give more than once.
 type acctKey struct{ acct, field string }
 
-// loadFlat reads the old layout: flat 'key = value' lines, '#' comments, blank
-// lines ignored. The reader the scripted builds had, kept as it was.
+// loadFlat reads the old layout: flat 'key = value' lines, '#' comments, blank lines ignored. The reader the scripted builds had, kept as it was apart from the ignored list.
 func (c *config) loadFlat(text string) {
-	// A key given twice is read from its last line, and the earlier lines that said
-	// something else are listed, the same as in the current layout.
+	// A key given twice is read from its last line, and the earlier lines that said something else are listed, the same as in the current layout.
 	var protocols []binding
 	given := map[acctKey][]binding{}
 	var keys []acctKey
@@ -684,11 +572,10 @@ func (c *config) loadFlat(text string) {
 		}
 		key, value := line.key, parseConfigValue(line.raw)
 		if key == "" {
+			c.unknown = append(c.unknown, line.text)
 			continue
 		}
-		// An account name becomes a file name under the include directory, so hold
-		// it to characters that cannot climb out of there. A stray slash is an
-		// ordinary typo, and 'account apply' wrote the fragment wherever it pointed.
+		// An account name becomes a file name under the include directory, so hold it to characters that cannot climb out of there. A stray slash is an ordinary typo, and 'account apply' wrote the fragment wherever it pointed.
 		acct, field, ok := splitAccountKey(key)
 		if !ok {
 			if key == "protocol" {

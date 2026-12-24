@@ -154,23 +154,12 @@ func (u cmdUsage) helpLine() string {
 	return "  " + label + ": " + text
 }
 
-// helpFor is the block '<command> --help' prints. Nil means the whole help screen:
-// no command was typed, or one the parser doesn't know.
+// helpFor is the block '<command> --help' prints. Nil means the whole help screen: no command was typed, or one the parser doesn't know.
 func helpFor(argv []string) []string {
 	var words []string
-	var pending *optSpec
-	endOpts := false
+	var r argReader
 	for _, arg := range argv {
-		switch {
-		case pending != nil:
-			pending = nil
-		case arg == "--" && !endOpts:
-			endOpts = true
-		case !endOpts && switchRegex.MatchString(arg):
-			if spec, joined := lookupOption(stripDashes(strings.ToLower(arg))); spec != nil && spec.value && !joined {
-				pending = spec
-			}
-		default:
+		if kind, _, _ := r.read(arg); kind == argWord {
 			words = append(words, arg)
 		}
 	}
@@ -178,15 +167,8 @@ func helpFor(argv []string) []string {
 		return nil
 	}
 	if len(words) == 1 {
-		switch strings.ToLower(words[0]) {
-		case "repo", "repository":
-			return nounHelp("repo")
-		case "br", "branch":
-			return nounHelp("br")
-		case "account", "acct":
-			return nounHelp("account")
-		case "pr":
-			return nounHelp("pr")
+		if noun := nounOf(words[0]); noun != "" {
+			return nounHelp(noun)
 		}
 	}
 	cmd := command{name: words[0]}

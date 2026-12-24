@@ -40,8 +40,10 @@ func (a *app) coreSSHCommand() string {
 	return a.git.coreSSHCommand.get(func() string { return runOut("git", "config", "--get", "core.sshCommand") })
 }
 
-// identityMismatchText says why the 2 identities disagree, or nothing. '?' on either
-// side is unknown, not wrong. The tool is named, since it may be tea.
+// sameLogin is whether 2 logins are one account. GitHub, Gitea and GitLab don't mind the case, and answer with their own.
+func sameLogin(a, b string) bool { return strings.EqualFold(a, b) }
+
+// identityMismatchText says why the 2 identities disagree, or nothing. '?' on either side is unknown, not wrong. The tool is named, since it may be tea.
 func identityMismatchText(cli, cliWho, sshWho string) string {
 	if cli == "" {
 		cli = "the host's CLI"
@@ -52,7 +54,7 @@ func identityMismatchText(cli, cliWho, sshWho string) string {
 	if sshWho == "" {
 		sshWho = "?"
 	}
-	if cliWho == "?" || sshWho == "?" || cliWho == sshWho {
+	if cliWho == "?" || sshWho == "?" || sameLogin(cliWho, sshWho) {
 		return ""
 	}
 	return cli + " acts as '" + cliWho + "', but this remote's key authenticates as '" + sshWho + "'."
@@ -66,11 +68,9 @@ func sshRemote(url string) (user, host, port string) {
 		hostPort, _ = sshURLParts(url)
 	case strings.Contains(url, "://"): // https/git/file: no ssh identity involved
 		return "", "", ""
-	case isDrivePath(url): // a Windows drive path, not 'host:path'
-		return "", "", ""
-	default: // scp-like: [user@]host:path, a colon at position zero being no host
-		end := sshHostEnd(url, ':')
-		if end < 1 {
+	default:
+		end := scpHostEnd(url)
+		if end < 0 {
 			return "", "", ""
 		}
 		hostPort = url[:end]
@@ -103,9 +103,9 @@ func gitURLDecode(s string) string {
 	}
 	var b strings.Builder
 	for i := 0; i < len(s); i++ {
-		if s[i] == '%' && i+2 < len(s) && isHexDigit(s[i+1]) && isHexDigit(s[i+2]) {
-			if v := hexValue(s[i+1])<<4 | hexValue(s[i+2]); v != 0 {
-				b.WriteByte(v)
+		if s[i] == '%' && i+2 < len(s) {
+			if v, err := strconv.ParseUint(s[i+1:i+3], 16, 8); err == nil && v != 0 {
+				b.WriteByte(byte(v))
 				i += 2
 				continue
 			}
@@ -115,18 +115,13 @@ func gitURLDecode(s string) string {
 	return b.String()
 }
 
-func isHexDigit(c byte) bool {
-	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
-}
-
-func hexValue(c byte) byte {
-	switch {
-	case c >= 'a':
-		return c - 'a' + 10
-	case c >= 'A':
-		return c - 'A' + 10
+// scpHostEnd is where the host of an scp-like '[user@]host:path' ends, or -1 for a path on this machine. As in git's url_is_local_not_ssh, a '/' ahead of the first ':' makes it a path, and so does a Windows drive. A colon at position zero is no host.
+func scpHostEnd(url string) int {
+	colon := strings.IndexByte(url, ':')
+	if slash := strings.IndexByte(url, '/'); colon < 1 || isDrivePath(url) || (slash >= 0 && slash < colon) {
+		return -1
 	}
-	return c - '0'
+	return sshHostEnd(url, ':')
 }
 
 // sshHostEnd is where git ends an ssh remote's host and port: the first sep after the ']' of a bracketed host, as git's host_end finds one, or the first sep at all. -1 for none.
@@ -192,9 +187,7 @@ func isSSHPort(p string) bool {
 	return err == nil && strings.Trim(p, "0123456789") == "" && n < 65536
 }
 
-// sshTarget is the host to ask ssh about, pulled out of a remote URL. Empty for
-// https and local-path remotes - and for a Windows drive path, which is not
-// 'host:path' however much it looks like one.
+// sshTarget is the host to ask ssh about, pulled out of a remote URL. Empty for https and local-path remotes - and for a Windows drive path, which is not 'host:path' however much it looks like one.
 func sshTarget(url string) string {
 	_, host, _ := sshRemote(url)
 	return host
@@ -512,17 +505,13 @@ type errSink struct {
 
 // newErrSink makes the temp file under errToFile. Without one it falls back to the pipe.
 func newErrSink() *errSink {
-	sink := &errSink{}
 	if errToFile {
-		sink.file, _ = os.CreateTemp("", "gitsby-said-*.txt")
+		return newErrFile()
 	}
-	return sink
+	return &errSink{}
 }
 
-// newErrFile is an errSink that is a temp file on every system, for the
-// pre-command fetch, whose stderr was NUL before it was read. A pipe would make
-// the run wait on anything the fetch left running that holds it open, such as a
-// ProxyCommand, and NUL never did.
+// newErrFile is an errSink that is a temp file on every system, for the pre-command fetch, whose stderr was NUL before it was read. A pipe would make the run wait on anything the fetch left running that holds it open, such as a ProxyCommand, and NUL never did.
 func newErrFile() *errSink {
 	sink := &errSink{}
 	sink.file, _ = os.CreateTemp("", "gitsby-said-*.txt") // without one it falls back to the pipe
@@ -668,12 +657,10 @@ func remoteTarget(url string) string {
 	return ref.target()
 }
 
-// convertibleToHTTPS is true when this repo is on ssh but the account it belongs
-// to could authenticate with a token instead - the one case where saying so is
-// worth a line. Someone who set 'protocol = ssh' has answered the question
-// already, and hears nothing.
+// convertibleToHTTPS is true when this repo is on ssh but the account it belongs to could authenticate with a token instead - the one case where saying so is worth a line. Someone who set 'protocol = ssh' has answered the question already, and hears nothing.
 func (a *app) convertibleToHTTPS() bool {
-	if a.acct.name == "" {
+	// A clone isn't about the repo it's run from, which is the one 'repo url' would switch.
+	if a.acct.name == "" || a.cmd.name == "repo-clone" {
 		return false
 	}
 	// The text test first: it is free, and on an https origin it already says no

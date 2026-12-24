@@ -6,7 +6,6 @@
 package main
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -14,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -97,14 +97,7 @@ func TestOldFormatFileIsConverted(t *testing.T) { // [ddf00]
 	if err := os.WriteFile(file, []byte(shcl2Body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	var stderr bytes.Buffer
-	p := newPrinter()
-	p.out, p.err = &bytes.Buffer{}, &stderr
-	a := newApp(p)
-	a.opt.configFile, a.opt.configGiven, a.opt.quiet = file, true, true
-	if err := a.resolveAccount(dir, ""); err != nil {
-		t.Fatal(err)
-	}
+	a, stderr := appOnFile(t, dir, file)
 	wantValue(t, a.cfg, "w", "email", `C:\new`)
 	wantValue(t, a.cfg, "w", "name", "Ada")
 	backup := backupIn(t, dir, "v2")
@@ -131,12 +124,7 @@ func TestOldFormatFileIsConverted(t *testing.T) { // [ddf00]
 	if again.migration != nil {
 		t.Errorf("a converted file was converted again: %+v", again.migration)
 	}
-	second := &config{values: map[string]string{}}
-	opt := defaultOptions()
-	opt.configFile, opt.configGiven = file, true
-	if err := second.load(opt); err != nil {
-		t.Fatal(err)
-	}
+	second := loadedFrom(t, file)
 	if second.migration != nil || len(dirEntries(t, dir)) != 2 {
 		t.Errorf("second run: %+v, %v", second.migration, dirEntries(t, dir))
 	}
@@ -172,14 +160,7 @@ func TestOldFormatUnwritable(t *testing.T) { // [ddf02]
 	}
 	// TempDir's cleanup needs it back, and says so if this fails.
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
-	var stderr bytes.Buffer
-	p := newPrinter()
-	p.out, p.err = &bytes.Buffer{}, &stderr
-	a := newApp(p)
-	a.opt.configFile, a.opt.configGiven, a.opt.quiet = file, true, true
-	if err := a.resolveAccount(dir, ""); err != nil {
-		t.Fatal(err)
-	}
+	a, stderr := appOnFile(t, dir, file)
 	wantValue(t, a.cfg, "w", "email", `C:\new`)
 	if names := dirEntries(t, dir); len(names) != 1 || readBack(t, file) != shcl2Body {
 		t.Errorf("left behind: %v", names)
@@ -210,12 +191,7 @@ func TestOldFormatThroughALink(t *testing.T) { // [ddf03]
 	if err := madeSymlink(target, link); err != nil {
 		t.Fatal(err)
 	}
-	cfg := &config{values: map[string]string{}}
-	opt := defaultOptions()
-	opt.configFile, opt.configGiven = link, true
-	if err := cfg.load(opt); err != nil {
-		t.Fatal(err)
-	}
+	loadedFrom(t, link)
 	if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
 		t.Errorf("link replaced: %v", err)
 	}
@@ -246,14 +222,7 @@ func TestOldFormatThroughAFolderLink(t *testing.T) { // [df0ex]
 	if err := os.WriteFile(file, []byte(shcl2Body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	var stderr bytes.Buffer
-	p := newPrinter()
-	p.out, p.err = &bytes.Buffer{}, &stderr
-	a := newApp(p)
-	a.opt.configFile, a.opt.configGiven = file, true
-	if err := a.resolveAccount(t.TempDir(), ""); err != nil {
-		t.Fatal(err)
-	}
+	a, stderr := appOnFile(t, t.TempDir(), file)
 	a.reportMigration()
 	if a.cfg.migration == nil || a.cfg.migration.backup == "" {
 		t.Fatalf("not converted: %+v", a.cfg.migration)
@@ -305,14 +274,7 @@ func TestFlatFileIsConverted(t *testing.T) { // [df065]
 	if err := os.WriteFile(file, []byte(utf8BOM+flatBody), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	var stderr bytes.Buffer
-	p := newPrinter()
-	p.out, p.err = &bytes.Buffer{}, &stderr
-	a := newApp(p)
-	a.opt.configFile, a.opt.configGiven, a.opt.quiet = file, true, true
-	if err := a.resolveAccount(dir, ""); err != nil {
-		t.Fatal(err)
-	}
+	a, stderr := appOnFile(t, dir, file)
 	wantValue(t, a.cfg, "w", "name", "O'Brien # x")
 	wantValue(t, a.cfg, "w", "email", `C:\new`)
 	if a.cfg.values["protocol"] != "ssh" || a.cfg.flat {
@@ -359,6 +321,14 @@ func TestPartlyFlatFileIsLeftAlone(t *testing.T) { // [df066]
 	}
 }
 
+// Both lines the flat reader can't use are on the ignored list. The one with nothing ahead of its '=' was dropped without a word.
+func TestFlatLinesIgnoredAreListed(t *testing.T) { // [dh1e0]
+	cfg := writeConfig(t, "account.w.email = a@x\n= stray\njust-a-key\n")
+	if want := []string{"= stray", "just-a-key"}; !slices.Equal(cfg.unknown, want) {
+		t.Errorf("ignored %q, want %q", cfg.unknown, want)
+	}
+}
+
 // Where the new file can't be written, the flat file is read as v2.1.0 read it,
 // and an edit refuses rather than writing past the conversion.
 func TestFlatFileUnwritable(t *testing.T) { // [df067]
@@ -375,14 +345,7 @@ func TestFlatFileUnwritable(t *testing.T) { // [df067]
 	}
 	// TempDir's cleanup needs it back, and says so if this fails.
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
-	var stderr bytes.Buffer
-	p := newPrinter()
-	p.out, p.err = &bytes.Buffer{}, &stderr
-	a := newApp(p)
-	a.opt.configFile, a.opt.configGiven, a.opt.quiet = file, true, true
-	if err := a.resolveAccount(dir, ""); err != nil {
-		t.Fatal(err)
-	}
+	a, stderr := appOnFile(t, dir, file)
 	wantValue(t, a.cfg, "w", "email", `C:\new`)
 	if names := dirEntries(t, dir); len(names) != 1 || readBack(t, file) != flatBody {
 		t.Errorf("left behind: %v", names)
@@ -419,19 +382,34 @@ func writeOldPin(t *testing.T, body string, old bool) (dir, file string) {
 	return dir, file
 }
 
-// A Format 3 file last written before the move to v3.0.0-beta1 came from the
-// earlier module, so its double-quoted escapes are re-spelled, the file as it was
-// is kept beside it, and the run says so. The next run leaves it alone.
-func TestOldPinFileIsConverted(t *testing.T) { // [df08m]
-	dir, file := writeOldPin(t, oldPinBody, true)
-	var stderr bytes.Buffer
-	p := newPrinter()
-	p.out, p.err = &bytes.Buffer{}, &stderr
+// appOnFile is an app on the config file given, with the account for dir resolved from it, and its stderr.
+func appOnFile(t *testing.T, dir, file string) (*app, *strings.Builder) {
+	t.Helper()
+	p, _, stderr := testPrinter()
 	a := newApp(p)
 	a.opt.configFile, a.opt.configGiven, a.opt.quiet = file, true, true
 	if err := a.resolveAccount(dir, ""); err != nil {
 		t.Fatal(err)
 	}
+	return a, stderr
+}
+
+// loadedFrom is a fresh read of a config file that's already there.
+func loadedFrom(t *testing.T, file string) *config {
+	t.Helper()
+	cfg := &config{values: map[string]string{}}
+	opt := defaultOptions()
+	opt.configFile, opt.configGiven = file, true
+	if err := cfg.load(opt); err != nil {
+		t.Fatal(err)
+	}
+	return cfg
+}
+
+// A Format 3 file last written before the move to v3.0.0-beta1 came from the earlier module, so its double-quoted escapes are re-spelled, the file as it was is kept beside it, and the run says so. The next run leaves it alone.
+func TestOldPinFileIsConverted(t *testing.T) { // [df08m]
+	dir, file := writeOldPin(t, oldPinBody, true)
+	a, stderr := appOnFile(t, dir, file)
 	wantValue(t, a.cfg, "work", "name", `O'Brien \ x`)
 	wantValue(t, a.cfg, "work", "ghaccount", "a\tb'c")
 	wantValue(t, a.cfg, "work", "email", `C:\new`)
@@ -461,12 +439,7 @@ func TestOldPinFileIsConverted(t *testing.T) { // [df08m]
 // apart: both stamp Format 3.
 func TestNewFileEscapesAreText(t *testing.T) { // [df08n]
 	dir, file := writeOldPin(t, oldPinBody, false)
-	cfg := &config{values: map[string]string{}}
-	opt := defaultOptions()
-	opt.configFile, opt.configGiven = file, true
-	if err := cfg.load(opt); err != nil {
-		t.Fatal(err)
-	}
+	cfg := loadedFrom(t, file)
 	wantValue(t, cfg, "work", "name", `O'Brien \\ x`)
 	if cfg.migration != nil || len(dirEntries(t, dir)) != 1 || readBack(t, file) != oldPinBody {
 		t.Errorf("a v3 file was converted: %+v", cfg.migration)
@@ -482,12 +455,7 @@ func TestOldPinFileWithoutEscapesIsLeftAlone(t *testing.T) { // [df08p]
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := &config{values: map[string]string{}}
-	opt := defaultOptions()
-	opt.configFile, opt.configGiven = file, true
-	if err := cfg.load(opt); err != nil {
-		t.Fatal(err)
-	}
+	cfg := loadedFrom(t, file)
 	wantValue(t, cfg, "work", "email", `C:\new`)
 	after, err := os.Stat(file)
 	if err != nil {
@@ -553,14 +521,7 @@ const newerBody = "account: work\n\tname: \"O'Brien \\\\ x\"\n##\n##    Format  
 
 func TestNewerFormatIsSaid(t *testing.T) { // [dfg44]
 	dir, file := writeOldPin(t, newerBody, true)
-	var stderr bytes.Buffer
-	p := newPrinter()
-	p.out, p.err = &bytes.Buffer{}, &stderr
-	a := newApp(p)
-	a.opt.configFile, a.opt.configGiven, a.opt.quiet = file, true, true
-	if err := a.resolveAccount(dir, ""); err != nil {
-		t.Fatal(err)
-	}
+	a, stderr := appOnFile(t, dir, file)
 	a.reportMigration()
 	wantValue(t, a.cfg, "work", "name", `O'Brien \\ x`)
 	msg := stderr.String()
@@ -620,12 +581,7 @@ func TestOldPinNeedsATimeInItsWindow(t *testing.T) { // [dfg49]
 		if err := os.Chtimes(file, was, was); err != nil {
 			t.Fatal(err)
 		}
-		cfg := &config{values: map[string]string{}}
-		opt := defaultOptions()
-		opt.configFile, opt.configGiven = file, true
-		if err := cfg.load(opt); err != nil {
-			t.Fatal(err)
-		}
+		cfg := loadedFrom(t, file)
 		wantValue(t, cfg, "work", "name", `O'Brien \\ x`)
 		if cfg.migration != nil || len(dirEntries(t, dir)) != 1 {
 			t.Errorf("%v: converted: %+v", was, cfg.migration)
@@ -646,16 +602,7 @@ func TestOldPinBackupKeepsItsTime(t *testing.T) { // [dfg4a]
 	if err != nil {
 		t.Fatal(err)
 	}
-	load := func() *config {
-		cfg := &config{values: map[string]string{}}
-		opt := defaultOptions()
-		opt.configFile, opt.configGiven = file, true
-		if err := cfg.load(opt); err != nil {
-			t.Fatal(err)
-		}
-		return cfg
-	}
-	if cfg := load(); cfg.migration == nil || !cfg.migration.done {
+	if cfg := loadedFrom(t, file); cfg.migration == nil || !cfg.migration.done {
 		t.Fatalf("not converted: %+v", cfg.migration)
 	}
 	backup := backupIn(t, dir, "v3old")
@@ -666,7 +613,7 @@ func TestOldPinBackupKeepsItsTime(t *testing.T) { // [dfg4a]
 	if err := os.Rename(backup, file); err != nil {
 		t.Fatal(err)
 	}
-	cfg := load()
+	cfg := loadedFrom(t, file)
 	wantValue(t, cfg, "work", "name", `O'Brien \ x`)
 	if cfg.migration == nil || !cfg.migration.done {
 		t.Errorf("the restored copy read as v3 text: %+v", cfg.migration)
@@ -683,12 +630,7 @@ func TestOldPinUnwritableNamesTheFolder(t *testing.T) { // [dfg4b]
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
-	cfg := &config{values: map[string]string{}}
-	opt := defaultOptions()
-	opt.configFile, opt.configGiven = file, true
-	if err := cfg.load(opt); err != nil {
-		t.Fatal(err)
-	}
+	cfg := loadedFrom(t, file)
 	if cfg.migration == nil || cfg.migration.done || cfg.migration.why != "the folder it is in can't be written" {
 		t.Errorf("%+v", cfg.migration)
 	}
@@ -710,14 +652,7 @@ func TestOldFormatUnwritableFolderFix(t *testing.T) { // [dg6c7]
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
-			var stderr bytes.Buffer
-			p := newPrinter()
-			p.out, p.err = &bytes.Buffer{}, &stderr
-			a := newApp(p)
-			a.opt.configFile, a.opt.configGiven, a.opt.quiet = file, true, true
-			if err := a.resolveAccount(dir, ""); err != nil {
-				t.Fatal(err)
-			}
+			a, stderr := appOnFile(t, dir, file)
 			if !strings.Contains(stderr.String(), want) {
 				t.Errorf("notice: %q", stderr.String())
 			}
@@ -771,14 +706,7 @@ func TestOldFormatReadOnlyMountFix(t *testing.T) { // [dg82q]
 			t.Run(c.name, func(t *testing.T) {
 				dir := filepath.Join(root, c.name)
 				file := filepath.Join(dir, "config.shcl")
-				var stderr bytes.Buffer
-				p := newPrinter()
-				p.out, p.err = &bytes.Buffer{}, &stderr
-				a := newApp(p)
-				a.opt.configFile, a.opt.configGiven, a.opt.quiet = file, true, true
-				if err := a.resolveAccount(dir, ""); err != nil {
-					t.Fatal(err)
-				}
+				a, stderr := appOnFile(t, dir, file)
 				// Notes wrap at the terminal's width.
 				flat := func(s string) string { return strings.Join(strings.Fields(s), " ") }
 				if !strings.Contains(flat(stderr.String()), readOnlyFix) {
@@ -850,12 +778,7 @@ func TestOld2xQuoteRuns(t *testing.T) { // [dfg4e]
 	if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg := &config{values: map[string]string{}}
-	opt := defaultOptions()
-	opt.configFile, opt.configGiven = file, true
-	if err := cfg.load(opt); err != nil {
-		t.Fatal(err)
-	}
+	cfg := loadedFrom(t, file)
 	if cfg.migration == nil || !cfg.migration.done {
 		t.Fatalf("not converted: %+v", cfg.migration)
 	}
@@ -884,14 +807,7 @@ func TestOld2xUnquotableRefuses(t *testing.T) { // [dfg4f]
 	if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	var stderr bytes.Buffer
-	p := newPrinter()
-	p.out, p.err = &bytes.Buffer{}, &stderr
-	a := newApp(p)
-	a.opt.configFile, a.opt.configGiven, a.opt.quiet = file, true, true
-	if err := a.resolveAccount(dir, ""); err != nil {
-		t.Fatal(err)
-	}
+	a, stderr := appOnFile(t, dir, file)
 	if names := dirEntries(t, dir); len(names) != 1 || readBack(t, file) != body {
 		t.Errorf("left behind: %v", names)
 	}
@@ -936,14 +852,7 @@ func TestOld2xNoticeOneReading(t *testing.T) { // [dfhjk]
 				}
 				t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 			}
-			var stderr bytes.Buffer
-			p := newPrinter()
-			p.out, p.err = &bytes.Buffer{}, &stderr
-			a := newApp(p)
-			a.opt.configFile, a.opt.configGiven, a.opt.quiet = file, true, true
-			if err := a.resolveAccount(dir, ""); err != nil {
-				t.Fatal(err)
-			}
+			a, stderr := appOnFile(t, dir, file)
 			wantValue(t, a.cfg, "w", "name", c.read)
 			out := stderr.String()
 			if !strings.Contains(out, "couldn't be converted. "+c.says) || strings.Contains(out, c.not) || strings.Contains(out, "this run read") {
@@ -1042,12 +951,7 @@ func TestOld2xBrokenByte(t *testing.T) { // [dfg5b]
 	if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg := &config{values: map[string]string{}}
-	opt := defaultOptions()
-	opt.configFile, opt.configGiven = file, true
-	if err := cfg.load(opt); err != nil {
-		t.Fatal(err)
-	}
+	cfg := loadedFrom(t, file)
 	if cfg.migration == nil || !cfg.migration.done || cfg.migration.changed != 3 {
 		t.Fatalf("%+v", cfg.migration)
 	}
@@ -1069,5 +973,30 @@ func TestOld2xBrokenByte(t *testing.T) { // [dfg5b]
 	}
 	if readBack(t, backupIn(t, dir, "v2")) != body {
 		t.Error("the kept copy isn't the file as it was")
+	}
+}
+
+// Each pass over a 2.x file keeps a line's ending and indent, empties a line of odd spaces, and names the first line it can't spell.
+func TestReady2xPassesKeepTheRest(t *testing.T) { // [dh1aw]
+	broken := func(text string) (string, int) { return broken2xBytes(text), 0 }
+	for _, tc := range []struct {
+		name string
+		pass func(string) (string, int)
+		in   string
+		want string
+		bad  int
+	}{
+		{"broken value", broken, "\tname: a\xff\xfe # b\x87\r\nx: y\n", "\tname: a\uFFFD\uFFFD # b\x87\r\nx: y\n", 0},
+		{"broken item", broken, "* \xff\r\n", "* \xff\r\n", 0},
+		{"odd spaces", trim2xEdges, "\tname:\u00a0x\u00a0\r\n", "\tname: x \r\n", 0},
+		{"blank line", trim2xEdges, "a: w\r\n \t\u00a0\r\n\t\f\n\t\n", "a: w\r\n\r\n\n\t\n", 0},
+		{"backslash gap", trim2xEdges, "x: y\nd: a\\ , b\nd: c\\ , d\n", "x: y\nd: a\\ , b\nd: c\\ , d\n", 2},
+		{"quote run", quote2xRuns, "\tname: O\"Br#2 \r\n", "\tname: 'O\"Br#2' \r\n", 0},
+		{"item lists", quote2xRuns, "* a, O\"B#c\n* \n* # c\n", "* a, O\"B#c\n* \n* # c\n", 0},
+		{"no quote fits", quote2xRuns, "x: y\nn: O\"B'#c\nn: O\"B'#d\n", "x: y\nn: O\"B'#c\nn: O\"B'#d\n", 2},
+	} {
+		if got, bad := tc.pass(tc.in); got != tc.want || bad != tc.bad {
+			t.Errorf("%s: %q, line %d, want %q, line %d", tc.name, got, bad, tc.want, tc.bad)
+		}
 	}
 }

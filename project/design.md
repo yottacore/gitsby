@@ -314,12 +314,18 @@ The rule for where each push may go. A remote other than origin is one that `bra
 	- A branch another worktree is rebasing or bisecting is held too, since git refuses to check it out the same way (2026-11-20). HEAD is detached there, so git's list of checked-out branches doesn't name it. gitsby reads that worktree's `rebase-merge`, `rebase-apply` and `BISECT_START` as git does, which costs no spawn.
 	- Only a run that checks a branch out asks git which worktree has it, for those branches alone, and only once a linked worktree exists (2026-11-24). That query reads every worktree, which with 200 of them added about 8 ms to `status`, `whoami` and `sync`, none of which checks anything out.
 
+- A name git can't keep beside a branch that exists, such as `dev/x` beside `dev`, is refused before the plan too (2026-12-23). git finds it only at the checkout or the push, after the park push. A switch that stopped there left the older files staged, and the next `sync` committed them over the parked work.
+	- `br create` and `br hotfix` check the new name against the branches here and on origin. Every command that checks a branch out checks one it will make here from origin's.
+
 - `--staged` commits the index only, and its pulls go without `--autostash` (2026-10-05).
 	- It is a flag on `pullcom`, `sync`, `pr create`, `release`, and the branch commands that commit before they move. Any other command refuses it, since ignoring it would sweep in the edits it was typed to keep out. It is opt-in: a file staged long ago would otherwise make a commit quietly smaller.
 	- Git reapplies its autostash without `--index`. Staged work comes back unstaged, and a file staged and then edited again loses its staged copy, so the commit after the pull would take nothing. Checked on git 2.51, and git's current source still applies it that way.
 	- A plain fast-forward keeps the index as it is. Where it would change a file that has edits here, git refuses and changes nothing.
 	- Committing the staged part before the pull was the other choice. It would leave a branch whose remote had moved ahead diverged, which is the case pulling first exists to avoid.
 	- So the run reads ahead. A pull or checkout that git would refuse over the edits left in the tree is refused before the plan. The checkouts come after the commit and the push, and finding out there would leave the run half done.
+	- git doesn't refuse every one that loses work. With `foo/x` staged and a file `foo` on the other branch, its merge and its checkout drop `foo/x` without a word. So a file where the other branch has a folder is refused before the plan too, and so is the other way around (2026-12-23).
+	- A submodule's own edits don't stop a run, since git leaves them where they are. With `submodule.recurse` on, a checkout resets them, so then it's refused. A submodule whose move is staged counts like any other staged file.
+	- It's also refused when git can't say what is staged, or can't compare the tree with the branch being checked out.
 	- A pull from a remote other than origin can't be read ahead, since the fetch covers origin only. Git refuses that one itself, with nothing changed.
 	- On a checkout the edits left behind come along, the way plain git carries them. `br create` from `main` or `dev` commits nothing, so there the staged part comes along too, still staged.
 	- `release` reads ahead every pull and checkout up to the default branch. A file that passes is the same on every branch read so far, so the merge, the move back to `dev` and the last checkout can't touch it either. Only the index counts as work to release, so a level repo with edits left out of it has nothing new.

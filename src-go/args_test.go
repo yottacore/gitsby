@@ -15,6 +15,28 @@ import (
 	"testing"
 )
 
+// settleArgs reads a command line as main does, up to the command it runs, and stops at the first step that refuses it.
+func settleArgs(argv ...string) (command, options, error) {
+	opt, cmd, _, err := parseArgs(argv)
+	if err != nil {
+		return cmd, opt, err
+	}
+	if cmd, err = collapseCommand(cmd); err != nil {
+		return cmd, opt, err
+	}
+	cmd, err = sortCommand(cmd, &opt)
+	return cmd, opt, err
+}
+
+// settleChecked goes one step on, to whether the command reads each option it was given.
+func settleChecked(argv ...string) error {
+	cmd, opt, err := settleArgs(argv...)
+	if err != nil {
+		return err
+	}
+	return checkOptionsUsed(typedName(cmd), opt)
+}
+
 func TestParseArgsPositionals(t *testing.T) { // [dbfqk]
 	opt, cmd, help, err := parseArgs([]string{"repo", "clone", "https://x/y.git", "dir"})
 	if err != nil || help != "" {
@@ -85,66 +107,36 @@ func TestParseArgsRefusals(t *testing.T) { // [dbfqp]
 	}
 }
 
-// After '--' a repo target can start with a dash, and git or gh would read it as an
-// option. The refusal comes from sortCommand, ahead of the account lookup and the probe.
+// After '--' a repo target can start with a dash, and git or gh would read it as an option. The refusal comes from sortCommand, ahead of the account lookup and the probe.
 func TestSortCommandRefusesDashLedRepoTarget(t *testing.T) { // [dfg16]
 	for _, tc := range []struct {
 		argv []string
-		ok   bool
+		want string // empty when it goes through
 	}{
-		{[]string{"repo", "connect", "--", "--upload-pack=x"}, false},
-		{[]string{"repo", "create", "--", "--x/y"}, false},
-		{[]string{"repo", "connect", "--", "./-x"}, true},
-		{[]string{"repo", "create", "me/x"}, true},
+		{[]string{"repo", "connect", "--", "--upload-pack=x"}, "'--upload-pack=x' starts with a dash, so git would read it as an option"},
+		{[]string{"repo", "create", "--", "--x/y"}, "'--x/y' starts with a dash, and a GitHub 'owner/name' can't"},
+		{[]string{"repo", "connect", "--", "./-x"}, ""},
+		{[]string{"repo", "create", "me/x"}, ""},
 	} {
-		opt, cmd, _, err := parseArgs(tc.argv)
-		if err != nil {
-			t.Fatalf("%v: parse: %v", tc.argv, err)
-		}
-		if cmd, err = collapseCommand(cmd); err != nil {
-			t.Fatalf("%v: collapse: %v", tc.argv, err)
-		}
-		_, err = sortCommand(cmd, &opt)
-		if (err == nil) != tc.ok {
-			t.Errorf("%v: err = %v", tc.argv, err)
+		_, _, err := settleArgs(tc.argv...)
+		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+			t.Errorf("%v: err = %v, want %q", tc.argv, err, tc.want)
 		}
 	}
 }
 
-// The tokenizer takes five positionals for 'account set <name> <key> <value>'
-// alone. Every other command has to keep rejecting the fifth, which is now
-// sortCommand's job rather than the tokenizer's - and the tail that does it was
-// only ever checking the fourth.
+// The tokenizer takes five positionals for 'account set <name> <key> <value>' alone. Every other command has to keep rejecting the fifth, which is now sortCommand's job rather than the tokenizer's - and the tail that does it was only ever checking the fourth.
 func TestSortCommandRefusesFifthPositional(t *testing.T) { // [dbhgc]
-	_, cmd, _, err := parseArgs([]string{"repo", "clone", "url", "dir", "extra"})
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	cmd, err = collapseCommand(cmd)
-	if err != nil {
-		t.Fatalf("collapse: %v", err)
-	}
-	opt := defaultOptions()
-	if _, err := sortCommand(cmd, &opt); err == nil {
-		t.Error("a fifth positional was accepted on 'repo clone'")
+	if _, _, err := settleArgs("repo", "clone", "url", "dir", "extra"); err == nil || !strings.Contains(err.Error(), "Unexpected extra argument 'extra'.") {
+		t.Errorf("a fifth positional on 'repo clone': err = %v, want it refused as extra", err)
 	}
 }
 
-// 'account set' is the one command that keeps all three of its shifted
-// positionals, and the tail that rejects a third must not eat its value.
+// 'account set' is the one command that keeps all three of its shifted positionals, and the tail that rejects a third must not eat its value.
 func TestSortCommandAccountSet(t *testing.T) { // [dbhgd]
-	_, cmd, _, err := parseArgs([]string{"account", "set", "work", "host", "gitea.com"})
+	got, _, err := settleArgs("account", "set", "work", "host", "gitea.com")
 	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	cmd, err = collapseCommand(cmd)
-	if err != nil {
-		t.Fatalf("collapse: %v", err)
-	}
-	opt := defaultOptions()
-	got, err := sortCommand(cmd, &opt)
-	if err != nil {
-		t.Fatalf("sort: %v", err)
+		t.Fatalf("settle: %v", err)
 	}
 	if got.name != "account-set" || got.arg != "work" || got.arg2 != "host" || got.arg3 != "gitea.com" {
 		t.Errorf("got %q %q/%q/%q", got.name, got.arg, got.arg2, got.arg3)
@@ -165,14 +157,7 @@ func TestSortCommandAccountUnset(t *testing.T) { // [dd83n]
 		{[]string{"acct", "unset", "work"}, "Syntax: " + meName + " account unset"},
 		{[]string{"account", "unset", "work", "path", "/srv/w"}, "(got '/srv/w' too)"},
 	} {
-		_, cmd, _, err := parseArgs(tc.argv)
-		if err == nil {
-			cmd, err = collapseCommand(cmd)
-		}
-		if err == nil {
-			opt := defaultOptions()
-			cmd, err = sortCommand(cmd, &opt)
-		}
+		cmd, _, err := settleArgs(tc.argv...)
 		switch {
 		case tc.want == "" && (err != nil || cmd.name != "account-unset" || !cmd.mutating):
 			t.Errorf("%v: name %q, mutating %v, err %v", tc.argv, cmd.name, cmd.mutating, err)
@@ -258,20 +243,23 @@ func TestCollapseCommandRefusesInternalTokens(t *testing.T) { // [dbfqs]
 	}
 }
 
-// The noun shift is what makes 'br list extra' complain about the extra rather
-// than about 'list'.
+// The noun shift is what makes 'br list extra' complain about the extra rather than about 'list'.
 func TestSortCommandShiftedPositionals(t *testing.T) { // [dbfqt]
-	_, cmd, _, err := parseArgs([]string{"br", "list", "extra"})
-	if err != nil {
-		t.Fatalf("parse: %v", err)
+	if _, _, err := settleArgs("br", "list", "extra"); err == nil || !strings.Contains(err.Error(), "br list' takes no arguments (got 'extra')") {
+		t.Errorf("'br list extra': err = %v, want it refused for the extra", err)
 	}
-	cmd, err = collapseCommand(cmd)
-	if err != nil {
-		t.Fatalf("collapse: %v", err)
-	}
-	opt := defaultOptions()
-	if _, err := sortCommand(cmd, &opt); err == nil {
-		t.Error("'br list extra' was accepted")
+}
+
+// An empty argument, such as an unset variable, hid the word after it, so 'br prune "" keepme' pruned.
+func TestSortCommandRefusesAWordAfterAnEmptyOne(t *testing.T) { // [dh1ht]
+	for _, name := range []string{"status", "whoami", "br list", "account list", "account apply", "br prune"} {
+		want := "'" + meName + " " + name + "' takes no arguments (got 'extra')"
+		if _, _, err := settleArgs(append(strings.Fields(name), "", "extra")...); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: err = %v, want %q", name, err, want)
+		}
+		if _, _, err := settleArgs(append(strings.Fields(name), "")...); err != nil {
+			t.Errorf("%s: an empty argument alone was refused: %v", name, err)
+		}
 	}
 }
 
@@ -295,17 +283,10 @@ func TestSortCommandMutating(t *testing.T) { // [dbfqv]
 		{[]string{"account", "apply"}, true},
 	}
 	for _, tc := range tests {
-		t.Run(tc.argv[0]+"/"+joinArgs(tc.argv[1:]), func(t *testing.T) {
-			opt, cmd, _, err := parseArgs(tc.argv)
+		t.Run(tc.argv[0]+"/"+strings.Join(tc.argv[1:], " "), func(t *testing.T) {
+			cmd, _, err := settleArgs(tc.argv...)
 			if err != nil {
-				t.Fatalf("parse: %v", err)
-			}
-			if cmd, err = collapseCommand(cmd); err != nil {
-				t.Fatalf("collapse: %v", err)
-			}
-			cmd, err = sortCommand(cmd, &opt)
-			if err != nil {
-				t.Fatalf("sort: %v", err)
+				t.Fatalf("settle: %v", err)
 			}
 			if cmd.mutating != tc.mutating {
 				t.Errorf("mutating = %v, want %v", cmd.mutating, tc.mutating)
@@ -314,36 +295,22 @@ func TestSortCommandMutating(t *testing.T) { // [dbfqv]
 	}
 }
 
-// A bare positional is the commit message when no -m was given, and refused beside
-// -m, since one of the 2 would be dropped (2026111016332070).
+// A bare positional is the commit message when no -m was given, and refused beside -m, since one of the 2 would be dropped (2026111016332070).
 func TestSortCommandPositionalMessage(t *testing.T) { // [dbfqw]
-	opt, cmd, _, err := parseArgs([]string{"pullcom", "typed here"})
+	_, opt, err := settleArgs("pullcom", "typed here")
 	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	if cmd, err = collapseCommand(cmd); err != nil {
-		t.Fatalf("collapse: %v", err)
-	}
-	if _, err := sortCommand(cmd, &opt); err != nil {
-		t.Fatalf("sort: %v", err)
+		t.Fatalf("settle: %v", err)
 	}
 	if opt.message != "typed here" {
 		t.Errorf("message = %q", opt.message)
 	}
 
-	if opt, cmd, _, err = parseArgs([]string{"pullcom", "positional", "-m", "flag"}); err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	if cmd, err = collapseCommand(cmd); err != nil {
-		t.Fatalf("collapse: %v", err)
-	}
-	if _, err := sortCommand(cmd, &opt); err == nil {
-		t.Errorf("a typed message beside -m was accepted, as %q", opt.message)
+	if _, opt, err = settleArgs("pullcom", "positional", "-m", "flag"); err == nil || !strings.Contains(err.Error(), "Two commit messages given") {
+		t.Errorf("a typed message beside -m: message %q, err = %v, want both refused", opt.message, err)
 	}
 }
 
-// Every command that takes a typed message or title refuses one beside -m, in both
-// spellings of -m, and names both.
+// Every command that takes a typed message or title refuses one beside -m, in both spellings of -m, and names both.
 func TestSortCommandRefusesTwoMessages(t *testing.T) { // [dfgvz]
 	tests := []struct {
 		argv []string
@@ -356,51 +323,22 @@ func TestSortCommandRefusesTwoMessages(t *testing.T) { // [dfgvz]
 		{[]string{"pr", "new", "-m", "other", "a title"}, "Two titles given: 'a title', and -m 'other'."},
 	}
 	for _, tc := range tests {
-		t.Run(joinArgs(tc.argv), func(t *testing.T) {
-			opt, cmd, _, err := parseArgs(tc.argv)
-			if err != nil {
-				t.Fatalf("parse: %v", err)
-			}
-			if cmd, err = collapseCommand(cmd); err != nil {
-				t.Fatalf("collapse: %v", err)
-			}
-			_, err = sortCommand(cmd, &opt)
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
+		t.Run(strings.Join(tc.argv, " "), func(t *testing.T) {
+			if _, _, err := settleArgs(tc.argv...); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("got %v, want %q", err, tc.want)
 			}
 		})
 	}
 	// -m alone still goes through, and so does a title alone.
 	for _, argv := range [][]string{{"pullcom", "-m", "only"}, {"pr", "create", "-m", "only"}, {"pr", "create", "only"}} {
-		opt, cmd, _, err := parseArgs(argv)
-		if err == nil {
-			cmd, err = collapseCommand(cmd)
-		}
-		if err == nil {
-			_, err = sortCommand(cmd, &opt)
-		}
-		if err != nil {
+		if _, _, err := settleArgs(argv...); err != nil {
 			t.Errorf("%v refused: %v", argv, err)
 		}
 	}
 }
 
-// -m twice is refused on every command that takes it, and git's own -m after raw
-// isn't gitsby's to judge.
+// -m twice is refused on every command that takes it, and git's own -m after raw isn't gitsby's to judge.
 func TestRepeatedMessageRefused(t *testing.T) { // [dfhhy]
-	settle := func(argv ...string) error {
-		opt, cmd, _, err := parseArgs(argv)
-		if err == nil {
-			cmd, err = collapseCommand(cmd)
-		}
-		if err == nil {
-			cmd, err = sortCommand(cmd, &opt)
-		}
-		if err == nil {
-			err = checkOptionsUsed(typedName(cmd), opt)
-		}
-		return err
-	}
 	tests := []struct {
 		argv []string
 		want string
@@ -415,14 +353,14 @@ func TestRepeatedMessageRefused(t *testing.T) { // [dfhhy]
 		{[]string{"status", "-m", "a", "-m", "b"}, "-m works with"},
 	}
 	for _, tc := range tests {
-		t.Run(joinArgs(tc.argv), func(t *testing.T) {
-			if err := settle(tc.argv...); err == nil || !strings.Contains(err.Error(), tc.want) {
+		t.Run(strings.Join(tc.argv, " "), func(t *testing.T) {
+			if err := settleChecked(tc.argv...); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("got %v, want %q", err, tc.want)
 			}
 		})
 	}
 	for _, argv := range [][]string{{"pullcom", "-m", "only"}, {"pr", "create", "-m", "only"}, {"release", "1.2.3", "--message=only"}} {
-		if err := settle(argv...); err != nil {
+		if err := settleChecked(argv...); err != nil {
 			t.Errorf("%v refused: %v", argv, err)
 		}
 	}
@@ -449,6 +387,10 @@ func TestScanPassthrough(t *testing.T) { // [dbfqx]
 		{name: "option after raw is ours arriving late", argv: []string{"raw", "-q", "git"}, wantErr: true},
 		{name: "unknown tool", argv: []string{"raw", "svn"}, wantErr: true},
 		{name: "raw with nothing after it", argv: []string{"raw"}, wantErr: true},
+		{name: "raw help is no question about raw", argv: []string{"raw", "help"}, wantErr: true},
+		{name: "raw --help is the main parser's", argv: []string{"raw", "--help"}},
+		{name: "raw in any case", argv: []string{"-q", "RAW", "git", "status"}, tool: "git", args: []string{"status"}, wantQuie: true},
+		{name: "three dashes make no option", argv: []string{"---q", "raw", "git", "status"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -463,7 +405,7 @@ func TestScanPassthrough(t *testing.T) { // [dbfqx]
 			if tool != tc.tool {
 				t.Errorf("tool = %q, want %q", tool, tc.tool)
 			}
-			if joinArgs(args) != joinArgs(tc.args) {
+			if !slices.Equal(args, tc.args) {
 				t.Errorf("args = %v, want %v", args, tc.args)
 			}
 			if opt.quiet != tc.wantQuie {
@@ -471,14 +413,6 @@ func TestScanPassthrough(t *testing.T) { // [dbfqx]
 			}
 		})
 	}
-}
-
-func joinArgs(args []string) string {
-	out := ""
-	for _, a := range args {
-		out += a + "\x00"
-	}
-	return out
 }
 
 func TestBorrowedNameRefusesRawToolNames(t *testing.T) { // [debe6]
@@ -498,28 +432,14 @@ func TestBorrowedNameRefusesRawToolNames(t *testing.T) { // [debe6]
 	}
 }
 
-// An option a command doesn't read is refused, never dropped. The ones that mean
-// something everywhere stay valid everywhere, raw included.
+// An option a command doesn't read is refused, never dropped. The ones that mean something everywhere stay valid everywhere, raw included.
 func TestOptionsOnlyWhereRead(t *testing.T) { // [df4e9]
-	settle := func(argv ...string) error {
-		opt, cmd, _, err := parseArgs(argv)
-		if err != nil {
-			return err
-		}
-		if cmd, err = collapseCommand(cmd); err != nil {
-			return err
-		}
-		if cmd, err = sortCommand(cmd, &opt); err != nil {
-			return err
-		}
-		return checkOptionsUsed(typedName(cmd), opt)
-	}
 	for _, argv := range [][]string{
 		{"status", "-m", "x"}, {"status", "--public"}, {"pullcom", "--direct"}, {"pullcom", "--private"},
 		{"repo", "connect", "--public"}, {"br", "prune", "-m", "x"}, {"pr", "ok", "7", "-m", "x"}, {"pr", "--message=x"},
 		{"whoami", "--staged"}, {"account", "--direct"}, {"br", "create", "x", "--direct"},
 	} {
-		if err := settle(argv...); err == nil {
+		if err := settleChecked(argv...); err == nil {
 			t.Errorf("%v: took an option it doesn't read", argv)
 		}
 	}
@@ -528,7 +448,7 @@ func TestOptionsOnlyWhereRead(t *testing.T) { // [df4e9]
 		{"release", "-m", "x"}, {"br", "switch", "-m", "x"}, {"br", "switch", "--direct"}, {"-q", "-NoFetch", "--any-identity", "--config", "f", "account"},
 		{"--no-fetch", "repo", "clone", "u"}, {"status", "-y"},
 	} {
-		if err := settle(argv...); err != nil {
+		if err := settleChecked(argv...); err != nil {
 			t.Errorf("%v: refused: %v", argv, err)
 		}
 	}
@@ -593,7 +513,7 @@ func TestDoubleDashEndsOptions(t *testing.T) { // [df4eq]
 	}
 	opt = defaultOptions()
 	tool, args, err := scanPassthrough([]string{"-q", "--", "raw", "git", "log", "--", "x"}, &opt)
-	if err != nil || tool != "git" || joinArgs(args) != joinArgs([]string{"log", "--", "x"}) {
+	if err != nil || tool != "git" || !slices.Equal(args, []string{"log", "--", "x"}) {
 		t.Errorf("-- raw git log -- x: tool=%q args=%v err=%v", tool, args, err)
 	}
 }

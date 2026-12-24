@@ -1,5 +1,4 @@
-// The branch list is read once per run, so what moves a ref has to drop it: a
-// step through the runners, and the fetch, which is not a step.
+// The branch list is read once per run, so what moves a ref has to drop it: a step through the runners, and the fetch, which is not a step.
 
 // Copyright © 2026 Jim Collier [ID: 2უNაɘ«҂թȹɤξπ๙¿ձϖ]
 // Licensed under The MIT License (MIT). Full text at:
@@ -46,8 +45,7 @@ func TestBranchReadsFollowWrites(t *testing.T) { // [ddgbd]
 	}
 }
 
-// The pull step names the upstream as git shortens it, and the plan reads the same
-// name for a branch it checks out later, from origin's copy when there is no local one.
+// The pull step names the upstream as git shortens it, and the plan reads the same name for a branch it checks out later, from origin's copy when there is no local one.
 func TestUpstreamNames(t *testing.T) { // [ddgbe]
 	_, clone := gittest.Repo(t)
 	gittest.Git(t, clone, "push", "-q", "origin", "HEAD:refs/heads/far")
@@ -73,9 +71,102 @@ func TestUpstreamNames(t *testing.T) { // [ddgbe]
 	}
 }
 
-// git shortens a ref as far as it stays unambiguous, so a tag sharing the short
-// name made origin's default read as "remotes/origin/main", and an unborn one as
-// "heads/main". The name comes from the full ref, whatever tags exist.
+// pr ok deletes the branch once this says no, so a git that can't tell has to count as a yes.
+func TestUnpushedWhenGitCantTell(t *testing.T) { // [dh1a5]
+	_, clone := gittest.Repo(t)
+	t.Chdir(clone)
+	if branchHasUnpushed("main") {
+		t.Error("main is on origin, and read as unpushed")
+	}
+	gittest.Git(t, clone, "commit", "-q", "--allow-empty", "-m", "second")
+	if !branchHasUnpushed("main") {
+		t.Error("a commit origin doesn't have read as pushed")
+	}
+	gittest.Git(t, clone, "push", "-q", "origin", "main")
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitLog := logCalls(t, "git", `[ "$1" = rev-list ] && exit 128; exec '`+gitPath+`' "$@"`)
+	if !branchHasUnpushed("main") {
+		t.Error("a rev-list that failed read as nothing left to push")
+	}
+	if n := callsTo(t, gitLog, "rev-list"); n != 1 {
+		t.Errorf("the stand-in took %d rev-list calls, want 1", n)
+	}
+}
+
+// With the branch list read, the upstream and the counts come from it rather than from git again. Both ways give the same answer, and a level branch asks nothing.
+func TestUpstreamFromTheList(t *testing.T) { // [dh1a6]
+	origin, clone := gittest.Repo(t)
+	git := func(args ...string) { t.Helper(); gittest.Git(t, clone, args...) }
+	git("push", "-q", "origin", "HEAD:refs/heads/doomed")
+	git("remote", "add", "other", origin)
+	git("fetch", "-q", "--all")
+	for branch, up := range map[string]string{"elsewhere": "other/main", "onlocal": "main", "gone": "origin/doomed", "ahead": "origin/main", "both": "origin/main"} {
+		git("branch", "-q", "--track", branch, up)
+	}
+	git("branch", "-q", "lone")
+	git("push", "-q", "origin", ":refs/heads/doomed")
+	git("checkout", "-q", "ahead")
+	git("commit", "-q", "--allow-empty", "-m", "mine")
+	git("checkout", "-q", "both")
+	git("commit", "-q", "--allow-empty", "-m", "mine too")
+	git("tag", "origin/main") // git's short name for the upstream is longer beside it
+	far := filepath.Join(filepath.Dir(clone), "far")
+	gittest.Git(t, filepath.Dir(clone), "clone", "-q", origin, far)
+	gittest.Git(t, far, "commit", "-q", "--allow-empty", "-m", "theirs")
+	gittest.Git(t, far, "push", "-q", "origin", "HEAD:refs/heads/news")
+	git("fetch", "-q", "origin")
+	git("branch", "-q", "--track", "behind", "origin/news")
+	git("update-ref", "refs/heads/behind", "main")
+	git("config", "branch.both.merge", "refs/heads/news")
+	t.Chdir(clone)
+	compare := func(state string, ahead, behind int, asks bool) {
+		t.Helper()
+		plain, listed := newApp(newPrinter()), newApp(newPrinter())
+		listed.branchRefs()
+		listed.currentBranch()
+		wantUp := plain.upstream()
+		wantAhead, wantBehind := plain.aheadBehind()
+		if wantAhead != ahead || wantBehind != behind {
+			t.Errorf("%s: git says ahead %d, behind %d, want %d and %d", state, wantAhead, wantBehind, ahead, behind)
+		}
+		gitLog := logGit(t)
+		if got := listed.upstream(); got != wantUp {
+			t.Errorf("%s: upstream() = %v with the list, %v without", state, got, wantUp)
+		}
+		if gotAhead, gotBehind := listed.aheadBehind(); gotAhead != wantAhead || gotBehind != wantBehind {
+			t.Errorf("%s: aheadBehind() = %d, %d with the list, %d, %d without", state, gotAhead, gotBehind, wantAhead, wantBehind)
+		}
+		if n := callsTo(t, gitLog, ""); (n != 0) != asks {
+			t.Errorf("%s: asked git %d times, want any = %v", state, n, asks)
+		}
+	}
+	for _, tc := range []struct {
+		branch        string
+		ahead, behind int
+		asks          bool
+	}{
+		{"main", 0, 0, false},
+		{"onlocal", 0, 0, false},
+		{"ahead", 1, 0, true},
+		{"behind", 0, 1, true},
+		{"both", 1, 1, true},
+		{"elsewhere", 0, 0, true},
+		{"lone", 0, 0, true},
+		{"gone", 0, 0, true},
+	} {
+		git("checkout", "-q", tc.branch)
+		compare(tc.branch, tc.ahead, tc.behind, tc.asks)
+	}
+	git("checkout", "-q", "--detach", "main")
+	compare("detached", 0, 0, true)
+	git("checkout", "-q", "--orphan", "unborn")
+	compare("unborn", 0, 0, true)
+}
+
+// git shortens a ref as far as it stays unambiguous, so a tag sharing the short name made origin's default read as "remotes/origin/main", and an unborn one as "heads/main". The name comes from the full ref, whatever tags exist.
 func TestDefaultBranchBesideSameNamedTag(t *testing.T) { // [ddgbx]
 	_, clone := gittest.Repo(t)
 	gittest.Git(t, clone, "remote", "set-head", "origin", "main")
@@ -100,9 +191,7 @@ func TestDefaultBranchBesideSameNamedTag(t *testing.T) { // [ddgbx]
 	}
 }
 
-// After '--' a br switch target can start with a dash, and 'git checkout -f' would
-// run as the option. One that exists is refused like any other dash-led branch, and
-// one that doesn't isn't offered as a br create line.
+// After '--' a br switch target can start with a dash, and 'git checkout -f' would run as the option. One that exists is refused like any other dash-led branch, and one that doesn't isn't offered as a br create line.
 func TestSwitchTargetWithLeadingDash(t *testing.T) { // [df520]
 	_, clone := gittest.Repo(t)
 	gittest.Git(t, clone, "update-ref", "refs/heads/-f", "HEAD")
@@ -116,10 +205,7 @@ func TestSwitchTargetWithLeadingDash(t *testing.T) { // [df520]
 		"-no":  "can't start with a dash",
 		"main": "",
 	} {
-		_, cmd, _, err := parseArgs([]string{"br", "switch", "--", target})
-		if err == nil {
-			cmd, err = collapseCommand(cmd)
-		}
+		cmd, _, err := settleArgs("br", "switch", "--", target)
 		if err != nil {
 			t.Fatalf("%q: parse: %v", target, err)
 		}
@@ -167,10 +253,7 @@ func TestUnbornBase(t *testing.T) { // [dfhjw]
 			gittest.Git(t, repo, "fetch", "-q", "origin")
 		}
 		t.Chdir(repo)
-		_, cmd, _, err := parseArgs(tt.args)
-		if err == nil {
-			cmd, err = collapseCommand(cmd)
-		}
+		cmd, _, err := settleArgs(tt.args...)
 		if err != nil {
 			t.Fatalf("%s: parse: %v", tt.name, err)
 		}
@@ -565,4 +648,78 @@ func TestRefuseBusyBranch(t *testing.T) { // [dfjzf]
 	}
 	gittest.Git(t, clone, "worktree", "prune")
 	want("after the prune", ask(clone, "dev"), "", "")
+}
+
+// A fetch refspec git can't parse fails the branch listing, so the current branch isn't in it. That isn't a branch with no commits: sync went on and committed, where it used to refuse.
+func TestUnreadBranchesRefuse(t *testing.T) { // [dh167]
+	_, clone := gittest.Repo(t)
+	gittest.Git(t, clone, "config", "remote.origin.fetch", "a:b:c")
+	t.Chdir(clone)
+	a := newApp(newPrinter())
+	a.inRepo, a.cmd.name, a.cmd.mutating = true, "sync", true
+	if err := a.settleBranchNames(); err == nil {
+		t.Error("a sync that can't read the branches wasn't refused")
+	}
+}
+
+// Where file names have no case, 'git checkout Main' leaves HEAD at Main with the branch still listed as main. HEAD has a commit all the same.
+func TestConnectWithHeadInAnotherCase(t *testing.T) { // [dh168]
+	_, clone := gittest.Repo(t)
+	gittest.Git(t, clone, "remote", "remove", "origin")
+	t.Chdir(clone)
+	a := newApp(newPrinter())
+	a.inRepo, a.cmd.name = true, "repo-connect"
+	a.git.currentBranch.set("Main")
+	if err := a.settleRepoConnect(); err != nil && strings.Contains(err.Error(), "no commits") {
+		t.Errorf("a repo with a commit reads as empty: %v", err)
+	}
+}
+
+// What the branch listing can't answer goes to git: a detached HEAD, a branch with no commits, and a HEAD outside refs/heads that points at nothing.
+func TestHeadHasCommit(t *testing.T) { // [dh16g]
+	_, clone := gittest.Repo(t)
+	t.Chdir(clone)
+	want := func(when string, has bool) {
+		t.Helper()
+		if got := newApp(newPrinter()).headHasCommit(); got != has {
+			t.Errorf("%s: headHasCommit = %v, want %v", when, got, has)
+		}
+	}
+	want("on a branch", true)
+	gittest.Git(t, clone, "checkout", "-q", "--detach")
+	want("detached", true)
+	gittest.Git(t, clone, "symbolic-ref", "HEAD", "refs/heads/unborn")
+	want("on a branch with no commits", false)
+	gittest.Git(t, clone, "symbolic-ref", "HEAD", "refs/odd/none")
+	want("outside refs/heads, at nothing", false)
+}
+
+// The branch list answers for 2 refs at one commit, with no git to ask. Anything else is git's to say, and no list is loaded for it.
+func TestIsAncestor(t *testing.T) { // [dh1gg]
+	_, clone := gittest.Repo(t)
+	gittest.Git(t, clone, "branch", "-q", "behind")
+	gittest.Git(t, clone, "commit", "-q", "--allow-empty", "-m", "second")
+	const main, behind, onOrigin = "refs/heads/main", "refs/heads/behind", "refs/remotes/origin/main"
+	t.Chdir(clone)
+	a := newApp(newPrinter())
+	for _, listed := range []bool{false, true} {
+		if listed {
+			a.branchRefs()
+		}
+		for _, tc := range []struct {
+			ref, in string
+			want    bool
+		}{{behind, onOrigin, true}, {behind, main, true}, {main, behind, false}, {"HEAD", main, true}, {main, "refs/heads/none", false}, {"refs/heads/none", "refs/heads/none", false}} {
+			if got := a.isAncestor(tc.ref, tc.in); got != tc.want {
+				t.Errorf("listed %v: isAncestor(%s, %s) = %v, want %v", listed, tc.ref, tc.in, got, tc.want)
+			}
+		}
+		if a.git.branches.known != listed {
+			t.Errorf("listed %v: the branch list is loaded: %v", listed, a.git.branches.known)
+		}
+	}
+	t.Chdir(t.TempDir())
+	if !a.isAncestor(behind, onOrigin) || a.isAncestor(behind, main) {
+		t.Error("outside the repo, want yes off the list for one commit, and no for the 2 git has to compare")
+	}
 }

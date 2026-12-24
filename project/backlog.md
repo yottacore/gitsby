@@ -33,6 +33,97 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- With `submodule.recurse` on, a branch switch throws away edits inside a submodule
+	- ID: 2026122323144980
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0
+	- Priority|Severity: High
+	- Opened: 20261223-231449
+	- Opened by:
+	- Steps to reproduce: Turn `submodule.recurse` on, edit a tracked file inside a submodule, then run `gitsby br switch` to a branch with another commit of that submodule.
+	- Incorrect behavior: The plan lists the submodule as changed, the run exits 0, and the edit is gone. `treeDirty` leaves a submodule's own edits out on purpose. By reading, every command that goes through `checkout` does this.
+	- Expected behavior: The edit is kept. Refusing, or running the checkout with `--no-recurse-submodules`, needs a call first.
+	- Origin: Style and performance pass 20261223, area 15.
+
+- `br create` and `br hotfix` lose a staged file where the base has a file named like its folder
+	- ID: 2026122323144953
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0
+	- Priority|Severity: High
+	- Opened: 20261223-231449
+	- Opened by:
+	- Steps to reproduce: On `main`, stage a new file `foo/x`, with a plain file `foo` on `dev`. Run `gitsby br create new1`.
+	- Incorrect behavior: It exits 0 with a clean tree, and `foo/x` is gone. git's own checkout drops it without a word.
+	- Expected behavior: It's refused before the plan, as `--staged` runs are. `pathsInTheWay` in staged.go fits it.
+	- Origin: Style and performance pass 20261223, area 15.
+
+- `-m ""` is dropped without a word
+	- ID: 2026122322181176
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0
+	- Priority|Severity: Low
+	- Opened: 20261223-221811
+	- Opened by:
+	- Steps to reproduce: Run `gitsby -q pullcom -m ""`, or `gitsby pullcom typed -m ""`. An unset variable in a script does the same.
+	- Incorrect behavior: The first commits with the time stamp message, and the second uses the typed one. Neither says anything.
+	- Expected behavior: It's refused as a mistake, as `--config ""` is. That would stop a script that works today, so it needs a call first.
+	- Origin: Style and performance pass 20261223, area 7.
+
+- A `pathContains` rule that can never match isn't pointed out
+	- ID: 2026122320082504
+	- Type: Enhancement
+	- Status: Queued
+	- Target version: Post-v3.0.0
+	- Priority|Severity: Low
+	- Opened: 20261223-200825
+	- Opened by:
+	- Progress log:
+		- `pathContains: ~/dev` and `./dev` are listed by `account list` like any other rule and match nothing, since neither a `~` nor a `.` is expanded there.
+		- A `path` rule for a missing folder already gets a note, so this one could get the same kind.
+	- Origin: Style and performance pass 20261223, area 9.
+
+- `git remote get-url origin` runs again after every step
+	- ID: 2026122318105627
+	- Type: Enhancement
+	- Status: Queued
+	- Target version: Post-v3.0.0
+	- Priority|Severity: Low
+	- Opened: 20261223-181056
+	- Opened by:
+	- Progress log:
+		- A run asks it 3 times for `sync`, and 4 for `br merge`, `br create` and `release`, since `forget` in app.go drops it with everything else.
+		- Only a few steps can change it: the ones that add or set origin, `git init`, and the host CLI's create. A checkout can too, where the user's git config has an `includeIf` on the branch.
+	- Origin: Style and performance pass 20261223, area 8.
+
+- The conflict refusal says git kept a stash when it may not have
+	- ID: 2026122317363870
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0
+	- Priority|Severity: Low
+	- Opened: 20261223-173638
+	- Opened by:
+	- Steps to reproduce: Leave a conflict behind with `git checkout -m`, then run `gitsby pullcom`.
+	- Incorrect behavior: The refusal ends with "Git also kept your pre-pull tree - see 'git stash list'", and the stash list is empty. `refuseConflicts` always says it unless `--staged` was given.
+	- Expected behavior: It says so only when a pull in this run used `--autostash`, or when there is a stash.
+	- Origin: Style and performance pass 20261223, area 12.
+
+- A remote on `ssh.github.com` isn't taken as GitHub
+	- ID: 2026122315382547
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0
+	- Priority|Severity: Avg
+	- Opened: 20261223-153825
+	- Opened by:
+	- Steps to reproduce: Use a remote such as `ssh://git@ssh.github.com:443/<owner>/<repo>.git`, the form GitHub documents for networks that block port 22, then run `gitsby pr`.
+	- Incorrect behavior: `isGitHubHost` says no to the host, checked with a probe test. By reading, `pr` then looks for Gitea's CLI and gives the hint to install it. An ssh alias whose HostName is `ssh.github.com` ends the same way. `isGitLabHost` goes through `serviceHost` first, and `isGitHubHost` doesn't.
+	- Expected behavior: The remote is taken as GitHub. `isGitHubHost` also picks which tool gets a token, at about 20 call sites, so each one needs a look first.
+	- Origin: Style and performance pass 20261223, area 11.
+
 - [df033] fails on dev, since gfs-rotate.bash has a shellcheck disable with no reason
 	- ID: 2026121616582201
 	- Type: Bug

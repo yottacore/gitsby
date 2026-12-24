@@ -43,11 +43,7 @@ func TestTerminalWidthAsksTheKernel(t *testing.T) { // [ddgbr]
 	ioctl(t, pts, syscall.TIOCSWINSZ, unsafe.Pointer(&size))
 	tputLog := logCalls(t, "tput", "echo 80")
 	t.Setenv("TERM", "xterm")
-	stdout := os.Stdout
-	os.Stdout = pts
-	defer func() { os.Stdout = stdout }()
-	got := newApp(newPrinter()).terminalWidth()
-	os.Stdout = stdout
+	got := widthOn(pts)
 	if got != 132 {
 		t.Errorf("terminalWidth() = %d, want 132", got)
 	}
@@ -57,9 +53,7 @@ func TestTerminalWidthAsksTheKernel(t *testing.T) { // [ddgbr]
 	// A pty nobody sized says 0, and tput answers then.
 	size.cols = 0
 	ioctl(t, pts, syscall.TIOCSWINSZ, unsafe.Pointer(&size))
-	os.Stdout = pts
-	got = newApp(newPrinter()).terminalWidth()
-	os.Stdout = stdout
+	got = widthOn(pts)
 	if got != 80 || callsTo(t, tputLog, "cols") != 1 {
 		t.Errorf("with no width from the kernel, terminalWidth() = %d and tput ran %d times, want 80 and 1", got, callsTo(t, tputLog, "cols"))
 	}

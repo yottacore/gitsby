@@ -10,6 +10,7 @@
 package main
 
 import (
+	"cmp"
 	"regexp"
 	"runtime"
 	"strconv"
@@ -66,12 +67,12 @@ func nextVersion(latest string) (version string, bumped bool) {
 	return major + "." + minor + "." + strconv.Itoa(patch), bumped
 }
 
-// resolveRelease settles the tag this run cuts, from the argument or from the
-// latest tag in the repo.
+// resolveRelease settles the tag this run cuts, from the argument or from the latest tag in the repo.
 func (a *app) resolveRelease() error {
-	if ver := strings.TrimPrefix(a.cmd.arg, "v"); ver != "" {
+	if a.cmd.arg != "" {
+		ver := strings.TrimPrefix(a.cmd.arg, "v")
 		if !releaseVersionOK(ver) {
-			return usageOf("release").refuse("'" + ver + "' is not a version.")
+			return usageOf("release").refuse("'" + cmp.Or(ver, a.cmd.arg) + "' is not a version.")
 		}
 		a.rel.tag = a.cmd.arg
 		return nil
@@ -96,11 +97,7 @@ func nextReleaseTag(latest string) (tag string, bumped bool) {
 	return "v" + ver, bumped
 }
 
-// newestReleaseTag picks the tag to count on from tags git sorted newest first.
-// A tag with no 'v' counts only as a whole X.Y.Z, so a date or a build number
-// can't restart the numbering. Every tag goes through tagNewer rather than taking
-// git's first: git ranks v3.0.0.rc1 above v3.0.0, and a versionsort.suffix of '.'
-// would put v1.2 above v1.2.1. A tie keeps git's order, so rc.2 beats rc.1.
+// newestReleaseTag picks the tag to count on from tags git sorted newest first. A tag with no 'v' counts only as a whole X.Y.Z, so a date or a build number can't restart the numbering. Every tag goes through tagNewer rather than taking git's first: git ranks v3.0.0.rc1 above v3.0.0, and a versionsort.suffix of '.' would put v1.2 above v1.2.1. A tie keeps git's order, so rc.2 beats rc.1.
 func newestReleaseTag(sorted []string) string {
 	newest := ""
 	for _, tag := range sorted {
@@ -131,16 +128,11 @@ func tagNewer(tag, than string) bool {
 	return m[6] == "" && n[6] != ""
 }
 
-// releasePreflight refuses up front rather than mid-command: by the time
-// cmdRelease runs it has already committed and pushed.
+// releasePreflight refuses up front rather than mid-command: by the time cmdRelease runs it has already committed and pushed.
 func (a *app) releasePreflight() error {
 	ver := strings.TrimPrefix(a.rel.tag, "v")
-	// After a failed push the next run finishes that release. A version worked out
-	// here, a candidate's promotion included, would tag the same commit again and push
-	// it, and the first tag would never go. A different version typed out is
-	// deliberate, so it still cuts its own.
-	typed := strings.TrimPrefix(a.cmd.arg, "v") != ""
-	if pending, left := a.unpushedRelease(); pending != "" && (!typed || strings.TrimPrefix(pending, "v") == ver) {
+	// After a failed push the next run finishes that release. A version worked out here, a candidate's promotion included, would tag the same commit again and push it, and the first tag would never go. A different version typed out is deliberate, so it still cuts its own.
+	if pending, left := a.unpushedRelease(); pending != "" && (a.cmd.arg == "" || strings.TrimPrefix(pending, "v") == ver) {
 		head, tail := "Release "+pending+" is tagged here but never reached origin", "; finishing it."
 		switch left {
 		case leftDevPush:
@@ -168,16 +160,13 @@ func (a *app) releasePreflight() error {
 		a.out.status(head + tail)
 		return nil
 	}
-	// Either spelling, or 'release 1.2.3' in a repo tagged v1.2.3 cuts a second tag
-	// for the same version.
-	// A pattern matches the refs under it too, so only the exact name counts.
+	// Either spelling, or 'release 1.2.3' in a repo tagged v1.2.3 cuts a second tag for the same version. A pattern matches the refs under it too, so only the exact name counts.
 	for _, have := range runLines("git", "for-each-ref", "--format=%(refname:lstrip=2)", "refs/tags/v"+ver, "refs/tags/"+ver) {
 		if have == "v"+ver || have == ver {
 			return usagef("Tag '%s' already exists.", have)
 		}
 	}
-	// An invented version on a target that gains nothing cuts a tag for no release, and
-	// a re-run cuts another. Fails open.
+	// An invented version on a target that gains nothing cuts a tag for no release, and a re-run cuts another. Fails open.
 	if !a.rel.bumped || a.parksIntoRelease() {
 		return nil
 	}
@@ -187,24 +176,19 @@ func (a *app) releasePreflight() error {
 	if !a.branchExistsLocal(relMain) {
 		relTarget = "refs/remotes/origin/" + relMain
 	}
-	// The local branch is what gets tagged and pushed, so it is what "nothing new"
-	// is about. Stand down if origin has commits we don't: the pull would bring
-	// them in.
-	if a.branchExistsLocal(relMain) && a.branchExistsRemote(relMain) {
-		if !runOK("git", "merge-base", "--is-ancestor", "refs/remotes/origin/"+relMain, relTarget) {
-			return nil
-		}
-	}
-	// Both copies of dev, since the release merges the local one after pulling
-	// origin's. Work parked on dev was counted above, but from another branch a local
-	// dev ahead of origin's is only seen here.
-	if a.branchExistsRemote("dev") && !runOK("git", "merge-base", "--is-ancestor", "refs/remotes/origin/dev", relTarget) {
+	// The local branch is what gets tagged and pushed, so it is what "nothing new" is about. Stand down if origin has commits we don't: the pull would bring them in.
+	if a.branchExistsLocal(relMain) && a.branchExistsRemote(relMain) && !a.isAncestor("refs/remotes/origin/"+relMain, relTarget) {
 		return nil
 	}
-	if a.branchExistsLocal("dev") && !runOK("git", "merge-base", "--is-ancestor", "refs/heads/dev", relTarget) {
+	// Both copies of dev, since the release merges the local one after pulling origin's. Work parked on dev was counted above, but from another branch a local dev ahead of origin's is only seen here.
+	if a.branchExistsRemote("dev") && !a.isAncestor("refs/remotes/origin/dev", relTarget) {
 		return nil
 	}
-	if relExisting := runOut("git", "describe", "--exact-match", "--tags", relTarget); relExisting != "" {
+	if a.branchExistsLocal("dev") && !a.isAncestor("refs/heads/dev", relTarget) {
+		return nil
+	}
+	// Only a tag the numbering counts, since any other on the tip says nothing about a release.
+	if relExisting := newestReleaseTag(releaseTags("--points-at", relTarget)); relExisting != "" {
 		a.out.status("Nothing new to release since " + relExisting + ".")
 		a.out.clean("  If that tag never reached origin, push it:")
 		a.out.clean("    " + pasteLine(runtime.GOOS, "git push origin tag", relExisting))
@@ -233,11 +217,7 @@ const (
 	leftDevPush        // dev's push alone
 )
 
-// unpushedRelease is the release tag on the tip of the local default branch while
-// origin's copy is behind it or missing, or while it is level and only the steps
-// after its push are left: a release cut here that stopped part way. A default
-// branch that went its own way from origin's isn't one, since its push would be
-// refused anyway. left says which steps.
+// unpushedRelease is the release tag on the tip of the local default branch while origin's copy is behind it or missing, or while it is level and only the steps after its push are left: a release cut here that stopped part way. A default branch that went its own way from origin's isn't one, since its push would be refused anyway. left says which steps.
 func (a *app) unpushedRelease() (tag string, left int) {
 	relMain := a.defaultBranch()
 	if !a.branchExistsLocal(relMain) {
@@ -246,12 +226,11 @@ func (a *app) unpushedRelease() (tag string, left int) {
 	left = leftMain
 	local := "refs/heads/" + relMain
 	if a.branchExistsRemote(relMain) {
-		// "<behind> <ahead>" of origin's copy.
-		counts := strings.Fields(runOut("git", "rev-list", "--left-right", "--count", "refs/remotes/origin/"+relMain+"..."+local))
-		if len(counts) != 2 || counts[0] != "0" {
+		onOrigin, tip := "refs/remotes/origin/"+relMain, a.branchRefs().tip
+		if !a.isAncestor(onOrigin, local) {
 			return "", leftNone
 		}
-		if counts[1] == "0" {
+		if tip[onOrigin] == tip[local] {
 			if left = a.devLeft(local); left == leftNone {
 				return "", leftNone
 			}
@@ -266,32 +245,20 @@ func (a *app) unpushedRelease() (tag string, left int) {
 	return newestReleaseTag(tags), left
 }
 
-// devLeft is what a release whose default branch reached origin left for dev. dev
-// here sits on the release, fast-forwarded to it, and origin's dev is behind it, so
-// the release's last push failed: leftDevPush. Read as work, dev's lead made a bare
-// release cut a second tag on the same commit. Or both copies of dev are still
-// behind the release, so it stopped before the fast-forward, maybe before the tag's
-// push: leftDev. The tag's push is sent again either way, since only asking
-// origin would tell. A dev that moved on since, or one origin's went past, is
-// neither: leftNone.
+// devLeft is what a release whose default branch reached origin left for dev. dev here sits on the release, fast-forwarded to it, and origin's dev is behind it, so the release's last push failed: leftDevPush. Read as work, dev's lead made a bare release cut a second tag on the same commit. Or both copies of dev are still behind the release, so it stopped before the fast-forward, maybe before the tag's push: leftDev. The tag's push is sent again either way, since only asking origin would tell. A dev that moved on since, or one origin's went past, is neither: leftNone.
 func (a *app) devLeft(mainRef string) int {
 	if a.mergeTarget() != "dev" || !a.branchExistsLocal("dev") || !a.branchExistsRemote("dev") {
 		return leftNone
 	}
-	revs := runLines("git", "rev-parse", "refs/heads/dev", mainRef, "refs/remotes/origin/dev")
-	if len(revs) != 3 || revs[2] == revs[1] {
+	const dev, onOrigin = "refs/heads/dev", "refs/remotes/origin/dev"
+	tip := a.branchRefs().tip
+	switch {
+	case tip[onOrigin] == tip[mainRef] || !a.isAncestor(dev, mainRef) || !a.isAncestor(onOrigin, mainRef):
 		return leftNone
+	case tip[dev] == tip[mainRef]:
+		return leftDevPush
 	}
-	if revs[0] == revs[1] {
-		if runOK("git", "merge-base", "--is-ancestor", "refs/remotes/origin/dev", "refs/heads/dev") {
-			return leftDevPush
-		}
-		return leftNone
-	}
-	if runOK("git", "merge-base", "--is-ancestor", "refs/heads/dev", mainRef) && runOK("git", "merge-base", "--is-ancestor", "refs/remotes/origin/dev", mainRef) {
-		return leftDev
-	}
-	return leftNone
+	return leftDev
 }
 
 // cmdRelease merges dev into main/master --no-ff (if the repo has a dev), tags,
@@ -329,11 +296,9 @@ func (a *app) cmdRelease() error {
 			return err
 		}
 	}
-	// Fast-forward dev to include the release merge and tag, so dev isn't left a
-	// commit behind. ff-only (not branch -f): if dev moved mid-release, skip rather
-	// than discard work.
+	// Fast-forward dev to include the release merge and tag, so dev isn't left a commit behind. ff-only (not branch -f): if dev moved mid-release, skip rather than discard work.
 	if devBranch != "" {
-		if !runOK("git", "merge-base", "--is-ancestor", "refs/heads/"+devBranch, "refs/heads/"+mainBranch) {
+		if !a.isAncestor("refs/heads/"+devBranch, "refs/heads/"+mainBranch) {
 			a.out.status("WARNING: '" + devBranch + "' gained commits during the release; leaving it as-is.")
 		} else {
 			if err := a.checkout(devBranch); err != nil {
@@ -387,8 +352,7 @@ func (a *app) cutRelease(mainBranch, devBranch, startBranch string) error {
 			if a.cmd.arg != "" {
 				rerun = pasteLine(runtime.GOOS, meName+" release", a.cmd.arg)
 			}
-			return a.backOutMerge(err, devBranch, mainBranch, startBranch,
-				[]string{pasteLine(runtime.GOOS, "git checkout", devBranch), pasteLine(runtime.GOOS, "git merge --no-ff", mainBranch)}, rerun)
+			return a.backOutMerge(err, devBranch, mainBranch, startBranch, []string{pasteLine(runtime.GOOS, "git checkout", devBranch), pasteLine(runtime.GOOS, "git merge --no-ff", mainBranch)}, rerun)
 		}
 	}
 	return a.step("git", "tag", "-a", a.rel.tag, "-m", a.rel.tag)

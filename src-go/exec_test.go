@@ -19,9 +19,9 @@ import (
 	"github.com/yottacore/gitsby/internal/kit/gittest"
 )
 
-// A gh that is this binary, by link, comes before the real one on PATH and is
-// passed over. So is a relative entry, which LookPath would never run.
-func TestLookToolSkipsSelf(t *testing.T) { // [de89d]
+// oursAndReal makes 2 folders side by side with a gh in each: in link it's a link to this test binary, and also in realDir a script.
+func oursAndReal(t *testing.T) (link, realDir string) {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("needs symlinks and the exec bit")
 	}
@@ -30,20 +30,33 @@ func TestLookToolSkipsSelf(t *testing.T) { // [de89d]
 		t.Skip("can't name the test binary:", err)
 	}
 	root := t.TempDir()
-	link, realDir, rel := filepath.Join(root, "link"), filepath.Join(root, "realDir"), "relbin"
-	for _, dir := range []string{link, realDir, filepath.Join(root, rel)} {
-		if err := os.Mkdir(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
+	link, realDir = filepath.Join(root, "link"), filepath.Join(root, "realDir")
+	if err := os.Mkdir(link, 0o755); err != nil {
+		t.Fatal(err)
 	}
 	if err := os.Symlink(exe, filepath.Join(link, "gh")); err != nil {
 		t.Fatal(err)
 	}
-	for _, dir := range []string{realDir, filepath.Join(root, rel)} {
-		if err := os.WriteFile(filepath.Join(dir, "gh"), []byte("#!/bin/sh\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
+	scriptGh(t, realDir)
+	return link, realDir
+}
+
+// scriptGh makes dir with a gh in it that does nothing.
+func scriptGh(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A gh that is this binary, by link, comes before the real one on PATH and is passed over. So is a relative entry, which LookPath would never run.
+func TestLookToolSkipsSelf(t *testing.T) { // [de89d]
+	link, realDir := oursAndReal(t)
+	root, rel := filepath.Dir(link), "relbin"
+	scriptGh(t, filepath.Join(root, rel))
 	t.Chdir(root)
 	sep := string(os.PathListSeparator)
 	t.Setenv("PATH", rel+sep+link+sep+realDir)
@@ -62,11 +75,7 @@ func TestLookToolSkipsSelf(t *testing.T) { // [de89d]
 	}
 }
 
-// A 'raw' whose tool file is already running under a 'raw' above it, same
-// arguments and folder, is a wrapper's: it passes over that file to the next one
-// on PATH, and refuses naming it only when none is left. Unsetting the variable
-// would loop, so the refusal doesn't say to. The variable is read as the run
-// found it.
+// A 'raw' whose tool file is already running under a 'raw' above it, same arguments and folder, is a wrapper's: it passes over that file to the next one on PATH, and refuses naming it only when none is left. Unsetting the variable would loop, so the refusal doesn't say to. The variable is read as the run found it.
 func TestRawRefusesInsideRaw(t *testing.T) { // [de89e]
 	wrapDir, realDir := t.TempDir(), t.TempDir()
 	ext := ""
@@ -90,7 +99,9 @@ func TestRawRefusesInsideRaw(t *testing.T) { // [de89e]
 
 	if runtime.GOOS != "windows" {
 		t.Setenv("PATH", wrapDir+string(os.PathListSeparator)+realDir)
-		err = newApp(newPrinter()).cmdPassthrough("gh", args)
+		a := newApp(newPrinter())
+		a.rawAsChild = true // or the gh takes the test binary's place
+		err = a.cmdPassthrough("gh", args)
 		if err == nil || err.Error() != silentExit(0).Error() {
 			t.Errorf("passing over: %v", err)
 		}
@@ -105,9 +116,23 @@ func TestRawRefusesInsideRaw(t *testing.T) { // [de89e]
 	}
 
 	t.Setenv("PATH", wrapDir)
-	err = newApp(newPrinter()).cmdPassthrough("gh", args)
+	a := newApp(newPrinter())
+	a.rawAsChild = true
+	err = a.cmdPassthrough("gh", args)
 	if err == nil || !strings.Contains(err.Error(), "Looping") || !strings.Contains(err.Error(), wrap) || strings.Contains(err.Error(), rawActiveVar) {
 		t.Errorf("got %v", err)
+	}
+}
+
+// A git that a signal ended was reported as "failed (exit -1)". It's 128 and the signal's number, as a shell gives it.
+func TestExitCodeOfASignal(t *testing.T) { // [dh1dz]
+	if isWindows() {
+		t.Skip("no signals")
+	}
+	for script, want := range map[string]int{"exit 3": 3, "kill -TERM $$": 143, "kill -KILL $$": 137} {
+		if got := exitCode(toolCmd("sh", "-c", script).Run()); got != want {
+			t.Errorf("%s: %d, want %d", script, got, want)
+		}
 	}
 }
 
@@ -173,31 +198,9 @@ func TestRawNestDepth(t *testing.T) { // [de8pm]
 	}
 }
 
-// Every spawn takes the same lookup: a gh that is this binary is refused rather
-// than run (never Run here, since a regression would start this test binary again), the real one runs by full path under its own name, and a name with a
-// path in it is left alone.
+// Every spawn takes the same lookup: a gh that is this binary is refused rather than run (never Run here, since a regression would start this test binary again), the real one runs by full path under its own name, and a name with a path in it is left alone.
 func TestToolCmdSkipsSelf(t *testing.T) { // [de89z]
-	if runtime.GOOS == "windows" {
-		t.Skip("needs symlinks and the exec bit")
-	}
-	exe, err := os.Executable()
-	if err != nil {
-		t.Skip("can't name the test binary:", err)
-	}
-	root := t.TempDir()
-	link, realDir := filepath.Join(root, "link"), filepath.Join(root, "realDir")
-	for _, dir := range []string{link, realDir} {
-		if err := os.Mkdir(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := os.Symlink(exe, filepath.Join(link, "gh")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(realDir, "gh"), []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-
+	link, realDir := oursAndReal(t)
 	t.Setenv("PATH", link)
 	cmd := toolCmd("gh", "auth", "status")
 	if cmd.Err == nil || !strings.Contains(cmd.Err.Error(), "is "+meName+" itself") {

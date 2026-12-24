@@ -252,12 +252,7 @@ func FuzzSetValue(f *testing.F) { // [ddcc1]
 	})
 }
 
-// A value the 2.x module wrote reads the same after the conversion as 2.x read
-// it. The text is the 2.x writer's own, so this follows whatever it did with
-// quotes and escapes rather than a guess at it.
-// Hand-typed 2.x values, not only ones its writer quoted: a quote opens a run that
-// takes a '#' after it as text, which the module's migration cuts. The converted
-// file reads what 2.x read, or the conversion is refused and the file left as it was.
+// Hand-typed 2.x values, not only ones its writer quoted: a quote opens a run that takes a '#' after it as text, which the module's migration cuts. The converted file reads what 2.x read, or the conversion is refused and the file left as it was.
 func FuzzOld2xHandTyped(f *testing.F) { // [dfg4d]
 	for _, seed := range []string{`O"Brien#2`, `dev/c"#/proj`, `a'b#c`, `x"y" #z`, `"a"#b`, `a"b"c#d`, `it's#1`, `q"#`, `a#b`, `O"Brien #2`, `"x" y#z`, `C:\it's#x`, `a"b, c#d`, `it's "q"#1`, `O"Brien#2  # me`, `x, O"Brien, c`, `a, b # c`, `a,,b`, `x,"a,b`, "\x87", "O\"Br\xe9en#2", "a\xff\xfeb # n\x87te", "\\\x87"} {
 		f.Add(seed)
@@ -296,6 +291,7 @@ func FuzzOld2xHandTyped(f *testing.F) { // [dfg4d]
 	})
 }
 
+// A value the 2.x module wrote reads the same after the conversion as 2.x read it. The text is the 2.x writer's own, so this follows whatever it did with quotes and escapes rather than a guess at it.
 func FuzzOldFormatValue(f *testing.F) { // [ddg6e]
 	for _, seed := range []string{`C:\work\new`, `~\dev\tools`, `\\srv\share`, `C:\Bob's\new`, `%USERPROFILE%\x`, `a\tb`, `"q"`, `'q'`, `x # y`, `[a, b]`, `\`, "tab\there", "plain"} {
 		f.Add(seed)

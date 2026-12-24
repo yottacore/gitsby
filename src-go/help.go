@@ -1,6 +1,4 @@
-// The help text: what gitsby is, and one line per command. Written out rather than
-// generated from a table, because the grouping and the dotted leaders are the point -
-// this is the first thing anyone reads.
+// The help text: what gitsby is, and one line per command. The command lines come from usages in usage.go. Only the options are written out here.
 
 // Copyright © 2026 Jim Collier [ID: 2უNაɘ«҂թȹɤξπ๙¿ձϖ]
 // Licensed under The MIT License (MIT). Full text at:
