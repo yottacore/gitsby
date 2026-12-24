@@ -64,9 +64,7 @@ func TestParseRemote(t *testing.T) { // [dbg5z]
 	}
 }
 
-// GH_HOST is how gh itself is pointed at an Enterprise instance. Reading it here
-// is what keeps an Enterprise user out of the "not GitHub, so no pull requests"
-// path they don't belong in.
+// GH_HOST is how gh itself is pointed at an Enterprise instance. Reading it here is what keeps an Enterprise user out of the "not GitHub, so no pull requests" path they don't belong in.
 func TestIsGitHubHost(t *testing.T) { // [dbg60]
 	tests := []struct {
 		host, ghHost string
@@ -187,9 +185,7 @@ func TestTokenEnvVar(t *testing.T) { // [dbg63]
 	}
 }
 
-// gh reads only GH_ENTERPRISE_TOKEN for an Enterprise Server host, and only GH_TOKEN
-// for github.com and a *.ghe.com tenant, so the token has to go where gh looks for
-// the host it's pointed at. Reproduced against gh 2.96 with GH_HOST set to each.
+// gh reads only GH_ENTERPRISE_TOKEN for an Enterprise Server host, and only GH_TOKEN for github.com and a *.ghe.com tenant, so the token has to go where gh looks for the host it's pointed at. Reproduced against gh 2.96 with GH_HOST set to each.
 func TestTokenEnvVarFollowsGhHost(t *testing.T) { // [dfgvm]
 	for _, tc := range []struct{ ghHost, host, want string }{
 		{"", "github.com", "GH_TOKEN"},
@@ -809,6 +805,26 @@ func grantVar(tool, key string) string {
 	return value
 }
 
+// ghCallerHost is the GH_HOST a caller has for an account on host: none for github.com, or the host.
+func ghCallerHost(host string) string {
+	if host == "github.com" {
+		return ""
+	}
+	return host
+}
+
+// ghDecided is an app that has settled whether raw gh gets the token for args, on an account for host. It starts from no GH_REPO, so the caller's own can't point gh elsewhere. nil aliases are read from gh.
+func ghDecided(t *testing.T, host string, args []string, aliases map[string]string) *app {
+	t.Helper()
+	t.Setenv("GH_HOST", ghCallerHost(host))
+	t.Setenv("GH_REPO", "")
+	t.Setenv("GH_PROMPT_DISABLED", "1")
+	a := newApp(newPrinter())
+	a.acct.credHost, a.acct.ghArgs, a.acct.ghAliases = host, args, aliases
+	a.ghMayHold(host)
+	return a
+}
+
 // 'glab auth status' with no host walks every host glab knows, and gitlab.com
 // would see a token that belongs to another server.
 func TestGlabScopeAuth(t *testing.T) { // [de9ja]
@@ -1252,8 +1268,7 @@ func TestGlabTokenEnvStaysHome(t *testing.T) { // [df4w5]
 	}
 }
 
-// gh takes a host the ways glab does, but reads any 3-part -R as one, and a bare
-// argument only where it's a repo. Checked against gh 2.96.
+// gh takes a host the ways glab does, but reads any 3-part -R as one, and a bare argument only where it's a repo. Checked against gh 2.96.
 func TestGhNamedHosts(t *testing.T) { // [dfh5v]
 	for _, c := range []struct{ in, want string }{
 		{"auth token --hostname evil.example", "evil.example"},
@@ -1279,8 +1294,7 @@ func TestGhNamedHosts(t *testing.T) { // [dfh5v]
 	}
 }
 
-// gh hands GH_TOKEN or GH_ENTERPRISE_TOKEN to any host its rule covers, so gh gets the
-// token only while every host it's pointed at is the one the token is for.
+// gh hands GH_TOKEN or GH_ENTERPRISE_TOKEN to any host its rule covers, so gh gets the token only while every host it's pointed at is the one the token is for.
 func TestGhTokenStaysHome(t *testing.T) { // [dfh5w]
 	for _, c := range []struct{ cred, args, ghHost, ghRepo, elsewhere string }{
 		{"ghe.example.test", "auth token", "ghe.example.test", "", ""},
@@ -1365,35 +1379,31 @@ func TestGhStateHost(t *testing.T) { // [dgdh3]
 // raw gh's token decision: a command from ghStateHosts gets no token, read after gh's alias expansion, and everything else is as before. A shell alias isn't read (2026120915174535).
 func TestGhStateHostKeepsToken(t *testing.T) { // [dgdh4]
 	logCalls(t, "gh", `[ "$1 $2" = "alias list" ] && printf '%s\n' 'eu: extension upgrade --all' 'su: skill update' "sh: '!gh extension upgrade --all'"`)
-	t.Setenv("GH_PROMPT_DISABLED", "1")
 	for _, c := range []struct {
-		cred, ghHost, args string
-		token              bool
+		cred, args string
+		token      bool
 	}{
-		{"ghe.example.test", "ghe.example.test", "extension upgrade x", false},
-		{"ghe.example.test", "ghe.example.test", "ext upgrade --all", false},
-		{"ghe.example.test", "ghe.example.test", "eu", false},
-		{"ghe.example.test", "ghe.example.test", "extension install acme/gh-x", true},
-		{"ghe.example.test", "ghe.example.test", "skill update --all", true},
-		{"ghe.example.test", "ghe.example.test", "x", false},
-		{"ghe.example.test", "ghe.example.test", "pr list", true},
+		{"ghe.example.test", "extension upgrade x", false},
+		{"ghe.example.test", "ext upgrade --all", false},
+		{"ghe.example.test", "eu", false},
+		{"ghe.example.test", "extension install acme/gh-x", true},
+		{"ghe.example.test", "skill update --all", true},
+		{"ghe.example.test", "x", false},
+		{"ghe.example.test", "pr list", true},
 		// A shell alias whose text runs one gets none either (2026120915174535).
-		{"ghe.example.test", "ghe.example.test", "sh", false},
-		{"github.com", "", "extension upgrade x", false},
-		{"github.com", "", "skill update --all", false},
-		{"github.com", "", "su", false},
-		{"github.com", "", "skill install acme/proj --upstream", false},
-		{"github.com", "", "skill install acme/proj", true},
-		{"github.com", "", "api user", true},
-		{"acme.ghe.com", "acme.ghe.com", "skills update", false},
-		{"github.com", "", "skill publish --dry-run", false},
-		{"acme.ghe.com", "acme.ghe.com", "skill publish", false},
-		{"ghe.example.test", "ghe.example.test", "skill publish", true},
+		{"ghe.example.test", "sh", false},
+		{"github.com", "extension upgrade x", false},
+		{"github.com", "skill update --all", false},
+		{"github.com", "su", false},
+		{"github.com", "skill install acme/proj --upstream", false},
+		{"github.com", "skill install acme/proj", true},
+		{"github.com", "api user", true},
+		{"acme.ghe.com", "skills update", false},
+		{"github.com", "skill publish --dry-run", false},
+		{"acme.ghe.com", "skill publish", false},
+		{"ghe.example.test", "skill publish", true},
 	} {
-		t.Setenv("GH_HOST", c.ghHost)
-		a := newApp(newPrinter())
-		a.acct.credHost, a.acct.ghArgs = c.cred, strings.Fields(c.args)
-		a.ghMayHold(c.cred)
+		a := ghDecided(t, c.cred, strings.Fields(c.args), nil)
 		if a.acct.ghToken != c.token || (a.acct.ghStateHost == "") != c.token {
 			t.Errorf("%s: gh %s: token %v, reason %q, want token %v", c.cred, c.args, a.acct.ghToken, a.acct.ghStateHost, c.token)
 		}
@@ -1410,16 +1420,12 @@ func TestGhStateHostInstallForce(t *testing.T) { // [dgdhq]
 		}
 	}
 	logCalls(t, "gh", `[ "$1 $2" = "alias list" ] && printf '%s\n' 'eif: extension install --force'`)
-	t.Setenv("GH_PROMPT_DISABLED", "1")
-	for _, c := range []struct{ cred, ghHost, args string }{
-		{"ghe.example.test", "ghe.example.test", "extension install acme/gh-x --force"},
-		{"ghe.example.test", "ghe.example.test", "eif acme/gh-x"},
-		{"github.com", "", "ext install o/gh-x --force"},
+	for _, c := range []struct{ cred, args string }{
+		{"ghe.example.test", "extension install acme/gh-x --force"},
+		{"ghe.example.test", "eif acme/gh-x"},
+		{"github.com", "ext install o/gh-x --force"},
 	} {
-		t.Setenv("GH_HOST", c.ghHost)
-		a := newApp(newPrinter())
-		a.acct.credHost, a.acct.ghArgs = c.cred, strings.Fields(c.args)
-		a.ghMayHold(c.cred)
+		a := ghDecided(t, c.cred, strings.Fields(c.args), nil)
 		if a.acct.ghToken || a.acct.ghStateHost == "" {
 			t.Errorf("%s: gh %s: token %v, reason %q, want no token", c.cred, c.args, a.acct.ghToken, a.acct.ghStateHost)
 		}
@@ -1429,34 +1435,27 @@ func TestGhStateHostInstallForce(t *testing.T) { // [dgdhq]
 // gh hands an extension its whole environment, and the extension may run gh auth status or anything else gitsby can't read, so a command that runs one gets no token, and raw gh says which (2026121009154056).
 func TestGhExtensionGetsNoToken(t *testing.T) { // [dgp4h]
 	logCalls(t, "gh", `[ "$1 $2" = "alias list" ] && printf '%s\n' 'xa: x status' "xs: '!gh x'" 'ls: pr list'`)
-	t.Setenv("GH_PROMPT_DISABLED", "1")
 	for _, c := range []struct {
-		cred, ghHost, args, ext string
+		cred, args, ext string
 	}{
-		{"ghe.example.test", "ghe.example.test", "x", "x"},
-		{"ghe.example.test", "ghe.example.test", "x auth status", "x"},
-		{"ghe.example.test", "ghe.example.test", "--help x", "x"},
-		{"ghe.example.test", "ghe.example.test", "extension exec x", "x"},
-		{"ghe.example.test", "ghe.example.test", "ext exec x --flag", "x"},
-		{"ghe.example.test", "ghe.example.test", "xa", "x"},
-		{"ghe.example.test", "ghe.example.test", "xs", "x"},
-		{"github.com", "", "dash", "dash"},
-		{"github.com", "", "extensions exec dash", "dash"},
+		{"ghe.example.test", "x", "x"},
+		{"ghe.example.test", "x auth status", "x"},
+		{"ghe.example.test", "--help x", "x"},
+		{"ghe.example.test", "extension exec x", "x"},
+		{"ghe.example.test", "ext exec x --flag", "x"},
+		{"ghe.example.test", "xa", "x"},
+		{"ghe.example.test", "xs", "x"},
+		{"github.com", "dash", "dash"},
+		{"github.com", "extensions exec dash", "dash"},
 	} {
-		t.Setenv("GH_HOST", c.ghHost)
-		a := newApp(newPrinter())
-		a.acct.credHost, a.acct.ghArgs = c.cred, strings.Fields(c.args)
-		a.ghMayHold(c.cred)
+		a := ghDecided(t, c.cred, strings.Fields(c.args), nil)
 		if a.acct.ghToken || !strings.Contains(a.acct.ghStateHost, "gh extension "+c.ext+" ") {
 			t.Errorf("%s: gh %s: token %v, reason %q, want no token and the extension %s named", c.cred, c.args, a.acct.ghToken, a.acct.ghStateHost, c.ext)
 		}
 	}
 	// gh's own commands, and aliases for them, keep it.
 	for _, args := range []string{"pr list", "ls", "extension list", "ext install o/gh-x", "help", "--version", ""} {
-		t.Setenv("GH_HOST", "ghe.example.test")
-		a := newApp(newPrinter())
-		a.acct.credHost, a.acct.ghArgs = "ghe.example.test", strings.Fields(args)
-		a.ghMayHold("ghe.example.test")
+		a := ghDecided(t, "ghe.example.test", strings.Fields(args), nil)
 		if !a.acct.ghToken {
 			t.Errorf("gh %s: no token, reason %q", args, a.acct.ghStateHost)
 		}
@@ -1466,31 +1465,24 @@ func TestGhExtensionGetsNoToken(t *testing.T) { // [dgp4h]
 // gh copilot runs the Copilot CLI with gh's whole environment, as gh runs an extension, so it gets no token either, by name or through an alias, and raw gh says why (2026121520333402).
 func TestGhCopilotGetsNoToken(t *testing.T) { // [dgq0e]
 	logCalls(t, "gh", `[ "$1 $2" = "alias list" ] && printf '%s\n' 'cp: copilot -- -p' "cps: '!gh copilot \"\$@\"'"`)
-	t.Setenv("GH_PROMPT_DISABLED", "1")
-	for _, c := range []struct{ cred, ghHost, args string }{
-		{"ghe.example.test", "ghe.example.test", "copilot"},
-		{"ghe.example.test", "ghe.example.test", "copilot -- -p hi"},
-		{"ghe.example.test", "ghe.example.test", "--help copilot"},
-		{"ghe.example.test", "ghe.example.test", "cp hi"},
-		{"ghe.example.test", "ghe.example.test", "cps -p hi"},
-		{"github.com", "", "copilot -p hi"},
-		{"acme.ghe.com", "acme.ghe.com", "copilot -- -p hi"},
-		{"acme.ghe.com", "acme.ghe.com", "cp hi"},
+	for _, c := range []struct{ cred, args string }{
+		{"ghe.example.test", "copilot"},
+		{"ghe.example.test", "copilot -- -p hi"},
+		{"ghe.example.test", "--help copilot"},
+		{"ghe.example.test", "cp hi"},
+		{"ghe.example.test", "cps -p hi"},
+		{"github.com", "copilot -p hi"},
+		{"acme.ghe.com", "copilot -- -p hi"},
+		{"acme.ghe.com", "cp hi"},
 	} {
-		t.Setenv("GH_HOST", c.ghHost)
-		a := newApp(newPrinter())
-		a.acct.credHost, a.acct.ghArgs = c.cred, strings.Fields(c.args)
-		a.ghMayHold(c.cred)
+		a := ghDecided(t, c.cred, strings.Fields(c.args), nil)
 		if a.acct.ghToken || !strings.Contains(a.acct.ghStateHost, "Copilot CLI") {
 			t.Errorf("%s: gh %s: token %v, reason %q, want no token and the Copilot CLI named", c.cred, c.args, a.acct.ghToken, a.acct.ghStateHost)
 		}
 	}
 	// copilot as a word gh takes as an argument is no command, so it keeps the token.
 	for _, args := range []string{"help copilot", "pr view copilot", "search repos copilot"} {
-		t.Setenv("GH_HOST", "ghe.example.test")
-		a := newApp(newPrinter())
-		a.acct.credHost, a.acct.ghArgs = "ghe.example.test", strings.Fields(args)
-		a.ghMayHold("ghe.example.test")
+		a := ghDecided(t, "ghe.example.test", strings.Fields(args), nil)
 		if !a.acct.ghToken {
 			t.Errorf("gh %s: no token, reason %q", args, a.acct.ghStateHost)
 		}
@@ -2121,10 +2113,7 @@ func TestGhAliasesReadOnlyWhenOneMayRun(t *testing.T) { // [dg7gm]
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, v := range []string{"GH_PATH", "GH_HOST", "GH_REPO"} {
-		t.Setenv(v, "")
-	}
-	t.Setenv("GH_PROMPT_DISABLED", "1")
+	t.Setenv("GH_PATH", "")
 	// grant is what selectAccount does once it has a token for a host gh serves.
 	grant := func(args ...string) (int, string) {
 		t.Helper()
@@ -2133,9 +2122,7 @@ func TestGhAliasesReadOnlyWhenOneMayRun(t *testing.T) { // [dg7gm]
 		}
 		const host = "ghe.example.test"
 		testGrant(t, host, "tok_grant")
-		a := newApp(newPrinter())
-		a.acct.credHost, a.acct.ghArgs = host, args
-		a.ghMayHold(host)
+		a := ghDecided(t, host, args, nil)
 		if a.acct.ghToken {
 			grantGh(host, "tok_grant")
 			if a.acct.ghAliases != nil {
@@ -2981,7 +2968,6 @@ func TestGhPinnedHostRealGh(t *testing.T) { // [dgdev]
 func TestGhStateHostRealGh(t *testing.T) { // [dgdh5]
 	gh := realGh296(t)
 	script, _ := exec.LookPath("script")
-	t.Setenv("GH_PROMPT_DISABLED", "1")
 	for _, c := range []struct {
 		name, host, callerHost, extHost, args, asks string
 		tty                                         bool
@@ -3038,11 +3024,8 @@ func TestGhStateHostRealGh(t *testing.T) { // [dgdh5]
 				}
 			}
 			args := strings.Fields(strings.NewReplacer("SKILLS", filepath.Dir(skills), "REPO", repo).Replace(c.args))
-			t.Setenv("GH_HOST", c.callerHost)
 			testGrant(t, c.host, "tok_fake")
-			a := newApp(newPrinter())
-			a.acct.credHost, a.acct.ghArgs, a.acct.ghAliases = c.host, args, map[string]string{}
-			a.ghMayHold(c.host)
+			a := ghDecided(t, c.host, args, map[string]string{})
 			if a.acct.ghToken {
 				grantGh(c.host, "tok_fake")
 			}
@@ -3376,8 +3359,6 @@ func TestGhShellAliasResplit(t *testing.T) { // [dgeg6]
 // A shell alias whose text runs auth status, where ghScopeAuth can't add --hostname, or a command that asks a host from gh's own files, or names another host in GH_HOST, GH_REPO or a joined flag, gets no token. The alias's text is read for each gh it runs, its args in for $@, $* and $N (2026120915174535).
 func TestGhShellAliasStateHost(t *testing.T) { // [dgeg7]
 	logCalls(t, "gh", `[ "$1 $2" = "alias list" ] && printf '%s\n' "sas: '!gh auth status'" "sas2: '!gh auth status --hostname ghe.example.test'" "g: '!gh \"\$@\"'" "eu: '!gh ext upgrade --all && echo done'" "env1: '!GH_HOST=evil.test gh api user'" "env2: '!GH_REPO=evil.test/a/b gh pr list'" "env3: '!GH_REPO=acme/proj gh pr list'" 'via: sas' "tok: '!/usr/bin/gh auth token \"\$@\" 2>/dev/null'" "ls: '!gh pr list \"\$@\" | head'" "echo1: '!echo hi'" "nest: '!gh sas'" "loop: '!gh loop'" "sv: '!gh repo view \$*'"`)
-	t.Setenv("GH_PROMPT_DISABLED", "1")
-	t.Setenv("GH_HOST", "ghe.example.test")
 	for _, c := range []struct {
 		args  string
 		token bool
@@ -3403,9 +3384,7 @@ func TestGhShellAliasStateHost(t *testing.T) { // [dgeg7]
 		{"loop", false},
 		{"sv x", true},
 	} {
-		a := newApp(newPrinter())
-		a.acct.credHost, a.acct.ghArgs = "ghe.example.test", strings.Fields(c.args)
-		a.ghMayHold("ghe.example.test")
+		a := ghDecided(t, "ghe.example.test", strings.Fields(c.args), nil)
 		if a.acct.ghToken != c.token {
 			t.Errorf("gh %s: token %v (elsewhere %q, why %q), want %v", c.args, a.acct.ghToken, a.acct.ghElsewhere, a.acct.ghStateHost, c.token)
 		}
@@ -3414,8 +3393,6 @@ func TestGhShellAliasStateHost(t *testing.T) { // [dgeg7]
 
 // A shell alias keeps the token only when ghShellLines reads every part of its text. A block value parseGhAliases can't read, an empty or removed GH_HOST, shift, set, eval, a function, $(...) and any command but gh and ghShellCommands get none, with raw gh saying why (review of round dec10, findings 1 to 3).
 func TestGhShellAliasFailsClosed(t *testing.T) { // [dgek5]
-	t.Setenv("GH_PROMPT_DISABLED", "1")
-	t.Setenv("GH_HOST", "")
 	list := strings.Join([]string{
 		"ml: |-", "    !gh auth status", "    echo done",
 		"e1: '!GH_HOST= gh api user'",
@@ -3509,9 +3486,7 @@ func TestGhShellAliasFailsClosed(t *testing.T) { // [dgek5]
 		{"rq acme/proj", true, ""},
 		{"pl", true, ""},
 	} {
-		a := newApp(newPrinter())
-		a.acct.credHost, a.acct.ghArgs, a.acct.ghAliases = "ghe.example.test", strings.Fields(c.args), aliases
-		a.ghMayHold("ghe.example.test")
+		a := ghDecided(t, "ghe.example.test", strings.Fields(c.args), aliases)
 		if a.acct.ghToken != c.token || !strings.Contains(a.acct.ghStateHost, c.why) {
 			t.Errorf("gh %s: token %v (elsewhere %q, why %q), want %v and a why with %q", c.args, a.acct.ghToken, a.acct.ghElsewhere, a.acct.ghStateHost, c.token, c.why)
 		}
@@ -3533,10 +3508,7 @@ func TestGhShellAliasFailsClosed(t *testing.T) { // [dgek5]
 			t.Errorf("%q with %q: lines %s, odd %q, want one line %s", c.text, c.args, got, odd, c.want)
 		}
 	}
-	a := newApp(newPrinter())
-	a.acct.credHost, a.acct.ghArgs, a.acct.ghAliases = "ghe.example.test", []string{"rq", "intranet/a/b"}, aliases
-	a.ghMayHold("ghe.example.test")
-	if a.acct.ghToken {
+	if a := ghDecided(t, "ghe.example.test", []string{"rq", "intranet/a/b"}, aliases); a.acct.ghToken {
 		t.Errorf("gh rq intranet/a/b kept the token")
 	}
 }
@@ -3713,7 +3685,6 @@ func TestGhBuiltinsMatchRealGh(t *testing.T) { // [dgeg4]
 // Real gh 2.96, with a dead proxy, is run the way raw gh would run it, token decision and grant included, for the joined short flags, the aliases under every group, the shell aliases and skill install --from-local. No host but the account's may get the account's token, and a case that should keep it does (2026120915392201, 2026120915011246, 2026120918121559, 2026120915174535, 2026120915011212).
 func TestGhTokenHostClassRealGh(t *testing.T) { // [dgeg8]
 	gh := realGh296(t)
-	t.Setenv("GH_PROMPT_DISABLED", "1")
 	dir := t.TempDir()
 	cfg := filepath.Join(dir, "gh")
 	repo := filepath.Join(dir, "repo")
@@ -3767,11 +3738,8 @@ func TestGhTokenHostClassRealGh(t *testing.T) { // [dgeg8]
 		{"github.com", "", []string{"skill", "install", "acme.ghe.com/a/b", "--from-local=false", "--agent", "claude-code"}, "api.acme.ghe.com", false},
 	} {
 		t.Run(strings.Join(c.args, " "), func(t *testing.T) {
-			t.Setenv("GH_HOST", c.callerHost)
 			testGrant(t, c.host, "tok_fake")
-			a := newApp(newPrinter())
-			a.acct.credHost, a.acct.ghArgs, a.acct.ghAliases = c.host, c.args, parseGhAliases(string(list))
-			a.ghMayHold(c.host)
+			a := ghDecided(t, c.host, c.args, parseGhAliases(string(list)))
 			if a.acct.ghToken != c.token {
 				t.Errorf("token %v (elsewhere %q, why %q), want %v", a.acct.ghToken, a.acct.ghElsewhere, a.acct.ghStateHost, c.token)
 			}
