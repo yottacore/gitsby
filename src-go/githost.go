@@ -12,6 +12,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"net"
 	neturl "net/url"
 	"os"
@@ -1548,9 +1549,7 @@ type hostAnswer struct {
 	failure string
 }
 
-// hostLogin names the account tea has for a host, or nothing, plus tea's reason when it
-// failed. From the login list, since 'tea whoami' gives the default login and exits 0
-// with none.
+// hostLogin names the account tea has for a host, or nothing, plus tea's reason when it failed. From the login list, since 'tea whoami' gives the default login and exits 0 with none.
 func (a *app) hostLogin(cli, host string) (user, failure string) {
 	answer := a.host.login.get(func() hostAnswer {
 		if cli == "" || host == "" {
@@ -1561,12 +1560,7 @@ func (a *app) hostLogin(cli, host string) (user, failure string) {
 		list.Stderr = &errText
 		out, err := list.Output()
 		if err != nil {
-			for _, line := range splitLines(errText.String()) {
-				if line = strings.TrimSpace(line); line != "" {
-					return hostAnswer{failure: line}
-				}
-			}
-			return hostAnswer{failure: err.Error()}
+			return hostAnswer{failure: cmp.Or(firstLine(errText.String()), err.Error())}
 		}
 		for _, record := range parseTeaTable(strings.TrimRight(string(out), "\r\n")) {
 			if strings.EqualFold(parseRemote(record["url"], a.sshArgv).host, host) {

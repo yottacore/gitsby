@@ -9,6 +9,8 @@
 package main
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -129,6 +131,30 @@ func splitLines(out string) []string {
 		lines[i] = strings.TrimRight(line, "\r")
 	}
 	return lines
+}
+
+// firstLine is the first line of said with anything on it, trimmed, for the reason a tool gave.
+func firstLine(said string) string {
+	for _, line := range splitLines(said) {
+		if line = strings.TrimSpace(line); line != "" {
+			return line
+		}
+	}
+	return ""
+}
+
+// listed runs a command for its lines, or gives back why it failed, so an empty list isn't read as "none" when the tool couldn't say.
+func listed(cmd *exec.Cmd) (lines []string, failure string) {
+	var errText bytes.Buffer
+	cmd.Stderr = &errText
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, cmp.Or(firstLine(errText.String()), err.Error())
+	}
+	if len(out) == 0 {
+		return nil, ""
+	}
+	return splitLines(strings.TrimRight(string(out), "\r\n")), ""
 }
 
 // runLines is runOut split into lines, empties dropped.

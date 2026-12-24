@@ -12,6 +12,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -150,12 +151,7 @@ func ghRepoState(target string) (repoExistence, string) {
 	if strings.Contains(said, "Could not resolve to a Repository") || strings.Contains(said, "404") {
 		return repoMissing, ""
 	}
-	for _, line := range splitLines(said) {
-		if line != "" {
-			return repoUnknown, line
-		}
-	}
-	return repoUnknown, "gh gave no reason"
+	return repoUnknown, cmp.Or(firstLine(said), "gh gave no reason")
 }
 
 // settleRepoURL refuses a bad argument or an unconvertible remote before a plan
@@ -511,30 +507,24 @@ func (a *app) cmdRepoURLShow() {
 	a.out.clean("Switch with '" + meName + " repo url <https|ssh>'.")
 }
 
-// showFilesToPublish lists what a first publish would add, through a throwaway git dir
-// outside the tree, so the excludes apply as 'git add --all' will and 'n' changes
-// nothing.
+// showFilesToPublish lists what a first publish would add, through a throwaway git dir outside the tree, so the excludes apply as 'git add --all' will and 'n' changes nothing.
 func (a *app) showFilesToPublish() {
 	probeDir, err := os.MkdirTemp("", "")
 	if err != nil {
+		a.listFilesToPublish(nil, err.Error())
 		return
 	}
 	// Ours, made two lines up, and nothing outside this function ever names it.
 	defer func() { _ = os.RemoveAll(probeDir) }()
-	// A cwd nothing can name makes the probe list nothing; the confirm then shows an
-	// empty list instead of dying, on a machine already in deeper trouble.
-	wd, _ := os.Getwd()
+	wd, _ := os.Getwd() // a cwd nothing can name fails the list below, which says so
 	env := append(withoutRepoEnv(toolEnv("git")), "GIT_DIR="+probeDir, "GIT_WORK_TREE="+wd)
 	initCmd := toolCmd("git", "init", "--quiet")
 	initCmd.Env = env
-	_ = initCmd.Run()
+	_ = initCmd.Run() // the list below fails without it
 	ls := toolCmd("git", "ls-files", "--others", "--exclude-standard")
 	ls.Env = env
-	var outLines []string
-	if out, _ := ls.Output(); len(out) > 0 {
-		outLines = strings.Split(strings.TrimRight(string(out), "\n"), "\n")
-	}
-	a.listFilesToPublish(outLines)
+	files, failure := listed(ls)
+	a.listFilesToPublish(files, failure)
 }
 
 // showTreeToPublish is the same list for a repo that has no origin yet. Its first
@@ -544,26 +534,37 @@ func (a *app) showFilesToPublish() {
 // add. Read only, so 'n' still changes nothing.
 func (a *app) showTreeToPublish() {
 	// ':/' is the whole tree, from a subfolder too, the way 'git add --all' takes it.
-	gone := map[string]bool{}
-	for _, f := range runLines("git", "ls-files", "--deleted", "--", ":/") {
+	deleted, failure := listed(toolCmd("git", "ls-files", "--deleted", "--", ":/"))
+	if failure != "" {
+		a.listFilesToPublish(nil, failure)
+		return
+	}
+	gone := make(map[string]bool, len(deleted))
+	for _, f := range deleted {
 		gone[f] = true
 	}
-	var files []string
-	for _, f := range runLines("git", "ls-files", "--cached", "--others", "--exclude-standard", "--", ":/") {
+	all, failure := listed(toolCmd("git", "ls-files", "--cached", "--others", "--exclude-standard", "--", ":/"))
+	files := make([]string, 0, len(all))
+	for _, f := range all {
 		if !gone[f] {
 			gone[f] = true // an unmerged path is listed once per stage
 			files = append(files, f)
 		}
 	}
 	slices.Sort(files)
-	a.listFilesToPublish(files)
+	a.listFilesToPublish(files, failure)
 }
 
-func (a *app) listFilesToPublish(files []string) {
+// listFilesToPublish prints the files, or why git couldn't list them.
+func (a *app) listFilesToPublish(files []string, failure string) {
 	a.out.clean("")
 	a.out.clean("Files to publish:")
-	a.showLines(files)
-	if a.lastListCount == 0 {
+	switch {
+	case failure != "":
+		a.out.clean("    (unknown - couldn't list them: " + failure + ")")
+	case len(files) == 0:
 		a.out.clean("    (nothing - the directory is empty, or everything in it is ignored)")
+	default:
+		a.showLines(files)
 	}
 }

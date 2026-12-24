@@ -10,7 +10,6 @@
 package main
 
 import (
-	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -21,33 +20,6 @@ import (
 
 	"github.com/yottacore/gitsby/internal/kit/tty"
 )
-
-// showList indents and prints a command's output, truncated to the terminal so
-// nothing wraps and capped so a huge working tree can't scroll the prompt
-// off-screen - the 'less -FX' idea without a pager.
-// A tool that fails or is missing lists nothing and gives back why, its first line
-// on stderr, so the caller doesn't read an empty list as "none".
-func (a *app) showList(name string, args ...string) (failure string) {
-	cmd := toolCmd(name, args...)
-	var errText bytes.Buffer
-	cmd.Stderr = &errText
-	out, err := cmd.Output()
-	if err != nil {
-		a.lastListCount = 0
-		for _, line := range splitLines(errText.String()) {
-			if line = strings.TrimSpace(line); line != "" {
-				return line
-			}
-		}
-		return err.Error()
-	}
-	var outLines []string
-	if len(out) > 0 {
-		outLines = strings.Split(strings.TrimRight(string(out), "\n"), "\n")
-	}
-	a.showLines(outLines)
-	return ""
-}
 
 // terminalWidth: asked once. Every capped list was spawning its own tput, and
 // measuring twice in one run would only let the plan and the after-shot wrap
@@ -71,7 +43,7 @@ func (a *app) terminalWidth() int {
 	})
 }
 
-// showLines is the same treatment for lines we already hold.
+// showLines indents and prints a list, truncated to the terminal so nothing wraps and capped so a huge working tree can't scroll the prompt off-screen - the 'less -FX' idea without a pager.
 func (a *app) showLines(outLines []string) { a.showLinesAt("    ", outLines) }
 
 // showLinesAt is showLines under a deeper indent, for a list inside the plan.
@@ -92,27 +64,27 @@ func (a *app) showLinesAt(indent string, outLines []string) {
 	if len(outLines) > shown {
 		a.out.cleanf("%s... and %d more", indent, len(outLines)-shown)
 	}
-	a.lastListCount = len(outLines)
 }
 
-// showChanges: short form on purpose - git status's long form buries the file
-// list under paragraphs of hints.
+// showChanges: short form on purpose - git status's long form buries the file list under paragraphs of hints.
 func (a *app) showChanges() {
 	a.out.clean("Local changes:")
-	// connect with origin set commits everything and pushes it, so each file a
-	// folder holds gets its own line. With no origin the plan lists them after.
-	// Otherwise named too, or status.showUntrackedFiles=no leaves out what add takes.
+	// connect with origin set commits everything and pushes it, so each file a folder holds gets its own line. With no origin the plan lists them after. Otherwise named too, or status.showUntrackedFiles=no leaves out what add takes.
+	var changes []string
 	var failure string
 	if a.tgt.connectMode == "push" {
-		failure = a.showList("git", "status", "--short", "--untracked-files=all")
+		changes, failure = listed(toolCmd("git", "status", "--short", "--untracked-files=all"))
 	} else {
-		failure = a.showList("git", "status", "--short", "--untracked-files=normal")
+		changes, failure = listed(toolCmd("git", "status", "--short", "--untracked-files=normal"))
 	}
-	// A status git refused, such as git 2.39's over status.showUntrackedFiles=false, isn't a clean tree (2026120215101442).
-	if failure != "" {
+	switch {
+	case failure != "":
+		// A status git refused, such as git 2.39's over status.showUntrackedFiles=false, isn't a clean tree (2026120215101442).
 		a.out.clean("    (unknown - git status failed: " + failure + ")")
-	} else if a.lastListCount == 0 {
+	case len(changes) == 0:
 		a.out.clean("    (working tree clean)")
+	default:
+		a.showLines(changes)
 	}
 }
 

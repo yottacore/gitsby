@@ -254,10 +254,7 @@ type app struct {
 	set   *accountSetTarget
 	split *treeSplit // --staged only
 
-	// Set by showList; callers that need "was it empty?" read it back.
-	lastListCount int
-	// Measured once: measuring twice in one run would only let the plan and the
-	// after-shot wrap differently.
+	// Measured once: measuring twice in one run would only let the plan and the after-shot wrap differently.
 	termWidth cached[int]
 
 	// Ends with the run, and takes any probe still going with it.
