@@ -259,3 +259,58 @@ func TestStagedCreateFromUnbornBranch(t *testing.T) { // [dh1m3]
 		t.Errorf("on %q, want zed", got)
 	}
 }
+
+// git writes out all of dev there, so a file in the way is still refused, staged or not. One staged the same as dev's isn't in the way.
+func TestStagedUnbornBranchInTheWay(t *testing.T) { // [dh1ma]
+	for _, tc := range []struct {
+		name, theirs, ours, body string
+		stage, refused           bool
+	}{
+		{"staged where dev has a file", "foo", "foo/x", "ours\n", true, true},
+		{"staged where dev has a folder", "foo/y", "foo", "ours\n", true, true},
+		{"staged, not the same as dev's", "foo", "foo", "ours\n", true, true},
+		{"untracked, and dev has one", "foo", "foo", "ours\n", false, true},
+		{"staged, the same as dev's", "foo", "foo", "theirs\n", true, false},
+	} {
+		clone := stagedRepo(t, func(clone string) {
+			putFile(t, clone, tc.theirs, "theirs\n")
+			gittest.Git(t, clone, "add", tc.theirs)
+		})
+		gittest.Git(t, clone, "branch", "-q", "-D", "main")
+		gittest.Git(t, clone, "switch", "-q", "--orphan", "main")
+		putFile(t, clone, tc.ours, tc.body)
+		if tc.stage {
+			gittest.Git(t, clone, "add", tc.ours)
+		}
+		p, _, _ := testPrinter()
+		err := run(p, []string{"br", "create", "zed", "--staged", "-q"})
+		on := strings.TrimSpace(gittest.Git(t, clone, "branch", "--show-current"))
+		if tc.refused && (err == nil || !strings.Contains(err.Error(), "'git checkout dev' would overwrite edits here.") || on != "main") {
+			t.Errorf("%s: on %s, err = %v, want a refusal", tc.name, on, err)
+		}
+		if !tc.refused && (err != nil || on != "zed") {
+			t.Errorf("%s: on %s, err = %v, want zed", tc.name, on, err)
+		}
+		if body, err := os.ReadFile(filepath.Join(clone, filepath.FromSlash(tc.ours))); err != nil || string(body) != tc.body {
+			t.Errorf("%s: %s = %q, %v", tc.name, tc.ours, body, err)
+		}
+	}
+}
+
+func TestStagedHotfixFromUnbornBranch(t *testing.T) { // [dh1mb]
+	clone := stagedRepo(t, func(clone string) {
+		putFile(t, clone, "b.txt", "theirs\n")
+		gittest.Git(t, clone, "add", "b.txt")
+	})
+	gittest.Git(t, clone, "branch", "-q", "-D", "dev")
+	gittest.Git(t, clone, "switch", "-q", "--orphan", "dev")
+	putFile(t, clone, "n.txt", "ours\n")
+	gittest.Git(t, clone, "add", "n.txt")
+	p, _, _ := testPrinter()
+	if err := run(p, []string{"br", "hotfix", "zed", "--staged", "-q"}); err != nil {
+		t.Fatalf("br hotfix --staged: %v", err)
+	}
+	if got := strings.TrimSpace(gittest.Git(t, clone, "status", "--porcelain")); got != "A  n.txt" {
+		t.Errorf("status = %q, want n.txt still staged", got)
+	}
+}

@@ -168,8 +168,7 @@ func (a *app) stagedPreflight() error {
 		if err := a.stagedMoveCheck(a.branchTarget(current), all, left); err != nil {
 			return err
 		}
-		// The back-merge checks dev out too. What main has by then is read as
-		// the index, which is right unless the merge itself touches one of these.
+		// The back-merge checks dev out too. What main has by then is read as the index, which is right unless the merge itself touches one of these.
 		dev := a.mergeTarget()
 		if a.isHotfixBranch("") && dev != a.defaultBranch() && (a.branchExistsLocal(dev) || a.branchExistsRemote(dev)) {
 			if err := a.stagedCheckoutCheck(dev, left, true); err != nil {
@@ -181,8 +180,7 @@ func (a *app) stagedPreflight() error {
 	return nil
 }
 
-// stagedMoveCheck is the park and move every branch command shares: pull, commit
-// the staged part, check the target out, and pull it.
+// stagedMoveCheck is the park and move every branch command shares: pull, commit the staged part, check the target out, and pull it.
 func (a *app) stagedMoveCheck(target string, all, left []string) error {
 	if err := a.stagedPullCheck(a.currentBranch(), all); err != nil {
 		return err
@@ -193,9 +191,7 @@ func (a *app) stagedMoveCheck(target string, all, left []string) error {
 	return a.stagedPullCheck(target, left)
 }
 
-// stagedReleaseCheck follows cmdRelease's checkouts, with the index standing in for the
-// branch being left. A file that passes is the same on every branch read so far. A
-// resumed release goes straight to the default branch.
+// stagedReleaseCheck follows cmdRelease's checkouts, with the index standing in for the branch being left. A file that passes is the same on every branch read so far. A resumed release goes straight to the default branch.
 func (a *app) stagedReleaseCheck(current string, all, left []string) error {
 	here := current
 	if a.mergeTarget() == "dev" && here != "dev" && !a.rel.resume {
@@ -226,8 +222,7 @@ func (a *app) stagedPullCheck(branch string, edited []string) error {
 	}
 	from := "HEAD"
 	if branch != a.currentBranch() {
-		// One with no local copy yet is checked out at origin's tip, so it has
-		// nothing to pull.
+		// One with no local copy yet is checked out at origin's tip, so it has nothing to pull.
 		if !a.branchExistsLocal(branch) {
 			return nil
 		}
@@ -254,15 +249,18 @@ func (a *app) stagedCheckoutCheck(target string, edited []string, fromIndex bool
 		}
 		ref = "refs/remotes/origin/" + target
 	}
-	from, fix := "HEAD", "Commit or stash those files with raw git, then run this again."
+	args, fix := []string{"HEAD", ref}, "Commit or stash those files with raw git, then run this again."
 	if fromIndex {
-		from, fix = "--cached", "Stage them too, so they are committed, or commit or stash them with raw git. Then run this again."
+		args, fix = []string{"--cached", ref}, "Stage them too, so they are committed, or commit or stash them with raw git. Then run this again."
+	} else if !a.headHasCommit() {
+		// No HEAD to compare, and no stash either. git writes all the target has, less what the index has the same.
+		args, fix = []string{"--cached", "--diff-filter=a", ref}, "Commit those files with raw git, or move them away, then run this again."
 	}
-	hit, ok := a.editsInTheWay(edited, from, ref)
+	hit, ok := a.editsInTheWay(edited, args...)
 	if !ok {
 		return refusalBlock("Couldn't tell whether '"+a.checkoutDisp(target)+"' would overwrite edits here, so nothing was done.", [][]string{
 			noteLines("Why", "git couldn't compare the files here with '"+target+"'."),
-			noteLines("Fix", "'git diff --stat "+from+" "+ref+"' says what is wrong. Run this again once that works."),
+			noteLines("Fix", "'git diff --stat "+strings.Join(args, " ")+"' says what is wrong. Run this again once that works."),
 		}, nil)
 	}
 	if len(hit) == 0 {
