@@ -48,15 +48,7 @@ func TestAccountSetRefusesAFileHeldOpen(t *testing.T) { // [dcmk0]
 	if a.cfg.file != "" {
 		t.Errorf("reads took up the held file: %q", a.cfg.file)
 	}
-	err = a.cmdAccountSet()
-	if err == nil {
-		t.Fatal("set: no refusal")
-	}
-	for _, want := range []string{"can't be read", "Run this again once it can be read."} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("refusal is missing %q:\n%s", want, err)
-		}
-	}
+	wantRefusal(t, a.cmdAccountSet(), "can't be read", "Run this again once it can be read.")
 	release()
 	if got := readBack(t, file); got != keptBody {
 		t.Errorf("the held file changed:\n%q", got)
