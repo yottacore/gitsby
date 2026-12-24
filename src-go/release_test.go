@@ -12,6 +12,7 @@ package main
 import (
 	"errors"
 	"os/exec"
+	"strings"
 	"testing"
 
 	"github.com/yottacore/gitsby/internal/kit/gittest"
@@ -225,5 +226,15 @@ func TestReleaseGuardCountsReleaseTags(t *testing.T) { // [dh1gc]
 	gittest.Git(t, clone, "tag", "-a", "v1.0.1", "-m", "v1.0.1")
 	if _, err := preflight(); !errors.Is(err, errDone) {
 		t.Errorf("with v1.0.1 on the tip too, releasePreflight() = %v, want errDone", err)
+	}
+}
+
+// A bare 'v' is a version typed wrong, not one left out, which cuts the next release.
+func TestReleaseBareV(t *testing.T) { // [dh1gd]
+	gittest.Isolate(t)
+	t.Chdir(t.TempDir())
+	a := &app{cmd: command{arg: "v"}}
+	if err := a.resolveRelease(); err == nil || !strings.Contains(err.Error(), "'v' is not a version.") {
+		t.Errorf("resolveRelease() with 'v' = %v, tag %q, want a refusal naming it", err, a.rel.tag)
 	}
 }

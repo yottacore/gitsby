@@ -10,6 +10,7 @@
 package main
 
 import (
+	"cmp"
 	"regexp"
 	"runtime"
 	"strconv"
@@ -66,12 +67,12 @@ func nextVersion(latest string) (version string, bumped bool) {
 	return major + "." + minor + "." + strconv.Itoa(patch), bumped
 }
 
-// resolveRelease settles the tag this run cuts, from the argument or from the
-// latest tag in the repo.
+// resolveRelease settles the tag this run cuts, from the argument or from the latest tag in the repo.
 func (a *app) resolveRelease() error {
-	if ver := strings.TrimPrefix(a.cmd.arg, "v"); ver != "" {
+	if a.cmd.arg != "" {
+		ver := strings.TrimPrefix(a.cmd.arg, "v")
 		if !releaseVersionOK(ver) {
-			return usageOf("release").refuse("'" + ver + "' is not a version.")
+			return usageOf("release").refuse("'" + cmp.Or(ver, a.cmd.arg) + "' is not a version.")
 		}
 		a.rel.tag = a.cmd.arg
 		return nil
@@ -127,16 +128,11 @@ func tagNewer(tag, than string) bool {
 	return m[6] == "" && n[6] != ""
 }
 
-// releasePreflight refuses up front rather than mid-command: by the time
-// cmdRelease runs it has already committed and pushed.
+// releasePreflight refuses up front rather than mid-command: by the time cmdRelease runs it has already committed and pushed.
 func (a *app) releasePreflight() error {
 	ver := strings.TrimPrefix(a.rel.tag, "v")
-	// After a failed push the next run finishes that release. A version worked out
-	// here, a candidate's promotion included, would tag the same commit again and push
-	// it, and the first tag would never go. A different version typed out is
-	// deliberate, so it still cuts its own.
-	typed := strings.TrimPrefix(a.cmd.arg, "v") != ""
-	if pending, left := a.unpushedRelease(); pending != "" && (!typed || strings.TrimPrefix(pending, "v") == ver) {
+	// After a failed push the next run finishes that release. A version worked out here, a candidate's promotion included, would tag the same commit again and push it, and the first tag would never go. A different version typed out is deliberate, so it still cuts its own.
+	if pending, left := a.unpushedRelease(); pending != "" && (a.cmd.arg == "" || strings.TrimPrefix(pending, "v") == ver) {
 		head, tail := "Release "+pending+" is tagged here but never reached origin", "; finishing it."
 		switch left {
 		case leftDevPush:
@@ -164,9 +160,7 @@ func (a *app) releasePreflight() error {
 		a.out.status(head + tail)
 		return nil
 	}
-	// Either spelling, or 'release 1.2.3' in a repo tagged v1.2.3 cuts a second tag
-	// for the same version.
-	// A pattern matches the refs under it too, so only the exact name counts.
+	// Either spelling, or 'release 1.2.3' in a repo tagged v1.2.3 cuts a second tag for the same version. A pattern matches the refs under it too, so only the exact name counts.
 	for _, have := range runLines("git", "for-each-ref", "--format=%(refname:lstrip=2)", "refs/tags/v"+ver, "refs/tags/"+ver) {
 		if have == "v"+ver || have == ver {
 			return usagef("Tag '%s' already exists.", have)
