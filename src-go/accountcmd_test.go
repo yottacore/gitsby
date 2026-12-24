@@ -2625,6 +2625,36 @@ func TestSaveRefusesToMoveAnotherKeysReading(t *testing.T) { // [dgb00]
 	}
 }
 
+// A save that rewrites the whole file is refused when the read dropped a line, before the plan, and ahead of the refusal for a moved setting. One that keeps the file's lines goes ahead.
+func TestSaveRefusesToLoseALine(t *testing.T) { // [dh18k]
+	const dropped = "odd:\n\t\tb: 1\n\tc: 2\n"
+	for _, c := range []struct {
+		body, key string
+		unset     bool
+		want      string // empty when the save goes ahead
+	}{
+		{"account.w.email: a@x\n" + dropped, "user", false, "1 line(s) of the accounts file couldn't be read"},
+		{"account: w\n\t\temail: a@x\n\tname: Bob\n", "email", true, "1 line(s) of the accounts file couldn't be read"},
+		{"account.w.email: a@x\naccount.w.email: b@x\naccount.w.email: a@x\n" + dropped, "user", false, "1 line(s) of the accounts file couldn't be read"},
+		{"account.w.email: a@x\n" + dropped, "email", false, ""},
+	} {
+		a, file := setApp(t, c.body, "w", c.key, "zz")
+		var err error
+		if c.unset {
+			a, file = unsetApp(t, c.body, "w", c.key)
+			_, _, err = a.accountUnsetPlan()
+		} else {
+			_, err = a.accountSetPlan()
+		}
+		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("%q, %s: err = %v, want %q", c.body, c.key, err, c.want)
+		}
+		if got := readBack(t, file); got != c.body {
+			t.Errorf("%q: file changed:\n%s", c.body, got)
+		}
+	}
+}
+
 // A fenced value whose body sits at its key's indent: with the key line swapped out, the body read as keys, so A, a fence holding 'name: B', A read B from inside the fence, and a plan named a fenced line as one the save drops. The body goes with its key line now.
 func TestFenceBodyIsNotAKey(t *testing.T) { // [dgb02]
 	cfg := writeConfig(t, "account: w\n\tname: A\n\tname: ```\n\tname: B\n\t```\n\tname: A\n")
