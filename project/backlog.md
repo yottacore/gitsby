@@ -43,8 +43,11 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Opened by:
 	- Steps to reproduce: Turn `submodule.recurse` on, edit a tracked file inside a submodule, then run `gitsby br switch` to a branch with another commit of that submodule.
 	- Incorrect behavior: The plan lists the submodule as changed, the run exits 0, and the edit is gone. `treeDirty` leaves a submodule's own edits out on purpose. By reading, every command that goes through `checkout` does this.
-	- Expected behavior: The edit is kept. Refusing, or running the checkout with `--no-recurse-submodules`, needs a call first.
+	- Expected behavior: The switch is refused before the plan, with nothing changed, and the refusal names the submodule. It's refused only when `submodule.recurse` is on, the other branch records another commit of the submodule, and a tracked file in it has edits.
 	- Origin: Style and performance pass 20261223, area 15.
+	- Decisions:
+		- 2026-12-24, refuse. Losing work is ruled out by the first goal in design.md, and `--staged` runs already refuse here. Not `--no-recurse-submodules`: the setting asks for submodules to follow the branch, and it would leave them behind. An untracked file in the submodule, an unchanged submodule commit, and a pull all keep the edits, so none of those is refused.
+	- Related IDs: 2026122323144953
 
 - `br create` and `br hotfix` lose a staged file where the base has a file named like its folder
 	- ID: 2026122323144953
@@ -69,8 +72,10 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Opened by:
 	- Steps to reproduce: Run `gitsby -q pullcom -m ""`, or `gitsby pullcom typed -m ""`. An unset variable in a script does the same.
 	- Incorrect behavior: The first commits with the time stamp message, and the second uses the typed one. Neither says anything.
-	- Expected behavior: It's refused as a mistake, as `--config ""` is. That would stop a script that works today, so it needs a call first.
+	- Expected behavior: `-m ""` is refused as a mistake, as `--config ""` is.
 	- Origin: Style and performance pass 20261223, area 7.
+	- Decisions:
+		- 2026-12-24, refuse it. A script that passes an empty message stops with an error, so it needs a changelog line.
 
 - A `pathContains` rule that can never match isn't pointed out
 	- ID: 2026122320082504
