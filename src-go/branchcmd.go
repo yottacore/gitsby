@@ -148,14 +148,10 @@ func (a *app) refuseHeldBranch() error {
 	return nil
 }
 
-// heldElsewhere maps each of branches that another worktree has checked out to
-// that worktree's folder. %(worktreepath) makes for-each-ref read every worktree,
-// which at a few hundred costs more than the rest of the run's own query, so it's
-// asked only here, for these branches alone. With no linked worktree nothing else
-// can hold a branch, and that needs no spawn to tell.
+// heldElsewhere maps each of branches that another worktree has checked out to that worktree's folder. %(worktreepath) makes for-each-ref read every worktree, which at a few hundred costs more than the rest of the run's own query, so it's asked only here, for these branches alone. With no linked worktree nothing else can hold a branch, and that needs no spawn to tell.
 func (a *app) heldElsewhere(branches []string) map[string]string {
 	held := map[string]string{}
-	if a.worktreesDir != "" && !hasLinkedWorktree(a.worktreesDir) {
+	if a.worktreesDir != "" && len(a.linkedGitDirs()) == 0 {
 		return held
 	}
 	args := []string{"for-each-ref", "--format=%(refname)%00%(HEAD)%00%(worktreepath)"}
@@ -175,31 +171,29 @@ func (a *app) heldElsewhere(branches []string) map[string]string {
 	return held
 }
 
-// hasLinkedWorktree: whether git keeps a linked worktree's git dir in dir, as git
-// worktree add makes one.
-func hasLinkedWorktree(dir string) bool {
-	entries, _ := os.ReadDir(dir) // none until a worktree is added
-	return slices.ContainsFunc(entries, fs.DirEntry.IsDir)
+// linkedGitDirs is the git dir of each linked worktree, as git worktree add makes one. Empty too where worktreesDir isn't known.
+func (a *app) linkedGitDirs() []string {
+	if a.worktreesDir == "" {
+		return nil
+	}
+	entries, _ := os.ReadDir(a.worktreesDir) // none until a worktree is added
+	dirs := make([]string, 0, len(entries))
+	for _, e := range entries {
+		if e.IsDir() {
+			dirs = append(dirs, filepath.Join(a.worktreesDir, e.Name()))
+		}
+	}
+	return dirs
 }
 
-// busyElsewhere: the folder of another worktree that is rebasing or bisecting
-// branch, and which of the 2. HEAD is detached there, so %(worktreepath) doesn't
-// name it, but git still won't check the branch out anywhere else. Read from the
-// same files git reads, so it costs no spawn.
+// busyElsewhere: the folder of another worktree that is rebasing or bisecting branch, and which of the 2. HEAD is detached there, so %(worktreepath) doesn't name it, but git still won't check the branch out anywhere else. Read from the same files git reads, so it costs no spawn.
 func (a *app) busyElsewhere(branch string) (where, op string) {
 	if a.worktreesDir == "" || len(a.opPaths) == 0 {
 		return "", ""
 	}
 	here := filepath.Dir(a.opPaths[0]) // every opFiles entry sits in this worktree's own git dir
 	common := filepath.Dir(a.worktreesDir)
-	gitDirs := []string{common}
-	entries, _ := os.ReadDir(a.worktreesDir) // none until a worktree is added
-	for _, e := range entries {
-		if e.IsDir() {
-			gitDirs = append(gitDirs, filepath.Join(a.worktreesDir, e.Name()))
-		}
-	}
-	for _, dir := range gitDirs {
+	for _, dir := range append([]string{common}, a.linkedGitDirs()...) {
 		if filepath.Clean(dir) == filepath.Clean(here) {
 			continue
 		}
@@ -246,17 +240,11 @@ func lockedWorktreeFix(goos, folder string) []string {
 
 // worktreeLocked: whether the linked worktree at folder is locked, from the 'locked' file git keeps in its git dir. Only asked once its folder is gone, so the gitdir files are read only on the way to a refusal.
 func (a *app) worktreeLocked(folder string) bool {
-	if a.worktreesDir == "" {
-		return false
-	}
-	entries, _ := os.ReadDir(a.worktreesDir) // none until a worktree is added
-	for _, e := range entries {
-		gitDir := filepath.Join(a.worktreesDir, e.Name())
-		if !e.IsDir() || filepath.Clean(worktreeFolder(gitDir, false)) != filepath.Clean(folder) {
-			continue
+	for _, gitDir := range a.linkedGitDirs() {
+		if filepath.Clean(worktreeFolder(gitDir, false)) == filepath.Clean(folder) {
+			_, err := os.Lstat(filepath.Join(gitDir, "locked"))
+			return err == nil
 		}
-		_, err := os.Lstat(filepath.Join(gitDir, "locked"))
-		return err == nil
 	}
 	return false
 }
