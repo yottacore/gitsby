@@ -33,6 +33,19 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- The conflict refusal says git kept a stash when it may not have
+	- ID: 2026122317363870
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0
+	- Priority|Severity: Low
+	- Opened: 20261223-173638
+	- Opened by:
+	- Steps to reproduce: Leave a conflict behind with `git checkout -m`, then run `gitsby pullcom`.
+	- Incorrect behavior: The refusal ends with "Git also kept your pre-pull tree - see 'git stash list'", and the stash list is empty. `refuseConflicts` always says it unless `--staged` was given.
+	- Expected behavior: It says so only when a pull in this run used `--autostash`, or when there is a stash.
+	- Origin: Style and performance pass 20261223, area 12.
+
 - A remote on `ssh.github.com` isn't taken as GitHub
 	- ID: 2026122315382547
 	- Type: Bug
