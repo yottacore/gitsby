@@ -226,15 +226,6 @@ func (a *app) prLocalCleanArgs() []string {
 	return []string{"branch", "-D", head}
 }
 
-// gitDisp is a git call the way step announces it, for one run best-effort.
-func gitDisp(args []string) string {
-	words := make([]string, len(args))
-	for i, arg := range args {
-		words[i] = shellWord(arg, false)
-	}
-	return "git " + strings.Join(words, " ")
-}
-
 // glabMR is the part of glab's JSON for a merge request that we read. A small
 // reader takes the 6 fields: encoding/json cost 344 KB of binary for them. The
 // project IDs are numbers as written, and differ when the source is a fork.
@@ -484,9 +475,6 @@ func (j *jsonScan) skip(depth int) bool {
 	return v == "true" || v == "false" || v == "null" || jsonNumberRE.MatchString(v)
 }
 
-// prDisp is one call written out the way the preview shows it.
-func (a *app) prDisp(args []string) string { return a.pr.cli + " " + strings.Join(args, " ") }
-
 // parseTeaTable reads tea's tabular output: a header line naming the fields, then a row
 // per record. Anything else comes back empty, which callers read as "couldn't tell".
 func parseTeaTable(out string) []map[string]string {
@@ -549,7 +537,7 @@ func (a *app) prPreflight() error {
 		}
 		return usagef("'%s' is what pull requests merge into; there is nothing to propose. Start a branch first: %s br create <name>", prBranch, meName)
 	}
-	head, err := a.prCreateHead(prBranch)
+	head, err := a.parkHead(prBranch)
 	if err != nil {
 		return err
 	}
@@ -631,12 +619,6 @@ func (a *app) prBackMergeLeft() bool {
 		return false
 	}
 	return !a.isAncestor("refs/remotes/origin/"+a.pr.baseBranch, "refs/remotes/origin/"+dev)
-}
-
-// prCreateHead is the branch on origin the park push sends the work to, which the
-// pull request has to name.
-func (a *app) prCreateHead(branch string) (string, error) {
-	return a.parkHead(branch)
 }
 
 // openPrForBranch is the number of the open PR proposing this branch from origin, or nothing - which covers both "there isn't one" and "we couldn't ask". Only a courtesy message hangs off it, so the two collapsing into one answer costs nothing.
@@ -933,40 +915,25 @@ func (a *app) cmdPrAccept() error {
 	if a.pr.backOnly {
 		return a.backMergeToDev()
 	}
-	// Resolve both before gh deletes the branch out from under us, and off the PR's
-	// own head branch (resolved up front) rather than the current one - they need not
-	// be the same.
+	// Resolve both before gh deletes the branch out from under us, and off the PR's own head branch (resolved up front) rather than the current one - they need not be the same.
 	targetBranch := a.prTarget()
 	backMerges := a.prOkBackMerges()
 	moves := a.prOkMoves()
 	localClean := a.prLocalCleanArgs()
-	// What the git host merged, at least: origin's copy as fetched. Read before the
-	// prune takes it.
+	// What the git host merged, at least: origin's copy as fetched. Read before the prune takes it.
 	var headTip string
 	if localClean != nil {
 		headTip = runOut("git", "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+a.pr.headBranch)
 	}
 	a.out.clean("")
-	approve := a.prApproveArgs()
-	a.out.status(a.prDisp(approve) + " ...")
-	// Best-effort: both git hosts refuse to approve your own PR; merging is the part
-	// that matters.
-	if !a.inheritOK(a.pr.cli, approve...) {
-		a.out.status("Could not approve (own PR?); merging anyway.")
-	}
-	a.out.resetBlank()
+	// Best-effort: both git hosts refuse to approve your own PR; merging is the part that matters.
+	a.tryStep("Could not approve (own PR?); merging anyway.", a.pr.cli, a.prApproveArgs()...)
 	if err := a.step(a.pr.cli, a.prMergeArgs()...); err != nil {
 		return err
 	}
-	// The branch delete gh folds into its merge, for the tool that doesn't. Best
-	// effort: the merge is what was asked for, and a branch somebody already removed
-	// is not a failure worth ending the run on.
+	// The branch delete gh folds into its merge, for the tool that doesn't. Best effort: the merge is what was asked for, and a branch somebody already removed is not a failure worth ending the run on.
 	if clean := a.prCleanArgs(); clean != nil {
-		a.out.status(a.prDisp(clean) + " ...")
-		if !a.inheritOK(a.pr.cli, clean...) {
-			a.out.status("Could not delete the merged branch; it may already be gone.")
-		}
-		a.out.resetBlank()
+		a.tryStep("Could not delete the merged branch; it may already be gone.", a.pr.cli, clean...)
 	}
 	// The merge removes the PR's branch on the remote but leaves our origin/* copy
 	// behind, so an upstream still looks present. Prune first, so the pull below
@@ -986,17 +953,13 @@ func (a *app) cmdPrAccept() error {
 	}
 	if localClean != nil {
 		a.out.clean("")
-		// Asked again here, since the prompt can sit: a commit made on the branch
-		// since then isn't in the PR.
+		// Asked again here, since the prompt can sit: a commit made on the branch since then isn't in the PR.
 		if headTip == "" || !a.isAncestor("refs/heads/"+a.pr.headBranch, headTip) {
 			a.out.status("WARNING: '" + a.pr.headBranch + "' has commits PR #" + a.pr.num + " doesn't; left it alone.")
+			a.out.resetBlank()
 		} else {
-			a.out.status(gitDisp(localClean) + " ...")
-			if !a.inheritOK("git", localClean...) {
-				a.out.status("WARNING: Couldn't delete '" + a.pr.headBranch + "' here; left it alone.")
-			}
+			a.tryStep("WARNING: Couldn't delete '"+a.pr.headBranch+"' here; left it alone.", "git", localClean...)
 		}
-		a.out.resetBlank()
 	}
 	if err := a.pullIfOnline(); err != nil {
 		return err

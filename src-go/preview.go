@@ -268,10 +268,10 @@ func (a *app) previewPr() {
 		a.previewBackMerge()
 		return
 	}
-	a.out.clean(planPad + a.prDisp(a.prApproveArgs()) + " *")
-	a.out.clean(planPad + a.prDisp(a.prMergeArgs()))
+	a.out.clean(planPad + stepDisp(a.pr.cli, a.prApproveArgs()...) + " *")
+	a.out.clean(planPad + stepDisp(a.pr.cli, a.prMergeArgs()...))
 	if clean := a.prCleanArgs(); clean != nil {
-		a.out.clean(planPad + a.prDisp(clean) + " *")
+		a.out.clean(planPad + stepDisp(a.pr.cli, clean...) + " *")
 	}
 	if a.opt.fetch {
 		a.out.clean(planPad + "git fetch --prune origin")
@@ -282,7 +282,7 @@ func (a *app) previewPr() {
 		a.out.clean(planPad + a.checkoutDisp(pullFrom))
 	}
 	if clean := a.prLocalCleanArgs(); clean != nil {
-		a.out.clean(planPad + gitDisp(clean) + " *")
+		a.out.clean(planPad + stepDisp("git", clean...) + " *")
 	}
 	a.planPull(pullFrom)
 	if a.prOkBackMerges() {

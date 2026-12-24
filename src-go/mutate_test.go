@@ -641,9 +641,9 @@ func TestPrCreateHead(t *testing.T) { // [dfh76]
 			gittest.Git(t, clone, "checkout", "-q", tc.branch)
 			setConfig(t, clone, tc.config)
 			a := newApp(newPrinter())
-			got, err := a.prCreateHead(tc.branch)
+			got, err := a.parkHead(tc.branch)
 			if got != tc.want || (err != nil) != (tc.want == "") {
-				t.Errorf("prCreateHead() = %q, %v, want %q", got, err, tc.want)
+				t.Errorf("parkHead() = %q, %v, want %q", got, err, tc.want)
 			}
 		})
 	}
@@ -672,9 +672,9 @@ func TestPrTarget(t *testing.T) { // [dfm0t]
 		t.Run(tc.branch, func(t *testing.T) {
 			gittest.Git(t, clone, "checkout", "-q", tc.branch)
 			a := newApp(newPrinter())
-			head, err := a.prCreateHead(tc.branch)
+			head, err := a.parkHead(tc.branch)
 			if err != nil || head != tc.head {
-				t.Fatalf("prCreateHead() = %q, %v, want %q", head, err, tc.head)
+				t.Fatalf("parkHead() = %q, %v, want %q", head, err, tc.head)
 			}
 			a.pr.sub, a.pr.headBranch, a.pr.title = "create", head, "T"
 			for _, tool := range []hostTool{toolGh, toolTea, toolGlab} {
