@@ -191,6 +191,48 @@ func TestConfigFileMustExistWhenNamed(t *testing.T) { // [dbfr2]
 	}
 }
 
+// A named file that can't be used is refused by what named it, in the same words each time.
+func TestNamedConfigFileRefusals(t *testing.T) { // [dh1e5]
+	dir := t.TempDir()
+	good := filepath.Join(dir, "good.shcl")
+	if err := os.WriteFile(good, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gone := filepath.Join(dir, "gone.shcl")
+	cases := []struct{ file, typed, env string }{
+		{gone, "No readable config file.", "GITSBY_CONFIG names a file that can't be read."},
+		{dir, "--config names something that isn't a file.", "GITSBY_CONFIG names something that isn't a file."},
+		{good, "", ""},
+	}
+	if link := filepath.Join(dir, "link.shcl"); madeSymlink(gone, link) == nil {
+		cases = append(cases, struct{ file, typed, env string }{link, cases[0].typed, cases[0].env})
+	}
+	if mem := "/proc/self/mem"; isRegularFile(mem) {
+		cases = append(cases, struct{ file, typed, env string }{mem, cases[0].typed, cases[0].env})
+	}
+	for _, tc := range cases {
+		for _, typed := range []bool{true, false} {
+			opt, head := defaultOptions(), tc.env
+			if typed {
+				opt.configFile, opt.configGiven, head = tc.file, true, tc.typed
+				t.Setenv("GITSBY_CONFIG", good) // --config wins over it
+			} else {
+				t.Setenv("GITSBY_CONFIG", tc.file)
+			}
+			got, err := opt.resolveConfigFile()
+			if head == "" {
+				if err != nil || got != tc.file {
+					t.Errorf("%s, typed %v: %q, %v", tc.file, typed, got, err)
+				}
+				continue
+			}
+			if want := configFileRefusal(head, tc.file).Error(); err == nil || err.Error() != want || got != "" {
+				t.Errorf("%s, typed %v: %q, %v, want %s", tc.file, typed, got, err, want)
+			}
+		}
+	}
+}
+
 func TestAccountForDir(t *testing.T) { // [dbfr3]
 	cfg := writeConfig(t, driveFixture(`
 account.outer.path = /srv/code
