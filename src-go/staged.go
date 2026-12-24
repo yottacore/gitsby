@@ -9,6 +9,10 @@
 package main
 
 import (
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -28,37 +32,27 @@ func parseStatusZ(out string) treeSplit {
 		if len(rec) < 4 || rec[2] != ' ' {
 			continue
 		}
-		x, y, path := rec[0], rec[1], rec[3:]
+		x, y, name := rec[0], rec[1], rec[3:]
 		switch x {
 		case '?':
-			split.left = append(split.left, path)
+			split.left = append(split.left, name)
 		case '!':
 		default:
 			if x != ' ' {
-				split.staged = append(split.staged, path)
+				split.staged = append(split.staged, name)
 			}
 			if y != ' ' {
-				split.left = append(split.left, path)
+				split.left = append(split.left, name)
 			}
 		}
 	}
 	return split
 }
 
-// Every untracked file, not just its folder: a checkout or pull is refused over
-// one file, and the plan lists them the same way.
-func readTreeSplit() treeSplit {
-	return parseStatusZ(runOut("git", "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all"))
-}
-
-func pathSet(lists ...[]string) map[string]bool {
-	set := map[string]bool{}
-	for _, list := range lists {
-		for _, path := range list {
-			set[path] = true
-		}
-	}
-	return set
+// readTreeSplit reads the tree, or gives why git couldn't. Every untracked file, not just its folder: a checkout or pull is refused over one file, and the plan lists them the same way.
+func readTreeSplit() (split treeSplit, failure string) {
+	out, failure := outputOf(toolCmd("git", "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all"))
+	return parseStatusZ(out), failure
 }
 
 // changedPaths is 'git diff --name-only' over args, with paths from the top.
@@ -71,27 +65,52 @@ func changedPaths(args ...string) []string {
 func changedPathsOK(args ...string) ([]string, bool) {
 	out, ok := runOutOK("git", diffArgs(append([]string{"--name-only", "-z", "--no-renames"}, args...)...)...)
 	var paths []string
-	for _, path := range strings.Split(out, "\x00") {
-		if path != "" {
-			paths = append(paths, path)
+	for _, name := range strings.Split(out, "\x00") {
+		if name != "" {
+			paths = append(paths, name)
 		}
 	}
 	return paths, ok
 }
 
-func pathsIn(paths []string, set map[string]bool) []string {
+// pathsInTheWay are the edited paths a step that changes these files runs into: the file itself, a file where the step needs a folder, or a file in a folder where it needs a file.
+func pathsInTheWay(changed, edited []string) []string {
+	files, folders := make(map[string]bool, len(changed)), map[string]bool{}
+	for _, name := range changed {
+		files[name] = true
+		for folder := path.Dir(name); folder != "." && !folders[folder]; folder = path.Dir(folder) {
+			folders[folder] = true
+		}
+	}
 	var hit []string
-	for _, path := range paths {
-		if set[path] {
-			hit = append(hit, path)
+	for _, name := range edited {
+		blocked := files[name] || folders[name]
+		for folder := path.Dir(name); folder != "." && !blocked; folder = path.Dir(folder) {
+			blocked = files[folder]
+		}
+		if blocked {
+			hit = append(hit, name)
 		}
 	}
 	return hit
 }
 
-// autostash is the pull's stash flag. Under --staged there is none: git reapplies
-// its autostash without --index, so whatever was staged would come back unstaged
-// and the commit after the pull would take nothing.
+// editsInTheWay are the edits git would write over to make the changes 'git diff' has for args, and whether git could say. git leaves a submodule's own files alone, so one with edits inside isn't counted. It does stop on one whose move is staged, and on a plain file where a submodule goes. With submodule.recurse on, a checkout resets the submodule, edits and all, so there they all count.
+func (a *app) editsInTheWay(edited []string, args ...string) ([]string, bool) {
+	changed, ok := changedPathsOK(args...)
+	hit := pathsInTheWay(changed, edited)
+	if len(hit) == 0 || a.submoduleRecurse() {
+		return hit, ok
+	}
+	files, ok := changedPathsOK(append([]string{"--ignore-submodules=all"}, args...)...)
+	blocked := pathsInTheWay(files, hit)
+	return slices.DeleteFunc(hit, func(name string) bool {
+		fi, err := os.Lstat(filepath.Join(a.workTop, name)) // #nosec G703 -- only asks if it is a folder
+		return err == nil && fi.IsDir() && !slices.Contains(blocked, name) && !slices.Contains(a.split.staged, name)
+	}), ok
+}
+
+// autostash is the pull's stash flag. Under --staged there is none: git reapplies its autostash without --index, so whatever was staged would come back unstaged and the commit after the pull would take nothing.
 func (a *app) autostash() []string {
 	if a.opt.staged {
 		return nil
@@ -99,16 +118,23 @@ func (a *app) autostash() []string {
 	return []string{"--autostash"}
 }
 
-// stagedPreflight walks the steps of the command, in order, and refuses where git
-// would stop on the edits --staged leaves in the tree. Up front, because the
-// checkouts come after the commit and the push.
+// stagedPreflight walks the steps of the command, in order, and refuses where git would stop on the edits --staged leaves in the tree. Up front, because the checkouts come after the commit and the push.
 func (a *app) stagedPreflight() error {
 	if !a.opt.staged {
 		return nil
 	}
-	split := readTreeSplit()
+	split, failure := readTreeSplit()
+	if failure != "" {
+		return refusalBlock("Couldn't tell what is staged, so nothing was done.", [][]string{
+			noteLines("Why", "git status failed: "+failure),
+			noteLines("Fix", "Run 'git status' until it works, then run this again."),
+		}, nil)
+	}
 	a.split = &split
-	all, left := pathSet(split.staged, split.left), pathSet(split.left)
+	left := split.left
+	all := slices.Concat(split.staged, left)
+	slices.Sort(all)
+	all = slices.Compact(all) // one staged and then edited again is in both
 	current := a.currentBranch()
 	switch a.cmd.name {
 	case "pullcom", "sync", "pr":
@@ -157,7 +183,7 @@ func (a *app) stagedPreflight() error {
 
 // stagedMoveCheck is the park and move every branch command shares: pull, commit
 // the staged part, check the target out, and pull it.
-func (a *app) stagedMoveCheck(target string, all, left map[string]bool) error {
+func (a *app) stagedMoveCheck(target string, all, left []string) error {
 	if err := a.stagedPullCheck(a.currentBranch(), all); err != nil {
 		return err
 	}
@@ -170,7 +196,7 @@ func (a *app) stagedMoveCheck(target string, all, left map[string]bool) error {
 // stagedReleaseCheck follows cmdRelease's checkouts, with the index standing in for the
 // branch being left. A file that passes is the same on every branch read so far. A
 // resumed release goes straight to the default branch.
-func (a *app) stagedReleaseCheck(current string, all, left map[string]bool) error {
+func (a *app) stagedReleaseCheck(current string, all, left []string) error {
 	here := current
 	if a.mergeTarget() == "dev" && here != "dev" && !a.rel.resume {
 		if err := a.stagedMoveCheck("dev", all, left); err != nil {
@@ -189,11 +215,9 @@ func (a *app) stagedReleaseCheck(current string, all, left map[string]bool) erro
 	return a.stagedPullCheck(mainBranch, left)
 }
 
-// stagedPullCheck: a fast-forward with no stash is refused when it would change a
-// file that has edits here. Only the merge of a fetched upstream can be read
-// ahead; a pull from another remote is git's to refuse.
-func (a *app) stagedPullCheck(branch string, dirty map[string]bool) error {
-	if len(dirty) == 0 || !a.opt.fetch || a.isOffline() {
+// stagedPullCheck: a fast-forward with no stash is refused when it would change a file that has edits here. Only the merge of a fetched upstream can be read ahead; a pull from another remote is git's to refuse.
+func (a *app) stagedPullCheck(branch string, edited []string) error {
+	if len(edited) == 0 || !a.opt.fetch || a.isOffline() {
 		return nil
 	}
 	up := a.upstreamOf(branch)
@@ -209,21 +233,18 @@ func (a *app) stagedPullCheck(branch string, dirty map[string]bool) error {
 		}
 		from = "refs/heads/" + branch
 	}
-	hit := pathsIn(changedPaths(from+"..."+up.full), dirty)
+	hit, _ := a.editsInTheWay(edited, from+"..."+up.full) // with no answer, the pull says why
 	if len(hit) == 0 {
 		return nil
 	}
 	pull := "git " + strings.Join(pullArgsFor(up), " ")
-	return stagedRefusal(pull, "Those files changed on '"+up.short+"', and they have edits here. With --staged nothing is stashed around the pull, since git's stash puts staged work back unstaged:", hit,
+	return stagedRefusal(pull, "Those files changed on '"+up.short+"', or are in the way of a file there, and they have edits here. With --staged nothing is stashed around the pull, since git's stash puts staged work back unstaged:", hit,
 		"Commit or stash those files with raw git, then run this again.")
 }
 
-// stagedCheckoutCheck: git refuses a checkout that would overwrite a file with
-// edits. fromIndex reads the branch being left as the commit of the index, which
-// is what it is once the staged part is committed. Otherwise it is HEAD, and the
-// staged part rides along, as br create from main or dev carries it.
-func (a *app) stagedCheckoutCheck(target string, dirty map[string]bool, fromIndex bool) error {
-	if len(dirty) == 0 {
+// stagedCheckoutCheck: git refuses a checkout that would overwrite a file with edits. fromIndex reads the branch being left as the commit of the index, which is what it is once the staged part is committed. Otherwise it is HEAD, and the staged part rides along, as br create from main or dev carries it.
+func (a *app) stagedCheckoutCheck(target string, edited []string, fromIndex bool) error {
+	if len(edited) == 0 {
 		return nil
 	}
 	ref := "refs/heads/" + target
@@ -233,21 +254,21 @@ func (a *app) stagedCheckoutCheck(target string, dirty map[string]bool, fromInde
 		}
 		ref = "refs/remotes/origin/" + target
 	}
-	var changed []string
+	from, fix := "HEAD", "Commit or stash those files with raw git, then run this again."
 	if fromIndex {
-		changed = changedPaths("--cached", ref)
-	} else {
-		changed = changedPaths("HEAD", ref)
+		from, fix = "--cached", "Stage them too, so they are committed, or commit or stash them with raw git. Then run this again."
 	}
-	hit := pathsIn(changed, dirty)
+	hit, ok := a.editsInTheWay(edited, from, ref)
+	if !ok {
+		return refusalBlock("Couldn't tell whether '"+a.checkoutDisp(target)+"' would overwrite edits here, so nothing was done.", [][]string{
+			noteLines("Why", "git couldn't compare the files here with '"+target+"'."),
+			noteLines("Fix", "'git diff --stat "+from+" "+ref+"' says what is wrong. Run this again once that works."),
+		}, nil)
+	}
 	if len(hit) == 0 {
 		return nil
 	}
-	fix := "Commit or stash those files with raw git, then run this again."
-	if fromIndex {
-		fix = "Stage them too, so they are committed, or commit or stash them with raw git. Then run this again."
-	}
-	return stagedRefusal(a.checkoutDisp(target), "Those files are different on '"+target+"', and they have edits that --staged leaves in the tree:", hit, fix)
+	return stagedRefusal(a.checkoutDisp(target), "Those files are different on '"+target+"', or in the way of a file there, and they have edits that --staged leaves in the tree:", hit, fix)
 }
 
 func stagedRefusal(step, why string, files []string, fix string) error {
@@ -260,7 +281,7 @@ func stagedRefusal(step, why string, files []string, fix string) error {
 		}
 		whyLines = append(whyLines, "  "+path)
 	}
-	return refusalBlock("'"+step+"' would overwrite edits here, so git would refuse it.", [][]string{
+	return refusalBlock("'"+step+"' would overwrite edits here.", [][]string{
 		noteLines("Why", whyLines...),
 		noteLines("Kept", "Nothing was done."),
 		noteLines("Fix", fix),
@@ -269,10 +290,6 @@ func stagedRefusal(step, why string, files []string, fix string) error {
 
 // previewSplit lists, under the commit step, what goes in and what stays.
 func (a *app) previewSplit() {
-	if a.split == nil {
-		split := readTreeSplit()
-		a.split = &split
-	}
 	if len(a.split.staged) == 0 {
 		a.out.clean(planPad + "  nothing is staged, so nothing is committed")
 	} else {
