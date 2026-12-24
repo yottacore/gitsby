@@ -37,12 +37,10 @@ var prNumRE = regexp.MustCompile(`^[0-9]+$`)
 // hashRE is a full commit id, SHA-1 or SHA-256, so a field read from tea goes to git as nothing but one.
 var hashRE = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 
-// sortPr validates pr's own arguments - before the repo gate, same as the
-// scripts: a malformed pr call is wrong anywhere, in a repo or not.
+// sortPr validates pr's own arguments - before the repo gate, same as the scripts: a malformed pr call is wrong anywhere, in a repo or not.
 func (a *app) sortPr() error {
-	// Shape only. Which tool answers waits for the host, which isn't known until we're
-	// in a repo with a remote.
-	switch strings.ToLower(a.cmd.arg) {
+	// Shape only. Which tool answers waits for the host, which isn't known until we're in a repo with a remote.
+	switch a.cmd.arg {
 	case "ok":
 		a.pr.sub, a.pr.num = "ok", a.cmd.arg2
 		if !prNumRE.MatchString(a.pr.num) {

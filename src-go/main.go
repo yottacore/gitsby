@@ -14,7 +14,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"time"
 
@@ -55,13 +54,11 @@ func main() {
 	}
 }
 
-// borrowedName refuses to run as a link or copy named for a tool 'raw' fronts.
-// As 'gh' it would answer every bare gh call with "Unknown command", and acting
-// as the tool instead is one more way in, which nothing needs.
+// borrowedName refuses to run as a link or copy named for a tool 'raw' fronts. As 'gh' it would answer every bare gh call with "Unknown command", and acting as the tool instead is one more way in, which nothing needs.
 func borrowedName(argv0 string) error {
 	base := filepath.Base(argv0)
 	name := strings.TrimSuffix(strings.ToLower(base), ".exe")
-	if slices.Contains(rawTools, name) || name == "tea-cli" {
+	if isRawTool(name) {
 		return usagef("Started as '%s', which is the name of a tool '%s' runs. Rename or remove that link or copy, and run %s by its own name.", base, pasteLine(runtime.GOOS, meName+" raw", name), meName)
 	}
 	return nil

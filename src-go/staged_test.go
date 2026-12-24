@@ -29,15 +29,18 @@ func TestParseArgsStaged(t *testing.T) { // [ddht8]
 	}
 }
 
-// Every command that would commit the whole tree anyway refuses it, rather than
-// sweeping in the edits it was typed to keep out.
-// pr create and release refused it until 2026-10-05, and take it since.
+// Every command that would commit the whole tree anyway refuses it, rather than sweeping in the edits it was typed to keep out. pr create and release refused it until 2026-10-05, and take it since.
 func TestStagedRefusedElsewhere(t *testing.T) { // [ddht9]
 	staged := options{staged: true, typed: map[string]bool{"--staged": true}}
 	for _, cmd := range []command{{name: "pullcom"}, {name: "sync"}, {name: "br-create"}, {name: "br-hotfix"}, {name: "br-switch"}, {name: "br-merge"},
-		{name: "release"}, {name: "pr", arg: "create"}, {name: "pr", arg: "new"}, {name: "pr", arg: "Create"}} {
+		{name: "release"}, {name: "pr", arg: "create"}} {
 		if err := checkOptionsUsed(typedName(cmd), staged); err != nil {
 			t.Errorf("%s %s refused: %v", cmd.name, cmd.arg, err)
+		}
+	}
+	for _, sub := range []string{"new", "Create"} {
+		if err := settleChecked("pr", sub, "--staged"); err != nil {
+			t.Errorf("pr %s refused: %v", sub, err)
 		}
 	}
 	for _, cmd := range []command{{name: "pr"}, {name: "pr", arg: "ok", arg2: "7"}, {name: "pr", arg: "7"}, {name: "repo-create"}, {name: "repo-connect"},
