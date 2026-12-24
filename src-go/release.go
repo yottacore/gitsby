@@ -96,11 +96,7 @@ func nextReleaseTag(latest string) (tag string, bumped bool) {
 	return "v" + ver, bumped
 }
 
-// newestReleaseTag picks the tag to count on from tags git sorted newest first.
-// A tag with no 'v' counts only as a whole X.Y.Z, so a date or a build number
-// can't restart the numbering. Every tag goes through tagNewer rather than taking
-// git's first: git ranks v3.0.0.rc1 above v3.0.0, and a versionsort.suffix of '.'
-// would put v1.2 above v1.2.1. A tie keeps git's order, so rc.2 beats rc.1.
+// newestReleaseTag picks the tag to count on from tags git sorted newest first. A tag with no 'v' counts only as a whole X.Y.Z, so a date or a build number can't restart the numbering. Every tag goes through tagNewer rather than taking git's first: git ranks v3.0.0.rc1 above v3.0.0, and a versionsort.suffix of '.' would put v1.2 above v1.2.1. A tie keeps git's order, so rc.2 beats rc.1.
 func newestReleaseTag(sorted []string) string {
 	newest := ""
 	for _, tag := range sorted {
@@ -176,8 +172,7 @@ func (a *app) releasePreflight() error {
 			return usagef("Tag '%s' already exists.", have)
 		}
 	}
-	// An invented version on a target that gains nothing cuts a tag for no release, and
-	// a re-run cuts another. Fails open.
+	// An invented version on a target that gains nothing cuts a tag for no release, and a re-run cuts another. Fails open.
 	if !a.rel.bumped || a.parksIntoRelease() {
 		return nil
 	}
@@ -187,24 +182,21 @@ func (a *app) releasePreflight() error {
 	if !a.branchExistsLocal(relMain) {
 		relTarget = "refs/remotes/origin/" + relMain
 	}
-	// The local branch is what gets tagged and pushed, so it is what "nothing new"
-	// is about. Stand down if origin has commits we don't: the pull would bring
-	// them in.
+	// The local branch is what gets tagged and pushed, so it is what "nothing new" is about. Stand down if origin has commits we don't: the pull would bring them in.
 	if a.branchExistsLocal(relMain) && a.branchExistsRemote(relMain) {
 		if !runOK("git", "merge-base", "--is-ancestor", "refs/remotes/origin/"+relMain, relTarget) {
 			return nil
 		}
 	}
-	// Both copies of dev, since the release merges the local one after pulling
-	// origin's. Work parked on dev was counted above, but from another branch a local
-	// dev ahead of origin's is only seen here.
+	// Both copies of dev, since the release merges the local one after pulling origin's. Work parked on dev was counted above, but from another branch a local dev ahead of origin's is only seen here.
 	if a.branchExistsRemote("dev") && !runOK("git", "merge-base", "--is-ancestor", "refs/remotes/origin/dev", relTarget) {
 		return nil
 	}
 	if a.branchExistsLocal("dev") && !runOK("git", "merge-base", "--is-ancestor", "refs/heads/dev", relTarget) {
 		return nil
 	}
-	if relExisting := runOut("git", "describe", "--exact-match", "--tags", relTarget); relExisting != "" {
+	// Only a tag the numbering counts, since any other on the tip says nothing about a release.
+	if relExisting := newestReleaseTag(releaseTags("--points-at", relTarget)); relExisting != "" {
 		a.out.status("Nothing new to release since " + relExisting + ".")
 		a.out.clean("  If that tag never reached origin, push it:")
 		a.out.clean("    " + pasteLine(runtime.GOOS, "git push origin tag", relExisting))

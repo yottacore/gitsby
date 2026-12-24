@@ -10,6 +10,7 @@
 package main
 
 import (
+	"errors"
 	"os/exec"
 	"testing"
 
@@ -197,5 +198,32 @@ func TestReleaseGuardBesideSameNamedTags(t *testing.T) { // [ddgc1]
 				t.Errorf("releasePreflight() with unreleased work = %v, want nil", err)
 			}
 		})
+	}
+}
+
+// Only a tag the numbering counts says the tip is out. Any other tag there, such as one for a demo, is no reason to refuse the work since the last release.
+func TestReleaseGuardCountsReleaseTags(t *testing.T) { // [dh1gc]
+	_, clone := gittest.Repo(t)
+	gittest.Git(t, clone, "tag", "-a", "v1.0.0", "-m", "v1.0.0")
+	gittest.Git(t, clone, "commit", "-q", "--allow-empty", "-m", "unreleased")
+	gittest.Git(t, clone, "tag", "demo")
+	gittest.Git(t, clone, "push", "-q", "--tags", "origin", "refs/heads/main")
+	gittest.Git(t, clone, "remote", "set-head", "origin", "main")
+	t.Chdir(clone)
+	preflight := func() (string, error) {
+		p, out, _ := testPrinter()
+		a := newApp(p)
+		if err := a.resolveRelease(); err != nil {
+			t.Fatal(err)
+		}
+		err := a.releasePreflight()
+		return out.String(), err
+	}
+	if out, err := preflight(); err != nil {
+		t.Errorf("with only 'demo' on the tip, releasePreflight() = %v, want nil: %s", err, out)
+	}
+	gittest.Git(t, clone, "tag", "-a", "v1.0.1", "-m", "v1.0.1")
+	if _, err := preflight(); !errors.Is(err, errDone) {
+		t.Errorf("with v1.0.1 on the tip too, releasePreflight() = %v, want errDone", err)
 	}
 }
