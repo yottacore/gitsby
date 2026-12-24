@@ -75,11 +75,11 @@ func readingsDiffer(was, now []heldValue) int {
 			first = line
 		}
 	}
-	byPath := map[string]heldValue{}
+	byPath := make(map[string]heldValue, len(now))
 	for _, h := range now {
 		byPath[h.path] = h
 	}
-	seen := map[string]bool{}
+	seen := make(map[string]bool, len(was))
 	for _, h := range was {
 		seen[h.path] = true
 		if got, ok := byPath[h.path]; !ok || got.value != h.value {
@@ -179,6 +179,16 @@ func reading2x(text string) ([]heldValue, int) {
 
 // read2x is reading2x with why the copy can't follow a line, and the lines 2.x bound a name or an item from.
 func read2x(text string) ([]heldValue, kept2x, map[int]bool) {
+	nodes, bound, cant := parse2x(text)
+	if cant.line > 0 {
+		return nil, cant, bound
+	}
+	out, cant := values2x(nodes)
+	return out, cant, bound
+}
+
+// parse2x builds the nodes of a 2.x file, the root first. bound has the lines above one it can't follow, since keptLine reads them.
+func parse2x(text string) ([]node2x, map[int]bool, kept2x) {
 	text = strings.TrimPrefix(text, utf8BOM)
 	bound := map[int]bool{}
 	nodes := []node2x{{parent: -1}}
@@ -224,7 +234,7 @@ func read2x(text string) ([]heldValue, kept2x, map[int]bool) {
 		switch {
 		case rest == "" || rest[0] == '#':
 		case fence2x(rest):
-			return nil, kept2x{line: n, why: keepFence}, bound
+			return nil, bound, kept2x{line: n, why: keepFence}
 		case rest[0] == '*':
 			// '*' with no space after it is a malformed line 2.x kept as a comment.
 			if len(rest) < 2 || (rest[1] != ' ' && rest[1] != '\t') {
@@ -263,10 +273,10 @@ func read2x(text string) ([]heldValue, kept2x, map[int]bool) {
 				continue
 			}
 			if state != keyOK {
-				return nil, kept2x{line: n, why: keep2x(state)}, bound
+				return nil, bound, kept2x{line: n, why: keep2x(state)}
 			}
 			if fence2x(value) {
-				return nil, kept2x{line: n, why: keepFence}, bound
+				return nil, bound, kept2x{line: n, why: keepFence}
 			}
 			bound[n] = true
 			els := cell2x(value)
@@ -281,7 +291,12 @@ func read2x(text string) ([]heldValue, kept2x, map[int]bool) {
 			stack = append(stack, level{indent, node})
 		}
 	}
-	var out []heldValue
+	return nodes, bound, kept2x{}
+}
+
+// values2x is what each node reads, or the first one that keeps the file.
+func values2x(nodes []node2x) ([]heldValue, kept2x) {
+	out := make([]heldValue, 0, len(nodes))
 	var walk func(node int, prefix string) kept2x
 	walk = func(node int, prefix string) kept2x {
 		count := map[string]int{}
@@ -316,9 +331,9 @@ func read2x(text string) ([]heldValue, kept2x, map[int]bool) {
 		return kept2x{}
 	}
 	if bad := walk(0, ""); bad.line > 0 {
-		return nil, bad, bound
+		return nil, bad
 	}
-	return out, kept2x{}, bound
+	return out, kept2x{}
 }
 
 // scanKey2x's states. The ones the copy can't follow are keep2x's own values, so the reason goes straight to the Fix.

@@ -48,6 +48,22 @@ func TestPullArgsFor(t *testing.T) { // [ddf65]
 	}
 }
 
+// setConfig sets git config in dir for one case. What was there before comes back when the case ends, so nothing it sets reaches the next one.
+func setConfig(t *testing.T, dir string, kvs [][2]string) {
+	t.Helper()
+	for _, kv := range kvs {
+		get := exec.Command("git", "config", "--local", "--get", kv[0]) // #nosec G204 -- git, with the test's own key
+		get.Dir = dir
+		was, err := get.Output()
+		back := []string{"config", kv[0], strings.TrimSuffix(string(was), "\n")}
+		if err != nil {
+			back = []string{"config", "--unset", kv[0]}
+		}
+		gittest.Git(t, dir, "config", kv[0], kv[1])
+		t.Cleanup(func() { gittest.Git(t, dir, back...) })
+	}
+}
+
 // pushArgs is the step's push as git's arguments.
 func (a *app) pushArgs() ([]string, error) {
 	p, err := a.stepPush()
@@ -57,9 +73,7 @@ func (a *app) pushArgs() ([]string, error) {
 	return p.args(), nil
 }
 
-// The push names the branch and where it goes, read the way a bare push would
-// read it, so no push.default or push refspec can add another branch to it. A nil
-// want is a push git would refuse.
+// The push names the branch and where it goes, read the way a bare push would read it, so no push.default or push refspec can add another branch to it. A nil want is a push git would refuse.
 func TestPushArgs(t *testing.T) { // [df52f]
 	origin, clone := gittest.Repo(t)
 	gittest.Git(t, clone, "checkout", "-q", "-b", "feat")
@@ -99,15 +113,9 @@ func TestPushArgs(t *testing.T) { // [df52f]
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			gittest.Git(t, clone, "checkout", "-q", tc.branch)
-			for _, kv := range tc.config {
-				gittest.Git(t, clone, "config", kv[0], kv[1])
-			}
+			setConfig(t, clone, tc.config)
 			a := newApp(newPrinter())
 			got, err := a.pushArgs()
-			for _, kv := range tc.config {
-				gittest.Git(t, clone, "config", "--unset", kv[0])
-			}
-			gittest.Git(t, clone, "config", "branch.feat.merge", "refs/heads/feat")
 			if !slices.Equal(got, tc.want) || (err != nil) != (tc.want == nil) {
 				t.Errorf("pushArgs() = %q, %v, want %q", got, err, tc.want)
 			}
@@ -115,9 +123,42 @@ func TestPushArgs(t *testing.T) { // [df52f]
 	}
 }
 
-// After a step dropped branchRefs, the push step reads the local branches' push
-// fields alone, and gets what branchRefs has for them, so the push is the same
-// either way. The whole query isn't run for it.
+// Each guard before the plan, the plan and the prompt build the pushes again, and on a branch tracking one of another name each build asked for push.default. Counted from git's own trace. The last one set wins, as it does for git.
+func TestPushDefaultAskedOnce(t *testing.T) { // [dh192]
+	_, clone := gittest.Repo(t)
+	gittest.Git(t, clone, "checkout", "-q", "-b", "feat")
+	gittest.Git(t, clone, "push", "-q", "origin", "feat:up")
+	gittest.Git(t, clone, "branch", "-q", "--set-upstream-to", "origin/up")
+	gittest.Git(t, clone, "config", "push.default", "simple")
+	gittest.Git(t, clone, "config", "--add", "push.default", "upstream")
+	trace := filepath.Join(t.TempDir(), "trace")
+	t.Chdir(clone)
+	a := newApp(newPrinter())
+	a.cmd.name = "sync"
+	t.Setenv("GIT_TRACE", trace)
+	pushes := a.plannedPushes()
+	a.directPush()
+	line := a.pushLine("park", "feat")
+	t.Setenv("GIT_TRACE", "0")
+	if len(pushes) != 1 || line != "git push (branch 'feat', to 'up') *" {
+		t.Errorf("plannedPushes() = %+v, pushLine() = %q, want one push to 'up'", pushes, line)
+	}
+	calls, err := os.ReadFile(trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	for _, call := range strings.Split(string(calls), "\n") {
+		if strings.Contains(strings.ReplaceAll(call, "\\", ""), "push.default") {
+			asked++
+		}
+	}
+	if asked != 1 {
+		t.Errorf("push.default asked %d times, want 1:\n%s", asked, calls)
+	}
+}
+
+// After a step dropped branchRefs, the push step reads the local branches' push fields alone, and gets what branchRefs has for them, so the push is the same either way. The whole query isn't run for it.
 func TestPushStepRefs(t *testing.T) { // [dfr1g]
 	origin, clone := gittest.Repo(t)
 	gittest.Git(t, clone, "checkout", "-q", "-b", "feat")
@@ -147,9 +188,7 @@ func TestPushStepRefs(t *testing.T) { // [dfr1g]
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			gittest.Git(t, clone, "checkout", "-q", tc.branch)
-			for _, kv := range tc.config {
-				gittest.Git(t, clone, "config", kv[0], kv[1])
-			}
+			setConfig(t, clone, tc.config)
 			step := newApp(newPrinter())
 			refs := step.stepPushRefs()
 			stepArgs, stepErr := step.pushArgs()
@@ -157,10 +196,6 @@ func TestPushStepRefs(t *testing.T) { // [dfr1g]
 			plan := newApp(newPrinter())
 			whole := plan.branchRefs()
 			planArgs, planErr := plan.pushArgs()
-			for _, kv := range tc.config {
-				gittest.Git(t, clone, "config", "--unset", kv[0])
-			}
-			gittest.Git(t, clone, "config", "branch.feat.remote", "origin")
 			if stepRan {
 				t.Errorf("the push step ran the whole branchRefs query")
 			}
@@ -179,10 +214,7 @@ func TestPushStepRefs(t *testing.T) { // [dfr1g]
 	}
 }
 
-// The plan's push line names where the step sends it: the remote when it isn't
-// origin, and the branch when it isn't the current one's name. Checked against the
-// step's own arguments, so the two can't drift. An empty want is a push git would
-// refuse, which names only the branch, since nothing goes.
+// The plan's push line names where the step sends it: the remote when it isn't origin, and the branch when it isn't the current one's name. Checked against the step's own arguments, so the two can't drift. An empty want is a push git would refuse, which names only the branch, since nothing goes.
 func TestPlannedPushDisp(t *testing.T) { // [dfk0y]
 	origin, clone := gittest.Repo(t)
 	gittest.Git(t, clone, "checkout", "-q", "-b", "feat")
@@ -212,17 +244,10 @@ func TestPlannedPushDisp(t *testing.T) { // [dfk0y]
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			gittest.Git(t, clone, "checkout", "-q", tc.branch)
-			for _, kv := range tc.config {
-				gittest.Git(t, clone, "config", kv[0], kv[1])
-			}
+			setConfig(t, clone, tc.config)
 			a := newApp(newPrinter())
 			p := a.currentPush("park")
 			args, err := a.pushArgs()
-			for _, kv := range tc.config {
-				gittest.Git(t, clone, "config", "--unset", kv[0])
-			}
-			gittest.Git(t, clone, "config", "branch.feat.remote", "origin")
-			gittest.Git(t, clone, "config", "branch.feat.merge", "refs/heads/feat")
 			if tc.want == "" {
 				// preflight refused what it could, so the step's refusal comes after a
 				// commit, a merge or a tag.
@@ -253,11 +278,34 @@ func TestPlannedPushDisp(t *testing.T) { // [dfk0y]
 	}
 }
 
-// Every mutating command that pushes lists its pushes in plannedPushes, which the
-// guards before the plan read. One left out commits and then has git refuse the
-// push, as release and repo connect did. noPush is the rest, so a new command
-// fails here until it's put on one side. pr ok pushes only dev's back-merge, which
-// TestOtherBranchPushes covers.
+// settleArgs reads a command line as main does, up to the command it runs, and stops at the first step that refuses it.
+func settleArgs(argv ...string) (command, options, error) {
+	opt, cmd, _, err := parseArgs(argv)
+	if err != nil {
+		return cmd, opt, err
+	}
+	if cmd, err = collapseCommand(cmd); err != nil {
+		return cmd, opt, err
+	}
+	cmd, err = sortCommand(cmd, &opt)
+	return cmd, opt, err
+}
+
+// settleUsage is the command a usages entry runs with the fewest words it takes, and whether any did. With a transport repo url mutates, so a list that mutates wins over a shorter one.
+func settleUsage(u cmdUsage) (cmd command, settled bool) {
+	for _, tail := range [][]string{nil, {"ssh"}, {"x", "y"}, {"x", "y", "z"}} {
+		got, _, err := settleArgs(append(strings.Fields(u.cmd), tail...)...)
+		if err == nil && (!settled || got.mutating) {
+			cmd, settled = got, true
+		}
+		if settled && cmd.mutating {
+			break
+		}
+	}
+	return cmd, settled
+}
+
+// Every mutating command that pushes lists its pushes in plannedPushes, which the guards before the plan read. One left out commits and then has git refuse the push, as release and repo connect did. noPush is the rest, so a new command fails here until it's put on one side. pr ok pushes only dev's back-merge, which TestOtherBranchPushes covers.
 func TestPlannedPushesEveryCommand(t *testing.T) { // [dfk0z]
 	_, clone := gittest.Repo(t)
 	gittest.Git(t, clone, "checkout", "-q", "-b", "feat")
@@ -270,22 +318,7 @@ func TestPlannedPushesEveryCommand(t *testing.T) { // [dfk0z]
 		if u.cmd == "raw" {
 			continue
 		}
-		var cmd command
-		settled := false
-		for _, tail := range [][]string{nil, {"ssh"}, {"x", "y"}, {"x", "y", "z"}} {
-			opt, got, _, err := parseArgs(append(strings.Fields(u.cmd), tail...))
-			if err == nil {
-				if got, err = collapseCommand(got); err == nil {
-					got, err = sortCommand(got, &opt)
-				}
-			}
-			if err == nil && (!settled || got.mutating) {
-				cmd, settled = got, true
-			}
-			if settled && cmd.mutating {
-				break
-			}
-		}
+		cmd, settled := settleUsage(u)
 		if !settled || !cmd.mutating {
 			continue
 		}
@@ -380,17 +413,12 @@ func TestOtherBranchPushes(t *testing.T) { // [dfq6b]
 				gittest.Git(t, clone, "branch", "-q", "--track", "dev", "origin/dev")
 			}
 			gittest.Git(t, clone, "checkout", "-q", tc.from)
-			for _, kv := range tc.config {
-				gittest.Git(t, clone, "config", kv[0], kv[1])
-			}
 			t.Cleanup(func() {
 				gittest.Git(t, clone, "checkout", "-q", "feat")
-				for _, kv := range tc.config {
-					gittest.Git(t, clone, "config", "--unset", kv[0])
-				}
-				gittest.Git(t, clone, "config", "branch.main.merge", "refs/heads/main")
 				gittest.Git(t, clone, "branch", "-q", "-D", "dev")
 			})
+			// After the cleanup above, so it's undone first: deleting dev takes branch.dev.* with it.
+			setConfig(t, clone, tc.config)
 			a := newApp(newPrinter())
 			a.cmd.name, a.pr.sub = tc.cmd, tc.sub
 			if tc.sub == "ok" {
@@ -508,21 +536,11 @@ func TestPushElsewhere(t *testing.T) { // [dg50m]
 					continue
 				}
 				t.Run(sc.name+", "+p.kind+" of "+p.branch+", "+way.name, func(t *testing.T) {
-					config := way.config(p.branch)
-					for _, kv := range config {
-						gittest.Git(t, clone, "config", kv[0], kv[1])
-					}
+					setConfig(t, clone, way.config(p.branch))
 					a := newRun(sc.from, sc.cmd, sc.sub, sc.arg)
 					pushes := a.plannedPushes()
 					err := refusal(a)
 					gittest.Git(t, clone, "checkout", "-q", "feat")
-					for _, kv := range config {
-						if strings.HasSuffix(kv[0], ".remote") {
-							gittest.Git(t, clone, "config", kv[0], "origin")
-						} else {
-							gittest.Git(t, clone, "config", "--unset", kv[0])
-						}
-					}
 					leaves, pointed := false, false
 					for _, q := range pushes {
 						elsewhere := q.remote != "origin" && !q.first
@@ -621,16 +639,9 @@ func TestPrCreateHead(t *testing.T) { // [dfh76]
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			gittest.Git(t, clone, "checkout", "-q", tc.branch)
-			for _, kv := range tc.config {
-				gittest.Git(t, clone, "config", kv[0], kv[1])
-			}
+			setConfig(t, clone, tc.config)
 			a := newApp(newPrinter())
 			got, err := a.prCreateHead(tc.branch)
-			for _, kv := range tc.config {
-				gittest.Git(t, clone, "config", "--unset", kv[0])
-			}
-			gittest.Git(t, clone, "config", "branch.feat.remote", "origin")
-			gittest.Git(t, clone, "config", "branch.feat.merge", "refs/heads/feat")
 			if got != tc.want || (err != nil) != (tc.want == "") {
 				t.Errorf("prCreateHead() = %q, %v, want %q", got, err, tc.want)
 			}
@@ -728,18 +739,11 @@ func TestMergeHead(t *testing.T) { // [dfhg7]
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			for _, kv := range tc.config {
-				gittest.Git(t, clone, "config", kv[0], kv[1])
-			}
+			setConfig(t, clone, tc.config)
 			a := newApp(newPrinter())
 			a.cmd.name = "br-merge"
 			got, err := a.parkHead("feat")
 			head := a.mergeHead()
-			for _, kv := range tc.config {
-				gittest.Git(t, clone, "config", "--unset", kv[0])
-			}
-			gittest.Git(t, clone, "config", "branch.feat.remote", "origin")
-			gittest.Git(t, clone, "config", "branch.feat.merge", "refs/heads/feat")
 			if got != tc.want || (err != nil) != (tc.refusal != "") || (err != nil && !strings.Contains(err.Error(), tc.refusal)) {
 				t.Errorf("parkHead() = %q, %v, want %q, %q", got, err, tc.want, tc.refusal)
 			}
@@ -886,6 +890,44 @@ func TestTreeDirtyStatusFails(t *testing.T) { // [dg3k4]
 	a = newApp(newPrinter())
 	if !a.treeDirty() || !a.commitPending() {
 		t.Errorf("with git status failing: treeDirty() = %v, commitPending() = %v, want both true", a.treeDirty(), a.commitPending())
+	}
+}
+
+// A git diff that fails gave no output either, which read as no conflicts, so add staged the markers and marked the file resolved.
+func TestConflictCheckFails(t *testing.T) { // [dh191]
+	_, clone := gittest.Repo(t)
+	file := filepath.Join(clone, "f.txt")
+	write := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("base\n")
+	gittest.Git(t, clone, "add", "f.txt")
+	gittest.Git(t, clone, "commit", "-q", "-m", "base")
+	t.Chdir(clone)
+	a := newApp(newPrinter())
+	a.cmd.name, a.opt.message = "sync", "m"
+	if err := a.cmdCommit(); err != nil {
+		t.Errorf("cmdCommit() on a clean tree = %v, want no refusal", err)
+	}
+
+	write("mine\n")
+	gittest.Git(t, clone, "stash", "-q")
+	write("theirs\n")
+	gittest.Git(t, clone, "commit", "-q", "-m", "theirs", "f.txt")
+	pop := exec.Command("git", "stash", "pop", "-q")
+	pop.Dir = clone
+	if pop.Run() == nil {
+		t.Fatal("the stash pop didn't conflict")
+	}
+	gittest.Git(t, clone, "config", "diff.orderFile", filepath.Join(clone, "missing"))
+	if err := a.cmdCommit(); err == nil || !strings.Contains(err.Error(), "Couldn't check for unresolved conflicts") || !strings.Contains(err.Error(), "'gitsby sync'") {
+		t.Errorf("cmdCommit() with git diff failing = %v, want a refusal that names the check and the command", err)
+	}
+	if gittest.Git(t, clone, "ls-files", "--unmerged") == "" {
+		t.Error("cmdCommit staged the conflicted file")
 	}
 }
 
@@ -1397,9 +1439,7 @@ func TestPendingOpNamed(t *testing.T) { // [dfh53]
 	}
 }
 
-// Every mutating command refuses over a stopped operation, but for the few named
-// as never committing, pulling, switching or merging here. repo create and connect
-// commit the tree first, and finished a resolved merge or am under gitsby's message.
+// Every mutating command refuses over a stopped operation, but for the few named as never committing, pulling, switching or merging here. repo create and connect commit the tree first, and finished a resolved merge or am under gitsby's message.
 func TestPendingOpEveryCommitter(t *testing.T) { // [dfjzg]
 	_, clone := gittest.Repo(t)
 	gittest.Git(t, clone, "checkout", "-q", "-b", "side")
@@ -1416,23 +1456,7 @@ func TestPendingOpEveryCommitter(t *testing.T) { // [dfjzg]
 		if u.cmd == "raw" {
 			continue // handed to the tool before any of this runs
 		}
-		// The fewest words each takes, and with a transport repo url mutates.
-		var cmd command
-		settled := false
-		for _, tail := range [][]string{nil, {"ssh"}, {"x", "y"}, {"x", "y", "z"}} {
-			opt, got, _, err := parseArgs(append(strings.Fields(u.cmd), tail...))
-			if err == nil {
-				if got, err = collapseCommand(got); err == nil {
-					got, err = sortCommand(got, &opt)
-				}
-			}
-			if err == nil && (!settled || got.mutating) {
-				cmd, settled = got, true
-			}
-			if settled && cmd.mutating {
-				break
-			}
-		}
+		cmd, settled := settleUsage(u)
 		if !settled {
 			t.Fatalf("%s: no argument list settles", u.cmd)
 		}
@@ -1463,25 +1487,8 @@ func TestPendingOpEveryCommitter(t *testing.T) { // [dfjzg]
 	}
 }
 
-// A stop's advice names the command that ran, and reads back as that command, for
-// every one that commits or pulls. --staged stays, since a rerun without it commits
-// the whole tree. cmdCommit used to name pullcom for all of them,
-// which commits but doesn't push, switch or open the PR.
+// A stop's advice names the command that ran, and reads back as that command, for every one that commits or pulls. --staged stays, since a rerun without it commits the whole tree. cmdCommit used to name pullcom for all of them, which commits but doesn't push, switch or open the PR.
 func TestRerunNamesTheCommand(t *testing.T) { // [dfhh2]
-	settle := func(argv ...string) (command, options) {
-		t.Helper()
-		opt, cmd, _, err := parseArgs(argv)
-		if err == nil {
-			cmd, err = collapseCommand(cmd)
-		}
-		if err == nil {
-			cmd, err = sortCommand(cmd, &opt)
-		}
-		if err != nil {
-			t.Fatalf("%v: %v", argv, err)
-		}
-		return cmd, opt
-	}
 	for _, tc := range []struct {
 		argv []string
 		want string
@@ -1508,13 +1515,19 @@ func TestRerunNamesTheCommand(t *testing.T) { // [dfhh2]
 		{[]string{"repo", "connect", "o/n"}, "repo connect o/n"},
 		{[]string{"repo", "create", "o/n"}, "repo create o/n"},
 	} {
-		cmd, opt := settle(tc.argv...)
+		cmd, opt, err := settleArgs(tc.argv...)
+		if err != nil {
+			t.Fatalf("%v: %v", tc.argv, err)
+		}
 		got := (&app{cmd: cmd, opt: opt}).rerunText()
 		if got != meName+" "+tc.want {
 			t.Errorf("%v: rerun is %q, want %q", tc.argv, got, meName+" "+tc.want)
 			continue
 		}
-		back, backOpt := settle(strings.Fields(got)[1:]...)
+		back, backOpt, err := settleArgs(strings.Fields(got)[1:]...)
+		if err != nil {
+			t.Fatalf("%q: %v", got, err)
+		}
 		if back.name != cmd.name || backOpt.staged != opt.staged || (cmd.name != "pullcom" && cmd.name != "sync" && cmd.name != "br-merge" && back.arg != cmd.arg) {
 			t.Errorf("%v: %q reads back as %+v, not %+v", tc.argv, got, back, cmd)
 		}
@@ -1566,13 +1579,7 @@ func TestBehindFixNamesStaged(t *testing.T) { // [dfnav]
 		{"pullcom", "msg1"}, {"sync"}, {"br", "switch", "feat1"}, {"br", "create", "feat1"}, {"br", "hotfix", "hotfix/fix1"},
 		{"br", "merge"}, {"pr", "create", "title1"}, {"release", "v1.2.3"}, {"repo", "connect", "o/n"}, {"repo", "create", "o/n"},
 	} {
-		opt, cmd, _, err := parseArgs(argv)
-		if err == nil {
-			cmd, err = collapseCommand(cmd)
-		}
-		if err == nil {
-			cmd, err = sortCommand(cmd, &opt)
-		}
+		cmd, opt, err := settleArgs(argv...)
 		if err != nil {
 			t.Fatalf("%v: %v", argv, err)
 		}
@@ -1593,13 +1600,7 @@ func TestBehindFixNamesStaged(t *testing.T) { // [dfnav]
 			t.Errorf("%v: last line %q isn't a %s command", argv, last, meName)
 			continue
 		}
-		backOpt, back, _, err := parseArgs(words[1:])
-		if err == nil {
-			back, err = collapseCommand(back)
-		}
-		if err == nil {
-			back, err = sortCommand(back, &backOpt)
-		}
+		back, backOpt, err := settleArgs(words[1:]...)
 		if err == nil {
 			err = checkOptionsUsed(typedName(back), backOpt)
 		}

@@ -22,10 +22,7 @@ import (
 )
 
 func (a *app) cmdCommit() error {
-	// Never stage a conflicted tree. 'git add --all' marks a conflicted file
-	// resolved, so the markers themselves would be committed, and then pushed by
-	// sync. Ordinary use reaches this: a pull whose autostash reapply conflicts
-	// still exits 0, so nothing upstream of here notices.
+	// Never stage a conflicted tree. 'git add --all' marks a conflicted file resolved, so the markers themselves would be committed, and then pushed by sync. Ordinary use reaches this: a pull whose autostash reapply conflicts still exits 0, so nothing upstream of here notices.
 	if err := a.refuseConflicts("nothing was committed", a.rerunText()); err != nil {
 		return err
 	}
@@ -38,22 +35,13 @@ func (a *app) cmdCommit() error {
 		if err := a.step("git", "add", "--all"); err != nil {
 			return err
 		}
-		// The index, not status: a submodule with its own edits or untracked files
-		// shows in status, but add stages nothing for it, and the commit would fail.
+		// The index, not status: a submodule with its own edits or untracked files shows in status, but add stages nothing for it, and the commit would fail.
 		staged, differs := stagedRaw()
-		behind, gone := a.behindGitlinks(staged), a.goneSubmodules(addedGitlinks(staged))
-		if len(behind)+len(gone) > 0 {
-			// Shown as a step, though the plan can't list it, since it changes the index. The paths are from the top, and a pathspec is read from the folder git runs in, so from a subfolder it matched nothing and the commit took them (2026120313535821). -C rather than :(top), which GIT_LITERAL_PATHSPECS turns off.
-			if err := a.stepTop(append(append([]string{"--literal-pathspecs", "reset", "-q", "--"}, behind...), gone...)...); err != nil {
-				return err
-			}
-			if len(behind) > 0 {
-				files := a.topPaths(behind)
-				a.out.statusNotes("WARNING: A submodule is checked out behind the commit this branch records for it, so it was left out of the commit. A pull or switch leaves a submodule that way, and committing it would take the branch back to the older commit.", append(noteLines("File", files...), noteLines("Fix", a.behindFix(files)...)...))
-			}
-			if len(gone) > 0 {
-				a.out.statusNotes("WARNING: A folder holds a submodule this branch doesn't have, so it was left out of the commit. A pull or switch that drops a submodule leaves its folder, and committing it would put the submodule back with no .gitmodules entry.", append(noteLines("File", a.topPaths(gone)...), noteLines("Fix", a.goneFix()...)...))
-			}
+		left, err := a.leaveOutSubmodules(stagedGitlinks(staged))
+		if err != nil {
+			return err
+		}
+		if left {
 			differs = indexDiffers()
 		}
 		if !differs {
@@ -181,17 +169,18 @@ func (a *app) refusePendingOp() error {
 	}, nil)
 }
 
-// refuseConflicts stops on any unmerged path, and names the stash git kept.
-// stopped says what didn't happen, and rerun is the command to run once they're
-// settled.
+// refuseConflicts stops on any unmerged path, and names the stash git kept. stopped says what didn't happen, and rerun is the command to run once they're settled. A diff that failed isn't a clean one, or add would stage the markers.
 func (a *app) refuseConflicts(stopped, rerun string) error {
-	conflicted := runLines("git", diffArgs("--name-only", "--diff-filter=U")...)
-	if len(conflicted) == 0 {
+	out, ok := runOutOK("git", diffArgs("--name-only", "--diff-filter=U")...)
+	if !ok {
+		return usagef("Couldn't check for unresolved conflicts, since 'git diff' failed; %s. Run it to see why, then run '%s' again.", stopped, rerun)
+	}
+	if out == "" {
 		return nil
 	}
 	a.out.clean("")
 	a.out.status("Unresolved conflicts; " + stopped + ":")
-	a.showLines(conflicted)
+	a.showLines(splitLines(out))
 	if a.opt.staged { // nothing was stashed
 		return usagef("Resolve those, then run '%s' again.", rerun)
 	}
@@ -373,7 +362,7 @@ func (a *app) ownCommitsAhead() bool {
 	return a.hasUpstream() && runOut("git", "rev-list", "--first-parent", "--no-merges", "-n", "1", "@{u}..HEAD") != ""
 }
 
-// treeDirty: whether the commit has anything to take. A submodule's own edits and untracked files show in status but aren't this repo's to commit, so they don't count. A submodule moved to another commit still does, unless the commit would leave it out as behind (behindGitlinks), which costs a spawn only when one has moved. Neither does the folder of a submodule this branch doesn't have, or a folder holding only such (goneFolder), which costs a spawn only when a repo that has had a submodule has an untracked folder. Untracked files are asked for by name, since status.showUntrackedFiles=no hides them from status but not from add.
+// treeDirty: whether the commit has anything to take. A submodule's own edits and untracked files show in status but aren't this repo's to commit, so they don't count. A submodule moved to another commit still does, unless the commit would leave it out as behind (leaveOutSubmodules), which costs a spawn only when one has moved. Neither does the folder of a submodule this branch doesn't have, or a folder holding only such (goneFolder), which costs a spawn only when a repo that has had a submodule has an untracked folder. Untracked files are asked for by name, since status.showUntrackedFiles=no hides them from status but not from add.
 func (a *app) treeDirty() bool {
 	// v2 paths follow status.relativePaths, unlike v1's, and gitlinkBehind wants them
 	// from the top.
@@ -429,8 +418,7 @@ func (a *app) goneFolder(path string) bool {
 	return len(folders) > 0 && len(a.goneSubmodules(folders)) == len(folders)
 }
 
-// gitlinkBehind: the submodule at path, from the top, is checked out on an ancestor
-// of recorded, or doesn't have recorded at all. See behindGitlinks.
+// gitlinkBehind: the submodule at path, from the top, is checked out on an ancestor of recorded, or doesn't have recorded at all. See leaveOutSubmodules.
 func (a *app) gitlinkBehind(path, checkedOut, recorded string) bool {
 	dir := filepath.Join(a.workTop, path)
 	rc := exitCode(otherGit(dir, "merge-base", "--is-ancestor", checkedOut, recorded).Run())
@@ -468,40 +456,53 @@ func stagedRaw() (string, bool) {
 	return out, !ok || out != ""
 }
 
-// behindGitlinks are the staged submodule moves that go back: the submodule is
-// checked out on an ancestor of the commit HEAD records for it. A pull or switch
-// moves the gitlink but not the submodule's checkout, so add --all stages the old
-// commit, and the commit undid origin's bump (2026112112175066). A submodule that
-// doesn't have the recorded commit counts too: work built on that commit would
-// contain it, so this is a bump whose submodule fetch failed. A move forward or
-// sideways is the user's, and is staged as before.
-func (a *app) behindGitlinks(raw string) []string {
+// gitlinkMove is one submodule entry the index changes: its path from the top, and the commits HEAD and the index have for it. added is one HEAD doesn't have.
+type gitlinkMove struct {
+	path, from, to string
+	added          bool
+}
+
+// stagedGitlinks are the submodules in stagedRaw's text that the index moves or adds.
+func stagedGitlinks(raw string) []gitlinkMove {
 	fields := strings.Split(raw, "\x00")
-	var behind []string
+	var moves []gitlinkMove
 	for i := 0; i+1 < len(fields); i += 2 {
 		// ":<old mode> <new mode> <old sha> <new sha> <status>", then the path.
 		meta := strings.Fields(fields[i])
-		if len(meta) != 5 || meta[0] != ":160000" || meta[1] != "160000" {
+		if len(meta) != 5 || meta[1] != "160000" || (meta[0] != ":160000" && meta[0] != ":000000") {
 			continue
 		}
-		if recorded, checkedOut, path := meta[2], meta[3], fields[i+1]; a.gitlinkBehind(path, checkedOut, recorded) {
-			behind = append(behind, path)
-		}
+		moves = append(moves, gitlinkMove{path: fields[i+1], from: meta[2], to: meta[3], added: meta[0] == ":000000"})
 	}
-	return behind
+	return moves
 }
 
-// addedGitlinks are the paths of the gitlinks the index has and HEAD doesn't, in
-// stagedRaw's text.
-func addedGitlinks(raw string) []string {
-	fields := strings.Split(raw, "\x00")
-	var added []string
-	for i := 0; i+1 < len(fields); i += 2 {
-		if meta := strings.Fields(fields[i]); len(meta) == 5 && meta[0] == ":000000" && meta[1] == "160000" {
-			added = append(added, fields[i+1])
+// leaveOutSubmodules unstages the submodules the commit shouldn't take, and says whether there were any. One is a move that goes back: the submodule is checked out on an ancestor of the commit HEAD records for it. A pull or switch moves the gitlink but not the submodule's checkout, so add --all stages the old commit, and the commit undid origin's bump (2026112112175066). A submodule that doesn't have the recorded commit counts too: work built on that commit would contain it, so this is a bump whose submodule fetch failed. A move forward or sideways is the user's, and is staged as before. The other is an added one this branch doesn't have (goneSubmodules).
+func (a *app) leaveOutSubmodules(moves []gitlinkMove) (bool, error) {
+	var behind, added []string
+	for _, m := range moves {
+		if m.added {
+			added = append(added, m.path)
+		} else if a.gitlinkBehind(m.path, m.to, m.from) {
+			behind = append(behind, m.path)
 		}
 	}
-	return added
+	gone := a.goneSubmodules(added)
+	if len(behind)+len(gone) == 0 {
+		return false, nil
+	}
+	// Shown as a step, though the plan can't list it, since it changes the index. The paths are from the top, and a pathspec is read from the folder git runs in, so from a subfolder it matched nothing and the commit took them (2026120313535821). -C rather than :(top), which GIT_LITERAL_PATHSPECS turns off.
+	if err := a.stepTop(append(append([]string{"--literal-pathspecs", "reset", "-q", "--"}, behind...), gone...)...); err != nil {
+		return false, err
+	}
+	if len(behind) > 0 {
+		files := a.topPaths(behind)
+		a.out.statusNotes("WARNING: A submodule is checked out behind the commit this branch records for it, so it was left out of the commit. A pull or switch leaves a submodule that way, and committing it would take the branch back to the older commit.", append(noteLines("File", files...), noteLines("Fix", a.behindFix(files)...)...))
+	}
+	if len(gone) > 0 {
+		a.out.statusNotes("WARNING: A folder holds a submodule this branch doesn't have, so it was left out of the commit. A pull or switch that drops a submodule leaves its folder, and committing it would put the submodule back with no .gitmodules entry.", append(noteLines("File", a.topPaths(gone)...), noteLines("Fix", a.goneFix()...)...))
+	}
+	return true, nil
 }
 
 // goneSubmodules are the folders among paths, from the top, that hold a submodule
@@ -967,24 +968,12 @@ func (a *app) pushCurrentRef() (string, error) {
 	return p.ref, a.step("git", p.args()...)
 }
 
-// pushDest is where a bare push would send the current branch: the push remote,
-// which pushRemote or remote.pushDefault can set apart from the upstream's, and the
-// ref that remote's push refspecs map it to. Past those, push.default decides only
-// when the upstream on that same remote has another name, as for a branch made from
-// origin/main. There simple, git's default, refuses rather than pick one, and
-// refused says so. Where git has no one answer, as under push.default=nothing, it's
-// the upstream, as for the pull.
+// pushDest is where a bare push would send the current branch: the push remote, which pushRemote or remote.pushDefault can set apart from the upstream's, and the ref that remote's push refspecs map it to. Past those, push.default decides only when the upstream on that same remote has another name, as for a branch made from origin/main. There simple, git's default, refuses rather than pick one, and refused says so. Where git has no one answer, as under push.default=nothing, it's the upstream, as for the pull.
 type pushDest struct{ branch, remote, ref, refused string }
 
-func (a *app) pushDest() pushDest { return a.pushDestOf("") }
+func (a *app) pushDest() pushDest { return a.pushDestIn(a.branchRefs(), "") }
 
-// pushDestOf is pushDest for any branch, empty meaning the current one.
-func (a *app) pushDestOf(branch string) pushDest {
-	return a.pushDestIn(a.branchRefs(), branch)
-}
-
-// pushDestIn is pushDestOf read from refs, of which it needs push and head, and
-// origin for a branch that isn't here.
+// pushDestIn is pushDest for any branch, empty meaning the current one, read from refs, of which it needs push and head, and origin for a branch that isn't here.
 func (a *app) pushDestIn(refs branchRefs, branch string) pushDest {
 	if branch == "" {
 		branch = refs.head
@@ -1006,7 +995,7 @@ func (a *app) pushDestIn(refs branchRefs, branch string) pushDest {
 		// git does it.
 		d.ref = own
 	default:
-		switch runOut("git", "config", "--get", "push.default") {
+		switch a.pushDefault() {
 		case "current", "matching":
 			d.ref = own
 		case "upstream", "tracking", "nothing":
@@ -1018,11 +1007,7 @@ func (a *app) pushDestIn(refs branchRefs, branch string) pushDest {
 	return d
 }
 
-// newBranchPush is pushRefs for a branch the run's checkout makes, tracking origin's
-// copy, which has no push fields to read until then. So git's rule: the push remote
-// is the branch's own setting, then remote.pushDefault, then origin, and that
-// remote's push refspecs map the name, as for-each-ref does for a branch that's
-// here. One that maps nothing goes under its own name.
+// newBranchPush is pushRefs for a branch the run's checkout makes, tracking origin's copy, which has no push fields to read until then. So git's rule: the push remote is the branch's own setting, then remote.pushDefault, then origin, and that remote's push refspecs map the name, as for-each-ref does for a branch that's here. One that maps nothing goes under its own name.
 func (a *app) newBranchPush(branch string) pushRefs {
 	p := pushRefs{upRemote: "origin", upRef: "refs/heads/" + branch}
 	var pushDefault string
@@ -1057,12 +1042,22 @@ func (a *app) newBranchPush(branch string) pushRefs {
 	return p
 }
 
-// pushConfig is every setting newBranchPush reads, in one call, as 'key value'
-// lines with the section and key in lower case.
+// pushConfig is every setting pushDefault and newBranchPush read, in one call, as 'key value' lines with the section and key in lower case.
 func (a *app) pushConfig() []string {
 	return a.git.pushConfig.get(func() []string {
-		return runLines("git", "config", "--get-regexp", `^(remote\.pushdefault|branch\..*\.pushremote|remote\..*\.push)$`)
+		return runLines("git", "config", "--get-regexp", `^(push\.default|remote\.pushdefault|branch\..*\.pushremote|remote\..*\.push)$`)
 	})
+}
+
+// pushDefault is push.default, the last one set, as git takes it. "" when none is.
+func (a *app) pushDefault() string {
+	last := ""
+	for _, line := range a.pushConfig() {
+		if key, value, _ := strings.Cut(line, " "); key == "push.default" {
+			last = value
+		}
+	}
+	return last
 }
 
 // parkHead is the branch on origin the park push sends the current branch to. pr create opens its pull request from it, and br merge deletes it once merged. A branch can track one of another name, or push to another remote, so the current branch's name could be an older branch on origin, or none. Asked whether or not anything is left to push, since both need it either way.
