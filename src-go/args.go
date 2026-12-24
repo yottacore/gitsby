@@ -111,11 +111,8 @@ func andList(words []string) string {
 
 // typedName is the command as a person types it, for messages and the option check.
 func typedName(cmd command) string {
-	if cmd.name == "pr" {
-		if sub := strings.ToLower(cmd.arg); sub == "create" || sub == "new" || sub == "ok" {
-			return "pr " + strings.Replace(sub, "new", "create", 1)
-		}
-		return "pr"
+	if cmd.name == "pr" && (cmd.arg == "create" || cmd.arg == "ok") {
+		return "pr " + cmd.arg
 	}
 	return strings.Replace(cmd.name, "-", " ", 1)
 }
@@ -211,9 +208,7 @@ func twoMessages(what, typed, flag string) error {
 	return usagef("Two %ss given: '%s', and -m '%s'. Give one.", what, typed, flag)
 }
 
-// collapseCommand folds '<noun> <verb>' to one internal token and shifts the
-// positionals down, so everything downstream deals with a single flat name. No
-// real command has a hyphen, so rejecting one keeps the tokens untypeable.
+// collapseCommand folds '<noun> <verb>' to one internal token and shifts the positionals down, so everything downstream deals with a single flat name. No real command has a hyphen, so rejecting one keeps the tokens untypeable.
 func collapseCommand(cmd command) (command, error) {
 	cmd.name = strings.ToLower(cmd.name)
 	if strings.Contains(cmd.name, "-") {
@@ -248,9 +243,7 @@ func collapseCommand(cmd command) (command, error) {
 			return cmd, usagef("Unknown 'repo' subcommand '%s'. One of: clone, create, connect, url.", cmd.arg)
 		}
 	case "pr":
-		// The flat name stays 'pr', since the rest reads the verb from pr.sub. Only the
-		// word is settled here, so an unknown one is refused the way the other nouns'
-		// are.
+		// The flat name stays 'pr', since the rest reads the verb from pr.sub. Only the word is settled here, so nothing after this has to read its other spellings, and an unknown one is refused the way the other nouns' are.
 		shift = false
 		switch sub := strings.ToLower(cmd.arg); {
 		case sub == "" || sub == "list":
@@ -333,8 +326,8 @@ func sortCommand(cmd command, opt *options) (command, error) {
 		}
 		return cmd, nil
 	case "pr":
-		switch strings.ToLower(cmd.arg) {
-		case "create", "new":
+		switch cmd.arg {
+		case "create":
 			if cmd.arg3 != "" {
 				return cmd, usagef("Unexpected extra argument '%s'; quote your title.", cmd.arg3)
 			}
