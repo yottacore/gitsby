@@ -461,20 +461,18 @@ func (a *app) showAccountOtherHost() {
 	case a.cfg.hostIgnored(a.acct.name):
 		a.showAccountNote("Why", "That block's host isn't a plain host name, so it was ignored. A block with no host gets no token anywhere.")
 		a.showAccountKept()
-		a.showAccountFix("Set its host to a plain host name, such as "+whose+":",
-			"  "+pasteLine(runtime.GOOS, meName+" account set", a.acct.name, "host", host))
+		if host == "" {
+			a.showAccountFix("Set its host to a plain host name:", "  "+pasteLine(runtime.GOOS, meName+" account set", a.acct.name, "host")+" <host>")
+			return
+		}
+		a.showAccountFix("Set its host to a plain host name, such as "+whose+":", "  "+pasteLine(runtime.GOOS, meName+" account set", a.acct.name, "host", host))
 	case a.cfg.value(a.acct.name, "host") == "":
-		// An account that never named a host is TAKEN to be a github.com one, for the
-		// configs written before the key existed. Said in the same words as a host
-		// somebody actually typed, it sends them looking for a line that isn't there.
-		a.showAccountNote("Why", "That block doesn't say which git host it is for, and a block that doesn't say is taken to be a github.com one. "+this+isAt+
-			host+", and a token issued by one host is no use at another.")
+		// An account that never named a host is TAKEN to be a github.com one, for the configs written before the key existed. Said in the same words as a host somebody actually typed, it sends them looking for a line that isn't there.
+		a.showAccountNote("Why", "That block doesn't say which git host it is for, and a block that doesn't say is taken to be a github.com one. "+this+isAt+host+", and a token issued by one host is no use at another.")
 		a.showAccountKept()
-		a.showAccountFix("Run this:",
-			"  "+pasteLine(runtime.GOOS, meName+" account set", a.acct.name, "host", host))
+		a.showAccountFix("Run this:", "  "+pasteLine(runtime.GOOS, meName+" account set", a.acct.name, "host", host))
 	default:
-		a.showAccountNote("Why", "That block is declared for "+a.accountHost()+
-			", and "+strings.ToLower(this)+isAt+host+". A token issued by one host is no use at another.")
+		a.showAccountNote("Why", "That block is declared for "+a.accountHost()+", and "+strings.ToLower(this)+isAt+host+". A token issued by one host is no use at another.")
 		a.showAccountKept()
 		a.showAccountFix("Name an account declared for "+host+" here, or move this one to that host:",
 			"  "+pasteLine(runtime.GOOS, meName+" account set", a.acct.name, "host", host))
