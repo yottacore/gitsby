@@ -33,20 +33,6 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
-- With `submodule.recurse` on, the `git merge --abort` command printed after a failed back-out drops submodule edits
-	- ID: 2026122410210632
-	- Type: Bug
-	- Status: Queued
-	- Target version: v3.0.0
-	- Priority|Severity: Avg
-	- Opened: 20261224-102106
-	- Opened by:
-	- Related IDs: 2026122323144980
-	- Steps to reproduce: Turn `submodule.recurse` on, edit a tracked file in a submodule, and run the `git merge --abort` line that `br merge` or `release` prints when it couldn't back out a merge.
-	- Incorrect behavior: By reading, git throws away the edits in every submodule. gitsby's own two calls turn the setting off since 2026122323144980, but the printed lines don't.
-	- Expected behavior: The printed line has the same setting turned off.
-	- Origin: The worker's report on 2026122323144980.
-
 - With `submodule.recurse` on, a branch switch writes over an untracked file inside a submodule
 	- ID: 2026122410033643
 	- Type: Bug
@@ -62,119 +48,19 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Reproduced: 2026-12-24 on b23, git 2.51, local repos. Plain `git checkout` does the same.
 	- Origin: Found while working 2026122323144980, whose decision took every untracked file as kept. Confirmed.
 
-- With `submodule.recurse` on, a branch switch throws away edits inside a submodule
-	- ID: 2026122323144980
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0
-	- Priority|Severity: High
-	- Opened: 20261223-231449
-	- Opened by:
-	- Steps to reproduce: Turn `submodule.recurse` on, edit a tracked file inside a submodule, then run `gitsby br switch` to a branch with another commit of that submodule.
-	- Incorrect behavior: The plan lists the submodule as changed, the run exits 0, and the edit is gone. `treeDirty` leaves a submodule's own edits out on purpose. By reading, every command that goes through `checkout` does this.
-	- Expected behavior: The switch is refused before the plan, with nothing changed, and the refusal names the submodule. It's refused only when `submodule.recurse` is on, the other branch records another commit of the submodule, and a tracked file in it has edits.
-	- Origin: Style and performance pass 20261223, area 15.
-	- Decisions:
-		- 2026-12-24, refuse. Losing work is ruled out by the first goal in design.md, and `--staged` runs already refuse here. Not `--no-recurse-submodules`: the setting asks for submodules to follow the branch, and it would leave them behind. An untracked file in the submodule, an unchanged submodule commit, and a pull all keep the edits, so none of those is refused.
-		- 2026-12-24, a branch that doesn't have the submodule is refused too. git stops that checkout itself, but only after the commit and the push.
-		- 2026-12-24, `--staged` follows the same rule, so it no longer refuses over an untracked file in the submodule, or a pull. [dh1km] expected a refusal over an untracked file with the setting on, and now expects none.
-		- 2026-12-24, a nested submodule moved to another commit counts as an edit, since the checkout moves it back without a word.
-		- 2026-12-24, a submodule git has as inactive is refused like any other, though git leaves it alone. Asking would cost a spawn for a rare setup, and the way out is to commit or stash there.
-		- 2026-12-24, an untracked file the other commit also has is written over. That goes past the rule above, so it is 2026122410033643.
-	- Related IDs: 2026122323144953
-	- Closed reason: Done
-	- Reproduced: 2026-12-24 on b23, git 2.51, local repos. Confirmed.
-	- Actual cause:
-		- With the setting on, git's checkout resets each submodule it moves. Nothing asked about edits inside one, except in a `--staged` run. `git merge --abort` resets every submodule the same way, even one no branch moved.
-	- Actual fix: refuseSubmoduleReset in recurse.go follows the command's checkouts, with the pulls between them, and refuses at the first that moves a submodule with edits to tracked files. Each checkout asks again right before it runs, for a merge that conflicts or one made on the git host. Backing out of a merge runs the abort with the setting off. design.md and the changelog say so.
-	- Test case: Go [dh27k] TestSubmoduleEditsStopCheckout, [dh27m] TestSubmoduleEditsRideAlong, [dh27n] TestSubmoduleEditsKeptWhenMergeBacksOut, [dh27p] TestSubmoduleEditsStopPrOk.
-	- Verified: [dh27k] and [dh27n] fail on the build before the fix and pass with it. [dh27m] is a guard, and fails with the `--staged`, left-behind or `br create` case dropped from the check. [dh27p] calls the new check, so it has no run before the fix. It only tests the plan for `pr ok`, without a git host. The quick gate with every area passed: test.bash 2717/0, fuzz 310/0, parity 32/0. gosec 26, as before.
-	- Swept: every checkout goes through `checkout` in branch.go, less `checkout -b` for a new branch, which moves nothing, and the one after a clone. checkoutsAhead lists them for `br create`, `br hotfix`, `br switch`, `br merge`, `release` and `pr ok`, and the walk adds the end of a release. Both `git merge --abort` calls, in backOutMerge and backMergeToDev.
-	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
-	- Branch: dec24-2026122323144953
-	- Closed: 20261224-102014
-	- Commit: 19a8c40
-
-- `br create` and `br hotfix` lose a staged file where the base has a file named like its folder
-	- ID: 2026122323144953
-	- Type: Bug
-	- Status: Closed
-	- Target version: v3.0.0
-	- Priority|Severity: High
-	- Opened: 20261223-231449
-	- Opened by:
-	- Steps to reproduce: On `main`, stage a new file `foo/x`, with a plain file `foo` on `dev`. Run `gitsby br create new1`.
-	- Incorrect behavior: It exits 0 with a clean tree, and `foo/x` is gone. git's own checkout drops it without a word.
-	- Expected behavior: It's refused before the plan, as `--staged` runs are. `pathsInTheWay` in staged.go fits it.
-	- Origin: Style and performance pass 20261223, area 15.
-	- Closed reason: Done
-	- Reproduced: 2026-12-24 on b23, git 2.51, local repos. Confirmed.
-	- Actual cause:
-		- git's checkout drops a staged file, exit 0, where the other branch has a file named like its folder, or where the file that was there is gone from both. `br create` and `br hotfix` from `main` or `dev` commit nothing first, and only a `--staged` run read ahead.
-	- Actual fix: stagedPreflight also runs for `br create` and `br hotfix` off a protected branch without `--staged`, and refuses with the files named. The pull after it isn't checked there, since it stashes around the edits. design.md and the changelog say so.
-	- Decisions:
-		- The refusal takes every file git's checkout would drop or refuse, not only the ones it drops, so the run stops before its plan either way. A file staged the same as the other branch has it isn't in the way, since git takes it. `--staged` refused that one before, and now takes it too.
-	- Test case: Go [dh27q] TestCarriedFileInTheWay.
-	- Verified: [dh27q] fails on the build before the fix and passes with it. `br create` was compared with plain `git checkout` over all 512 mixes of `foo`, `foo/x` and `foo/y` in HEAD, dev and the index: it refused all 238 that git drops or refuses, and no other. The quick gate with every area passed: test.bash 2717/0, fuzz 310/0, parity 32/0. gosec 26, as before.
-	- Swept: every command in checkoutsAhead. `br create` and `br hotfix` off a protected branch are the only ones that check out with staged work in the tree. `br switch` refuses a dirty protected branch and `pr ok` a dirty tree. The rest commit first. A pull with `--autostash` leaves a conflict and keeps the stash, so nothing is lost there.
-	- Acceptance signoff: Self-closed: reproduced, its test failed before the fix and passes after, and the sweep is answered.
-	- Branch: dec24-2026122323144953
-	- Closed: 20261224-102014
-	- Commit: 19a8c40
-
-- `-m ""` is dropped without a word
-	- ID: 2026122322181176
+- With `submodule.recurse` on, the `git merge --abort` command printed after a failed back-out drops submodule edits
+	- ID: 2026122410210632
 	- Type: Bug
 	- Status: Queued
 	- Target version: v3.0.0
-	- Priority|Severity: Low
-	- Opened: 20261223-221811
+	- Priority|Severity: Avg
+	- Opened: 20261224-102106
 	- Opened by:
-	- Steps to reproduce: Run `gitsby -q pullcom -m ""`, or `gitsby pullcom typed -m ""`. An unset variable in a script does the same.
-	- Incorrect behavior: The first commits with the time stamp message, and the second uses the typed one. Neither says anything.
-	- Expected behavior: `-m ""` is refused as a mistake, as `--config ""` is.
-	- Origin: Style and performance pass 20261223, area 7.
-	- Decisions:
-		- 2026-12-24, refuse it. A script that passes an empty message stops with an error, so it needs a changelog line.
-
-- A `pathContains` rule that can never match isn't pointed out
-	- ID: 2026122320082504
-	- Type: Enhancement
-	- Status: Queued
-	- Target version: Post-v3.0.0
-	- Priority|Severity: Low
-	- Opened: 20261223-200825
-	- Opened by:
-	- Progress log:
-		- `pathContains: ~/dev` and `./dev` are listed by `account list` like any other rule and match nothing, since neither a `~` nor a `.` is expanded there.
-		- A `path` rule for a missing folder already gets a note, so this one could get the same kind.
-	- Origin: Style and performance pass 20261223, area 9.
-
-- `git remote get-url origin` runs again after every step
-	- ID: 2026122318105627
-	- Type: Enhancement
-	- Status: Queued
-	- Target version: Post-v3.0.0
-	- Priority|Severity: Low
-	- Opened: 20261223-181056
-	- Opened by:
-	- Progress log:
-		- A run asks it 3 times for `sync`, and 4 for `br merge`, `br create` and `release`, since `forget` in app.go drops it with everything else.
-		- Only a few steps can change it: the ones that add or set origin, `git init`, and the host CLI's create. A checkout can too, where the user's git config has an `includeIf` on the branch.
-	- Origin: Style and performance pass 20261223, area 8.
-
-- The conflict refusal says git kept a stash when it may not have
-	- ID: 2026122317363870
-	- Type: Bug
-	- Status: Queued
-	- Target version: v3.0.0
-	- Priority|Severity: Low
-	- Opened: 20261223-173638
-	- Opened by:
-	- Steps to reproduce: Leave a conflict behind with `git checkout -m`, then run `gitsby pullcom`.
-	- Incorrect behavior: The refusal ends with "Git also kept your pre-pull tree - see 'git stash list'", and the stash list is empty. `refuseConflicts` always says it unless `--staged` was given.
-	- Expected behavior: It says so only when a pull in this run used `--autostash`, or when there is a stash.
-	- Origin: Style and performance pass 20261223, area 12.
+	- Related IDs: 2026122323144980
+	- Steps to reproduce: Turn `submodule.recurse` on, edit a tracked file in a submodule, and run the `git merge --abort` line that `br merge` or `release` prints when it couldn't back out a merge.
+	- Incorrect behavior: By reading, git throws away the edits in every submodule. gitsby's own two calls turn the setting off since 2026122323144980, but the printed lines don't.
+	- Expected behavior: The printed line has the same setting turned off.
+	- Origin: The worker's report on 2026122323144980.
 
 - A remote on `ssh.github.com` isn't taken as GitHub
 	- ID: 2026122315382547
@@ -188,70 +74,6 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Incorrect behavior: `isGitHubHost` says no to the host, checked with a probe test. By reading, `pr` then looks for Gitea's CLI and gives the hint to install it. An ssh alias whose HostName is `ssh.github.com` ends the same way. `isGitLabHost` goes through `serviceHost` first, and `isGitHubHost` doesn't.
 	- Expected behavior: The remote is taken as GitHub. `isGitHubHost` also picks which tool gets a token, at about 20 call sites, so each one needs a look first.
 	- Origin: Style and performance pass 20261223, area 11.
-
-- [df033] fails on dev, since gfs-rotate.bash has a shellcheck disable with no reason
-	- ID: 2026121616582201
-	- Type: Bug
-	- Status: Closed
-	- Closed reason: Done
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261216-165822
-	- Opened by:
-	- Target OS: All
-	- Steps to reproduce [Bug]: Run the quick gate's suite on dev at 0b26a30.
-	- Incorrect behavior [Bug]: [df033] fails, and the run stops before fuzz and parity. cicd/utility/include/gfs-rotate.bash:172 is '# shellcheck disable=SC2086' with no reason after it.
-	- Expected behavior [Bug]: Every shellcheck disable says why.
-	- Reproduced [Bug]: 2026-12-16 on b23, in the image and on the box. Confirmed.
-	- Possible cause [Bug]: 0438743 added it, in an update to gfs-rotate.bash, stash-pop.bash and n8git_backup-and-publish.
-	- Estimated effort: Low
-	- Note: Left alone on glab-redirect, since 0438743 looks like a helper update that came from somewhere else.
-	- Decisions: The disable stays, since '${spec}' is split on purpose. It gets a reason (answered 2026-12-16: my call).
-	- Actual fix [Bug]: The disable now says it splits the spec into its 3 words.
-	- Branch: api-packages
-	- Test case: [df033], which failed on dev at 648110f and passes on the fix.
-	- Acceptance signoff: Self-closed: [df033] passes, and lint is clean.
-	- Closed: 20261216-173300
-	- Commit: 0f3556d
-
-- raw glab sends the account's token on through a redirect from the GitLab host to another host, such as with api on a release asset's permanent link, or job artifact where artifacts are kept in object storage
-	- ID: 2026121615153544
-	- Type: Bug
-	- Status: Closed
-	- Closed reason: Done
-	- Target version: v3.0.0-rc.1
-	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
-	- Opened: 20261216-151535
-	- Opened by:
-	- Related IDs: 2026121613311401
-	- Target OS: All
-	- Steps to reproduce [Bug]: In a GitLab account's folder, run 'gitsby raw glab api projects/<id>/releases/v1/downloads/a.bin' for a release whose a.bin link points at another host. Or run 'gitsby raw glab job artifact main build' on a GitLab server that keeps artifacts in object storage and redirects there.
-	- Incorrect behavior [Bug]: glab follows the GitLab host's redirect with the token still in Private-Token, so the link's host or the storage host gets it.
-	- Expected behavior [Bug]: The token stays on the account's host.
-	- Reproduced [Bug]: 2026-12-16 on b23. Real glab 1.53 ran in the environment raw glab gives it, against a fake GitLab whose downloads and artifacts paths redirect to a second local server. That server got the token for both. It was confirmed for glab, but it wasn't run through gitsby end to end.
-	- Possible cause [Bug]: glab's http clients keep custom headers on a redirect, the same as in release download (2026121613311401). That item's table lists only commands that fetch a URL named in a reply body, rather than one in a redirect.
-	- Actual cause [Bug]: glab 1.53 sends a personal token in PRIVATE-TOKEN, and none of its http clients checks a redirect. Go drops only Authorization and cookies on a redirect to another host, so the token goes on. GitLab redirects a release link's permanent URL to wherever the link points, and a stored file, such as artifacts, an upload, a package or an LFS object, to object storage. glab's artifact commands and api reach those. Its other file reads, the job trace and repo archive, come back in the body.
-	- Estimated effort: Avg
-	- Origin: Found in the verify of 2026121613311401, in round rel16-1. The path dates from 58a3654. The release asset permalink is picked by whoever can make a release. The storage host is picked by the GitLab admin, so that case is less serious.
-	- Reopens: 2026121520333401
-	- Note: Findings ledger row F12. The ledger counts it under F2's rule.
-	- Sweep: Every glab 1.53 command whose request can get a redirect from GitLab, such as api, job artifact, ci artifact, and repo archive.
-	- Progress log:
-		- 2026-12-16: Read glab 1.53's source. Setting is_oauth2 would move the token into Authorization, which Go drops, but it makes glab try a token refresh, so it's no fix. Fixed on glab-redirect.
-	- Decisions:
-		- Kept in v3.0.0-rc.1 (answered 2026-12-16).
-		- job artifact and ci artifact are rows in glabReplyHosts, with their 'push' alias and ci's 'pipe' and 'pipeline'. They lose the token on a GitLab without object storage too.
-		- api is refused by the path words in glabAPIRedirectRoutes, rather than as a whole command, since it's the general one. Any word of api's args counts, so a few paths that don't redirect lose the token too. 'raw' counts only with lfs named or on a web route, since a plain repository file read comes back in the body.
-		- repo archive and the job trace keep the token. GitLab sends both in the body.
-		- A package's own JSON paths keep the token: 'packages' last in the path, or before a package id. GitLab's Packages API docs list only JSON GETs there, and package files are only under a format word, such as packages/npm, which a new format also gets (asked for 2026-12-16 if it's a sure fix, done on api-packages, [dgqce] 9 new cases).
-	- Actual fix [Bug]: glabLineWhy in githost.go checks the glabReplyHosts rows for the artifact commands, and glabAPIRedirectWhy for api's args. Both run on a typed line, a plain alias's expansion, and each glab line in a shell alias. raw glab says why.
-	- Branch: glab-redirect
-	- Test case: Go [dgqce] TestGlabRedirectRoutes, 40 cases with aliases, and [dgqcf] TestGlabRedirectRealGlab (real glab 1.53). test.bash [dfh5s], 2 new rows, [dgqcg] and [dgqch].
-	- Verified: [dgqce] fails with the api check, an artifact row, the LFS check or the %2F decoding taken out. [dgqcf] fails with the api check or the artifact rows taken out, and its control run leaks the token to the other host for both commands. The 4 test.bash checks fail on dev's build and pass on the fix. The quick gate passed lint, unit, fuzz and parity, and suite but for [df033], which fails on dev too (2026121616582201). gosec: 32, under dev's 34.
-	- Swept: Every glab 1.53 call that reads a stored file: DownloadArtifactsFile (ci and job artifact), GetTraceFile (trace, ci view), Repositories.Archive (repo archive), and GetRawFile on the agent config with no lfs. pr runs only mr commands. Every other glab request can still be redirected by the GitLab host itself, which already has the token.
-	- Acceptance signoff: Self-closed: Real glab 1.53 leaked the token in the control and not under the fix, and each check fails with its part of the fix taken out.
-	- Closed: 20261216-171500
-	- Commit: b639857
 
 - A push to main can die after the pre-push gate passes, and a retry runs the whole gate again
 	- ID: 2026121813060890
@@ -271,6 +93,34 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Note: A fix could record the commit a gate passed in the gate's folder, and skip the gate for that commit on the next push. Or gitsby could push with ssh keepalives on.
 	- Estimated effort: Low
 	- Origin: The v3.0.0-rc.1 cut. Since vmDebARM64 joined the merge gate (PR #109, 2026-12-08), the gate takes over 2 hours.
+
+- `-m ""` is dropped without a word
+	- ID: 2026122322181176
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0
+	- Priority|Severity: Low
+	- Opened: 20261223-221811
+	- Opened by:
+	- Steps to reproduce: Run `gitsby -q pullcom -m ""`, or `gitsby pullcom typed -m ""`. An unset variable in a script does the same.
+	- Incorrect behavior: The first commits with the time stamp message, and the second uses the typed one. Neither says anything.
+	- Expected behavior: `-m ""` is refused as a mistake, as `--config ""` is.
+	- Origin: Style and performance pass 20261223, area 7.
+	- Decisions:
+		- 2026-12-24, refuse it. A script that passes an empty message stops with an error, so it needs a changelog line.
+
+- The conflict refusal says git kept a stash when it may not have
+	- ID: 2026122317363870
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0
+	- Priority|Severity: Low
+	- Opened: 20261223-173638
+	- Opened by:
+	- Steps to reproduce: Leave a conflict behind with `git checkout -m`, then run `gitsby pullcom`.
+	- Incorrect behavior: The refusal ends with "Git also kept your pre-pull tree - see 'git stash list'", and the stash list is empty. `refuseConflicts` always says it unless `--staged` was given.
+	- Expected behavior: It says so only when a pull in this run used `--autostash`, or when there is a stash.
+	- Origin: Style and performance pass 20261223, area 12.
 
 - A Wine crash after the windows/arm64 Go tests pass fails vmDebARM64
 	- ID: 2026121813061000
@@ -344,6 +194,32 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Estimated effort: Avg
 	- Origin: 8ccdbaa and 04add71 (2026120915011229). New. Last round decided against forms no suite uses, but about 100 runs sit in multi-line twRun arrays.
 
+- A `pathContains` rule that can never match isn't pointed out
+	- ID: 2026122320082504
+	- Type: Enhancement
+	- Status: Queued
+	- Target version: Post-v3.0.0
+	- Priority|Severity: Low
+	- Opened: 20261223-200825
+	- Opened by:
+	- Progress log:
+		- `pathContains: ~/dev` and `./dev` are listed by `account list` like any other rule and match nothing, since neither a `~` nor a `.` is expanded there.
+		- A `path` rule for a missing folder already gets a note, so this one could get the same kind.
+	- Origin: Style and performance pass 20261223, area 9.
+
+- `git remote get-url origin` runs again after every step
+	- ID: 2026122318105627
+	- Type: Enhancement
+	- Status: Queued
+	- Target version: Post-v3.0.0
+	- Priority|Severity: Low
+	- Opened: 20261223-181056
+	- Opened by:
+	- Progress log:
+		- A run asks it 3 times for `sync`, and 4 for `br merge`, `br create` and `release`, since `forget` in app.go drops it with everything else.
+		- Only a few steps can change it: the ones that add or set origin, `git init`, and the host CLI's create. A checkout can too, where the user's git config has an `includeIf` on the branch.
+	- Origin: Style and performance pass 20261223, area 8.
+
 - Code Review 20261203 enhancement 5: Drop net/url from the URL host read, which adds 98 KB to the release binary
 	- ID: 2026120313540504
 	- Type: Enhancement
@@ -356,102 +232,6 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Requirements [Feature]: splitURLForm's fallback already reads the host. Without net/url the release binary is 98 KB smaller and the URL tests still pass. The binary grew 238 KB since 576d891.
 	- Origin: 58a3654 (nov20c, Code Review 20261120 item 6).
 	- Decisions: Answered 2026-12-03: not before the release. design.md reads every host through net/url since 2026-11-20, as part of the fix for a token reaching the wrong host, and this review checked 16 URL spellings clean on it. 98 KB is about 2 percent of the binary. When it is done, net/url stays in the tests as the answer the hand reader is compared with.
-
-- Auto-update feature
-	- ID: 2026120313150233
-	- Type: Enhancement
-	- Status: Closed
-	- Target version: v3.0.0
-	- Opened: 20261203-131502
-	- Opened by: jim-collier
-	- Requirements [Feature]:
-		- Check similar CLI projects for settings and implementation ideas.
-		- Borrow code from other projects if possible.
-		- Never update without prompting.
-		- Rather than prompting to update, check whether an update is available, and suggest running `gitsby upgrade` for a user install, or `sudo gitsby upgrade` for a system install.
-		- Only check at program startup (according to schedule) with only one instance.
-		- Be careful about security vulnerabilities with this approach.
-		- Dogfood versions shouldn't be able to enable this.
-		- Works for all OS versions.
-		- Settings (in config):
-			- Check for updates on launch: Off by default.
-			- Frequency: Monthly by default.
-				- Hourly: Only for prerelease versions. Otherwise it's an alias for daily.
-				- Daily, weekly, monthly, quarterly, or yearly.
-			- Versions:
-				- Major releases: Off by default.
-				- Minor releases: On by default.
-				- Patch releases: On by default.
-				- Prereleases: Off by default.
-	- Progress log:
-		- 2026-12-23: Added requirements, and moved from Post-v3.0.0 to v3.0.0.
-		- 2026-12-23: Changed from installing an update to suggesting `gitsby upgrade`. The auto-install line no longer applies.
-		- 2026-12-24: Split into 2026122410240357, the upgrade command, and 2026122410240487, the check at startup. Both are closed.
-	- Closed reason: Done
-	- Branch: dec24-2026120313150233
-	- Decisions:
-		- The version settings decide what a bare upgrade takes too, so it goes to the release the check named. Where the defaults would pick another, as under sudo with root's settings, the line gives the version.
-		- gh and npm's update-notifier were read for the design. Nothing was copied. See each child.
-	- Test case: See its children, 2026122410240357 and 2026122410240487.
-	- Acceptance signoff: Self-closed: both parts are done and tested.
-	- Closed: 20261224-111516
-	- Commit: 04a701c
-
-- Feature: Add `gitsby upgrade`, which replaces the installed program with a newer release
-	- ID: 2026122410240357
-	- Type: Feature
-	- Status: Closed
-	- Target version: v3.0.0
-	- Priority|Severity: Avg
-	- Opened: 20261224-102403
-	- Opened by:
-	- Parent ID: 2026120313150233
-	- Target OS: All
-	- Closed reason: Done
-	- Branch: dec24-2026120313150233
-	- Requirements [Feature]:
-		- `gitsby upgrade [version]` shows the installed program, the release it would go to and the steps, then asks. It replaces the program only with a file that matches the release's SHA256SUMS and runs.
-	- Decisions:
-		- The transport is `curl`, as in the installers. Go's HTTP client brought in the crypto module and encoding/json, which [df024], [df025] and [df04r] keep out per 2026110708000101. It would have taken the binary from 4.8 to 8.9 MB. With curl it is 4.9 MB. If that is wrong, one function changes.
-		- With no version it takes minor and patch releases, and names a newer major version or pre-release with the command that takes it. A typed version has to be newer, since the installers already take any tag. A build from between releases refuses.
-		- The checksum is worked out in our own code, since the tool for it differs on every OS and a crypto import is what [df025] keeps out. The tests compare it with crypto/sha256.
-		- No code was borrowed. The sister project with a Go updater is GPL, and this is MIT. Its order of steps was followed, with the new program naming its own version before the swap.
-		- 20261224: [ddj3j] wants 11 commands in the help and the README, where it wanted 10.
-	- Test case: Go [dh28k] to [dh28w], [dh298] and [dh29a]. test.bash [dh28x] and [dh28y], and [ddj3j] for the command count.
-	- Acceptance signoff: Self-closed: the intent was clear, and its tests passed here and on Windows.
-	- Closed: 20261224-110021
-	- Verified: The quick gate passed with every area. The Go tests also passed on b29w, where the program replaced was running. A beta.1 build went to rc.1 from the published release here. The tests fail with the checksum, the version check, the https rule, the .curlrc option or the tag check taken out.
-	- Verified: 20261224: its Go tests passed on b26 as well.
-	- Swept: every place that gives the number of commands: README.md twice, and [ddj3j]. design.md, workflows.md and contributing.md give none.
-	- Commit: 04a701c
-
-- Feature: Say at startup when a newer release is out, and which command installs it
-	- ID: 2026122410240487
-	- Type: Feature
-	- Status: Closed
-	- Target version: v3.0.0
-	- Priority|Severity: Avg
-	- Opened: 20261224-102404
-	- Opened by:
-	- Parent ID: 2026120313150233
-	- Target OS: All
-	- Closed reason: Done
-	- Branch: dec24-2026120313150233
-	- Prereq IDs: 2026122410240357
-	- Requirements [Feature]:
-		- With `check: on` under `updates:` in the accounts file, a run at a terminal asks for the release list when a check is due, and ends with a line naming the newer release and the command that installs it.
-	- Decisions:
-		- The settings are a block in the accounts file, since that is the one config file there is. A 2.x flat file can't have them.
-		- The check runs beside the command and gets 3 seconds from its start. A failed check doesn't print anything, and the next try is an hour later. gh does much the same: once a day, a state file, and nothing said on a failure.
-		- The line shows once per check rather than on every run until the upgrade, so at the default that's once a month. If that's too easy to miss, the release found would have to be stored too.
-		- A dev build is told by its version. A build made on a release's own tag, dogfood included, has that release's version and counts as it.
-		- It stays quiet under sudo, since where sudo keeps HOME it would leave root's file in the user's cache folder, and no later check could write it.
-	- Against: The non-goal "Keeping state". The time of the last check is one file in the cache folder, about no repo, and only with the check on. design.md says so there.
-	- Test case: Go [dh28z] and [dh290] to [dh293]. test.bash [dh294] to [dh297] and [dh29w].
-	- Verified: The quick gate passed with every area. The Go tests also passed on b29w and b26. A beta.1 build at a terminal named rc.1 from the published releases, and said nothing on the next run. Offline it ended after 3 seconds. The Go tests fail with the release build test, the lock, the note of the try, the hourly rule or the version in the command taken out. [dh29w] failed before the stdout test went in.
-	- Acceptance signoff: Self-closed: the requirements were clear, and its tests passed here, on Windows and on macOS.
-	- Closed: 20261224-111516
-	- Commit: 04a701c
 
 - `raw gh` loops forever when `gh` on PATH leads back to gitsby
 	- ID: 2026101916533300
@@ -507,6 +287,66 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept: every `raw` tool shares `cmdPassthrough`, git included. 2026-10-22: `rawActive` has one reader, `cmdPassthrough`, and the variable is unset in all 4 hermetic suites. Other commands still run gh and tea by bare name, so a gh link to gitsby gives a confusing error there; logged as 2026102111572785. Not a loop, since only `raw` hands over.
 	- Acceptance signoff: Hand test on b28l, run in the 2026-10-23 round as asked.
 	- Closed: 20261023-195424
+
+- With `submodule.recurse` on, a branch switch throws away edits inside a submodule
+	- ID: 2026122323144980
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0
+	- Priority|Severity: High
+	- Opened: 20261223-231449
+	- Opened by:
+	- Steps to reproduce: Turn `submodule.recurse` on, edit a tracked file inside a submodule, then run `gitsby br switch` to a branch with another commit of that submodule.
+	- Incorrect behavior: The plan lists the submodule as changed, the run exits 0, and the edit is gone. `treeDirty` leaves a submodule's own edits out on purpose. By reading, every command that goes through `checkout` does this.
+	- Expected behavior: The switch is refused before the plan, with nothing changed, and the refusal names the submodule. It's refused only when `submodule.recurse` is on, the other branch records another commit of the submodule, and a tracked file in it has edits.
+	- Origin: Style and performance pass 20261223, area 15.
+	- Decisions:
+		- 2026-12-24, refuse. Losing work is ruled out by the first goal in design.md, and `--staged` runs already refuse here. Not `--no-recurse-submodules`: the setting asks for submodules to follow the branch, and it would leave them behind. An untracked file in the submodule, an unchanged submodule commit, and a pull all keep the edits, so none of those is refused.
+		- 2026-12-24, a branch that doesn't have the submodule is refused too. git stops that checkout itself, but only after the commit and the push.
+		- 2026-12-24, `--staged` follows the same rule, so it no longer refuses over an untracked file in the submodule, or a pull. [dh1km] expected a refusal over an untracked file with the setting on, and now expects none.
+		- 2026-12-24, a nested submodule moved to another commit counts as an edit, since the checkout moves it back without a word.
+		- 2026-12-24, a submodule git has as inactive is refused like any other, though git leaves it alone. Asking would cost a spawn for a rare setup, and the way out is to commit or stash there.
+		- 2026-12-24, an untracked file the other commit also has is written over. That goes past the rule above, so it is 2026122410033643.
+	- Related IDs: 2026122323144953
+	- Closed reason: Done
+	- Reproduced: 2026-12-24 on b23, git 2.51, local repos. Confirmed.
+	- Actual cause:
+		- With the setting on, git's checkout resets each submodule it moves. Nothing asked about edits inside one, except in a `--staged` run. `git merge --abort` resets every submodule the same way, even one no branch moved.
+	- Actual fix: refuseSubmoduleReset in recurse.go follows the command's checkouts, with the pulls between them, and refuses at the first that moves a submodule with edits to tracked files. Each checkout asks again right before it runs, for a merge that conflicts or one made on the git host. Backing out of a merge runs the abort with the setting off. design.md and the changelog say so.
+	- Test case: Go [dh27k] TestSubmoduleEditsStopCheckout, [dh27m] TestSubmoduleEditsRideAlong, [dh27n] TestSubmoduleEditsKeptWhenMergeBacksOut, [dh27p] TestSubmoduleEditsStopPrOk.
+	- Verified: [dh27k] and [dh27n] fail on the build before the fix and pass with it. [dh27m] is a guard, and fails with the `--staged`, left-behind or `br create` case dropped from the check. [dh27p] calls the new check, so it has no run before the fix. It only tests the plan for `pr ok`, without a git host. The quick gate with every area passed: test.bash 2717/0, fuzz 310/0, parity 32/0. gosec 26, as before.
+	- Swept: every checkout goes through `checkout` in branch.go, less `checkout -b` for a new branch, which moves nothing, and the one after a clone. checkoutsAhead lists them for `br create`, `br hotfix`, `br switch`, `br merge`, `release` and `pr ok`, and the walk adds the end of a release. Both `git merge --abort` calls, in backOutMerge and backMergeToDev.
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
+	- Branch: dec24-2026122323144953
+	- Closed: 20261224-102014
+	- Commit: 19a8c40
+
+- `br create` and `br hotfix` lose a staged file where the base has a file named like its folder
+	- ID: 2026122323144953
+	- Type: Bug
+	- Status: Closed
+	- Target version: v3.0.0
+	- Priority|Severity: High
+	- Opened: 20261223-231449
+	- Opened by:
+	- Steps to reproduce: On `main`, stage a new file `foo/x`, with a plain file `foo` on `dev`. Run `gitsby br create new1`.
+	- Incorrect behavior: It exits 0 with a clean tree, and `foo/x` is gone. git's own checkout drops it without a word.
+	- Expected behavior: It's refused before the plan, as `--staged` runs are. `pathsInTheWay` in staged.go fits it.
+	- Origin: Style and performance pass 20261223, area 15.
+	- Closed reason: Done
+	- Reproduced: 2026-12-24 on b23, git 2.51, local repos. Confirmed.
+	- Actual cause:
+		- git's checkout drops a staged file, exit 0, where the other branch has a file named like its folder, or where the file that was there is gone from both. `br create` and `br hotfix` from `main` or `dev` commit nothing first, and only a `--staged` run read ahead.
+	- Actual fix: stagedPreflight also runs for `br create` and `br hotfix` off a protected branch without `--staged`, and refuses with the files named. The pull after it isn't checked there, since it stashes around the edits. design.md and the changelog say so.
+	- Decisions:
+		- The refusal takes every file git's checkout would drop or refuse, not only the ones it drops, so the run stops before its plan either way. A file staged the same as the other branch has it isn't in the way, since git takes it. `--staged` refused that one before, and now takes it too.
+	- Test case: Go [dh27q] TestCarriedFileInTheWay.
+	- Verified: [dh27q] fails on the build before the fix and passes with it. `br create` was compared with plain `git checkout` over all 512 mixes of `foo`, `foo/x` and `foo/y` in HEAD, dev and the index: it refused all 238 that git drops or refuses, and no other. The quick gate with every area passed: test.bash 2717/0, fuzz 310/0, parity 32/0. gosec 26, as before.
+	- Swept: every command in checkoutsAhead. `br create` and `br hotfix` off a protected branch are the only ones that check out with staged work in the tree. `br switch` refuses a dirty protected branch and `pr ok` a dirty tree. The rest commit first. A pull with `--autostash` leaves a conflict and keeps the stash, so nothing is lost there.
+	- Acceptance signoff: Self-closed: reproduced, its test failed before the fix and passes after, and the sweep is answered.
+	- Branch: dec24-2026122323144953
+	- Closed: 20261224-102014
+	- Commit: 19a8c40
 
 - Code Review 20261216 item 1: raw glab release download sends the account's token to the host of each asset link
 	- ID: 2026121613311401
@@ -2550,6 +2390,45 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Swept (2026-10-05, `pr create` and `release`): every step after their commit. In release.go the pulls of `dev` and the default branch, both checkouts, the merge and its back-out, the tag, both pushes, and the fast-forward of `dev`. Its nothing-new check read the whole tree as work to release, and now reads the index under the flag. In pr.go the push and the `gh` or `tea` call. `pr ok` reads the whole tree to refuse, and refuses the flag. The line above about pr.go and release.go held only while they refused the flag.
 	- Acceptance signoff: 2026-10-05, all 3 choices answered.
 	- Closed: 2026-10-05
+
+- raw glab sends the account's token on through a redirect from the GitLab host to another host, such as with api on a release asset's permanent link, or job artifact where artifacts are kept in object storage
+	- ID: 2026121615153544
+	- Type: Bug
+	- Status: Closed
+	- Closed reason: Done
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261216-151535
+	- Opened by:
+	- Related IDs: 2026121613311401
+	- Target OS: All
+	- Steps to reproduce [Bug]: In a GitLab account's folder, run 'gitsby raw glab api projects/<id>/releases/v1/downloads/a.bin' for a release whose a.bin link points at another host. Or run 'gitsby raw glab job artifact main build' on a GitLab server that keeps artifacts in object storage and redirects there.
+	- Incorrect behavior [Bug]: glab follows the GitLab host's redirect with the token still in Private-Token, so the link's host or the storage host gets it.
+	- Expected behavior [Bug]: The token stays on the account's host.
+	- Reproduced [Bug]: 2026-12-16 on b23. Real glab 1.53 ran in the environment raw glab gives it, against a fake GitLab whose downloads and artifacts paths redirect to a second local server. That server got the token for both. It was confirmed for glab, but it wasn't run through gitsby end to end.
+	- Possible cause [Bug]: glab's http clients keep custom headers on a redirect, the same as in release download (2026121613311401). That item's table lists only commands that fetch a URL named in a reply body, rather than one in a redirect.
+	- Actual cause [Bug]: glab 1.53 sends a personal token in PRIVATE-TOKEN, and none of its http clients checks a redirect. Go drops only Authorization and cookies on a redirect to another host, so the token goes on. GitLab redirects a release link's permanent URL to wherever the link points, and a stored file, such as artifacts, an upload, a package or an LFS object, to object storage. glab's artifact commands and api reach those. Its other file reads, the job trace and repo archive, come back in the body.
+	- Estimated effort: Avg
+	- Origin: Found in the verify of 2026121613311401, in round rel16-1. The path dates from 58a3654. The release asset permalink is picked by whoever can make a release. The storage host is picked by the GitLab admin, so that case is less serious.
+	- Reopens: 2026121520333401
+	- Note: Findings ledger row F12. The ledger counts it under F2's rule.
+	- Sweep: Every glab 1.53 command whose request can get a redirect from GitLab, such as api, job artifact, ci artifact, and repo archive.
+	- Progress log:
+		- 2026-12-16: Read glab 1.53's source. Setting is_oauth2 would move the token into Authorization, which Go drops, but it makes glab try a token refresh, so it's no fix. Fixed on glab-redirect.
+	- Decisions:
+		- Kept in v3.0.0-rc.1 (answered 2026-12-16).
+		- job artifact and ci artifact are rows in glabReplyHosts, with their 'push' alias and ci's 'pipe' and 'pipeline'. They lose the token on a GitLab without object storage too.
+		- api is refused by the path words in glabAPIRedirectRoutes, rather than as a whole command, since it's the general one. Any word of api's args counts, so a few paths that don't redirect lose the token too. 'raw' counts only with lfs named or on a web route, since a plain repository file read comes back in the body.
+		- repo archive and the job trace keep the token. GitLab sends both in the body.
+		- A package's own JSON paths keep the token: 'packages' last in the path, or before a package id. GitLab's Packages API docs list only JSON GETs there, and package files are only under a format word, such as packages/npm, which a new format also gets (asked for 2026-12-16 if it's a sure fix, done on api-packages, [dgqce] 9 new cases).
+	- Actual fix [Bug]: glabLineWhy in githost.go checks the glabReplyHosts rows for the artifact commands, and glabAPIRedirectWhy for api's args. Both run on a typed line, a plain alias's expansion, and each glab line in a shell alias. raw glab says why.
+	- Branch: glab-redirect
+	- Test case: Go [dgqce] TestGlabRedirectRoutes, 40 cases with aliases, and [dgqcf] TestGlabRedirectRealGlab (real glab 1.53). test.bash [dfh5s], 2 new rows, [dgqcg] and [dgqch].
+	- Verified: [dgqce] fails with the api check, an artifact row, the LFS check or the %2F decoding taken out. [dgqcf] fails with the api check or the artifact rows taken out, and its control run leaks the token to the other host for both commands. The 4 test.bash checks fail on dev's build and pass on the fix. The quick gate passed lint, unit, fuzz and parity, and suite but for [df033], which fails on dev too (2026121616582201). gosec: 32, under dev's 34.
+	- Swept: Every glab 1.53 call that reads a stored file: DownloadArtifactsFile (ci and job artifact), GetTraceFile (trace, ci view), Repositories.Archive (repo archive), and GetRawFile on the agent config with no lfs. pr runs only mr commands. Every other glab request can still be redirected by the GitLab host itself, which already has the token.
+	- Acceptance signoff: Self-closed: Real glab 1.53 leaked the token in the control and not under the fix, and each check fails with its part of the fix taken out.
+	- Closed: 20261216-171500
+	- Commit: b639857
 
 - A gh or glab shell alias keeps the token when one of its lines runs a plain alias that changes another alias
 	- ID: 2026121612194946
@@ -5552,6 +5431,62 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Acceptance signoff: Closed by hand, 2026-09-30, before the standing close rule was given.
 	- Closed: 2026-09-30
 
+- Feature: Add `gitsby upgrade`, which replaces the installed program with a newer release
+	- ID: 2026122410240357
+	- Type: Feature
+	- Status: Closed
+	- Target version: v3.0.0
+	- Priority|Severity: Avg
+	- Opened: 20261224-102403
+	- Opened by:
+	- Parent ID: 2026120313150233
+	- Target OS: All
+	- Closed reason: Done
+	- Branch: dec24-2026120313150233
+	- Requirements [Feature]:
+		- `gitsby upgrade [version]` shows the installed program, the release it would go to and the steps, then asks. It replaces the program only with a file that matches the release's SHA256SUMS and runs.
+	- Decisions:
+		- The transport is `curl`, as in the installers. Go's HTTP client brought in the crypto module and encoding/json, which [df024], [df025] and [df04r] keep out per 2026110708000101. It would have taken the binary from 4.8 to 8.9 MB. With curl it is 4.9 MB. If that is wrong, one function changes.
+		- With no version it takes minor and patch releases, and names a newer major version or pre-release with the command that takes it. A typed version has to be newer, since the installers already take any tag. A build from between releases refuses.
+		- The checksum is worked out in our own code, since the tool for it differs on every OS and a crypto import is what [df025] keeps out. The tests compare it with crypto/sha256.
+		- No code was borrowed. The sister project with a Go updater is GPL, and this is MIT. Its order of steps was followed, with the new program naming its own version before the swap.
+		- 20261224: [ddj3j] wants 11 commands in the help and the README, where it wanted 10.
+	- Test case: Go [dh28k] to [dh28w], [dh298] and [dh29a]. test.bash [dh28x] and [dh28y], and [ddj3j] for the command count.
+	- Acceptance signoff: Self-closed: the intent was clear, and its tests passed here and on Windows.
+	- Closed: 20261224-110021
+	- Verified: The quick gate passed with every area. The Go tests also passed on b29w, where the program replaced was running. A beta.1 build went to rc.1 from the published release here. The tests fail with the checksum, the version check, the https rule, the .curlrc option or the tag check taken out.
+	- Verified: 20261224: its Go tests passed on b26 as well.
+	- Swept: every place that gives the number of commands: README.md twice, and [ddj3j]. design.md, workflows.md and contributing.md give none.
+	- Commit: 04a701c
+
+- Feature: Say at startup when a newer release is out, and which command installs it
+	- ID: 2026122410240487
+	- Type: Feature
+	- Status: Closed
+	- Target version: v3.0.0
+	- Priority|Severity: Avg
+	- Opened: 20261224-102404
+	- Opened by:
+	- Parent ID: 2026120313150233
+	- Target OS: All
+	- Closed reason: Done
+	- Branch: dec24-2026120313150233
+	- Prereq IDs: 2026122410240357
+	- Requirements [Feature]:
+		- With `check: on` under `updates:` in the accounts file, a run at a terminal asks for the release list when a check is due, and ends with a line naming the newer release and the command that installs it.
+	- Decisions:
+		- The settings are a block in the accounts file, since that is the one config file there is. A 2.x flat file can't have them.
+		- The check runs beside the command and gets 3 seconds from its start. A failed check doesn't print anything, and the next try is an hour later. gh does much the same: once a day, a state file, and nothing said on a failure.
+		- The line shows once per check rather than on every run until the upgrade, so at the default that's once a month. If that's too easy to miss, the release found would have to be stored too.
+		- A dev build is told by its version. A build made on a release's own tag, dogfood included, has that release's version and counts as it.
+		- It stays quiet under sudo, since where sudo keeps HOME it would leave root's file in the user's cache folder, and no later check could write it.
+	- Against: The non-goal "Keeping state". The time of the last check is one file in the cache folder, about no repo, and only with the check on. design.md says so there.
+	- Test case: Go [dh28z] and [dh290] to [dh293]. test.bash [dh294] to [dh297] and [dh29w].
+	- Verified: The quick gate passed with every area. The Go tests also passed on b29w and b26. A beta.1 build at a terminal named rc.1 from the published releases, and said nothing on the next run. Offline it ended after 3 seconds. The Go tests fail with the release build test, the lock, the note of the try, the hourly rule or the version in the command taken out. [dh29w] failed before the stdout test went in.
+	- Acceptance signoff: Self-closed: the requirements were clear, and its tests passed here, on Windows and on macOS.
+	- Closed: 20261224-111516
+	- Commit: 04a701c
+
 - Code Review 20261215 enhancement 1: The real-gh Go tests run in no automated run
 	- ID: 2026121520333405
 	- Type: Enhancement
@@ -6708,6 +6643,31 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Verified: stage 7's harness on gover after round 4, 2026-10-04. b26: Go tests pass, and test.bash against the universal build 1255/0. vmFreeBSD, vmDebARM64 and vm925w: Go tests pass. The Unix boxes ran Go tests only this time, since no Unix builds were passed. Their full test.bash ran earlier the same day and failed only `[db712]`, fixed since.
 	- Acceptance signoff: Self-closed: tested on every box, and its one question is answered.
 	- Closed: 20261004-190953
+
+- [df033] fails on dev, since gfs-rotate.bash has a shellcheck disable with no reason
+	- ID: 2026121616582201
+	- Type: Bug
+	- Status: Closed
+	- Closed reason: Done
+	- Target version: v3.0.0-rc.1
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261216-165822
+	- Opened by:
+	- Target OS: All
+	- Steps to reproduce [Bug]: Run the quick gate's suite on dev at 0b26a30.
+	- Incorrect behavior [Bug]: [df033] fails, and the run stops before fuzz and parity. cicd/utility/include/gfs-rotate.bash:172 is '# shellcheck disable=SC2086' with no reason after it.
+	- Expected behavior [Bug]: Every shellcheck disable says why.
+	- Reproduced [Bug]: 2026-12-16 on b23, in the image and on the box. Confirmed.
+	- Possible cause [Bug]: 0438743 added it, in an update to gfs-rotate.bash, stash-pop.bash and n8git_backup-and-publish.
+	- Estimated effort: Low
+	- Note: Left alone on glab-redirect, since 0438743 looks like a helper update that came from somewhere else.
+	- Decisions: The disable stays, since '${spec}' is split on purpose. It gets a reason (answered 2026-12-16: my call).
+	- Actual fix [Bug]: The disable now says it splits the spec into its 3 words.
+	- Branch: api-packages
+	- Test case: [df033], which failed on dev at 648110f and passes on the fix.
+	- Acceptance signoff: Self-closed: [df033] passes, and lint is clean.
+	- Closed: 20261216-173300
+	- Commit: 0f3556d
 
 - Code Review 20261216 item 2: Typos in accounts.md and the Dockerfile's gh and glab step
 	- ID: 2026121613311402
@@ -15063,6 +15023,46 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Acceptance signoff: 20261130, closed on the Intel hosted run and vmKt6m, since the cause is macOS paste and not the CPU.
 	- Closed reason: Done
 	- Closed: 20261130
+
+- Auto-update feature
+	- ID: 2026120313150233
+	- Type: Enhancement
+	- Status: Closed
+	- Target version: v3.0.0
+	- Opened: 20261203-131502
+	- Opened by: jim-collier
+	- Requirements [Feature]:
+		- Check similar CLI projects for settings and implementation ideas.
+		- Borrow code from other projects if possible.
+		- Never update without prompting.
+		- Rather than prompting to update, check whether an update is available, and suggest running `gitsby upgrade` for a user install, or `sudo gitsby upgrade` for a system install.
+		- Only check at program startup (according to schedule) with only one instance.
+		- Be careful about security vulnerabilities with this approach.
+		- Dogfood versions shouldn't be able to enable this.
+		- Works for all OS versions.
+		- Settings (in config):
+			- Check for updates on launch: Off by default.
+			- Frequency: Monthly by default.
+				- Hourly: Only for prerelease versions. Otherwise it's an alias for daily.
+				- Daily, weekly, monthly, quarterly, or yearly.
+			- Versions:
+				- Major releases: Off by default.
+				- Minor releases: On by default.
+				- Patch releases: On by default.
+				- Prereleases: Off by default.
+	- Progress log:
+		- 2026-12-23: Added requirements, and moved from Post-v3.0.0 to v3.0.0.
+		- 2026-12-23: Changed from installing an update to suggesting `gitsby upgrade`. The auto-install line no longer applies.
+		- 2026-12-24: Split into 2026122410240357, the upgrade command, and 2026122410240487, the check at startup. Both are closed.
+	- Closed reason: Done
+	- Branch: dec24-2026120313150233
+	- Decisions:
+		- The version settings decide what a bare upgrade takes too, so it goes to the release the check named. Where the defaults would pick another, as under sudo with root's settings, the line gives the version.
+		- gh and npm's update-notifier were read for the design. Nothing was copied. See each child.
+	- Test case: See its children, 2026122410240357 and 2026122410240487.
+	- Acceptance signoff: Self-closed: both parts are done and tested.
+	- Closed: 20261224-111516
+	- Commit: 04a701c
 
 - gitsby should work with glab
 	- ID: 2026102209210000
