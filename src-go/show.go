@@ -208,13 +208,11 @@ func (a *app) showIdentity(remoteURL string) {
 	a.showHostLine()
 }
 
-// showHostLine is the gh line's counterpart for every host gh does not serve.
-// Without it a Gitea repo had no answer at all to the question this whole block
-// exists for - the identity display quietly stopped covering the case rather than
-// saying it couldn't, which is the one thing it is not allowed to do.
+// showHostLine is the gh line's counterpart for every host gh does not serve. Without it a Gitea repo had no answer at all to the question this whole block exists for - the identity display quietly stopped covering the case rather than saying it couldn't, which is the one thing it is not allowed to do.
 func (a *app) showHostLine() {
 	host := a.originHost()
-	if host == "" || isGitHubHost(host) {
+	// A clone goes through no host's CLI, and origin is the repo it's run from, not the one it clones.
+	if host == "" || isGitHubHost(host) || a.cmd.name == "repo-clone" {
 		return
 	}
 	tool, cli := a.originTool()
@@ -449,12 +447,17 @@ func (a *app) showAccountUnapplied() bool {
 	return true
 }
 
-// noTokenText says what did not happen, in terms that answer WHICH token and
-// applied to WHAT. Naming the host is most of that answer - but a remote whose host
-// cannot be named still reaches here, and hostName() stands in "origin" for it,
-// which reads as a host called origin. Say less rather than something untrue.
+// blockHost is the host the identity block is about: the one a clone's URL names, or origin's. Nothing where neither names one.
+func (a *app) blockHost() string {
+	if a.cmd.name == "repo-clone" {
+		return parseRemote(a.authURL(), a.sshArgv).host
+	}
+	return a.originHost()
+}
+
+// noTokenText says what did not happen, in terms that answer WHICH token and applied to WHAT. Naming the host is most of that answer - but a remote whose host cannot be named still reaches here, and hostName() stands in "origin" for it, which reads as a host called origin. Say less rather than something untrue.
 func (a *app) noTokenText() string {
-	if host := a.originHost(); host != "" {
+	if host := a.blockHost(); host != "" {
 		return " - no access token used for " + host
 	}
 	return " - no access token used"
@@ -476,16 +479,17 @@ func (a *app) rawUnappliedText() string {
 	return text
 }
 
-// showAccountOtherHost explains an account whose credentials bank somewhere other
-// than where this remote lives. Three different mistakes end up here and they have
-// three different fixes, so they get three different notes - said in one wording,
-// they sent people hunting through the config for a line that was never there.
+// showAccountOtherHost explains an account whose credentials bank somewhere other than where this remote lives. Three different mistakes end up here and they have three different fixes, so they get three different notes - said in one wording, they sent people hunting through the config for a line that was never there.
 func (a *app) showAccountOtherHost() {
-	host := a.hostName()
+	host := a.blockHost()
+	this, isAt, whose := "This", " repo's origin is at ", "this repo's"
+	if a.cmd.name == "repo-clone" {
+		this, isAt, whose = "The", " repo to clone is at ", "the clone's"
+	}
 	switch {
 	case a.acct.name == "":
 		a.showAccountNote("Why", "Nothing says which git host the login '"+a.acct.ghWho+
-			"' belongs to, and a login with no host named is taken to be a github.com one. This repo's origin is at "+
+			"' belongs to, and a login with no host named is taken to be a github.com one. "+this+isAt+
 			host+", and a token issued by one host is no use at another.")
 		a.showAccountKept()
 		a.showAccountFix("Declare an account for "+host+" in "+a.accountFileRef()+
@@ -494,20 +498,20 @@ func (a *app) showAccountOtherHost() {
 	case a.cfg.hostIgnored(a.acct.name):
 		a.showAccountNote("Why", "That block's host isn't a plain host name, so it was ignored. A block with no host gets no token anywhere.")
 		a.showAccountKept()
-		a.showAccountFix("Set its host to a plain host name, such as this repo's:",
+		a.showAccountFix("Set its host to a plain host name, such as "+whose+":",
 			"  "+pasteLine(runtime.GOOS, meName+" account set", a.acct.name, "host", host))
 	case a.cfg.value(a.acct.name, "host") == "":
 		// An account that never named a host is TAKEN to be a github.com one, for the
 		// configs written before the key existed. Said in the same words as a host
 		// somebody actually typed, it sends them looking for a line that isn't there.
-		a.showAccountNote("Why", "That block doesn't say which git host it is for, and a block that doesn't say is taken to be a github.com one. This repo's origin is at "+
+		a.showAccountNote("Why", "That block doesn't say which git host it is for, and a block that doesn't say is taken to be a github.com one. "+this+isAt+
 			host+", and a token issued by one host is no use at another.")
 		a.showAccountKept()
 		a.showAccountFix("Run this:",
 			"  "+pasteLine(runtime.GOOS, meName+" account set", a.acct.name, "host", host))
 	default:
 		a.showAccountNote("Why", "That block is declared for "+a.accountHost()+
-			", and this repo's origin is at "+host+". A token issued by one host is no use at another.")
+			", and "+strings.ToLower(this)+isAt+host+". A token issued by one host is no use at another.")
 		a.showAccountKept()
 		a.showAccountFix("Name an account declared for "+host+" here, or move this one to that host:",
 			"  "+pasteLine(runtime.GOOS, meName+" account set", a.acct.name, "host", host))

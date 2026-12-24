@@ -675,12 +675,10 @@ func remoteTarget(url string) string {
 	return ref.target()
 }
 
-// convertibleToHTTPS is true when this repo is on ssh but the account it belongs
-// to could authenticate with a token instead - the one case where saying so is
-// worth a line. Someone who set 'protocol = ssh' has answered the question
-// already, and hears nothing.
+// convertibleToHTTPS is true when this repo is on ssh but the account it belongs to could authenticate with a token instead - the one case where saying so is worth a line. Someone who set 'protocol = ssh' has answered the question already, and hears nothing.
 func (a *app) convertibleToHTTPS() bool {
-	if a.acct.name == "" {
+	// A clone isn't about the repo it's run from, which is the one 'repo url' would switch.
+	if a.acct.name == "" || a.cmd.name == "repo-clone" {
 		return false
 	}
 	// The text test first: it is free, and on an https origin it already says no
