@@ -2082,6 +2082,41 @@ end: "pr \"
 	}
 }
 
+// The API is asked who gh is only over a token variable gh reads for that host. Any other leaves gh's own login in force, which its config gives with no network.
+func TestGhActiveLoginAsksOverTheHostsToken(t *testing.T) { // [dh17j]
+	logCalls(t, "gh", `case "$1 $2" in "api user") echo from-api ;; "config get") echo from-config ;; esac`)
+	vars := []string{"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"}
+	for _, c := range []struct {
+		host   string
+		reads  []string // the variables gh reads a token for this host from
+		others []string
+	}{
+		{"github.com", vars[:2], vars[2:]},
+		{"x.ghe.com", vars[:2], vars[2:]},
+		{"ghe.example.test", vars[2:], vars[:2]},
+	} {
+		ask := func(name, want string) {
+			t.Helper()
+			for _, v := range vars {
+				t.Setenv(v, "")
+			}
+			if name != "" {
+				t.Setenv(name, "tok_fake")
+			}
+			if got := newApp(newPrinter()).ghActiveLogin(c.host); got != want {
+				t.Errorf("%s with %q set: %q, want %q", c.host, name, got, want)
+			}
+		}
+		ask("", "from-config")
+		for _, name := range c.reads {
+			ask(name, "from-api")
+		}
+		for _, name := range c.others {
+			ask(name, "from-config")
+		}
+	}
+}
+
 // raw gh reads gh's aliases only while it holds a grant, and only for a command word that isn't one of gh's own, so 'raw gh pr list' and 'raw gh api' cost no extra start of gh.
 func TestGhAliasesReadOnlyWhenOneMayRun(t *testing.T) { // [dg7gm]
 	logFile := logCalls(t, "gh", `[ "$1 $2" = "alias list" ] && echo 'co: pr checkout'`)

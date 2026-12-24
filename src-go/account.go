@@ -1293,9 +1293,7 @@ func repoIdentityKeys(entries []gitConfigEntry) map[string]bool {
 	return own
 }
 
-// ghLogin names the account gh's token belongs to. gh talks to the API over https
-// and never consults ssh config, so this is who every gh-backed command acts as -
-// regardless of which key git pushes with. '?' when gh can't say.
+// ghLogin names the account gh's token belongs to. gh talks to the API over https and never consults ssh config, so this is who every gh-backed command acts as - regardless of which key git pushes with. '?' when gh can't say.
 func (a *app) ghLogin() string {
 	return a.remote.login.get(func() string {
 		if pending := a.remote.loginAhead; pending != nil {
@@ -1306,9 +1304,7 @@ func (a *app) ghLogin() string {
 	})
 }
 
-// askGhLoginAhead starts the ghLogin probe without waiting for it. The
-// environment is taken now, on this goroutine: the token just granted is the one
-// being asked about.
+// askGhLoginAhead starts the ghLogin probe without waiting for it. The environment is taken now, on this goroutine: the token just granted is the one being asked about.
 func (a *app) askGhLoginAhead() {
 	if a.remote.login.known || a.remote.loginAhead != nil {
 		return
@@ -1333,11 +1329,13 @@ func probeGhLogin(ctx context.Context, env []string) string {
 	return "?"
 }
 
-// ghActiveLogin names the account gh is logged in to a host as, from gh's own
-// config: no network. A token in the environment outranks that login, and only
-// the API can say whose it is.
+// ghActiveLogin names the account gh is logged in to a host as, from gh's own config: no network. A token in a variable gh reads for that host outranks that login, and only the API can say whose it is.
 func (a *app) ghActiveLogin(host string) string {
-	for _, name := range []string{"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"} {
+	names := []string{"GH_TOKEN", "GITHUB_TOKEN"}
+	if ghEnterpriseHost(host) {
+		names = []string{"GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"}
+	}
+	for _, name := range names {
 		if os.Getenv(name) != "" {
 			return a.ghLogin()
 		}
@@ -1351,8 +1349,7 @@ func (a *app) ghActiveLogin(host string) string {
 	return "?"
 }
 
-// tokenFileWho is who a file-sourced token authenticates as, or nothing when this
-// run did not ask.
+// tokenFileWho is who a file-sourced token authenticates as, or nothing when this run did not ask.
 func (a *app) tokenFileWho() string {
 	if !a.acct.checkTokenWho {
 		return ""
