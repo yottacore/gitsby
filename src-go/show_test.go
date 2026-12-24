@@ -136,3 +136,47 @@ func TestCloneHeaderLeavesTheSSHHintOut(t *testing.T) { // [dh1bv]
 		t.Error("a clone is told about the repo it's run from")
 	}
 }
+
+// The gh line and the host line end the same way: nothing for a read, and for a write how the CLI's login sits with the ssh key's.
+func TestCLILinesCompareTheKey(t *testing.T) { // [dh1bz]
+	fakeTool(t, "tea", "exit 1")
+	const url = "git@gitea.example.test:acme/proj.git"
+	for _, c := range []struct {
+		write        bool
+		keyWho, note string
+	}{
+		{true, "bob", "  <-- NOT the ssh key's account ('bob')"},
+		{true, "?", " (no ssh identity to compare)"},
+		{true, "Alice", ""},
+		{false, "bob", ""},
+	} {
+		var out bytes.Buffer
+		a := newApp(&printer{out: &out, err: &out})
+		a.git.originRef.set(remoteRef{host: "gitea.example.test", owner: "acme", name: "proj"})
+		a.remote.isCommand, a.remote.isWrite, a.remote.tool, a.remote.probeURL = true, c.write, toolGh, url
+		a.remote.sshLogins = map[string]string{url: c.keyWho}
+		a.remote.login.set("alice")
+		a.host.login.set(hostAnswer{user: "alice"})
+		a.showGhLine()
+		a.showHostLine()
+		want := "GitHub (gh) ..: alice" + c.note + "\nGit host .....: gitea.example.test (tea): alice" + c.note + "\n"
+		if out.String() != want {
+			t.Errorf("write %v, key %q: got %q, want %q", c.write, c.keyWho, out.String(), want)
+		}
+	}
+}
+
+// With no origin, status and whoami say so rather than leave the line blank.
+func TestNoRemoteSaysNone(t *testing.T) { // [dh1c0]
+	gittest.Isolate(t)
+	dir := t.TempDir()
+	gittest.Git(t, dir, "init", "--quiet")
+	t.Chdir(dir)
+	for name, show := range map[string]func(a *app){"whoami": (*app).cmdWhoami, "status": func(a *app) { a.showStatus(false) }} {
+		var out bytes.Buffer
+		show(newApp(&printer{out: &out, err: &out}))
+		if !strings.Contains(out.String(), "\n"+remoteLabel+"(none)\n") {
+			t.Errorf("%s: got %q, want the remote as (none)", name, out.String())
+		}
+	}
+}
