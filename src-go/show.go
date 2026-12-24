@@ -10,6 +10,7 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -207,17 +208,7 @@ func (a *app) showHostLine() {
 		default:
 			line += " (" + cli + "): " + who
 		}
-		// Only a write can act as the wrong account, so only a write gets the
-		// comparison - the same rule the gh line above follows, and the reason this
-		// block exists at all rather than only naming the host.
-		if a.remote.isWrite {
-			keyWho := a.sshLogin(a.remote.probeURL)
-			if identityMismatchText(cli, who, keyWho) != "" {
-				line += "  <-- NOT the ssh key's account ('" + keyWho + "')"
-			} else if keyWho == "?" {
-				line += " (no ssh identity to compare)"
-			}
-		}
+		line += a.keyNote(cli, who)
 	}
 	a.out.clean("Git host .....: " + line)
 }
@@ -736,50 +727,40 @@ func (a *app) showGhLine() {
 	if ghWho == "?" {
 		line = "(unknown - gh not logged in, or offline)"
 	}
-	// An account we picked for this remote is still a change of who you act as.
-	// Say it here, in the block you read before confirming, rather than let it look
-	// like it was already active.
+	// An account we picked for this remote is still a change of who you act as. Say it here, in the block you read before confirming, rather than let it look like it was already active.
 	if a.acct.switchedFrom != "" {
 		line += " (selected here; gh's active account is '" + a.acct.switchedFrom + "')"
 	}
-	// Only a write can act as the wrong account, so only a write gets the
-	// comparison. The round trip behind it is the one the SSH line above already
-	// made.
-	if a.remote.isWrite {
-		keyWho := a.sshLogin(a.remote.probeURL)
-		if identityMismatchText("gh", ghWho, keyWho) != "" {
-			line += "  <-- NOT the ssh key's account ('" + keyWho + "')"
-		} else if keyWho == "?" {
-			line += " (no ssh identity to compare)"
-		}
-	}
-	a.out.clean("GitHub (gh) ..: " + line)
+	a.out.clean("GitHub (gh) ..: " + line + a.keyNote("gh", ghWho))
 }
 
-// cmdWhoami is the identity block on its own - the same lines 'status' prints,
-// without the branch and working-tree state, for when the only question is who
-// the next command acts as. Directory and remote lead it because they are what
-// decides the answer.
+// keyNote compares the login a host's CLI acts as with the one the ssh key gives, for the end of its line. Only a write can act as the wrong account, so only a write gets it. The round trip is the one the SSH line already made.
+func (a *app) keyNote(cli, who string) string {
+	if !a.remote.isWrite {
+		return ""
+	}
+	keyWho := a.sshLogin(a.remote.probeURL)
+	switch {
+	case identityMismatchText(cli, who, keyWho) != "":
+		return "  <-- NOT the ssh key's account ('" + keyWho + "')"
+	case keyWho == "?":
+		return " (no ssh identity to compare)"
+	}
+	return ""
+}
+
+// cmdWhoami is the identity block on its own - the same lines 'status' prints, without the branch and working-tree state, for when the only question is who the next command acts as. Directory and remote lead it because they are what decides the answer.
 func (a *app) cmdWhoami() {
 	remoteURL := a.originURL()
-	remoteDisp := maskURL(remoteURL)
-	if remoteDisp == "" {
-		remoteDisp = "(none)"
-	}
-	a.showDirRemote(remoteDisp)
+	a.showDirRemote(cmp.Or(maskURL(remoteURL), "(none)"))
 	a.showIdentity(remoteURL)
 	a.out.resetBlank()
 }
 
-// showStatus prints the state block. withIdentity: also show who we'll be on the
-// remote - pre-flight and 'status', but not the after-shot.
+// showStatus prints the state block. withIdentity: also show who we'll be on the remote - pre-flight and 'status', but not the after-shot.
 func (a *app) showStatus(withIdentity bool) {
 	remoteURL := a.originURL()
-	remoteDisp := maskURL(remoteURL)
-	if remoteDisp == "" {
-		remoteDisp = "(none)"
-	}
-	a.showDirRemote(remoteDisp)
+	a.showDirRemote(cmp.Or(maskURL(remoteURL), "(none)"))
 	if withIdentity {
 		a.showIdentity(remoteURL)
 	}
