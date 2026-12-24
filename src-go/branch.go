@@ -263,14 +263,13 @@ func (a *app) aheadBehind() (ahead, behind int) {
 // isAhead: -n 1 stops at the first commit - the count doesn't matter here.
 func isAhead() bool { return runOut("git", "rev-list", "-n", "1", "@{u}..") != "" }
 
-// branchHasUnpushed asks about a NAMED branch, not HEAD: ahead-ness of a branch
-// you aren't standing on can't be asked with '@{u}'.
+// branchHasUnpushed asks about a NAMED branch, not HEAD: ahead-ness of a branch you aren't standing on can't be asked with '@{u}'. Yes when git can't tell, since the caller lets the branch be deleted on a no.
 func branchHasUnpushed(branch string) bool {
-	return runOut("git", "rev-list", "-n", "1", "refs/remotes/origin/"+branch+"..refs/heads/"+branch) != ""
+	out, ok := runOutOK("git", "rev-list", "-n", "1", "refs/remotes/origin/"+branch+"..refs/heads/"+branch)
+	return !ok || out != ""
 }
 
-// refuseOptionShapedRefs stops a branch named with a leading dash, which comes from a
-// clone or raw git, before git reads it as flags where there's no separator.
+// refuseOptionShapedRefs stops a branch named with a leading dash, which comes from a clone or raw git, before git reads it as flags where there's no separator.
 func refuseOptionShapedRefs(names ...string) error {
 	for _, name := range names {
 		if strings.HasPrefix(name, "-") {
@@ -280,8 +279,7 @@ func refuseOptionShapedRefs(names ...string) error {
 	return nil
 }
 
-// checkoutArgs names origin by full ref, since git's DWIM refuses with 2 remotes holding
-// the branch, and a tag named 'origin/<branch>' makes the short name ambiguous.
+// checkoutArgs names origin by full ref, since git's DWIM refuses with 2 remotes holding the branch, and a tag named 'origin/<branch>' makes the short name ambiguous.
 func (a *app) checkoutArgs(branch string) []string {
 	if branch != "" && !a.branchExistsLocal(branch) && a.branchExistsRemote(branch) {
 		return []string{"checkout", "-b", branch, "--track", "refs/remotes/origin/" + branch}

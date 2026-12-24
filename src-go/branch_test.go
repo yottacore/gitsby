@@ -71,6 +71,31 @@ func TestUpstreamNames(t *testing.T) { // [ddgbe]
 	}
 }
 
+// pr ok deletes the branch once this says no, so a git that can't tell has to count as a yes.
+func TestUnpushedWhenGitCantTell(t *testing.T) { // [dh1a5]
+	_, clone := gittest.Repo(t)
+	t.Chdir(clone)
+	if branchHasUnpushed("main") {
+		t.Error("main is on origin, and read as unpushed")
+	}
+	gittest.Git(t, clone, "commit", "-q", "--allow-empty", "-m", "second")
+	if !branchHasUnpushed("main") {
+		t.Error("a commit origin doesn't have read as pushed")
+	}
+	gittest.Git(t, clone, "push", "-q", "origin", "main")
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitLog := logCalls(t, "git", `[ "$1" = rev-list ] && exit 128; exec '`+gitPath+`' "$@"`)
+	if !branchHasUnpushed("main") {
+		t.Error("a rev-list that failed read as nothing left to push")
+	}
+	if n := callsTo(t, gitLog, "rev-list"); n != 1 {
+		t.Errorf("the stand-in took %d rev-list calls, want 1", n)
+	}
+}
+
 // git shortens a ref as far as it stays unambiguous, so a tag sharing the short name made origin's default read as "remotes/origin/main", and an unborn one as "heads/main". The name comes from the full ref, whatever tags exist.
 func TestDefaultBranchBesideSameNamedTag(t *testing.T) { // [ddgbx]
 	_, clone := gittest.Repo(t)
