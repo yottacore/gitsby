@@ -11,6 +11,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"io"
 	"io/fs"
@@ -136,22 +137,19 @@ var (
 	winAbsFolderRE = regexp.MustCompile(`^(?:[A-Za-z]:/|//[^/]+/[^/]+)`)
 )
 
-// pathSpelling is the part of canonPath that touches no disk: forward slashes, '~'
-// expanded, and the MSYS drive folded. The absolute test reads this form too, so
-// the test and the matcher cannot disagree about how a path is spelled.
+// pathSpelling is the part of canonPath that touches no disk: '~' expanded, forward slashes, and the MSYS drive folded. The absolute test reads this form too, so the test and the matcher cannot disagree about how a path is spelled.
 func pathSpelling(p string) string {
-	p = strings.ReplaceAll(p, "\\", "/")
-	p = expandHome(p)
-	if isWindows() {
-		// Fold the drive letter BEFORE asking the filesystem: '/c/x' means nothing
-		// to a native build, and asking first is the bug the PowerShell port had.
-		if m := msysDriveRE.FindStringSubmatch(p); m != nil {
-			tail := m[2]
-			if tail == "" {
-				tail = "/"
-			}
-			p = m[1] + ":" + tail
-		}
+	// After the '~', since a native Windows home comes back as 'C:\Users\x'.
+	return msysDrive(strings.ReplaceAll(expandHome(p), "\\", "/"))
+}
+
+// msysDrive folds an MSYS drive on Windows, BEFORE anything asks the filesystem: '/c/x' means nothing to a native build, and asking first is the bug the PowerShell port had.
+func msysDrive(p string) string {
+	if !isWindows() {
+		return p
+	}
+	if m := msysDriveRE.FindStringSubmatch(p); m != nil {
+		return m[1] + ":" + cmp.Or(m[2], "/")
 	}
 	return p
 }
@@ -170,9 +168,7 @@ func isAbsFolderFor(goos, p string) bool {
 // one has nothing to be relative to in a file. String work only, since resolveLinks
 // reads the disk.
 func folderRuleProblem(value string) string {
-	// Slashes folded again after the '~': a native Windows home comes back as
-	// 'C:\Users\x', which the drive test would otherwise read as no drive at all.
-	if value == "" || isAbsFolderFor(runtime.GOOS, strings.ReplaceAll(pathSpelling(value), `\`, "/")) {
+	if value == "" || isAbsFolderFor(runtime.GOOS, pathSpelling(value)) {
 		return ""
 	}
 	if _, ok := homeRest(value); ok {
@@ -227,25 +223,16 @@ func canonPath(p string) string {
 // with the real path and a rule typed through a link never matched. Junctions only
 // resolve because of the godebug pair in go.mod.
 func resolveLinks(p string) string {
-	head, tail := p, ""
-	for head != "" && strings.Contains(head, "/") {
-		if fi, err := os.Stat(head); err == nil && fi.IsDir() {
-			break
-		}
-		if tail == "" {
-			tail = head[strings.LastIndex(head, "/")+1:]
-		} else {
-			tail = head[strings.LastIndex(head, "/")+1:] + "/" + tail
-		}
+	head := p
+	for strings.Contains(head, "/") && !isDir(head) {
 		head = head[:strings.LastIndex(head, "/")]
 	}
-	// A walk that climbs to the drive stops at its root. A bare 'C:' is the current
-	// directory on that drive, which EvalSymlinks answers as 'C:.', so a rule for a
-	// folder not made yet came out as 'c:./work' - and git reads that as relative.
+	tail := strings.Trim(p[len(head):], "/")
+	// A walk that climbs to the drive stops at its root. A bare 'C:' is the current directory on that drive, which EvalSymlinks answers as 'C:.', so a rule for a folder not made yet came out as 'c:./work' - and git reads that as relative.
 	if isWindows() && tail != "" && len(head) == 2 && head[1] == ':' {
 		head += "/"
 	}
-	if fi, err := os.Stat(head); err != nil || !fi.IsDir() {
+	if !isDir(head) {
 		return p
 	}
 	resolved, err := filepath.EvalSymlinks(head)
