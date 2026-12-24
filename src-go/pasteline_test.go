@@ -60,11 +60,7 @@ func TestPasteLinesOneBuilderFinds(t *testing.T) { // [dg679]
 		"other indented":    `func f() string { return "  rm " + file }`,
 	}
 	for name, src := range cases {
-		file := t.TempDir() + "/f.go"
-		if err := os.WriteFile(file, []byte("package main\n"+src+"\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if got := pasteLineProblems(t, []string{file}); len(got) == 0 {
+		if got := pasteLineProblems(t, []string{snippetFile(t, src)}); len(got) == 0 {
 			t.Errorf("%s: not found in %s", name, src)
 		}
 	}
@@ -74,14 +70,20 @@ func TestPasteLinesOneBuilderFinds(t *testing.T) { // [dg679]
 		"plan line": `func f() string { return planPad + "git branch -D " + strings.Join(local, " ") }`,
 		"format":    `func f() error { return usagef("'%s' is merged; use: %s", name, pasteLine(runtime.GOOS, meName+" br switch", name)) }`,
 	} {
-		file := t.TempDir() + "/f.go"
-		if err := os.WriteFile(file, []byte("package main\n"+src+"\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if got := pasteLineProblems(t, []string{file}); len(got) != 0 {
+		if got := pasteLineProblems(t, []string{snippetFile(t, src)}); len(got) != 0 {
 			t.Errorf("%s: %q", name, got)
 		}
 	}
+}
+
+// snippetFile is a Go file of its own for src, for the walks to read.
+func snippetFile(t *testing.T, src string) string {
+	t.Helper()
+	file := t.TempDir() + "/f.go"
+	if err := os.WriteFile(file, []byte("package main\n"+src+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return file
 }
 
 func pasteLineProblems(t *testing.T, files []string) []string {
@@ -242,12 +244,8 @@ func TestPastedMergesMakeOne(t *testing.T) { // [dgb1b]
 	for _, problem := range plainMerges(t, binarySources(t)) {
 		t.Error(problem)
 	}
-	file := t.TempDir() + "/f.go"
-	src := "package main\nvar a = pasteLine(runtime.GOOS, \"git merge\", ref)\nvar b = \"raw-git territory: git merge --allow-unrelated-histories\"\nvar c = pasteLine(runtime.GOOS, \"git merge --no-ff\", ref) + \"'git merge --abort' failed\" + \"git merge --ff-only \" + \"git merge-base\"\n"
-	if err := os.WriteFile(file, []byte(src), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if got := plainMerges(t, []string{file}); len(got) != 2 {
+	src := "var a = pasteLine(runtime.GOOS, \"git merge\", ref)\nvar b = \"raw-git territory: git merge --allow-unrelated-histories\"\nvar c = pasteLine(runtime.GOOS, \"git merge --no-ff\", ref) + \"'git merge --abort' failed\" + \"git merge --ff-only \" + \"git merge-base\"\n"
+	if got := plainMerges(t, []string{snippetFile(t, src)}); len(got) != 2 {
 		t.Errorf("want the 2 plain merges, got %q", got)
 	}
 }

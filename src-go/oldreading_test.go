@@ -6,7 +6,6 @@
 package main
 
 import (
-	"bytes"
 	"cmp"
 	"fmt"
 	"maps"
@@ -105,6 +104,25 @@ func sortedHeld(h []heldValue) []heldValue {
 	return h
 }
 
+// wantReadAs2x: the converted file reads as 2.x read body, by the conversion's own check and by the modules'.
+func wantReadAs2x(t *testing.T, body string, cfg *config) {
+	t.Helper()
+	was, now := realReading2x(body), readBack(t, cfg.file)
+	if bad := readingsDiffer(was, readingNow(now)); bad > 0 {
+		t.Errorf("line %d reads differently after the conversion:\n%s", bad, now)
+	}
+	if !sameReading(was, realReadingNow(now)) {
+		t.Errorf("reads differently after the conversion:\n%s", now)
+	}
+}
+
+// hashLine is text with a # at the start of line n, as the Fix has it done by hand.
+func hashLine(text string, n int) string {
+	lines := strings.Split(text, "\n")
+	lines[n-1] = "#" + lines[n-1]
+	return strings.Join(lines, "\n")
+}
+
 // The whole 2.x file reads back as 2.x read it after the conversion, or the file is kept as it was and the notice names a line. Each case is a review item's own input, where the line checks passed a file that read differently.
 func TestOld2xWholeReading(t *testing.T) { // [dg530]
 	for _, c := range []struct{ name, body string }{
@@ -129,12 +147,7 @@ func TestOld2xWholeReading(t *testing.T) { // [dg530]
 				t.Logf("refused: %s", cfg.migration.why)
 				return
 			}
-			if bad := readingsDiffer(realReading2x(body), readingNow(readBack(t, cfg.file))); bad > 0 {
-				t.Errorf("line %d reads differently after the conversion:\n%s", bad, readBack(t, cfg.file))
-			}
-			if !sameReading(realReading2x(body), realReadingNow(readBack(t, cfg.file))) {
-				t.Errorf("reads differently after the conversion:\n%s", readBack(t, cfg.file))
-			}
+			wantReadAs2x(t, body, cfg)
 		})
 	}
 	if cfg := writeConfig(t, "# mine\naccount: w\n\tname: Ada\n\tpathcontains:\n\t\t* dev\n"+shcl2Footer); cfg.migration == nil || !cfg.migration.done {
@@ -194,12 +207,7 @@ func TestOld2xLineKindsConvert(t *testing.T) { // [dg5h9]
 			if cfg.migration == nil || !cfg.migration.done {
 				t.Fatalf("not converted: %+v", cfg.migration)
 			}
-			if bad := readingsDiffer(realReading2x(body), readingNow(readBack(t, cfg.file))); bad > 0 {
-				t.Errorf("line %d reads differently after the conversion:\n%s", bad, readBack(t, cfg.file))
-			}
-			if !sameReading(realReading2x(body), realReadingNow(readBack(t, cfg.file))) {
-				t.Errorf("reads differently after the conversion:\n%s", readBack(t, cfg.file))
-			}
+			wantReadAs2x(t, body, cfg)
 			if cfg.migration.changed == 0 {
 				t.Error("no line counted as re-spelled")
 			}
@@ -299,9 +307,7 @@ func TestOld2xHashFixSaysWhatMoves(t *testing.T) { // [dgc9m]
 		if _, err := fmt.Sscanf(c.fix, "Put a # at the start of line %d", &n); err != nil {
 			t.Fatal(err)
 		}
-		lines := strings.Split(body, "\n")
-		lines[n-1] = "#" + lines[n-1]
-		hashed := strings.Join(lines, "\n")
+		hashed := hashLine(body, n)
 		if moved := !sameReading(realReading2x(body), realReading2x(hashed)); moved != c.moves {
 			t.Errorf("%q: 2.x reads it differently with the # %v, want %v", c.body, moved, c.moves)
 		}
@@ -346,9 +352,7 @@ func TestOld2xHashFixReadsOverSameLines(t *testing.T) { // [dgejf]
 		if _, err := fmt.Sscanf(c.fix, "Put a # at the start of line %d", &n); err != nil {
 			t.Fatal(err)
 		}
-		lines := strings.Split(body, "\n")
-		lines[n-1] = "#" + lines[n-1]
-		hashed := strings.Join(lines, "\n")
+		hashed := hashLine(body, n)
 		// The case stays one the loop has to cut.
 		if _, cant := reading2x(body); cant != 0 {
 			t.Errorf("%q: the copy can't follow line %d", c.body, cant)
@@ -407,14 +411,7 @@ func TestFlatKeptWhenAValueReadsDifferently(t *testing.T) { // [dg52z]
 	if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	var stderr bytes.Buffer
-	p := newPrinter()
-	p.out, p.err = &bytes.Buffer{}, &stderr
-	a := newApp(p)
-	a.opt.configFile, a.opt.configGiven, a.opt.quiet = file, true, true
-	if err := a.resolveAccount(filepath.Dir(file), ""); err != nil {
-		t.Fatal(err)
-	}
+	a, stderr := appOnFile(t, filepath.Dir(file), file)
 	wantValue(t, a.cfg, "w", "name", "Jos\xe9")
 	if !a.cfg.flat || a.cfg.migration == nil || a.cfg.migration.done {
 		t.Errorf("flat %v, %+v", a.cfg.flat, a.cfg.migration)
@@ -439,11 +436,7 @@ func TestFlatKeptWhenAValueReadsDifferently(t *testing.T) { // [dg52z]
 	if err := os.WriteFile(file, []byte(partly), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	b := newApp(p)
-	b.opt.configFile, b.opt.configGiven, b.opt.quiet = file, true, true
-	if err := b.resolveAccount(filepath.Dir(file), ""); err != nil {
-		t.Fatal(err)
-	}
+	b, _ := appOnFile(t, filepath.Dir(file), file)
 	b.cmd = command{name: "account-set", arg: "w", arg2: "user", arg3: "u", mutating: true}
 	if err := b.cmdAccountSet(); err == nil || !strings.Contains(err.Error(), "Retype the value on line 1") {
 		t.Errorf("set on a partly flat file: %v", err)
@@ -492,9 +485,7 @@ func FuzzOld2xWholeFile(f *testing.F) { // [dg532]
 			// A # says so when it changes what 2.x read. Code Review 20261208 enhancement 1.
 			if _, err := fmt.Sscanf(cfg.migration.fix, "Put a # at the start of line %d", &n); err == nil {
 				rest := strings.TrimPrefix(text, utf8BOM)
-				lines := strings.Split(rest, "\n")
-				lines[n-1] = "#" + lines[n-1]
-				hashed := text[:len(text)-len(rest)] + strings.Join(lines, "\n")
+				hashed := text[:len(text)-len(rest)] + hashLine(rest, n)
 				_, cant := reading2x(text)
 				_, cantHashed := reading2x(hashed)
 				if says, moved := strings.Contains(cfg.migration.fix, "reads differently"), !sameReading(was, realReading2x(hashed)); cant == 0 && cantHashed == 0 && says != moved {
