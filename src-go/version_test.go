@@ -78,8 +78,7 @@ func TestBuildNumber(t *testing.T) { // [dbsj1]
 		{"1787000000", "dbd05"},      //
 		{"99999999999999999999", ""}, // overflows int64
 	}
-	saved := buildEpoch
-	defer func() { buildEpoch = saved }()
+	keepStamp(t)
 	for _, tc := range tests {
 		buildEpoch = tc.stamp
 		at, ok := buildinfo.Epoch(buildEpoch)
@@ -93,8 +92,7 @@ func TestBuildNumber(t *testing.T) { // [dbsj1]
 }
 
 func TestVersionTextOmitsAnUnstampedBuild(t *testing.T) { // [dbsj2]
-	savedEpoch, savedVer := buildEpoch, version
-	defer func() { buildEpoch, version = savedEpoch, savedVer }()
+	keepStamp(t)
 	version = "2.1.0"
 
 	buildEpoch = ""
@@ -107,12 +105,9 @@ func TestVersionTextOmitsAnUnstampedBuild(t *testing.T) { // [dbsj2]
 	}
 }
 
-// A stamp that isn't a commit time shows no build number, and no date, rather than
-// "0" or one from a time before 2000. cicd.bash stamps 0 when git log fails, and the
-// kit's own tests of this never run here (2026112820235332).
+// A stamp that isn't a commit time shows no build number, and no date, rather than "0" or one from a time before 2000. cicd.bash stamps 0 when git log fails, and the kit's own tests of this never run here (2026112820235332).
 func TestVersionTextOmitsAnUnreadableStamp(t *testing.T) { // [dg0n6]
-	savedEpoch, savedVer := buildEpoch, version
-	defer func() { buildEpoch, version = savedEpoch, savedVer }()
+	keepStamp(t)
 	for _, ver := range []string{"2.1.0", "2.1.0-12-ga12019f"} {
 		version = ver
 		for _, stamp := range []string{"0", "-1", "abc", "17x", "1787000000.5", " 1787000000", "946684799", "315532800"} {
@@ -130,8 +125,7 @@ func TestVersionTextOmitsAnUnreadableStamp(t *testing.T) { // [dg0n6]
 }
 
 func TestVersionTextDatesABuildBetweenReleases(t *testing.T) { // [debe5]
-	savedEpoch, savedVer, savedLocal := buildEpoch, version, time.Local
-	defer func() { buildEpoch, version, time.Local = savedEpoch, savedVer, savedLocal }()
+	keepStamp(t)
 	buildEpoch = "1787000000" // 2026-08-17 20:53 UTC
 	time.Local = time.UTC
 	tests := []struct {
@@ -163,4 +157,10 @@ func TestVersionTextDatesABuildBetweenReleases(t *testing.T) { // [debe5]
 	if got := versionText(); got != "v2.1.0-12-ga12019f" {
 		t.Errorf("unstamped versionText() = %q, want no build or date", got)
 	}
+}
+
+// keepStamp puts the build's stamp, version, and time zone back once the test ends.
+func keepStamp(t *testing.T) {
+	epoch, ver, zone := buildEpoch, version, time.Local
+	t.Cleanup(func() { buildEpoch, version, time.Local = epoch, ver, zone })
 }

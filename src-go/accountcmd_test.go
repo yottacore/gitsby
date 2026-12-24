@@ -1476,16 +1476,9 @@ func TestLockFix(t *testing.T) { // [dcnkc]
 	}
 }
 
-// Every variable set here decides which account the rest of the run acts as, so
-// one that can't be set stops the run rather than leaving half an account applied.
-// A NUL byte is a value no process environment can hold.
+// Every variable set here decides which account the rest of the run acts as, so one that can't be set stops the run rather than leaving half an account applied. A NUL byte is a value no process environment can hold.
 func TestSettingTheAccountEnvStopsOnFailure(t *testing.T) { // [dd5g7]
-	for _, name := range []string{"GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "GITSBY_TEST_ENV"} {
-		t.Setenv(name, "")
-		if err := os.Unsetenv(name); err != nil {
-			t.Fatal(err)
-		}
-	}
+	unsetEnv(t, "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "GITSBY_TEST_ENV")
 	var ue *usageError
 	if err := setEnv("GITSBY_TEST_ENV", "a\x00b"); !errors.As(err, &ue) || !strings.Contains(err.Error(), "Couldn't set GITSBY_TEST_ENV") {
 		t.Errorf("setEnv with a NUL = %v, want a usage error naming it", err)

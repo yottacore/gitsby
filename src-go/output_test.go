@@ -12,6 +12,7 @@ package main
 import (
 	"errors"
 	"io/fs"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -340,4 +341,12 @@ func TestLeadsAreEscaped(t *testing.T) { // [df35w]
 			t.Errorf("error %d let a control character through:\n%q", i, got)
 		}
 	}
+}
+
+// widthOn is the width a run finds with f as its stdout.
+func widthOn(f *os.File) int {
+	stdout := os.Stdout
+	os.Stdout = f
+	defer func() { os.Stdout = stdout }()
+	return newApp(newPrinter()).terminalWidth()
 }
