@@ -15059,6 +15059,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Decisions:
 		- The version settings decide what a bare upgrade takes too, so it goes to the release the check named. Where the defaults would pick another, as under sudo with root's settings, the line gives the version.
 		- gh and npm's update-notifier were read for the design. Nothing was copied. See each child.
+		- 2026-12-25, a dogfood build made exactly on a release tag counts as that release, so it can upgrade and check. It has the same version, and the check is off by default. Not a marker on dogfood builds, which the pipeline would have to keep right.
 	- Test case: See its children, 2026122410240357 and 2026122410240487.
 	- Acceptance signoff: Self-closed: both parts are done and tested.
 	- Closed: 20261224-111516
