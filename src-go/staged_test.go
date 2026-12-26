@@ -141,7 +141,7 @@ func TestStagedRefusesFileInTheWay(t *testing.T) { // [dh1kk]
 	}
 }
 
-// git carries a submodule's own edits over a checkout, so they're no reason to refuse. With submodule.recurse on it keeps an untracked file, and TestSubmoduleEditsStopCheckout has the edits it doesn't.
+// git carries a submodule's own edits over a checkout, so they're no reason to refuse. With submodule.recurse on it keeps an untracked file the other commit doesn't have, and TestSubmoduleEditsStopCheckout and TestSubmoduleUntrackedStopsCheckout have what it doesn't keep.
 func TestStagedCarriesSubmoduleEdits(t *testing.T) { // [dh1km]
 	sub, _ := gittest.Repo(t)
 	clone := stagedRepo(t, func(clone string) {

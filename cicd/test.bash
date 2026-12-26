@@ -4836,6 +4836,10 @@ GHEOF
 	fAssertOut "[ddf4c] and fails rather than ending in Done"  '^rc=1$'  cat "${abortShim}/back.out"
 	fAssertOut "[ddf81] but says the hotfix itself is in"  "^  Kept: The hotfix is in 'main' - that part is done\." cat "${abortShim}/back.out"
 	fAssertOut "[dgb1e] and the merge it names makes a merge commit, as merge.ff=only needs"  '^          git merge --no-ff (origin/)?main$'  cat "${abortShim}/back.out"
+	fAssertOut "[dh531] and names the plain abort"  '^          git merge --abort$'  cat "${abortShim}/back.out"
+	## With submodule.recurse on, a pasted abort drops the edits in every submodule, unless the line turns it off. The run again from the branch goes straight to the back-merge.
+	( cd "${hfc}" || exit 1; git merge --abort; git checkout --quiet hotfix/clash2; git config submodule.recurse true; env PATH="${abortShim}:${PATH}" "${gitsby}" -q -NoFetch br land Clash2; git config --unset submodule.recurse ) > "${abortShim}/backrec.out" 2>&1 || true
+	fAssertOut "[dh532] and with submodule.recurse on, one with it turned off"  '^          git -c submodule\.recurse=false merge --abort$'  cat "${abortShim}/backrec.out"
 	( cd "${hfc}" || exit 1; git merge --abort 2>/dev/null || true )
 	## A run stopped part way is finished by running it again. A hotfix's back-merge comes before its
 	## branch goes, so a stopped one runs again from the branch. A release stopped after its main push
@@ -4987,6 +4991,8 @@ GHEOF
 	fAssertNotOut "[ddf4e] and never says dev is as it was"  'as it was'  cat "${abortShim}/merge.out"
 	fAssertOut    "[ddf4f] and names the commands to drop it and go back"  "^          git merge --abort\$"  cat "${abortShim}/merge.out"
 	fAssertOut    "[ddf4g] including the way back to the branch"  "^          git checkout clash\$"  cat "${abortShim}/merge.out"
+	( cd "${fm}/c" || exit 1; git merge --abort; git checkout --quiet clash; git config submodule.recurse true; env PATH="${abortShim}:${PATH}" "${gitsby}" -q -NoFetch br merge Clash; git config --unset submodule.recurse ) > "${abortShim}/mergerec.out" 2>&1 || true
+	fAssertOut    "[dh533] and with submodule.recurse on, the abort it names has it turned off"  '^          git -c submodule\.recurse=false merge --abort$'  cat "${abortShim}/mergerec.out"
 	## release merges dev into main the same way.
 	( cd "${fm}/c" || exit 1; git merge --abort 2>/dev/null || true; git checkout --quiet main && echo mainside > f.txt && git commit --quiet -am mainside && git push --quiet && git checkout --quiet clash )
 	fAssertFail "[dcnqf] a release whose dev won't merge into main refuses"  bash -c "cd '${fm}/c' && '${gitsby}' -q -NoFetch release v1.0.0"

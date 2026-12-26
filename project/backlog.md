@@ -33,10 +33,110 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 
 ## Issues
 
+- With `submodule.recurse` on, a branch switch drops the edits in a submodule's folder that an earlier pull left behind
+	- ID: 2026122612255235
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0
+	- Priority|Severity: Critical
+	- Opened: 20261226-122552
+	- Opened by:
+	- Related IDs: 2026122410033643, 2026122610342401, 2026122611143322, 2026122611453240
+	- Steps to reproduce: Turn `submodule.recurse` on. On a branch with a submodule `sub`, add an untracked `sub/n`. Have origin's copy of the branch drop the submodule. Run `gitsby br switch` to a branch whose commit of `sub` has its own `n`.
+	- Incorrect behavior: The run pulls, switches and exits 0, and `sub/n` has the other branch's text. When `gitsby pullcom` does the pull first, the switch after it drops edits to tracked files too, even where both branches had the same commit of `sub`.
+	- Expected behavior: The switch is refused and names the folder, before the plan where the pull can be read ahead.
+	- Reproduced: 2026-12-26 on b23, git 2.51, local bare repos. The build before this round does the same, and so does plain `git checkout`.
+	- Possible cause: A checkout that drops a submodule takes its `.git` file away, and git then keeps the files. A pull leaves the `.git` file, so the next checkout resets the folder. dropsEdits takes both cases as keeping untracked files. git status lists such a folder as untracked rather than as a submodule, so editedSubmodules misses it, and submoduleRecurse is false where the branch has no .gitmodules.
+	- Sweep: dropsEdits, editedSubmodules, and submoduleRecurse as both checks before a checkout use it. A switch made with the setting off leaves the folder the same way. So does a submodule inside a submodule, as `sub/nest` where the commit of `sub` checked out here doesn't have `nest`. Both were reproduced. design.md says any other untracked file is kept, which isn't true here.
+	- Origin: Review of dec26..dec26-1. Confirmed. Finding F24. The loss is older than the round. 3d753c4 added the comment and the design.md line that say it can't happen. The ledger matched it to F16, but that one is a plain file on the other branch, and its fix wouldn't cover this.
+
+- A pull deletes a submodule's edits and untracked files when origin has a plain file in its place
+	- ID: 2026122611453240
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0
+	- Priority|Severity: Critical
+	- Opened: 20261226-114532
+	- Opened by:
+	- Related IDs: 2026122610342401, 2026122611143322, 2026122410033643
+	- Steps to reproduce:
+		- On a branch with a submodule `sub`, edit a tracked file in it, or add an untracked one. Have origin's copy of the branch replace `sub` with a plain file named `sub`. Run `gitsby pullcom` or `gitsby sync`.
+	- Incorrect behavior: The run exits 0, and the submodule's folder is gone with the edits in it. A plain file `libs` on origin does the same to `libs/sub`. So does plain `git merge --ff-only`.
+	- Expected behavior: The pull is refused before the plan and names the submodule.
+	- Reproduced: 2026-12-26 on b23, git 2.51, local bare repos, with `submodule.recurse` on and off.
+	- Possible cause: The merge that stands in for the pull has no check for submodule edits. The check before a checkout takes every pull as keeping them, and that is true only where the pull moves the submodule.
+	- Origin: Found while testing 2026122410033643. Confirmed. Finding F23.
+
+- A branch switch commits and pushes before git refuses it over an untracked file in a submodule, when the other branch has a folder in its place
+	- ID: 2026122611143354
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0
+	- Priority|Severity: Avg
+	- Opened: 20261226-111433
+	- Opened by:
+	- Prereq IDs: 2026122410033643
+	- Related IDs: 2026122323144980, 2026122610342401
+	- Steps to reproduce: Make an untracked `n` in the submodule `sub`. Run `gitsby br switch` to a branch that has a folder `sub` with its own file `n`.
+	- Incorrect behavior: git stops the checkout and keeps the file, but only after the commit and push steps.
+	- Expected behavior: It's refused before the plan, as with a branch that doesn't have the submodule.
+	- Reproduced: 2026-12-26 on b23, git 2.51, local repos, with `submodule.recurse` on and off.
+	- Possible cause: submodulesAt skips a folder in the submodule's place.
+	- Origin: Found while testing 2026122410033643. Confirmed. Finding F20.
+
+- A branch switch deletes files in an uninitialized submodule's folder when the other branch has a plain file in its place
+	- ID: 2026122611143322
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0
+	- Priority|Severity: Critical
+	- Opened: 20261226-111433
+	- Opened by:
+	- Related IDs: 2026122610342401
+	- Steps to reproduce: Run `git submodule deinit` on `sub`, and put a file in its folder. Run `gitsby br switch` to a branch that has a plain file named `sub`.
+	- Incorrect behavior: The run exits 0, and the file is gone. Plain `git checkout` does the same, with `submodule.recurse` on or off.
+	- Expected behavior: It's refused before the plan and names the folder.
+	- Reproduced: 2026-12-26 on b23, git 2.51, local repos. The same goes for an uninitialized submodule inside a submodule, with `submodule.recurse` on.
+	- Possible cause: git status doesn't list files in the folder of a submodule that isn't checked out, so no check before a checkout sees them.
+	- Origin: Found while testing 2026122410033643. Confirmed. Finding F19.
+
+- With `submodule.recurse` on, the `git checkout` lines Gitsby prints can drop submodule edits when pasted
+	- ID: 2026122610342428
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0
+	- Priority|Severity: Avg
+	- Opened: 20261226-103424
+	- Opened by:
+	- Prereq IDs: 2026122410033643
+	- Related IDs: 2026122410210632
+	- Steps to reproduce: Turn `submodule.recurse` on, and edit a tracked file in a submodule. Run a printed `git checkout` line that goes to a branch with another commit of that submodule.
+	- Incorrect behavior: By reading, the edits are gone, as with any plain `git checkout` there. It takes a pull that moved the submodule during the run, or an edit made after it, since the plan's check stops the rest.
+	- Expected behavior: The printed lines don't lose the edits. Turning the setting off in them isn't the answer by itself, since the submodule would stay on the old commit.
+	- Sweep: backOutMerge's way back, the lines to settle a conflict from `release`, the back-merge's lines, `br merge`'s refusal on a protected branch, and `git bisect reset`.
+	- Origin: Found while planning 2026122410033643. Plausible. Finding F17.
+
+- A branch switch deletes a submodule's edits when the other branch has a plain file in its place
+	- ID: 2026122610342401
+	- Type: Bug
+	- Status: Queued
+	- Target version: v3.0.0
+	- Priority|Severity: Critical
+	- Opened: 20261226-103424
+	- Opened by:
+	- Prereq IDs: 2026122410033643
+	- Related IDs: 2026122323144980
+	- Steps to reproduce: Leave `submodule.recurse` off. On a branch with a submodule `sub`, edit a tracked file in it and add an untracked one. Run `gitsby br switch` to a branch that has a plain file named `sub`.
+	- Incorrect behavior: The run exits 0, and the submodule's folder is gone with both edits in it. Plain `git checkout` does the same.
+	- Expected behavior: It's refused before the plan and names the submodule. A branch with no `sub` at all keeps the folder, and is no reason to refuse.
+	- Reproduced: 2026-12-26 on b23, git 2.51, local repos. `br switch --staged` refuses it already.
+	- Possible cause: refuseSubmoduleReset only looks when `submodule.recurse` is on.
+	- Origin: Found while planning 2026122410033643. Confirmed. Finding F16.
+
 - With `submodule.recurse` on, a branch switch writes over an untracked file inside a submodule
 	- ID: 2026122410033643
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0
 	- Priority|Severity: High
 	- Opened: 20261224-100336
@@ -47,11 +147,32 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Expected behavior: It's refused before the plan and names the submodule, as with edits to tracked files. An untracked file the other commit doesn't have is kept, and is no reason to refuse.
 	- Reproduced: 2026-12-24 on b23, git 2.51, local repos. Plain `git checkout` does the same.
 	- Origin: Found while working 2026122323144980, whose decision took every untracked file as kept. Confirmed.
+	- Note: An ignored file doesn't count, since plain git writes over those at the top level too. An untracked file or folder also counts when the other commit has a folder or file of that name, since git drops it the same way.
+	- Note: A pull that puts a plain file where the submodule is still deletes what is in it. That is 2026122611453240.
+	- Actual cause:
+		- git moves a submodule with a reset, which writes over untracked files in its way. The check before a checkout counted only edits to tracked files.
+	- Actual fix: Before a checkout moves a submodule with untracked files, Gitsby asks git for a dry run of that move, and refuses when it would write over one. A submodule inside the submodule is asked the same way, and a file or symlink in the place of the submodule, or of a folder above it, always refuses. So does another submodule in the place of a folder above it. Where git ignores case, a name that differs only in case counts too. It is asked before the plan, and again right before each checkout. design.md and the changelog say so.
+	- Decisions:
+		- 2026-12-26, a dry run by git rather than comparing lists of names, which would miss names that differ only in case on macOS and Windows. The refusal lists the submodule that has the files, so one inside another is named as sub/nest, since git stash -u in the outer one does nothing for it. status.showUntrackedFiles=no is asked past, since the checkout never reads it.
+		- 2026-12-26, another submodule in the place of a folder above always refuses, though git keeps the files unless that submodule has the same names. It may not be cloned yet, so it can't be asked ahead. If that's wrong, a rare layout needs a `git stash -u` first.
+		- 2026-12-26, a name that differs only in case is looked for by listing the whole branch, since `git ls-tree` can't ignore case. That's one more call, only with core.ignorecase on and a submodule with edits that the other branch doesn't have.
+	- Test case: Go [dh52x] TestSubmoduleUntrackedStopsCheckout, [dh53x] TestSubmoduleUntrackedUnderAFileStopsCheckout, [dh54h] TestSubmoduleUntrackedUnderOtherThings, [dh54j] TestSubmodulesAtIgnoresCase, [dh54k] TestSubmoduleUntrackedUnderAnotherCaseStopsCheckout, [dh551] TestSubmodulesAtSeveral, [dh52y] TestSubmoduleIgnoredFileDoesntStop, [dh27m] TestSubmoduleEditsRideAlong.
+	- Verified: [dh52x] fails in every row on the build before the fix and passes with it. It also fails with the check right before a checkout, the plain file case, the nested case or the showUntrackedFiles setting dropped. [dh52y] and the new [dh27m] rows are guards, and fail when every untracked file counts. The quick gate with every area passed: test.bash 2727/0, fuzz 310/0, parity 32/0. gosec 26, as before.
+	- Verified: [dh53x], [dh54h] and [dh54j] fail on the first fix and pass with the second. The 2 rows of [dh54h] with a folder or a file beside it are guards, and pass on both. [dh54k] is skipped on a disk that tells case apart. On a Linux disk that ignores case, it fails on the first fix and passes with the second. The quick gate with every area passed: test.bash 2727/0, fuzz 310/0. gosec 26, as before.
+	- Verified: on vm925w, git 2.55, [dh53x], [dh54h], [dh54j] and [dh54k] fail on the first fix and pass with the second, and every other submodule, abort line and `--staged` test passes. [dh551] fails when a submodule that doesn't match ends the search for the rest. The quick gate's lint, unit and suite areas passed: test.bash 2727/0. gosec 26, as before. Not run on macOS yet. The macos.yml run on the PR has [dh54k] in it.
+	- Swept: both callers that ask before a checkout, refuseSubmoduleReset and guardSubmodules. A folder where the submodule was needs no check, since git stops that checkout itself and keeps the file. Every reader of the other branch's submodules goes through submodulesAt: refuseSubmoduleReset, pullSubmodules, guardSubmodules, and untrackedLost for a submodule inside another.
+	- Branch: dec26-1-2026122410033643
+	- Progress log:
+		- 2026-12-26, a plain file on the other branch where a folder above the submodule is, such as `libs` for `libs/sub`, still deletes the untracked files, and so does one above a nested submodule. [dh53x] TestSubmoduleUntrackedUnderAFileStopsCheckout fails until that's refused too. Finding F18.
+		- 2026-12-26, second fix. The first asked only for the submodule's own path, and git gives the same empty answer for a branch without it and for one with a file above it. It now asks for the folders above too. A name that differs only in case (F21) and another submodule above (F22) lost the files the same way, and are refused now.
+	- Closed reason: Done
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, on Linux and on vm925w, and the sweep is answered.
+	- Closed: 20261226-120107
 
 - With `submodule.recurse` on, the `git merge --abort` command printed after a failed back-out drops submodule edits
 	- ID: 2026122410210632
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Target version: v3.0.0
 	- Priority|Severity: Avg
 	- Opened: 20261224-102106
@@ -61,6 +182,19 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Incorrect behavior: By reading, git throws away the edits in every submodule. gitsby's own two calls turn the setting off since 2026122323144980, but the printed lines don't.
 	- Expected behavior: The printed line has the same setting turned off.
 	- Origin: The worker's report on 2026122323144980.
+	- Reproduced: 2026-12-26 on b23, git 2.51. Confirmed for a merge, a cherry-pick and a revert. A rebase and git am keep the edits.
+	- Actual cause:
+		- With the setting on, the reset in the abort goes into every submodule. The printed lines left it on.
+	- Actual fix: Each printed abort line for a merge, cherry-pick or revert has submodule.recurse turned off when the setting is on. With it off, the lines are as before. design.md and the changelog say so.
+	- Decisions:
+		- 2026-12-26, the refusal over a stopped merge, cherry-pick or revert is fixed here too, since it prints the same line with the same fault. The setting is read even without a .gitmodules, since a stopped merge can have removed it.
+	- Test case: Go [dh52z] TestAbortLineKeepsSubmoduleEdits. test.bash [dh531] to [dh533].
+	- Verified: [dh52z] pastes each line, and fails on the build before the fix for all 3 with the setting on. [dh531] is a guard for the setting off. [dh532] and [dh533] fail on that build too, and pass with the fix. The quick gate with every area passed.
+	- Swept: grep for --abort in src-go. The printed lines are in backOutMerge, backMergeToDev and refusePendingOp. The 2 aborts Gitsby runs itself had the setting off already.
+	- Branch: dec26-1-2026122410033643
+	- Closed reason: Done
+	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
+	- Closed: 20261226-120107
 
 - A remote on `ssh.github.com` isn't taken as GitHub
 	- ID: 2026122315382547
