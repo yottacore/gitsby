@@ -44,6 +44,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - With `submodule.recurse` on, a command that checks out a branch refuses when that would throw away edits inside a submodule. `br switch`, `br create`, `br hotfix`, `br merge`, `pr ok`, and `release` lost them without a word. Backing out of a merge that conflicts keeps them now too.
 
+- With `submodule.recurse` on, those commands also refuse a checkout that would lose an untracked file inside a submodule of the current branch. The file was gone without a word where the other branch had a file of that name in the submodule, or a plain file in place of the submodule or a folder above it. A pull isn't checked for this.
+
+- With `submodule.recurse` on, the `--abort` line Gitsby prints for a stopped merge, cherry-pick, or revert turns that setting off, so the edits inside submodules are kept. The old line threw them away when pasted.
+
 - `sync` and `pullcom` stop when git can't check for conflicts. A failed check read as no conflicts, so a conflicted file was staged with its markers, and a later run could commit and push them.
 
 - A branch name git can't keep beside another, such as `zed/x` beside `zed`, is refused before anything runs. `br switch` used to commit and push the work, fail at the checkout, and leave older files staged for the next `sync`.

@@ -514,9 +514,10 @@ func (a *app) backOutMerge(stepErr error, from, into, returnTo string, settle []
 	// Not quietly: when it fails, git's own reason is the one that says what to fix.
 	if !a.inheritOK("git", mergeAbortArgs...) {
 		a.out.resetBlank()
-		fix := []string{"Drop the merge:", "  git merge --abort"}
+		drop := "  " + a.abortLine("merge")
+		fix := []string{"Drop the merge:", drop}
 		if returnTo != "" && returnTo != into {
-			fix = []string{"Drop the merge, then go back to '" + returnTo + "':", "  git merge --abort", "  " + pasteLine(runtime.GOOS, "git checkout", returnTo)}
+			fix = []string{"Drop the merge, then go back to '" + returnTo + "':", drop, "  " + pasteLine(runtime.GOOS, "git checkout", returnTo)}
 		}
 		fix = append(fix, "Then merge the other way, and settle the conflict by hand:")
 		fix = append(fix, literalLines(settle...)...)
@@ -609,7 +610,7 @@ func (a *app) backMergeToDev() error {
 		return refusalBlock("'"+mainBranch+"' would not merge cleanly into '"+devBranch+"', and backing the merge out failed.", [][]string{
 			noteLines("Why", "'git merge --abort' failed, so '"+devBranch+"' is still mid-merge."),
 			noteLines("Kept", "The hotfix is in '"+mainBranch+"' - that part is done. Nothing was committed to '"+devBranch+"'."),
-			noteLines("Fix", "Settle the conflict by hand and commit it, which brings the hotfix over. Or drop the merge for now:", "  git merge --abort",
+			noteLines("Fix", "Settle the conflict by hand and commit it, which brings the hotfix over. Or drop the merge for now:", "  "+a.abortLine("merge"),
 				"Then merge it by hand later:", "  "+pasteLine(runtime.GOOS, "git merge --no-ff", mergeRef)),
 		}, nil)
 	}

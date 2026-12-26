@@ -94,14 +94,12 @@ func (a *app) cmdPull() error {
 // hand, and its todo says which command it belongs to.
 var opFiles = []string{"rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "sequencer", "BISECT_LOG"}
 
-// stoppedOp is a git operation stopped partway: the command that started it, and the
-// arguments that finish it and that drop it. A bisect has nothing to finish.
+// stoppedOp is a git operation stopped partway: the command that started it, and the arguments that finish it and that drop it. A bisect has nothing to finish.
 type stoppedOp struct {
 	name, finish, drop string
 }
 
-// pendingOp names the operation git has stopped partway here, if any. paths line up
-// with opFiles.
+// pendingOp names the operation git has stopped partway here, if any. paths line up with opFiles.
 func pendingOp(paths []string) (stoppedOp, bool) {
 	exists := func(p string) bool { _, err := os.Lstat(p); return err == nil }
 	for i, p := range paths {
@@ -136,10 +134,7 @@ func pendingOp(paths []string) (stoppedOp, bool) {
 	return stoppedOp{}, false
 }
 
-// pendingOpFree: the mutating commands that never commit, pull, switch or merge in
-// this work tree, so a stopped operation is none of their business. Named by
-// exception, so a new mutating command is refused. repo create and connect aren't
-// here: both commit the tree before they push it.
+// pendingOpFree: the mutating commands that never commit, pull, switch or merge in this work tree, so a stopped operation is none of their business. Named by exception, so a new mutating command is refused. repo create and connect aren't here: both commit the tree before they push it.
 func pendingOpFree(name string) bool {
 	switch name {
 	case "repo-clone", "repo-url", "account-apply", "account-set", "account-unset":
@@ -148,10 +143,15 @@ func pendingOpFree(name string) bool {
 	return false
 }
 
-// refusePendingOp stops a command that commits, pulls, switches or merges while git
-// has an operation stopped partway. Run over one, a commit takes the half-done work
-// under gitsby's message, and a switch leaves the rest of a range for --continue to
-// apply onto the next branch.
+// abortLine is the command that drops a stopped merge, cherry-pick, or revert, for pasting. With submodule.recurse on, the abort's reset drops the edits in every submodule, so the line turns the setting off, as mergeAbortArgs does.
+func (a *app) abortLine(op string) string {
+	if a.recurseSet() {
+		return pasteLine(runtime.GOOS, "git", "-c", "submodule.recurse=false", op, "--abort")
+	}
+	return pasteLine(runtime.GOOS, "git", op, "--abort")
+}
+
+// refusePendingOp stops a command that commits, pulls, switches or merges while git has an operation stopped partway. Run over one, a commit takes the half-done work under gitsby's message, and a switch leaves the rest of a range for --continue to apply onto the next branch.
 func (a *app) refusePendingOp() error {
 	if !a.inRepo || !a.cmd.mutating || pendingOpFree(a.cmd.name) {
 		return nil
@@ -161,10 +161,14 @@ func (a *app) refusePendingOp() error {
 		return nil
 	}
 	why := "git stopped partway through it. A commit, pull or switch now would take in its half-done work, or leave the rest to land on another branch."
-	fix := []string{"Finish it:", "  " + pasteLine(runtime.GOOS, "git", op.name, op.finish), "Or drop it:", "  " + pasteLine(runtime.GOOS, "git", op.name, op.drop)}
+	drop := pasteLine(runtime.GOOS, "git", op.name, op.drop)
+	if slices.Contains([]string{"merge", "cherry-pick", "revert"}, op.name) { // rebase and am keep the edits by themselves
+		drop = a.abortLine(op.name)
+	}
+	fix := []string{"Finish it:", "  " + pasteLine(runtime.GOOS, "git", op.name, op.finish), "Or drop it:", "  " + drop}
 	if op.finish == "" {
 		why = "A switch or commit now moves HEAD off what it is testing, and 'git bisect reset' moves it back."
-		fix = []string{"End it:", "  " + pasteLine(runtime.GOOS, "git", op.name, op.drop)}
+		fix = []string{"End it:", "  " + drop}
 	}
 	return refusalBlock("A '"+pasteLine(runtime.GOOS, "git", op.name)+"' is in progress here.", [][]string{
 		noteLines("Why", why),
@@ -235,6 +239,11 @@ func (a *app) submoduleRecurse() bool {
 	if a.workTop == "" || !pathExists(filepath.Join(a.workTop, ".gitmodules")) {
 		return false
 	}
+	return a.recurseSet()
+}
+
+// recurseSet reads only the setting, since a stopped merge may have removed .gitmodules.
+func (a *app) recurseSet() bool {
 	return a.git.submoduleRecurse.get(func() bool {
 		return runOut("git", "config", "--type=bool", "submodule.recurse") == "true"
 	})
