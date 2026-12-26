@@ -143,7 +143,7 @@ func pendingOpFree(name string) bool {
 	return false
 }
 
-// abortLine is the command that drops a stopped merge, cherry-pick or revert, for pasting. With submodule.recurse on, the abort's reset drops the edits in every submodule, so the line turns it off as mergeAbortArgs does.
+// abortLine is the command that drops a stopped merge, cherry-pick, or revert, for pasting. With submodule.recurse on, the abort's reset drops the edits in every submodule, so the line turns the setting off, as mergeAbortArgs does.
 func (a *app) abortLine(op string) string {
 	if a.recurseSet() {
 		return pasteLine(runtime.GOOS, "git", "-c", "submodule.recurse=false", op, "--abort")
@@ -242,7 +242,7 @@ func (a *app) submoduleRecurse() bool {
 	return a.recurseSet()
 }
 
-// recurseSet is the setting alone, for a tree whose .gitmodules a stopped merge may have taken away.
+// recurseSet reads only the setting, since a stopped merge may have removed .gitmodules.
 func (a *app) recurseSet() bool {
 	return a.git.submoduleRecurse.get(func() bool {
 		return runOut("git", "config", "--type=bool", "submodule.recurse") == "true"

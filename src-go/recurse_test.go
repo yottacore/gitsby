@@ -176,7 +176,7 @@ func TestSubmoduleEditsStopCheckout(t *testing.T) { // [dh27k]
 	}
 }
 
-// An untracked file is lost where the other commit has something in its place, and with a plain file where the submodule goes.
+// An untracked file is lost when the other commit has something in its place, or when there's a plain file in place of the submodule.
 func TestSubmoduleUntrackedStopsCheckout(t *testing.T) { // [dh52x]
 	onDev := func(c string) { withN(t, c); records(t, c, "dev", "n") }
 	onDevAs := func(c, file string) {
@@ -242,7 +242,7 @@ func TestSubmoduleUntrackedStopsCheckout(t *testing.T) { // [dh52x]
 		wantKept(t, tc.name, clone, tc.file)
 	}
 
-	// The first pull records a commit with an n and can't check it out over this one. So the way back from a merge that conflicts would, which only the check at that checkout can catch.
+	// The first pull records a commit with an n, and git can't check it out over this one. The checkout back from a merge that conflicts would write over it, and only the check right before that checkout can catch it.
 	clone := recurseRepo(t)
 	commitFile(t, clone, "dev", "a.txt", "dev's\n")
 	commitFile(t, clone, "feat", "a.txt", "ours\n")
@@ -260,7 +260,7 @@ func TestSubmoduleUntrackedStopsCheckout(t *testing.T) { // [dh52x]
 	wantKept(t, "the way back", clone, "n")
 }
 
-// A plain file where a folder above the submodule was takes the submodule's folder with it, the same as one in its own place.
+// A plain file in place of a folder above the submodule replaces the submodule's folder too, the same as one in place of the submodule.
 func TestSubmoduleUntrackedUnderAFileStopsCheckout(t *testing.T) { // [dh53x]
 	// moveDown puts a submodule of the repo at dir a folder down, and fileThere puts a plain file in that folder's place.
 	moveDown := func(dir, name string) {
@@ -317,7 +317,7 @@ func TestSubmoduleUntrackedUnderAFileStopsCheckout(t *testing.T) { // [dh53x]
 	}
 }
 
-// indexAs has a branch put one thing in the index in place of the submodule, by mode and object, so the disk needn't have symlinks nor tell case apart.
+// indexAs has a branch put one thing in the index in place of the submodule, by mode and object, so it works on a disk without symlinks, or one that ignores case.
 func indexAs(t *testing.T, clone, branch, was, mode, object, path string) {
 	t.Helper()
 	from := strings.TrimSpace(gittest.Git(t, clone, "branch", "--show-current"))
@@ -387,7 +387,7 @@ func TestSubmodulesAtIgnoresCase(t *testing.T) { // [dh54j]
 	}
 }
 
-// Each submodule gets its own answer, whatever the others in the same folder have.
+// Each submodule gets its own result, whatever the others in the same folder have.
 func TestSubmodulesAtSeveral(t *testing.T) { // [dh551]
 	clone := libsRepo(t)
 	one := strings.TrimSpace(gittest.Git(t, clone, "rev-parse", "HEAD"))
@@ -496,7 +496,7 @@ func TestSubmoduleIgnoredFileDoesntStop(t *testing.T) { // [dh52y]
 	}
 	putFile(t, clone, "sub/n", "mine\n")
 	putFile(t, clone, "sub/keep/new.txt", "mine\n")
-	putFile(t, clone, "sub/new.txt", "mine\n") // so the submodule gets asked about at all
+	putFile(t, clone, "sub/new.txt", "mine\n") // so the submodule is checked at all
 	gittest.Git(t, clone, "config", "submodule.recurse", "true")
 	p, _, _ := testPrinter()
 	if err := run(p, []string{"br", "switch", "dev", "-q"}); err != nil {

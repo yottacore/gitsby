@@ -1,4 +1,4 @@
-// With submodule.recurse on, git's checkout resets each submodule it moves. The edits to tracked files in it are gone, and so is an untracked file where the other commit has one. A run that would do that is refused.
+// With submodule.recurse on, git's checkout resets each submodule it moves. That drops the edits to tracked files in it, and writes over an untracked file where the other commit has one of that name. A run that would do that is refused.
 
 // Copyright © 2026 Jim Collier [ID: 2უNაɘ«҂թȹɤξπ๙¿ձϖ]
 // Licensed under The MIT License (MIT). Full text at:
@@ -20,7 +20,7 @@ type subEdit struct {
 	tracked, untracked bool
 }
 
-// These stand in for a commit where a branch has something else in the submodule's place, or in that of a folder above it: a file or symlink, or, above it, another submodule.
+// What submodulesAt gives instead of a commit. plainFile is a file or symlink in place of the submodule or a folder above it, and otherSubmodule is another submodule in place of a folder above it.
 const (
 	plainFile      = "file"
 	otherSubmodule = "submodule"
@@ -34,7 +34,7 @@ func gitAt(dir string, args ...string) (string, bool) {
 	return otherOutOK(dir, args...)
 }
 
-// editedSubmodules are the submodules of the repo at dir, "" for this one, with something in them to lose. It asks past submodule.<name>.ignore and status.showUntrackedFiles, since the checkout reads neither. The flag alone doesn't get past the second inside a submodule. False when git can't say.
+// editedSubmodules are the submodules of the repo at dir, "" for this one, with something in them to lose. It overrides submodule.<name>.ignore and status.showUntrackedFiles, since the checkout doesn't read either. The flag alone doesn't override the second inside a submodule. False when git can't say.
 func editedSubmodules(dir string) ([]subEdit, bool) {
 	out, ok := gitAt(dir, "-c", "status.relativePaths=false", "-c", "status.showUntrackedFiles=normal", "status", "--porcelain=v2", "-z", "--no-renames", "--ignore-submodules=none", "--untracked-files=normal")
 	var edited []subEdit
@@ -75,7 +75,7 @@ func (a *app) parkedCommit(s subEdit) string {
 	return out
 }
 
-// submodulesAt is the commit ref records for each of these submodules of the repo at dir, or what it has in the place of one. One it has nothing for isn't in the map. It asks for the folders above each too, since ls-tree says nothing about libs/sub where libs is a file, the same as where there's no libs.
+// submodulesAt is the commit ref records for each of these submodules of the repo at dir, or what is there instead. A submodule isn't in the map when ref doesn't have anything there. The folders above each one are listed too, since ls-tree prints nothing for libs/sub when libs is a file, the same as when there's no libs.
 func submodulesAt(dir, ref string, edited []subEdit) (map[string]string, bool) {
 	at := map[string]string{}
 	if len(edited) == 0 { // ls-tree with no path lists everything
@@ -98,7 +98,7 @@ func submodulesAt(dir, ref string, edited []subEdit) (map[string]string, bool) {
 	if len(at) == len(edited) {
 		return at, true
 	}
-	// On macOS and Windows a file Libs takes the folder libs with it. No pathspec of ls-tree's ignores case, so this reads the whole tree. git config fails where it isn't set, which is the same as false.
+	// On macOS and Windows, a file Libs replaces the folder libs. ls-tree can't ignore case, so this reads the whole tree. git config fails when the setting isn't there, which means false.
 	if fold, _ := gitAt(dir, "config", "--type=bool", "core.ignorecase"); fold != "true" {
 		return at, true
 	}
@@ -108,7 +108,7 @@ func submodulesAt(dir, ref string, edited []subEdit) (map[string]string, bool) {
 	return at, ok
 }
 
-// readSubmodules adds what a listing from ls-tree has for each submodule at doesn't have yet.
+// readSubmodules reads an ls-tree listing into the map, for each submodule the map doesn't have yet.
 func readSubmodules(at map[string]string, listing string, edited []subEdit, same func(a, b string) bool) {
 	parts := make([][]string, len(edited)) // once, since the listing can be the whole tree
 	for i, s := range edited {
@@ -142,18 +142,18 @@ func untrackedLost(dir string, s subEdit, next string) (string, bool) {
 	if !s.untracked || next == "" { // git leaves the folder of one the other branch lacks
 		return "", true
 	}
-	if next == plainFile || next == otherSubmodule { // git may keep them under another submodule, but it can't be asked ahead
+	if next == plainFile || next == otherSubmodule { // git may keep them under another submodule, but there's no way to check ahead
 		return s.path, true
 	}
 	in := filepath.Join(dir, filepath.FromSlash(s.path))
-	// A dry run of the move, less the --reset git makes it with, which is what writes over them.
+	// A dry run of the move, without the --reset git uses, since that's what writes over the files.
 	if _, ok := otherOutOK(in, "read-tree", "-n", "-m", "-u", "--no-recurse-submodules", "HEAD", next); !ok {
 		if _, have := otherOutOK(in, "cat-file", "-e", next+"^{commit}"); !have { // git stops that checkout itself
 			return "", true
 		}
 		return s.path, true
 	}
-	// The dry run passes over the submodules in it.
+	// The dry run skips the submodules inside this one.
 	if !pathExists(filepath.Join(in, ".gitmodules")) {
 		return "", true
 	}
@@ -176,7 +176,7 @@ func untrackedLost(dir string, s subEdit, next string) (string, bool) {
 	return "", true
 }
 
-// dropsEdits is what a checkout that moves the submodule from one commit to the other would lose, as the refusal lists it, or "" for nothing. One coming back from a branch without it keeps its untracked files. False when git can't say.
+// dropsEdits is what a checkout that moves the submodule from one commit to the other would lose, as the refusal lists it, or "" for nothing. One coming back from a branch without it keeps its untracked files, unless a pull or an earlier switch left its .git behind, which isn't checked yet. False when git can't say.
 func (a *app) dropsEdits(s subEdit, from, next string) (string, bool) {
 	if s.tracked {
 		return s.path, true
@@ -204,7 +204,7 @@ func (a *app) tipRef(branch string) string {
 	return ""
 }
 
-// refuseSubmoduleReset follows the command's checkouts, and refuses at the first that moves a submodule and loses something in it. A pull in between updates the submodule and keeps its edits, so it only changes what the next checkout moves it from.
+// refuseSubmoduleReset follows the command's checkouts, and refuses at the first that moves a submodule and loses something in it. A pull in between that moves the submodule keeps its edits, so it only changes what the next checkout moves it from.
 func (a *app) refuseSubmoduleReset() error {
 	walk := a.checkoutsAhead()
 	if len(walk) == 0 || !a.submoduleRecurse() {
