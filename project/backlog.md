@@ -478,6 +478,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Closed reason: Done
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, on Linux and on vm925w, and the sweep is answered.
 	- Closed: 20261226-120107
+	- Commit: 4cd9f00
 
 - With `submodule.recurse` on, a branch switch throws away edits inside a submodule
 	- ID: 2026122323144980
@@ -2608,6 +2609,7 @@ This is the product backlog, until bugs, features, and enhancements move to GitH
 	- Closed reason: Done
 	- Acceptance signoff: Self-closed: reproduced, its tests failed before the fix and pass after, and the sweep is answered.
 	- Closed: 20261226-120107
+	- Commit: 4cd9f00
 
 - raw glab sends the account's token on through a redirect from the GitLab host to another host, such as with api on a release asset's permanent link, or job artifact where artifacts are kept in object storage
 	- ID: 2026121615153544
